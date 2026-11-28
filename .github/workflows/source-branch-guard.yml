@@ -1,0 +1,24 @@
+# main 대상 PR은 dev 또는 hotfix/* 에서만 열 수 있다. main ruleset의 필수 체크 이름: source-branch-guard (41-1)
+name: source-branch-guard
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+
+permissions: {}
+
+jobs:
+  source-branch-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check source branch
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          if [ "$HEAD_REF" = "dev" ] || [[ "$HEAD_REF" == hotfix/* ]]; then
+            echo "허용된 출발 브랜치: $HEAD_REF"
+          else
+            echo "::error::main 대상 PR은 dev 또는 hotfix/* 에서만 열 수 있습니다. (현재: $HEAD_REF)"
+            exit 1
+          fi

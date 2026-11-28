@@ -1,0 +1,28 @@
+# 설치: pre-commit install   (아래 default_install_hook_types 세 단계가 함께 설치된다)
+# 규칙: 41-2 커밋·PR 규칙, 41-4 개발 환경·도구
+default_install_hook_types: [pre-commit, prepare-commit-msg, commit-msg]
+
+repos:
+  - repo: local
+    hooks:
+      - id: spotless-check
+        name: spotless check (Palantir Java Format)
+        language: python
+        entry: python scripts/hooks/spotless_check.py
+        files: (\.java$|^pom\.xml$)
+        pass_filenames: false
+        stages: [pre-commit]
+
+      - id: jira-key-prepare
+        name: add Jira key from branch
+        language: python
+        entry: python scripts/hooks/prepare_commit_msg.py
+        stages: [prepare-commit-msg]
+        always_run: true
+
+      - id: commit-msg-check
+        name: check commit message
+        language: python
+        entry: python scripts/hooks/commit_msg.py
+        stages: [commit-msg]
+        always_run: true

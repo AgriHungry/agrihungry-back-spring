@@ -1,0 +1,19 @@
+# 개인 로컬 설정 템플릿. 복사해서 application-local.yml로 사용한다(application-local.yml은 커밋하지 않음).
+#   cp src/main/resources/application-local.example.yml src/main/resources/application-local.yml
+# 비밀 값은 .env 또는 IDE Run Configuration 환경 변수로 주입하는 것을 권장한다. (41-6)
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:3306/agrihungry?connectionTimeZone=Asia/Seoul&forceConnectionTimeZoneToSession=true}
+    username: ${DB_USERNAME:agrihungry}
+    password: ${DB_PASSWORD:change-me}
+  flyway:
+    # 로컬에서만 시드 데이터를 함께 적용한다.
+    locations: classpath:db/migration,classpath:db/seed
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+
+logging:
+  level:
+    com.agrihungry: DEBUG
