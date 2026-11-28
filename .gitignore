@@ -41,3 +41,7 @@ src/main/resources/application-local.yml
 ### OS ###
 .DS_Store
 Thumbs.db
+
+### Python ###
+__pycache__/
+*.pyc
