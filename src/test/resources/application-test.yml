@@ -1,0 +1,6 @@
+# 테스트 프로필. DB·Redis 접속 정보는 Testcontainers(@ServiceConnection)가 주입한다. 시크릿 없음. (41-6)
+spring:
+  datasource:
+    url: jdbc:mysql://placeholder:3306/test
+    username: test
+    password: test
