@@ -26,6 +26,8 @@ docker compose up -d                       # MySQL 8.4 + Redis 7.4 (noeviction)
 ```
 
 - 헬스 체크: `http://localhost:8080/actuator/health`
+- 로컬에 MySQL이 이미 3306 포트를 쓰고 있으면 `.env`에서 `MYSQL_PORT=3307`로 바꾸고 `DB_URL`의 포트도 3307로 맞춘다.
+- Spring Boot는 `.env`를 직접 읽지 않는다. IDE Run Configuration의 환경 변수(또는 EnvFile)로 주입한다.
 - 프로필: `local`(기본) · `test` · `prod`. `SPRING_PROFILES_ACTIVE`로 지정한다.
 - 환경 변수 목록은 `.env.example`을 따른다. 실제 비밀 값은 커밋하지 않는다(공개 저장소).
 - DB 스키마는 Flyway(`src/main/resources/db/migration`)로만 관리한다. 파일명: `V<yyyyMMddHHmm>__<snake_desc>.sql`
