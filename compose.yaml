@@ -1,0 +1,43 @@
+# 로컬 개발용 MySQL·Redis. 실행: docker compose up -d  (값은 .env에서 읽는다, 41-6)
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: agrihungry-mysql
+    environment:
+      MYSQL_DATABASE: agrihungry
+      MYSQL_USER: ${DB_USERNAME:-agrihungry}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-change-me}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-change-me-root}
+      TZ: Asia/Seoul
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --default-time-zone=+09:00
+    ports:
+      - "${MYSQL_PORT:-3306}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7.4
+    container_name: agrihungry-redis
+    # 인증 세션이 임의로 삭제되지 않도록 noeviction을 사용한다. (35 API 명세 v2)
+    command: ["redis-server", "--maxmemory-policy", "noeviction", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  mysql-data:
+  redis-data:
