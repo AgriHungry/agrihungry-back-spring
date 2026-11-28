@@ -1,0 +1,11 @@
+# 브랜치 접두사 → 라벨 (41-1 접두사 목록, 41-2 라벨 규칙)
+feature:
+  - head-branch: ['^feat/']
+bug:
+  - head-branch: ['^fix/', '^hotfix/']
+refactor:
+  - head-branch: ['^refactor/']
+docs:
+  - head-branch: ['^docs/']
+chore:
+  - head-branch: ['^chore/', '^ci/']

@@ -1,0 +1,40 @@
+# PR·push마다 포맷 검사와 빌드·테스트를 실행한다. main·dev ruleset의 필수 체크 이름: ci (31, 41-1)
+name: ci
+
+on:
+  pull_request:
+    branches: [main, dev]
+  push:
+    branches: [main, dev]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Commit hook rules test
+        run: python scripts/hooks/test_hooks.py
+
+      - name: Spotless check
+        run: ./mvnw -B spotless:check
+
+      - name: Build and test (Testcontainers MySQL·Redis)
+        run: ./mvnw -B verify
