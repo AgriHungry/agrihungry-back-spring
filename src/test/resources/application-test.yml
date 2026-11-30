@@ -4,3 +4,13 @@ spring:
     url: jdbc:mysql://placeholder:3306/test
     username: test
     password: test
+
+app:
+  cors:
+    allowed-origins: http://localhost:5173,https://app.example.test
+  auth:
+    jwt:
+      # 테스트 전용 값(Base64 형식, 디코딩 45바이트). 운영 설정에는 존재하지 않는다.
+      secret: AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfGhIjKlMnOpQrStUvWx
+    cookie:
+      secure: false

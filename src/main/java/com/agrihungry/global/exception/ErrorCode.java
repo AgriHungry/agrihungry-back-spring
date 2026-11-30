@@ -28,6 +28,8 @@ public enum ErrorCode {
     AUTH_INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "이메일 또는 비밀번호가 올바르지 않습니다."),
     AUTH_FORBIDDEN(HttpStatus.FORBIDDEN, "권한이 없습니다."),
     AUTH_STATE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "인증 서버를 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."),
+    /** 재발급 명령을 Redis에 보낸 뒤 결과를 알 수 없다. 기존 쿠키를 자동으로 다시 보내면 안 된다. */
+    AUTH_REFRESH_OUTCOME_UNKNOWN(HttpStatus.SERVICE_UNAVAILABLE, "인증 갱신 결과를 확인할 수 없습니다. 다시 로그인해 주세요."),
 
     // 회원
     TERMS_REQUIRED(HttpStatus.BAD_REQUEST, "필수 약관에 동의해야 가입할 수 있습니다."),

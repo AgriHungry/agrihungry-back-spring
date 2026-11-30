@@ -18,11 +18,14 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
+// 공통 응답·오류 계약만 검증하는 슬라이스 테스트다. Spring Security 기본 체인(W08 도입)은 끄고, 인증 동작은 auth 통합 테스트가 검증한다.
 @WebMvcTest(controllers = CommonContractTestController.class)
+@AutoConfigureMockMvc(addFilters = false)
 class CommonContractWebMvcTest {
 
     private static final String BASE = "/api/v1/test-contract";
