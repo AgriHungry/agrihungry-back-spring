@@ -1,6 +1,7 @@
 package com.agrihungry.member.repository;
 
 import com.agrihungry.member.domain.Member;
+import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -13,6 +14,10 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
      */
     @Query(value = "SELECT COUNT(*) FROM member WHERE active_email = :email", nativeQuery = true)
     long countActiveByEmail(@Param("email") String email);
+
+    /** 로그인용. 활성 회원만 {@code active_email}로 조회한다(정규화된 이메일 전달). 탈퇴 회원은 나오지 않는다. */
+    @Query(value = "SELECT * FROM member WHERE active_email = :email", nativeQuery = true)
+    Optional<Member> findActiveByEmail(@Param("email") String email);
 
     /** 활성 회원의 닉네임 수(0 또는 1). 인덱스가 걸린 {@code active_nickname}으로 조회한다. */
     @Query(value = "SELECT COUNT(*) FROM member WHERE active_nickname = :nickname", nativeQuery = true)

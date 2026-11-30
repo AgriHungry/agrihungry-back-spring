@@ -3,3 +3,9 @@ logging:
   level:
     root: INFO
     com.agrihungry: INFO
+
+app:
+  auth:
+    cookie:
+      # 운영은 항상 Secure. 환경 변수로 끌 수 없다.
+      secure: true

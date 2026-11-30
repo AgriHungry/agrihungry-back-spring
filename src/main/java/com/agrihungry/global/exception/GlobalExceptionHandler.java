@@ -38,7 +38,13 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         if (code.getStatus().is5xxServerError()) {
             log.error("business error. code={}", code, e);
         }
-        return respond(ProblemDetails.of(code, e.getMessage(), request.getRequestURI()));
+        ProblemDetail problem = ProblemDetails.of(code, e.getMessage(), request.getRequestURI());
+        if (e instanceof RateLimitExceededException limited) {
+            return ResponseEntity.status(problem.getStatus())
+                    .header(HttpHeaders.RETRY_AFTER, String.valueOf(limited.getRetryAfterSeconds()))
+                    .body(problem);
+        }
+        return respond(problem);
     }
 
     @ExceptionHandler(ConstraintViolationException.class)

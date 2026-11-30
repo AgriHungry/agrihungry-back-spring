@@ -3,8 +3,10 @@ package com.agrihungry;
 import java.util.TimeZone;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration;
 
-@SpringBootApplication
+// 로그인은 AuthService가 처리하므로 Boot가 만드는 기본 사용자(generated security password)는 쓰지 않는다. (W08)
+@SpringBootApplication(exclude = UserDetailsServiceAutoConfiguration.class)
 public class AgrihungryApplication {
 
     public static void main(String[] args) {

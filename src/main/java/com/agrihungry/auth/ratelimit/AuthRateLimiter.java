@@ -1,0 +1,163 @@
+package com.agrihungry.auth.ratelimit;
+
+import com.agrihungry.global.exception.BusinessException;
+import com.agrihungry.global.exception.ErrorCode;
+import com.agrihungry.global.exception.RateLimitExceededException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.HexFormat;
+import java.util.List;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.data.redis.core.script.RedisScript;
+import org.springframework.stereotype.Component;
+
+/**
+ * 요청 제한(D04). 고정 창(fixed window)이며 키에 창 번호를 넣어 시간으로 한정한다. 창이 끝나면 키가 바뀌므로 창 밖으로 잠금이 이어지지 않는다.
+ *
+ * <ul>
+ *   <li>A-4 로그인: 실패 횟수를 정규화한 이메일 5회/15분, IP 30회/15분으로 센다. 하나라도 넘으면 제한한다(ANY). 이메일이 없는 계정도 같은 규칙이다.
+ *   <li>A-1·A-2 가용성 조회: IP 30회/분을 함께 쓴다.
+ * </ul>
+ *
+ * <p>로그인은 비밀번호 검증 <b>전에</b> 두 카운터를 한 스크립트로 원자적으로 확인·예약하고, 성공하면 되돌린다. 그래서 동시 요청이 검증 전에 한꺼번에 통과해 한도를
+ * 우회할 수 없다. 저장소 오류는 503 {@code AUTH_STATE_UNAVAILABLE}이며 제한 없이 통과시키지 않는다. 키에는 이메일·IP 원문 대신 해시를 쓴다.
+ */
+@Slf4j
+@Component
+public class AuthRateLimiter {
+
+    public static final int LOGIN_EMAIL_LIMIT = 5;
+    public static final int LOGIN_IP_LIMIT = 30;
+    public static final Duration LOGIN_WINDOW = Duration.ofMinutes(15);
+    public static final int AVAILABILITY_IP_LIMIT = 30;
+    public static final Duration AVAILABILITY_WINDOW = Duration.ofMinutes(1);
+
+    /** KEYS: email, ip. ARGV: emailLimit, ipLimit, ttl. 0 통과(두 카운터 +1), 1 이메일 초과, 2 IP 초과. 초과 시 증가시키지 않는다. */
+    private static final String RESERVE = """
+            local e = tonumber(redis.call('GET', KEYS[1]) or '0')
+            local i = tonumber(redis.call('GET', KEYS[2]) or '0')
+            if e >= tonumber(ARGV[1]) then return 1 end
+            if i >= tonumber(ARGV[2]) then return 2 end
+            if redis.call('INCR', KEYS[1]) == 1 then redis.call('EXPIRE', KEYS[1], ARGV[3]) end
+            if redis.call('INCR', KEYS[2]) == 1 then redis.call('EXPIRE', KEYS[2], ARGV[3]) end
+            return 0
+            """;
+
+    /** KEYS: email, ip. 로그인 성공 시 예약을 되돌린다. */
+    private static final String REFUND = """
+            for _, key in ipairs(KEYS) do
+              local v = tonumber(redis.call('GET', key) or '0')
+              if v > 1 then redis.call('DECR', key) elseif v == 1 then redis.call('DEL', key) end
+            end
+            return 1
+            """;
+
+    /** KEYS: ip. ARGV: ttl. 증가 후 값을 돌려준다. */
+    private static final String COUNT = """
+            local c = redis.call('INCR', KEYS[1])
+            if c == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
+            return c
+            """;
+
+    private static final RedisScript<Long> RESERVE_SCRIPT = new DefaultRedisScript<>(RESERVE, Long.class);
+    private static final RedisScript<Long> REFUND_SCRIPT = new DefaultRedisScript<>(REFUND, Long.class);
+    private static final RedisScript<Long> COUNT_SCRIPT = new DefaultRedisScript<>(COUNT, Long.class);
+
+    private final StringRedisTemplate redis;
+    private final Clock clock;
+
+    public AuthRateLimiter(StringRedisTemplate redis, Clock clock) {
+        this.redis = redis;
+        this.clock = clock;
+    }
+
+    /** 로그인 시도를 예약한다. 한도를 넘으면 429(Retry-After), 저장소 오류면 503. */
+    public LoginReservation reserveLogin(String normalizedEmail, String clientIp) {
+        long window = LOGIN_WINDOW.toSeconds();
+        long bucket = bucket(window);
+        String emailKey = "auth:rl:login:email:" + bucket + ":" + digest(normalizedEmail);
+        String ipKey = "auth:rl:login:ip:" + bucket + ":" + digest(clientIp);
+        Long result;
+        try {
+            result = redis.execute(
+                    RESERVE_SCRIPT,
+                    List.of(emailKey, ipKey),
+                    Integer.toString(LOGIN_EMAIL_LIMIT),
+                    Integer.toString(LOGIN_IP_LIMIT),
+                    Long.toString(secondsLeft(window, bucket) + 1));
+        } catch (DataAccessException e) {
+            throw unavailable("reserve", e);
+        }
+        if (result == null) {
+            throw new BusinessException(ErrorCode.AUTH_STATE_UNAVAILABLE);
+        }
+        if (result != 0L) {
+            throw new RateLimitExceededException(secondsLeft(window, bucket));
+        }
+        return new LoginReservation(emailKey, ipKey);
+    }
+
+    /** 로그인 성공(또는 자격 증명 실패가 아닌 사유로 끝남) 시 예약을 되돌린다. 실패해도 더 엄격한 쪽이므로 흐름을 막지 않는다. */
+    public void refundLogin(LoginReservation reservation) {
+        try {
+            redis.execute(REFUND_SCRIPT, List.of(reservation.emailKey(), reservation.ipKey()));
+        } catch (DataAccessException e) {
+            log.warn("login rate limit refund failed. cause={}", e.getClass().getSimpleName());
+        }
+    }
+
+    /** A-1·A-2 공통 IP 제한. 한도를 넘으면 429(Retry-After), 저장소 오류면 503. */
+    public void checkAvailability(String clientIp) {
+        long window = AVAILABILITY_WINDOW.toSeconds();
+        long bucket = bucket(window);
+        Long count;
+        try {
+            count = redis.execute(
+                    COUNT_SCRIPT,
+                    List.of("auth:rl:availability:ip:" + bucket + ":" + digest(clientIp)),
+                    Long.toString(secondsLeft(window, bucket) + 1));
+        } catch (DataAccessException e) {
+            throw unavailable("availability", e);
+        }
+        if (count == null) {
+            throw new BusinessException(ErrorCode.AUTH_STATE_UNAVAILABLE);
+        }
+        if (count > AVAILABILITY_IP_LIMIT) {
+            throw new RateLimitExceededException(secondsLeft(window, bucket));
+        }
+    }
+
+    private long bucket(long windowSeconds) {
+        return clock.instant().getEpochSecond() / windowSeconds;
+    }
+
+    private long secondsLeft(long windowSeconds, long bucket) {
+        return Math.max(1, (bucket + 1) * windowSeconds - clock.instant().getEpochSecond());
+    }
+
+    private static BusinessException unavailable(String operation, DataAccessException e) {
+        log.error(
+                "rate limit store unavailable. op={} cause={}",
+                operation,
+                e.getClass().getSimpleName());
+        return new BusinessException(ErrorCode.AUTH_STATE_UNAVAILABLE);
+    }
+
+    /** 이메일·IP 원문을 Redis 키에 남기지 않기 위한 해시(앞 32자리 hex). */
+    private static String digest(String value) {
+        try {
+            byte[] sha = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(sha, 0, 16);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256을 사용할 수 없습니다.", e);
+        }
+    }
+
+    public record LoginReservation(String emailKey, String ipKey) {}
+}

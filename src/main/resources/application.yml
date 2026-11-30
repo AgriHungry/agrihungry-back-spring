@@ -48,3 +48,27 @@ app:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
   kamis:
     api-key: ${KAMIS_API_KEY:}
+  auth:
+    jwt:
+      # 폴백 없음: 환경 변수가 없으면 기동하지 않는다. Base64, 디코딩 후 32바이트 이상.
+      secret: ${JWT_SECRET}
+      issuer: agrihungry
+      access-ttl: 30m
+    refresh:
+      ttl: 14d
+    cookie:
+      name: refresh_token
+      # 기본은 Secure. HTTP 로컬 개발만 아래 local 프로필에서 끈다.
+      secure: true
+    # 신뢰하는 리버스 프록시 IP/CIDR(쉼표 구분). 비어 있으면 X-Forwarded-For를 믿지 않는다.
+    trusted-proxies: ${AUTH_TRUSTED_PROXIES:}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: local
+app:
+  auth:
+    cookie:
+      secure: ${AUTH_COOKIE_SECURE:false}
