@@ -103,3 +103,74 @@ erDiagram
 
 - `CommunitySchemaTest`는 FK, 카테고리, 코드포인트 길이, 수정/삭제 상태, 이미지 위치 1~5·중복, 좋아요·멘션 유일성, 회원 XOR 비회원, 두 UNIQUE의 독립성, KST 날짜 변경, 물리 삭제 거부, Flyway 이력(`202612010910` 성공)을 실제 MySQL로 확인한다.
 - 이 테스트는 다른 스키마 테스트의 `DELETE FROM member`를 막지 않도록 시작·종료 시 자신의 행을 지운다.
+- W16 `PostApiIntegrationTest`(Testcontainers MySQL·Redis, 실제 W08 로그인)도 같은 방식으로 `@BeforeEach`·`@AfterEach`에서 커뮤니티·팔로우·회원 행을 FK 순서로 비워 W06·W15·follow 스키마 테스트에 데이터를 남기지 않는다.
+
+## 5. W16 게시글 API (SCRUM-30)
+
+범위는 P-1(목록)·P-2(상세)·P-4(작성)·P-5(수정)·P-6(삭제)이며 `/api/v1/posts`다. W15 마이그레이션·테이블을 재사용하고 인증·권한은 W08 메서드 보안(`@PreAuthorize("isAuthenticated()")`)을 재사용한다. 구현은 `JdbcTemplate`(이름 있는 파라미터)이며 정렬 조각은 `PostSort` 상수뿐이다. 코드: `com.agrihungry.post`.
+
+목록·상세·쓰기 응답과 탈퇴 작성자 표기는 [35 API 명세 v2](https://app.notion.com/p/423790e5641881b79810c68cde0ee87c)를 따른다.
+
+### 5.1 P-1 목록 `GET /api/v1/posts` (공개)
+
+| 항목 | 규칙 |
+| --- | --- |
+| 필터 | `category`(정확히 `FREE`·`PEST`·`CROP`), `itemId`(양수), `keyword`. 모두 선택이며 함께 주면 AND. 잘못된 값은 400 `INVALID_INPUT` |
+| 검색어 | 줄바꿈을 LF로 정규화하고 앞뒤 공백을 제거한 뒤 비면 필터 없음(길이 상한은 두지 않는다). 제목·본문 부분 문자열이며 `%`·`_`와 이스케이프 문자(`!`, `LIKE … ESCAPE '!'`)는 문자 그대로 비교한다. 콜레이션이 `utf8mb4_0900_ai_ci`라 대소문자·악센트는 구분하지 않는다 |
+| 정렬 | `sort`는 `createdAt,desc`(기본)·`viewCount,desc`·`likeCount,desc`만 허용하고 그 밖은 400. 모든 정렬의 동률은 `created_at DESC, id DESC`. 개수 정렬은 필터에 걸린 행만 상관 서브쿼리로 센다(전체 집계 테이블을 만들지 않지만 후보가 많으면 느릴 수 있다. 비정규화는 W15가 배제) |
+| 페이지 | `PageParams`/`PageResponse`(page 1부터, size 기본 20·최대 100). 범위를 벗어난 페이지는 200·빈 `content`·실제 `totalElements`. 건수·ID 페이지·요약 3회 쿼리로 N+1이 없다 |
+| 노출 | `deleted_at IS NULL`만. 삭제된 글은 어떤 필드로도 나오지 않는다 |
+| 요약 | `postId, category, item{itemId,name}|null, title, excerpt, thumbnailUrl, author{memberId,nickname,profileImageUrl,withdrawn}, viewCount, likeCount, commentCount, edited, createdAt` |
+| 요약 계산 | `excerpt`는 본문(최대 5000자) 전체를 앞에서 훑어 유니코드 공백의 연속을 한 칸으로 줄이고 앞뒤 공백을 버린 뒤 100 코드포인트에서 멈춘다(말줄임표 없음, 앞쪽 공백이 길어도 영향 없음). 개수는 `post_daily_view`·`post_like`·삭제되지 않은 `comment` 행 수, `thumbnailUrl`은 `position`이 가장 작은 `post_image`, `edited`는 `edited_at IS NOT NULL`, 시각은 `+09:00` |
+| 인증 | Authorization 헤더를 읽지 않는다. 잘못된·만료된 토큰이 있어도 비회원으로 200 |
+
+### 5.2 P-2 상세 `GET /api/v1/posts/{postId}` (선택 인증)
+
+- 헤더가 없으면 비회원. 헤더가 있는데 W08 인증이 실패하면 필터가 기록한 사유를 `AuthFailures.from`으로 그대로 응답한다(401 `AUTH_UNAUTHORIZED`·`AUTH_TOKEN_EXPIRED`, Redis·회원 조회 장애는 503 `AUTH_STATE_UNAVAILABLE`). `Bearer`가 아닌 헤더도 401이다.
+- 응답: `postId, category, item, title, content, images[{imageId,url}], author{memberId,nickname,profileImageUrl,withdrawn,isFollowing}, viewCount, likeCount, commentCount, isLiked, isMine, canDelete, edited, createdAt, updatedAt, prevPost, nextPost`. `prevPost`·`nextPost`는 `{postId,title}` 또는 null.
+- `Cache-Control: private, no-store`, `Vary: Authorization`(상세·작성·수정 응답 공통).
+- `prevPost`는 전체 노출 목록(`created_at DESC, id DESC`)에서 바로 아래(더 오래된), `nextPost`는 바로 위(더 새로운) 글이며 같은 시각이면 id로 정한다. 삭제 글은 건너뛴다.
+- `isLiked`는 `post_like`, `author.isFollowing`은 `follow`(`follower_id = viewer`)로 계산하며 비회원은 false. `isMine`은 작성자 일치, `canDelete`는 `isMine` 또는 `ADMIN`(인증 필터가 요청마다 DB에서 읽은 역할).
+- 탈퇴한 작성자: `author.memberId` null, `nickname` ‘탈퇴한 회원’, `profileImageUrl` null, `withdrawn` true, `isFollowing` false. 게시글 소유(`post.member_id`)는 유지된다.
+- 존재하지 않거나 삭제된 글(0·음수 포함)은 404 `POST_NOT_FOUND`, 숫자가 아닌 ID는 400.
+
+### 5.3 P-4 작성 `POST /api/v1/posts` (인증)
+
+- 201, `Location: /api/v1/posts/{postId}`(상대 경로), 본문은 같은 트랜잭션에서 읽은 P-2 응답이므로 이어지는 GET과 같다(작성자 기준).
+- 필드: `category`·`title`·`content` 필수, `itemId`·`imageIds` 선택(null은 생략과 같다).
+- 정규화(저장 표현): CR·CRLF → LF를 먼저 하고 검증한다. 앞뒤 공백은 자르지 않고 그대로 저장한다. 제목 1~100, 본문 1~5000 **코드포인트**. 공백(유니코드 공백·구분자)만 있는 값, NUL, 짝 없는 서로게이트는 400. 카테고리는 대문자 정확 일치.
+- `itemId`는 양의 JSON 정수이며 카탈로그에 없으면 404 `ITEM_NOT_FOUND`(PATCH에서 기존 값과 같아도 명시하면 다시 검증, 생략하면 오래된 저장 값 유지). `imageIds`는 최대 5개·양의 정수·중복 없음(위반 400).
+- 비어 있지 않은 `imageIds`는 W18 전까지 거부한다. 새 글에는 붙일 수 있는 최종 첨부가 없으므로 404 `IMAGE_NOT_FOUND`.
+
+### 5.4 P-5 수정 `PATCH /api/v1/posts/{postId}` (작성자만, 관리자도 불가)
+
+| 필드 | 생략 | `null` | 값 |
+| --- | --- | --- | --- |
+| `category`·`title`·`content` | 유지 | 400 | 정규화·검증 후 교체 |
+| `itemId` | 유지 | 품목 해제 | 카탈로그 확인 후 교체 |
+| `imageIds` | 유지 | 400 | `[]`이면 전체 해제, 아니면 요청 순서로 재배치 |
+
+- 변경이 하나라도 있으면(정규화한 값 기준, 이미지 순서·구성 포함) `edited_at`과 `updated_at`을 같은 시각으로 채운다(`created_at`보다 앞서지 않게 보정). 변경이 없으면 행을 쓰지 않고 `{}`도 200이다.
+- 이미지: 요청 ID는 **이 글의 현재 `post_image` 행**이어야 한다. 다른 글의 이미지·없는 ID는 404 `IMAGE_NOT_FOUND`이고 같은 요청의 다른 변경도 롤백된다(다른 글의 이미지는 옮겨지지 않는다). `(post_id, position)` UNIQUE는 지연 검사가 안 되므로 위치가 바뀌는 행을 먼저 삭제하고 **같은 `id`·`object_key`·`created_at`으로** 새 위치에 다시 넣는다(한 트랜잭션, 이미지 id 안정). 요청에 없는 행은 삭제(첨부 해제)된다.
+- 오류 순서: 본문 검증 400 → 글 없음 404 → 작성자 아님 403 `AUTH_FORBIDDEN` → 품목·이미지 404.
+
+### 5.5 P-6 삭제 `DELETE /api/v1/posts/{postId}` (작성자 또는 ADMIN)
+
+204. `deleted_at`·`updated_at`만 채우는 soft delete이며 글·이미지·댓글·좋아요·조회 행은 그대로 둔다. 삭제됐거나 없는 글은 404 `POST_NOT_FOUND`. 다른 일반 회원은 403.
+
+### 5.6 동시성·권한 일관성
+
+모든 쓰기는 한 트랜잭션에서 (1) `member` 행을 `FOR SHARE`로 읽어 `ACTIVE`와 최신 `role`을 확인하고(아니면 401 `AUTH_UNAUTHORIZED`) (2) PATCH·DELETE는 `post` 행을 `FOR UPDATE`(삭제 안 된 행만)로 잠근 뒤 (3) 쓴다. 잠금 순서는 회원 → 게시글 → 이미지로 고정이다. 탈퇴(`member` UPDATE)는 진행 중인 쓰기가 끝날 때까지 기다리고, 이미 탈퇴했다면 쓰기가 거부된다. JWT에 담긴 역할·상태를 권한 판단에 쓰지 않는다. 동시 PATCH·DELETE는 `post` 행 잠금으로 직렬화된다(결과는 삭제 상태, 수정은 성공 또는 404).
+
+### 5.7 품목 카탈로그 fixture (W26/W33 확정 전)
+
+- 인터페이스 `ItemCatalog`(`find`, `findAll`)와 설정 기반 어댑터 `ConfigItemCatalog`만 있다. 코드와 운영 설정에는 품목이 없다(기본 빈 목록). 카탈로그에 없는 `itemId`는 쓰기에서 404, 읽기에서 `item: null`(저장된 `item_id`는 유지)로 내린다.
+- 설정: `app.community.items[n].id`(양수·중복 불가)·`.name`(비어 있으면 기동 거부). 테스트는 `@SpringBootTest(properties=…)`로 101 토마토·102 고추를 주입한다.
+- W26이 확정되면 `ItemCatalog`를 구현한 빈으로 `CommunityConfig.itemCatalog`를 대체한다. 카테고리와 품목의 조합 규칙은 여전히 강제하지 않는다.
+
+### 5.8 W18·W19 경계
+
+| 후속 작업 | W16 적용 범위 | 후속 구현 범위 |
+| --- | --- | --- |
+| W18 (이미지 업로드, D11) | 최종 `post_image` 행을 읽어 `imageId`·공개 URL(`app.community.image-base-url`/`COMMUNITY_IMAGE_BASE_URL` + 인코딩한 `object_key`)로 내린다. 접두어는 호스트가 있는 공개 http(s) URL이어야 하며 userinfo·query·fragment는 기동 시 거부한다. 접두어가 비어 있거나 객체 키에 `.`·`..` 경로 조각(브라우저가 정규화)이 있으면 `url`·`thumbnailUrl`은 null이고 저장소 위치를 추측하지 않는다. PATCH는 이 글의 기존 최종 첨부의 순서 변경·해제만 한다 | 임시 업로드·R2 업로드/삭제·MIME·용량·세션·정리, **새 첨부 연결(임시 핸들→`post_image` INSERT)**. 해제된 행의 R2 객체 정리도 W18 몫이다. 작성(POST)의 비어 있지 않은 `imageIds`는 W18 연결 방식이 정해질 때까지 404 `IMAGE_NOT_FOUND` |
+| W19 (조회수, D10) | `viewCount`를 `post_daily_view` 행 수로 읽기만 한다 | `post_daily_view` 쓰기, 비회원 쿠키 발급·해시, 집계 대상 정책, 상세 조회 시 기록 |
