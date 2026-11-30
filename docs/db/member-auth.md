@@ -74,17 +74,60 @@ erDiagram
 
 **범위 경계**
 
-- 이 문서와 W06 테스트는 스키마 제약(유일성 해제·롤백 시 유지)만 다룬다. 탈퇴 서비스·트랜잭션 조정은 W13, Redis 세션·인가 차단은 W08, 가입 흐름은 W07(이메일)·W11(소셜)이 구현한다.
+- 이 문서와 W06 테스트는 스키마 제약(유일성 해제·롤백 시 유지)만 다룬다. 탈퇴 서비스·트랜잭션 조정은 W13, Redis 세션·인가 차단은 W08, 가입 흐름은 W07(이메일, 아래 ‘이메일 가입’)·W11(소셜)이 구현한다.
 - 닉네임 반납은 D01과 무관하게 기존 활성 기준 유일성 동작을 따른다.
 
 ### 이후 작업으로 넘기는 항목
 
 | 항목 | 담당 작업 |
 | --- | --- |
-| 약관 동의(`agreements` 필수·선택·버전) 저장 테이블 | W07 이메일 가입. 문구·버전 팀 확인 후 |
+| 약관 동의 정책 버전·최종 약관 문구 | 팀 확인 후 별도 마이그레이션(아래 W07 참고) |
 | 세션 폐기 재시도 기록(탈퇴·비밀번호 재설정과 같은 트랜잭션) | W13 탈퇴, W12 비밀번호 재설정 |
 | 탈퇴 회원 개인정보 분리 보관·파기(백업·로그 포함) | 보관 기간 팀 확인 후 |
 | 자기소개 허용 문자·최대 길이 | 팀 확인 후 `bio` 길이 조정 마이그레이션 |
+
+### 이메일 가입 (W07, SCRUM-21)
+
+- 마이그레이션: `V202612010900__create_member_signup_consent.sql` (W15는 별도 번호 대역을 쓴다)
+- 검증: `MemberSignupIntegrationTest`(HTTP 계약·저장·중복·재가입·동시 가입), `MemberInputPolicyTest`
+
+```mermaid
+erDiagram
+    member ||--o| member_signup_consent : "가입 시 1건"
+    member_signup_consent {
+        BIGINT member_id PK,FK
+        TINYINT terms_accepted "필수, CHECK = 1"
+        TINYINT privacy_accepted "필수, CHECK = 1"
+        TINYINT marketing_accepted "선택, 없으면 0"
+        DATETIME(6) accepted_at "KST"
+        DATETIME(6) created_at
+        DATETIME(6) updated_at
+    }
+```
+
+| 항목 | 구현 |
+| --- | --- |
+| API | 공개 `GET /api/v1/members/email-availability?email=`, `GET /api/v1/members/nickname-availability?nickname=` → 항상 `{available, reason}`(`reason`은 `null` 또는 `DUPLICATED`, **활성 회원 기준**). `POST /api/v1/members` → 201 `{memberId,email,nickname,createdAt(+09:00)}` + `Location: /api/v1/members/{id}`(조회 API M-7은 별도 작업) |
+| 이메일 | `trim` + `toLowerCase(Locale.ROOT)` 후 비어 있지 않고 이메일 형태이며 255자 이하. 중복 비교는 DB 콜레이션을 따른다 |
+| 닉네임 | 한글 완성형·영문·숫자 2~12자, 공백 제거하지 않음 |
+| 비밀번호 | 유니코드 코드포인트 10자 이상, UTF-8 72바이트 이하, 문자 종류 강제·공백 제거 없음. 인코딩 전에 거부. `DelegatingPasswordEncoder`(`{bcrypt}`), 의존성은 `spring-security-crypto`만 |
+| 약관 | `terms`·`privacy`가 `true`가 아니거나 `agreements`가 없으면 400 `TERMS_REQUIRED`. `marketing`은 선택(없으면 `false`) |
+| 원자성 | 회원과 `member_signup_consent`를 한 트랜잭션에 저장한다. 약관 동의 기록 실패 시 회원도 롤백 |
+| 오류 | 입력 오류 400 `INVALID_INPUT`(+`errors`), 409 `EMAIL_DUPLICATED`/`NICKNAME_DUPLICATED`. 동시 요청은 MySQL 오류 1062와 제약 이름(`uk_member_active_email`, `uk_member_active_nickname`)이 모두 일치할 때만 409로 변환하고, 그 외 DB 오류는 500으로 남긴다 |
+| 가입 후 | 로그인·토큰·세션·쿠키를 만들지 않는다. `email_verified_at`은 `NULL` |
+| 재가입 | 탈퇴 회원은 중복에서 제외되며 새 `member.id`로 가입한다(D01). 이전 회원의 동의 기록은 그대로 남는다 |
+
+**수동 확인·미확정 항목 (구현하지 않음, 준비 완료로 간주하지 않는다)**
+
+| 항목 | 상태 |
+| --- | --- |
+| 최종 약관·개인정보 처리방침 문구 | 미확정. 화면·법무 확인 필요 |
+| 운영 정책 버전 | 미확정. 값을 임의로 정하지 않았고 `member_signup_consent`에 버전 컬럼이 없다. 확정 후 컬럼 추가 마이그레이션 + 기존 행 처리 방안 필요 |
+| 가입·가용성 조회 요청 제한(D04) | 미확정. 제한 값·키·저장소를 정하지 않았고 임시 구현도 넣지 않았다. 확정 전까지 `TOO_MANY_REQUESTS`는 이 API에서 동작하지 않는다. 가용성 조회는 공개이므로 계정 존재 여부 열거에 노출된다 |
+| 이메일 소유 확인(인증 메일) | 이 작업 범위 밖. 가입 직후 `email_verified_at`은 `NULL` |
+| 소문자 정규화와 콜레이션 | 실제 운영 DB 콜레이션이 `utf8mb4_0900_ai_ci`인지 배포 전 확인 필요 |
+
+`member_signup_consent`는 `member`를 참조하는 FK가 있으므로 회원 행을 직접 `DELETE`하는 테스트는 동의 기록을 먼저 지워야 한다. (W06 `MemberSchemaTest`는 동의 기록을 만들지 않아 영향 없음)
 
 ## 2. Redis 인증 세션 (W08에서 구현)
 

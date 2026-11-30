@@ -27,7 +27,12 @@ public enum ErrorCode {
     AUTH_REFRESH_REUSED(HttpStatus.UNAUTHORIZED, "이미 사용된 인증 정보입니다. 다시 로그인해 주세요."),
     AUTH_INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "이메일 또는 비밀번호가 올바르지 않습니다."),
     AUTH_FORBIDDEN(HttpStatus.FORBIDDEN, "권한이 없습니다."),
-    AUTH_STATE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "인증 서버를 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해 주세요.");
+    AUTH_STATE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "인증 서버를 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."),
+
+    // 회원
+    TERMS_REQUIRED(HttpStatus.BAD_REQUEST, "필수 약관에 동의해야 가입할 수 있습니다."),
+    EMAIL_DUPLICATED(HttpStatus.CONFLICT, "이미 사용 중인 이메일입니다."),
+    NICKNAME_DUPLICATED(HttpStatus.CONFLICT, "이미 사용 중인 닉네임입니다.");
 
     private final HttpStatus status;
     private final String message;
