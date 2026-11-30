@@ -16,6 +16,9 @@ spring:
       hibernate:
         jdbc:
           time_zone: Asia/Seoul
+        # LocalDateTime(KST 벽시계 시각)을 JVM 기본 시간대와 무관하게 DATETIME(6)에 그대로 바인딩한다.
+        type:
+          java_time_use_direct_jdbc: true
   flyway:
     locations: classpath:db/migration
   data:
