@@ -48,6 +48,10 @@ app:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
   kamis:
     api-key: ${KAMIS_API_KEY:}
+  community:
+    # 최종 이미지 공개 URL 접두어(http(s) 절대 URL). 비어 있으면 이미지 url은 null로 내려간다. 값을 임의로 정하지 않는다.
+    image-base-url: ${COMMUNITY_IMAGE_BASE_URL:}
+    # W26 카탈로그 확정 전 품목 설정(app.community.items[n].id/name). 운영 기본은 비어 있다.
   auth:
     jwt:
       # 폴백 없음: 환경 변수가 없으면 기동하지 않는다. Base64, 디코딩 후 32바이트 이상.
