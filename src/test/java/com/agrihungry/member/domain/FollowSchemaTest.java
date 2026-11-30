@@ -96,7 +96,7 @@ class FollowSchemaTest {
                 .isInstanceOf(DataIntegrityViolationException.class)
                 .hasMessageContaining("fk_follow_followee_member");
         assertThatThrownBy(() -> jdbc.update(
-                        "INSERT INTO follow (follower_member_id, followee_member_id, created_at, updated_at)"
+                        "INSERT INTO follow (follower_id, following_id, created_at, updated_at)"
                                 + " VALUES (NULL, ?, ?, ?)",
                         member,
                         T0,
@@ -113,7 +113,7 @@ class FollowSchemaTest {
         insertFollow(a, b, T0);
         assertThatThrownBy(() -> insertFollow(a, b, T0.plusMinutes(1)))
                 .isInstanceOf(DuplicateKeyException.class)
-                .hasMessageContaining("uk_follow_follower_member_id_followee_member_id");
+                .hasMessageContaining("uk_follow_follower_id_following_id");
 
         insertFollow(b, a, T0.plusMinutes(1));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM follow", Integer.class))
@@ -131,7 +131,7 @@ class FollowSchemaTest {
         // UPDATE로 자기 팔로우를 만드는 우회도 막힌다.
         long b = insertMember("follow-b@example.test", "팔로우B");
         long follow = insertFollow(a, b, T0);
-        assertThatThrownBy(() -> jdbc.update("UPDATE follow SET followee_member_id = ? WHERE id = ?", a, follow))
+        assertThatThrownBy(() -> jdbc.update("UPDATE follow SET following_id = ? WHERE id = ?", a, follow))
                 .isInstanceOf(DataAccessException.class)
                 .hasMessageContaining("ck_follow_not_self");
     }
@@ -196,7 +196,7 @@ class FollowSchemaTest {
                     T0.plusDays(1),
                     T0.plusDays(1),
                     a);
-            jdbc.update("DELETE FROM follow WHERE follower_member_id = ? OR followee_member_id = ?", a, a);
+            jdbc.update("DELETE FROM follow WHERE follower_id = ? OR following_id = ?", a, a);
         });
 
         assertThat(followerCount(b)).isEqualTo(1);
@@ -216,7 +216,7 @@ class FollowSchemaTest {
         insertFollow(a, b, T0);
 
         assertThatThrownBy(() -> tx.executeWithoutResult(status -> {
-                    jdbc.update("DELETE FROM follow WHERE follower_member_id = ? OR followee_member_id = ?", a, a);
+                    jdbc.update("DELETE FROM follow WHERE follower_id = ? OR following_id = ?", a, a);
                     jdbc.update(
                             "UPDATE member SET status = 'WITHDRAWN', withdrawn_at = ?, updated_at = ? WHERE id = ?",
                             T0.plusDays(1),
@@ -236,8 +236,7 @@ class FollowSchemaTest {
     void concurrentFollow_onlyOneCommits() throws Exception {
         long a = insertMember("follow-a@example.test", "팔로우A");
         long b = insertMember("follow-b@example.test", "팔로우B");
-        String sql = "INSERT INTO follow (follower_member_id, followee_member_id, created_at, updated_at)"
-                + " VALUES (?, ?, ?, ?)";
+        String sql = "INSERT INTO follow (follower_id, following_id, created_at, updated_at)" + " VALUES (?, ?, ?, ?)";
 
         ExecutorService executor = Executors.newSingleThreadExecutor();
         try (Connection first = dataSource.getConnection();
@@ -272,10 +271,7 @@ class FollowSchemaTest {
         }
 
         assertThat(jdbc.queryForObject(
-                        "SELECT COUNT(*) FROM follow WHERE follower_member_id = ? AND followee_member_id = ?",
-                        Integer.class,
-                        a,
-                        b))
+                        "SELECT COUNT(*) FROM follow WHERE follower_id = ? AND following_id = ?", Integer.class, a, b))
                 .isEqualTo(1);
     }
 
@@ -291,14 +287,12 @@ class FollowSchemaTest {
         long fc = insertFollow(c, target, T0.plusMinutes(5)); // fb와 같은 시각
 
         List<Long> ordered = jdbc.queryForList(
-                "SELECT id FROM follow WHERE followee_member_id = ? ORDER BY created_at DESC, id DESC",
-                Long.class,
-                target);
+                "SELECT id FROM follow WHERE following_id = ? ORDER BY created_at DESC, id DESC", Long.class, target);
         assertThat(ordered).containsExactly(fc, fb, fa);
 
         // 마지막 항목 (created_at, id) 뒤에서 이어 읽는 키셋 조건이 중복·누락 없이 나머지를 돌려준다.
         List<Long> afterFirst = jdbc.queryForList(
-                "SELECT id FROM follow WHERE followee_member_id = ? AND (created_at, id) < (?, ?)"
+                "SELECT id FROM follow WHERE following_id = ? AND (created_at, id) < (?, ?)"
                         + " ORDER BY created_at DESC, id DESC",
                 Long.class,
                 target,
@@ -318,10 +312,10 @@ class FollowSchemaTest {
                 String.class);
         assertThat(indexColumns)
                 .containsExactly(
-                        "idx_follow_followee_member_id_created_at_id:followee_member_id,created_at,id",
-                        "idx_follow_follower_member_id_created_at_id:follower_member_id,created_at,id",
+                        "idx_follow_follower_id_created_at_id:follower_id,created_at,id",
+                        "idx_follow_following_id_created_at_id:following_id,created_at,id",
                         "PRIMARY:id",
-                        "uk_follow_follower_member_id_followee_member_id:follower_member_id,followee_member_id");
+                        "uk_follow_follower_id_following_id:follower_id,following_id");
 
         // FK에 참조 동작(CASCADE·SET NULL)이 없어야 관계가 조용히 사라지거나 바뀌지 않는다.
         List<String> rules = jdbc.queryForList(
@@ -348,16 +342,15 @@ class FollowSchemaTest {
     }
 
     private long followerCount(long memberId) {
-        return jdbc.queryForObject("SELECT COUNT(*) FROM follow WHERE followee_member_id = ?", Long.class, memberId);
+        return jdbc.queryForObject("SELECT COUNT(*) FROM follow WHERE following_id = ?", Long.class, memberId);
     }
 
     private long followingCount(long memberId) {
-        return jdbc.queryForObject("SELECT COUNT(*) FROM follow WHERE follower_member_id = ?", Long.class, memberId);
+        return jdbc.queryForObject("SELECT COUNT(*) FROM follow WHERE follower_id = ?", Long.class, memberId);
     }
 
     private int deleteFollow(long follower, long followee) {
-        return jdbc.update(
-                "DELETE FROM follow WHERE follower_member_id = ? AND followee_member_id = ?", follower, followee);
+        return jdbc.update("DELETE FROM follow WHERE follower_id = ? AND following_id = ?", follower, followee);
     }
 
     private static int executeInsert(Connection connection, String sql, long follower, long followee)
@@ -385,8 +378,7 @@ class FollowSchemaTest {
 
     private long insertFollow(long follower, long followee, LocalDateTime createdAt) {
         return insertReturningId(
-                "INSERT INTO follow (follower_member_id, followee_member_id, created_at, updated_at)"
-                        + " VALUES (?, ?, ?, ?)",
+                "INSERT INTO follow (follower_id, following_id, created_at, updated_at)" + " VALUES (?, ?, ?, ?)",
                 follower,
                 followee,
                 createdAt,
