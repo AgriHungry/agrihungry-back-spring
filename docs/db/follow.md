@@ -1,6 +1,6 @@
-# 팔로우 관계 스키마 (W23, SCRUM-37 · 스키마만)
+# 팔로우 관계 (W23·W24, SCRUM-37)
 
-> **범위**: Flyway 마이그레이션·ERD·스키마 회귀 테스트만 다룬다. M-10~M-13 API, 서비스, JPA 엔티티, 알림(FOLLOW), D14 목록 방식은 범위 밖이며 아직 결정하지 않는다.
+> **범위**: §1~§6은 스키마(Flyway·ERD·스키마 회귀 테스트), §7은 M-10~M-13 API 구현이다. JPA 엔티티는 두지 않고 JDBC로 접근한다. 알림(FOLLOW)·D14 확정·타인 좋아요 공개는 범위 밖이다.
 
 - 근거: 35 API 명세 v2 §0(삭제·커서)·§2 M-10~M-13·탈퇴 처리, 15 D14(미정)·D32(확정), 16 서비스·설계 정책(좋아요·팔로우 hard delete), 41-6 DB 규칙(`follow` 단수 테이블명, 네이밍, KST, Flyway)
 - 스키마: `src/main/resources/db/migration/V202612010935__create_follow.sql`
@@ -59,8 +59,8 @@ D32: M-1과 M-7은 `followingCount`·`followerCount`를 같은 기준으로 집�
 | --- | --- | --- |
 | 스키마 | BE Flyway 소유(41-6). ML·외부 배치는 이 테이블을 쓰지 않는다 | BE |
 | 관계 생성·해제 | W23 서비스만 쓴다. 생성은 INSERT 후 중복 키 → `ALREADY_FOLLOWING`, 해제는 DELETE 건수 0 → `NOT_FOLLOWING`. 사전 SELECT 후 INSERT 경합은 유일 키가 막는다(테스트 `concurrentFollow_onlyOneCommits`) | W23 |
-| 탈퇴 | M-6 트랜잭션이 회원 비활성화와 `DELETE FROM follow WHERE follower_id = ? OR following_id = ?`를 함께 커밋한다(API v2 탈퇴 처리). 롤백 시 관계도 유지된다(테스트) | W13 |
-| 탈퇴와 팔로우 경합 | FK는 회원 **존재**만 보장하고 ACTIVE 여부는 보장하지 않는다. 탈퇴 커밋 직전에 시작된 팔로우가 탈퇴 뒤에 커밋되면 탈퇴 회원 관계가 남을 수 있다. API v2의 "중요한 쓰기는 회원 상태 확인과 변경을 같은 트랜잭션에서 직렬화"에 따라 팔로우 생성은 대상·요청 회원 행을 `SELECT … FOR SHARE`(또는 동등한 잠금)로 ACTIVE 확인 후 INSERT하고, 탈퇴는 회원 행을 `FOR UPDATE`로 잠근 뒤 관계를 지우는 방식을 권장한다. 잠금 순서·방식은 W13·W23 구현에서 확정한다 | W13, W23 |
+| 탈퇴 | M-6 트랜잭션이 회원 비활성화와 양방향 관계 삭제(`DELETE FROM follow WHERE follower_id = ?`, `DELETE FROM follow WHERE following_id = ?`)를 함께 커밋한다(API v2 탈퇴 처리, 잠금 규칙 §7.4). 롤백 시 관계도 유지된다(테스트) | W13 |
+| 탈퇴와 팔로우 경합 | FK는 회원 **존재**만 보장하고 ACTIVE 여부는 보장하지 않는다. W23 구현(§7.3)은 팔로우·해제 트랜잭션에서 두 회원 행을 ID 오름차순 `FOR SHARE`로 잠가 ACTIVE를 확인한 뒤 쓴다. 탈퇴(W13)가 지킬 규칙은 §7.4 | W13, W23 |
 | 회원 물리 삭제·파기(D25) | 관계 행이 남아 있으면 FK가 거부한다. 탈퇴 시 관계가 이미 지워지므로 D25 파기 작업이 follow 때문에 막히지는 않는다 | D25 |
 | 알림(FOLLOW) | 신규 팔로워 알림은 N-1~N-5(W35~) 소관이며 이 테이블에 알림 상태를 두지 않는다 | W35 |
 
@@ -70,4 +70,65 @@ D32: M-1과 M-7은 `followingCount`·`followerCount`를 같은 기준으로 집�
 | --- | --- |
 | 마이그레이션 순서 | dev 최신 `V202612010910`(W15) 뒤 `V202612010935`. 기본 Flyway 설정은 out-of-order를 거부하므로, 이 버전보다 **낮은** 버전의 마이그레이션이 이 파일보다 늦게 병합되면 이미 이 파일을 적용한 환경에서 실패한다. 병합 전 dev의 최신 버전을 다시 확인하고 필요하면 이 파일의 버전만 올린다(미병합이므로 수정 가능) |
 | D14 | 팔로잉 탭 커서/번호 방식 미정. 스키마는 공통 정렬만 제공 |
-| JPA 엔티티 | W23에서 `BaseTimeEntity` 상속 엔티티를 추가할 때 `ddl-auto: validate`가 이 스키마와 일치해야 한다. 이 브랜치는 엔티티를 추가하지 않는다 |
+| JPA 엔티티 | W23 API는 엔티티 없이 `FollowJdbcRepository`(JDBC)를 쓴다. 이후 엔티티를 추가하면 `ddl-auto: validate`가 이 스키마와 일치해야 한다 |
+
+## 7. API 구현 (M-10~M-13)
+
+- 코드: `member/controller/FollowController`, `member/service/FollowService`, `member/repository/FollowJdbcRepository`, `member/dto/FollowResponses`
+- 검증: `src/test/java/com/agrihungry/member/FollowApiIntegrationTest.java` (Testcontainers MySQL 8.4·Redis 7.4, 실제 W08 로그인)
+
+### 7.1 계약
+
+| # | 경로 | 인증 | 성공 | 오류 |
+| --- | --- | --- | --- | --- |
+| M-10 | GET `/api/v1/members/{memberId}/followings?cursor=&size=` | 선택 | 200 `{content: MemberListItem[], nextCursor}` | 404 `MEMBER_NOT_FOUND`, 400 `INVALID_CURSOR`·`INVALID_INPUT` |
+| M-11 | GET `/api/v1/members/{memberId}/followers?cursor=&size=` | 선택 | 200 위와 같음 | 위와 같음 |
+| M-12 | POST `/api/v1/members/{memberId}/followers` (본문 없음) | 필수 | 201 `{memberId, isFollowing:true, followerCount}`, `Location: /api/v1/members/{targetId}/followers/{viewerId}` | 400 `CANNOT_FOLLOW_SELF`, 409 `ALREADY_FOLLOWING`, 404 `MEMBER_NOT_FOUND` |
+| M-13 | DELETE `/api/v1/members/{memberId}/followers` | 필수 | 204 | 404 `NOT_FOLLOWING`·`MEMBER_NOT_FOUND` |
+
+- `MemberListItem` = `{memberId, nickname, bio, profileImageUrl, isFollowing, isMe}`. `isFollowing`은 **조회자**가 그 회원을 팔로우하는지, `isMe`는 그 회원이 조회자 본인인지다. 게스트는 둘 다 false(§0 응답 기본값).
+- 선택 인증: 헤더 없음 → 게스트. 헤더가 있는데 인증 실패(불량·Basic 등 Bearer 아님·폐기·탈퇴 401 `AUTH_UNAUTHORIZED`, 만료 401 `AUTH_TOKEN_EXPIRED`, Redis 장애 503 `AUTH_STATE_UNAVAILABLE`) → 공통 인증 오류. 판정은 P-2와 같은 방식(헤더가 있는데 principal이 없으면 `AccessDeniedException` → `AuthExceptionAdvice`).
+- 필수 인증(M-12·M-13)은 `@PreAuthorize("isAuthenticated()")`. 토큰 없음 401 `AUTH_UNAUTHORIZED`.
+- 목록·쓰기 응답은 `Cache-Control: private, no-store`, `Vary: Authorization`.
+- 비활성(탈퇴) 회원: 목록 대상이면 404 `MEMBER_NOT_FOUND`, 목록 항목이면 제외, 팔로우·해제 대상이면 404 `MEMBER_NOT_FOUND`. 요청자 본인이 잠금 시점에 비활성이면 401 `AUTH_UNAUTHORIZED`(게시글 쓰기와 같은 규칙).
+
+### 7.2 커서·집계
+
+- 정렬: 관계의 `created_at DESC, id DESC`(관계 생성 순서). 커서 위치는 **관계 행**의 `(created_at, follow.id)`이며 같은 시각은 `id`로 갈라 페이지 경계에서 누락·중복이 없다. 첫 페이지 이후에 생긴 관계는 커서 앞이므로 다음 페이지에 끼어들지 않는다.
+- 커서는 기존 `CursorCodec`(v1, 목록 종류·대상 포함, URL-safe Base64) 그대로다. 목록 종류는 `followers`/`followings`, 대상(scope)은 경로의 `memberId`다. 다른 목록·다른 대상·형식 오류·DATETIME 범위(1000~9999년) 밖·마이크로초 단위가 아닌 시각은 400 `INVALID_CURSOR`. 생략·빈 값·공백은 첫 페이지. `size`는 `CursorParams`(기본 20, 1~100, 위반·숫자 아님 400 `INVALID_INPUT`).
+- 커서 시각은 KST `DATETIME(6)` ↔ `Instant` 변환(KST 고정 오프셋 +09:00이라 모호성 없음).
+- 검사 순서(명세 미정, 구현 선택): `size` 바인딩 → 커서 디코딩(DB 미사용) → 대상 회원 확인 → 목록.
+- 팔로잉 목록(M-10)의 커서는 API v2의 **가안**을 따른 것이다. 15 D14는 세부 조건 미정이며 이 구현으로 확정하지 않는다. 번호 방식으로 정해지면 같은 인덱스로 `ORDER BY … LIMIT/OFFSET`만 바꾸면 된다(§3).
+- `followerCount`(M-12): 같은 트랜잭션에서 INSERT 후 `follow JOIN member(ACTIVE)`로 센 **유효 관계 수**(D32). 팔로워 목록에 보이는 회원 수와 같은 기준이다. W22(M-1·M-7)의 `followerCount`·`followingCount`도 같은 기준(활성 회원 조인)을 권장한다.
+- 쿼리 수: 목록 = 대상 확인 1 + 페이지 1(조회자 `isFollowing`은 상관 `EXISTS`로 같은 쿼리, 유일 키 사용). 팔로우 = 회원 잠금 2 + INSERT 1 + COUNT 1. 해제 = 회원 잠금 2 + DELETE 1.
+- 인덱스: 목록은 `follow f STRAIGHT_JOIN member m`으로 follow를 먼저 읽어 `idx_follow_following_id_created_at_id`(팔로워)·`idx_follow_follower_id_created_at_id`(팔로잉)를 역순 범위 조회하고 LIMIT에서 멈춘다(filesort 없음, member는 PK). 작은 표본에서 옵티마이저가 member 전체 스캔 후 유일 키 조인을 고르는 것을 확인해 조인 순서를 고정했다. 키셋 조건은 `created_at <= :c AND (created_at < :c OR id < :id)`로 펼쳐 인덱스 범위가 되게 했다. 테스트 `listQueries_useRelationIndexes`가 `EXPLAIN`으로 고정한다.
+
+### 7.3 쓰기 직렬화 (구현)
+
+1. `viewerId == targetId`: 팔로우는 400 `CANNOT_FOLLOW_SELF`, 해제는 404 `NOT_FOLLOWING`(자기 관계는 CHECK로 존재할 수 없음. 명세에 별도 코드 없음).
+2. 두 회원 행을 **ID 오름차순**으로 `SELECT status FROM member WHERE id = ? FOR SHARE`. 요청자 비활성 401, 대상 없음·비활성 404.
+3. 팔로우: `INSERT`. 유일 키 충돌(`DuplicateKeyException`)은 409 `ALREADY_FOLLOWING`(동시 요청 포함, 하나만 커밋). 해제: `DELETE` 건수 0이면 404 `NOT_FOLLOWING`.
+4. 공유 잠금은 커밋까지 유지된다. 서로를 동시에 팔로우하는 두 요청은 공유 잠금끼리 호환되고 다른 행을 쓰므로 교착이 없다(테스트).
+
+### 7.4 탈퇴 서비스(W13)가 맞춰야 할 잠금 규칙
+
+아직 실제 탈퇴 서비스가 없으므로 아래 규칙을 테스트의 독립 트랜잭션으로 검증했다(`withdrawalFirst_*`, `followFirst_withdrawalDeletesNewRelation`, `withdrawalRollback_keepsRelations`).
+
+1. 탈퇴 트랜잭션은 **관계를 지우기 전에** 자기 회원 행을 배타 잠금한다: `SELECT … FROM member WHERE id = ? FOR UPDATE`(또는 상태 `UPDATE`를 먼저 실행). 잠금 없이 DELETE부터 하면 진행 중인 팔로우가 DELETE 뒤에 커밋돼 탈퇴 회원 관계가 남을 수 있다.
+2. 다른 회원 행은 잠그지 않는다(팔로우는 오름차순 공유 잠금만 쓰므로 탈퇴의 단일 배타 잠금과 순환하지 않는다).
+3. 관계 삭제는 인덱스를 타는 두 문장으로 나눈다: `DELETE FROM follow WHERE follower_id = ?`(유일 키), `DELETE FROM follow WHERE following_id = ?`(`idx_follow_following_id_created_at_id`). `WHERE follower_id = ? OR following_id = ?` 한 문장은 REPEATABLE READ에서 전체 스캔·광범위 잠금이 될 수 있어 권장하지 않는다.
+4. 회원 비활성화·관계 삭제·(이후) 좋아요 삭제·정리 기록을 한 트랜잭션으로 커밋한다. 롤백 시 관계는 그대로다.
+5. 결과: 팔로우가 먼저 잠금을 잡으면 탈퇴는 그 커밋을 기다렸다가 새 관계까지 지운다. 탈퇴가 먼저면 팔로우는 기다렸다가 `WITHDRAWN`을 읽고 쓰지 않는다(대상이면 404, 요청자면 401).
+6. 이미 진행 중인 일반 요청의 강제 취소는 보장하지 않는다(API v2 탈퇴 처리). 탈퇴 커밋 전에 시작해 이미 응답한 목록 조회는 탈퇴 직전 상태를 보일 수 있다.
+
+### 7.5 명세에 정해지지 않아 구현에서 고른 세부 (팀 확인 필요)
+
+| 항목 | 구현 |
+| --- | --- |
+| D14 팔로잉 목록 방식 | API v2 가안대로 커서. 확정 아님 |
+| M-12 `Location` | 명세대로 `/api/v1/members/{targetId}/followers/{viewerId}`. 이 경로의 GET은 명세에 없어 구현하지 않았다(요청 시 404 `RESOURCE_NOT_FOUND`) |
+| 자기 해제(M-13 자기 자신) | 404 `NOT_FOLLOWING` |
+| 오류 우선순위 | 자기 팔로우 400 → 회원 상태(요청자 401, 대상 404) → 중복 409/없는 관계 404. 목록은 size 400 → 커서 400 → 대상 404 |
+| 요청자 탈퇴 경합 | 잠금 후 요청자가 비활성이면 401 `AUTH_UNAUTHORIZED`(P-4~P-6과 같은 규칙) |
+| 집계의 활성 조인 | `followerCount`는 활성 팔로워만 센다. W22 M-1·M-7도 같은 기준을 권장 |
+| 선택 인증 표기 | dev의 P-2 방식(컨트롤러에서 헤더 확인). 진행 중인 SCRUM-22 `@OptionalAuthentication`이 병합되면 M-10·M-11을 그 애너테이션으로 바꿔야 한다 |
