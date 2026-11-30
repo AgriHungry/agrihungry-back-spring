@@ -157,17 +157,62 @@ class MemberSchemaTest {
     void socialAccount_afterUnlink_resignupAllowed() {
         long oldId = insertMember("a@example.com", "농부1");
         insertSocial(oldId, "GOOGLE", "1234567890");
-        withdraw(oldId);
-        jdbc.update("UPDATE social_account SET unlinked_at = NOW(6) WHERE member_id = ?", oldId);
+        tx.executeWithoutResult(status -> {
+            withdraw(oldId);
+            unlinkSocial(oldId);
+        });
 
         long newId = insertMember("a@example.com", "농부1");
         insertSocial(newId, "GOOGLE", "1234567890");
 
+        assertThat(newId).isNotEqualTo(oldId);
         assertThat(jdbc.queryForObject(
                         "SELECT member_id FROM social_account WHERE provider = 'GOOGLE' AND active_subject = ?",
                         Long.class,
                         "1234567890"))
                 .isEqualTo(newId);
+        // 이전 계정과 연결은 새 회원에 이어지지 않고 해제된 상태로 분리되어 남는다.
+        assertThat(jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM social_account WHERE member_id = ? AND unlinked_at IS NOT NULL",
+                        Integer.class,
+                        oldId))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM social_account WHERE member_id = ? AND unlinked_at IS NULL",
+                        Integer.class,
+                        oldId))
+                .isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM social_account WHERE member_id = ?", Integer.class, newId))
+                .isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("탈퇴·소셜 해제 트랜잭션이 롤백되면 활성 이메일과 provider+subject는 해제되지 않는다")
+    void withdrawalRollback_doesNotReleaseActiveEmailOrSocialSubject() {
+        long oldId = insertMember("farmer@example.com", "농부1");
+        insertSocial(oldId, "GOOGLE", "1234567890");
+
+        assertThatThrownBy(() -> tx.executeWithoutResult(status -> {
+                    withdraw(oldId);
+                    unlinkSocial(oldId);
+                    throw new IllegalStateException("withdrawal failed");
+                }))
+                .isInstanceOf(IllegalStateException.class);
+
+        assertThat(jdbc.queryForObject("SELECT status FROM member WHERE id = ?", String.class, oldId))
+                .isEqualTo("ACTIVE");
+        assertThat(jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM social_account WHERE member_id = ? AND unlinked_at IS NULL",
+                        Integer.class,
+                        oldId))
+                .isEqualTo(1);
+        long other = insertMember("other@example.com", "농부2");
+        assertThatThrownBy(() -> insertMember("farmer@example.com", "농부3"))
+                .isInstanceOf(DuplicateKeyException.class)
+                .hasMessageContaining("uk_member_active_email");
+        assertThatThrownBy(() -> insertSocial(other, "GOOGLE", "1234567890"))
+                .isInstanceOf(DuplicateKeyException.class)
+                .hasMessageContaining("uk_social_account_provider_active_subject");
     }
 
     @Test
@@ -219,6 +264,10 @@ class MemberSchemaTest {
 
     private void withdraw(long memberId) {
         jdbc.update("UPDATE member SET status = 'WITHDRAWN', withdrawn_at = NOW(6) WHERE id = ?", memberId);
+    }
+
+    private void unlinkSocial(long memberId) {
+        jdbc.update("UPDATE social_account SET unlinked_at = NOW(6) WHERE member_id = ?", memberId);
     }
 
     private void insertSocial(long memberId, String provider, String subject) {
