@@ -151,6 +151,18 @@ class CommonContractWebMvcTest {
         }
 
         @Test
+        @DisplayName("빈 문자열·공백뿐인 cursor는 생략과 같이 첫 페이지를 돌려준다")
+        void cursors_emptyOrBlank_returnsFirstPage() throws Exception {
+            for (String blank : new String[] {"", " ", "   "}) {
+                mockMvc.perform(get(BASE + "/cursors").param("cursor", blank).param("size", "20"))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.content", hasSize(20)))
+                        .andExpect(jsonPath("$.content[0].id").value(45))
+                        .andExpect(jsonPath("$.nextCursor").isString());
+            }
+        }
+
+        @Test
         @DisplayName("다른 목록의 커서는 400 INVALID_CURSOR로 거부한다")
         void cursors_otherList_rejected() throws Exception {
             String other = CursorCodec.encode("notifications", null, new Cursor(Instant.ofEpochSecond(6), 6));
@@ -252,6 +264,15 @@ class CommonContractWebMvcTest {
                             .content("title"))
                     .andExpect(status().isUnsupportedMediaType())
                     .andExpect(jsonPath("$.code").value("UNSUPPORTED_MEDIA_TYPE"));
+        }
+
+        @Test
+        @DisplayName("지원하지 않는 Accept는 406 NOT_ACCEPTABLE이다")
+        void accept_unsupported() throws Exception {
+            mockMvc.perform(get(BASE + "/pages").accept("application/x-agrihungry-unsupported"))
+                    .andExpect(status().isNotAcceptable())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.code").value("NOT_ACCEPTABLE"));
         }
     }
 }
