@@ -1,0 +1,305 @@
+# 가격 데이터 계약 스키마 (SCRUM-65, 상위 SCRUM-40)
+
+> **상태**: SCRUM-65의 BE 몫으로 만든 스키마와 계약이다. **확정 계약이 아니다.** 근거인 Notion 가격 결정 DB 22행은 모두
+> "결정완료(변경 가능)"이며 원문대로 "팀 전체 합의 또는 구현 완료를 뜻하지 않는다". 2026-12-01 사용자가 Notion 권장안 적용을 승인해
+> §0의 항목을 **작업 결정**(팀 교차 확인 전, 바뀔 수 있음)으로 채택했다. 그 밖의 항목은 §8 미결 그대로다.
+> 테이블·컬럼·인덱스 이름과 상태 코드 문자열은 BE 제안이며 ML과 함께 검토하기 전이다(Notion에서 이름을 정한 적 없음).
+> API·적재기(writer)·스케줄러·계정·GRANT 생성은 범위 밖이다. 아래 쓰기 규칙은 앞으로 만들 ML 적재기가 지켜야 할 계약이다.
+
+- 근거: Notion 15 설계 착수 전 결정 사항(DB 구성 "확정 기준": MySQL · BE Flyway 소유 · ML 쓰기/BE 읽기), 가격 결정 DB(D17·D18·D19·D21·D22, SCRUM-40 행),
+  35 API 명세 v2 §5 I-3·I-4. Notion을 직접 읽지 않고, ML 저장소의 git 추적 문서를 근거로 삼았다:
+  `agrihungry-ml/docs/price-data-contract.md`(2026-11-30 Notion 대조), `kamis-source-contract.md`(원천 코드·단위 관측), `local-db-integration.md`(연동 순서·차단 요소 B1·B3).
+  ML의 적재 매핑 제안 `agrihungry-ml/docs/price-db-adapter-mapping.md`(이 문서의 이전 판을 해시로 고정해 작성됨)의 불일치 M3·M4·M8과 미결 A3~A5·A9를 반영했다.
+- 스키마: `src/main/resources/db/migration/V202612011700__create_price.sql`
+- 검증: `src/test/java/com/agrihungry/price/PriceSchemaTest.java` (Testcontainers MySQL 8.4 + Flyway)
+
+## 0. 작업 결정 (2026-12-01 사용자 승인, 팀 교차 확인 전)
+
+| # | 주제 | 작업 결정 | 강제 위치 | 상세 |
+| --- | --- | --- | --- | --- |
+| W1 | 단위 변경 | 단위가 바뀐 조합은 **BE 카탈로그 관리자가 승인해 새 `itemId`(새 `price_item` 행)로 등록**한다. ML은 단위 불일치 행을 격리(집계·적재하지 않음)하고 카탈로그는 SELECT만 한다 | 유일 키 + 권한(문서) | §3.2 |
+| W2 | 실측 재실행 | 같은 값 재실행은 **변경 0행**(멱등). `COLLECTION_FAILED` → `TRADED`/`MISSING` 갱신 허용. 나중의 실패는 기존 `TRADED`/`MISSING`을 **절대 덮지 않는다** | 적재기 | §5.4 |
+| W3 | 실측 정정 | 기존 `TRADED`/`MISSING`의 값·상태·규칙 버전·사용 시장 집합 변경은 **승인된 정정**으로만 한다. 정정 전후 값·규칙 개정·시장 집합·근거를 **기존 수집 감사 산출물**에 지속 보관(새 외부 저장소 없음), 실측 행과 시장 링크는 **한 트랜잭션에서 원자적으로 교체** | 적재기 + 감사 산출물 | §5.5 |
+| W4 | 링크 교체 권한 | ML 계정에 DELETE는 `price_daily_actual_market`에만 준다(문서만, GRANT 미생성) | 권한(문서) | §7 |
+| W5 | 예측 금액 변환 | 예측값과 null이 아닌 각 구간 값: 유한 수를 십진 표현으로 변환 → 원값 양수·구간 순서 검증 → HALF_UP 소수 넷째 자리 → 반올림 후 0 이하·`DECIMAL(14,4)` 초과·순서 위반이면 거부. 구간은 검증 전까지 NULL. **반올림은 적재기가 하며 DB 암묵 반올림에 기대지 않는다.** 제공된 값이 하나라도 거부되면 결과 쓰기 트랜잭션 전체를 중단하고 그 배치는 `SUCCEEDED`가 되지 않는다. 정상적인 예측 없음은 행 없음(거부 아님) | 적재기 + CHECK(양수·순서) | §6.2 |
+| W6 | 저장 금액 양수 | 저장되는 모든 금액(실측 `price`, 예측값, 구간)은 양수. 0원 유효 가격은 지원하지 않는다 | CHECK | §5.2, §6.2 |
+| W7 | 최신 정상 배치 | item·지역·간격이 맞는 결과가 있는 `SUCCEEDED` 배치 중 `base_date DESC, generated_at DESC, id DESC` 첫 건 | 조회 기준(쿼리) | §6.3 |
+
+## 1. ERD
+
+```mermaid
+erDiagram
+    price_region ||--o{ price_source_market : "region"
+    price_region ||--o{ price_daily_actual : "region"
+    price_item ||--o{ price_daily_actual : "item"
+    price_daily_actual ||--o{ price_daily_actual_market : "used markets"
+    price_source_market ||--o{ price_daily_actual_market : "used in"
+    price_prediction_batch ||--o{ price_prediction_result : "results"
+    price_item ||--o{ price_prediction_result : "item"
+    price_region ||--o{ price_prediction_result : "region"
+```
+
+## 2. 공통 규칙
+
+| 항목 | 규칙 |
+| --- | --- |
+| 날짜 | `DATE` = KST 달력 날짜(`price_date`, `base_date`, `target_date`, 관측일) |
+| 시각 | `DATETIME(6)` = KST 벽시계 시각. DEFAULT 없음, **쓰는 쪽(ML)이 채운다**(BE W06과 같은 규칙) |
+| 금액 | 원(KRW) / `price_item.unit`, `DECIMAL(14,4)`, **모두 양수**(W6, CHECK). 실측 중앙값은 반올림하지 않은 정확한 값(정수 가격의 중앙값은 소수 첫째 자리 이하라 손실 없음, 넘치면 쓰지 않고 멈춤). 예측값·구간은 W5 규칙으로 적재기가 반올림한 값. MySQL은 넘치는 소수 자릿수를 INSERT 오류 없이 반올림하므로 **그 동작에 기대지 않는다** — 스키마는 정확성을 강제하지 못하고 적재기 검증이 책임진다. 정수 원 표시(HALF_UP, 소수 첫째 자리)는 API 계층 몫이며 이 스키마에 표시 값은 없다 |
+| 코드·상태·버전·원천 이름 | `utf8mb4_0900_as_cs`. 대소문자·악센트·끝 공백(NO PAD)이 다르면 다른 값이다. 상태는 대문자만 허용 |
+| CHECK | nullable 컬럼은 `IS NULL`/`IS NOT NULL`을 명시해 MySQL CHECK의 UNKNOWN 통과를 막는다 |
+
+## 3. 카탈로그 (설정 가능한 지역·품목)
+
+데이터 행을 추가하거나 `active`를 바꾸는 방식으로 설정하며 스키마·코드를 고치지 않는다. **이 마이그레이션은 데이터를 넣지 않는다.**
+지원 지역·품목·간격은 W30 실험 뒤에 정한다(미정). ML 표본의 5개 지역 × 4개 조합은 관측 범위일 뿐 지원 결정이 아니다.
+카탈로그 행의 등록·변경은 **BE 카탈로그 관리자**가 한다(W1). 등록 수단(수동 SQL·관리 기능 등)은 정하지 않았다.
+
+### 3.1 `price_region`
+
+| 컬럼 | 타입 | NULL | 뜻 |
+| --- | --- | --- | --- |
+| `id` | BIGINT PK | N | API `regionId` 후보 |
+| `source_region_code` | VARCHAR(10) as_cs | N | KAMIS 지역코드(`p_countrycode`), 예 `3311`. **유일** |
+| `name` | VARCHAR(50) | N | 표시 지역명, 예 `청주` |
+| `active` | BOOLEAN | N | 서비스 지원 여부 |
+| `created_at`, `updated_at` | DATETIME(6) | N | |
+
+### 3.2 `price_item` — 행 하나 = `itemId` 하나 (D17)
+
+| 컬럼 | 타입 | NULL | 뜻 |
+| --- | --- | --- | --- |
+| `id` | BIGINT PK | N | API `itemId` 후보 |
+| `category_code` / `product_code` / `variety_code` / `grade_code` | VARCHAR(10) as_cs | N | KAMIS 부류 / 품목 / 품종 / 등급 코드, 예 `200`/`211`/`03`/`04` |
+| `unit` | VARCHAR(20) as_cs | N | 원천 정보조사 단위 문자열(응답 `kindname` 괄호 + 공식 산물 단위), 예 `1포기`, `10개`, `1kg` |
+| `product_name` / `variety_name` / `grade_name` | VARCHAR(50) | N | 예 `배추` / `가을` / `상품` |
+| `active` | BOOLEAN | N | 서비스 지원 여부 |
+
+- 유일 키: `(category_code, product_code, variety_code, grade_code, unit)`. 같은 코드라도 **단위가 바뀌면 다른 item**이며 기존 행의 단위를 고치지 않는다.
+- 단위 변경 흐름(W1): ML은 카탈로그 단위와 다른 원천 행을 **격리**하고(집계·적재하지 않음, 격리 사실은 수집 감사 산출물에 남김) 카탈로그를 SELECT만 한다. BE 카탈로그 관리자가 새 단위를 승인하면 새 `price_item` 행(새 `itemId`)으로 등록하고, 그 뒤의 적재는 새 item으로 간다. 기존 item의 과거 실측·예측은 그대로 둔다.
+- 원천 요청은 `p_convert_kg_yn=N`(정보조사 단위)을 전제로 한다. kg 환산 계열은 단위 문자열이 달라 다른 item이 된다.
+- 작물 단위 묶음(화면 그룹)은 이 테이블에 없다(D17 "화면에서 별도 표현").
+
+## 4. 원천 시장 `price_source_market` (D17)
+
+| 컬럼 | 타입 | NULL | 뜻 |
+| --- | --- | --- | --- |
+| `id` | BIGINT PK | N | |
+| `region_id` | FK `price_region` | N | 원천 응답의 지역 소속. 다른 지역으로 옮기지 않는다 |
+| `market_code` | VARCHAR(10) as_cs | Y | 공식 코드표에서 **지역코드 + 시장명**으로 확인한 시장코드. `UNKNOWN`이면 NULL |
+| `market_code_status` | VARCHAR(10) as_cs | N | `CONFIRMED` \| `UNKNOWN` |
+| `source_market_name` | VARCHAR(100) as_cs | N | 응답 `marketname` **원문**(트림·정규화 없음, 빈 문자열 금지) |
+| `unknown_market_name` | 생성 컬럼(STORED) | Y | `UNKNOWN`일 때만 `source_market_name`. 쓰지 않는다 |
+| `first_observed_date`, `last_observed_date` | DATE | Y | 원천에서 처음·마지막으로 관측한 날짜. `first <= last` |
+
+식별과 병합 금지:
+
+- `CONFIRMED` = `(region_id, market_code)` 유일. `UNKNOWN` = `(region_id, source_market_name)` 유일(생성 컬럼 키). 지역이 다르면 같은 이름도 다른 시장이다(춘천·강릉 `중앙`, 춘천·포항 `E-유통`).
+- **병합 컬럼이 없다.** 같은 지역에 같은 이름의 `UNKNOWN` 행과 `CONFIRMED` 행이 함께 있을 수 있고, 대소문자·끝 공백만 다른 이름도 별개 행이다. 예: 강릉 `C-유통`(UNKNOWN)은 강릉 A-유통이나 전주 C-유통(`0350401`)과 합치지 않는다.
+- 나중에 UNKNOWN 시장의 공식 코드가 확인되거나 시장 이름이 바뀌어도 **기존 행을 고치거나 합치지 않는다.** 확인된 코드는 새 `CONFIRMED` 행으로 넣고, 둘의 관계는 검토 기록으로 남긴다(검토 기록 절차·테이블은 미정, 이 스키마에 없음).
+- 스키마가 강제하는 것은 "병합·식별 컬럼 변경 없음"까지다(7장 컬럼 단위 UPDATE 권한과 함께). 현재 ML은 시장코드를 **지역 + 이름 정확 일치**로만 얻으므로 이름이 바뀐 응답은 기존 `CONFIRMED` 행으로 가지 않고 새 `UNKNOWN` 행이 된다(병합 금지와는 맞음). 이 사실을 남길 검토 기록이 없다는 점이 미결 #7이다.
+- UNKNOWN 시장의 `market_code`는 빈 문자열이 아닌 `NULL`로 써야 한다(CHECK). ML 산출물의 `code=""`·`OFFICIAL_TABLE` 어휘는 적재 때 `NULL`·`CONFIRMED`로 바꿔야 한다.
+
+## 5. 지역 대표 실측 (D18·D19)
+
+### 5.1 `price_daily_actual` — 행 하나 = 지역·item·날짜의 대표값
+
+| 컬럼 | 타입 | NULL | 뜻 |
+| --- | --- | --- | --- |
+| `region_id` / `item_id` | FK | N | |
+| `price_date` | DATE | N | 원천 조사일(KST) |
+| `status` | VARCHAR(20) as_cs | N | `TRADED` \| `MISSING` \| `COLLECTION_FAILED` |
+| `price` | DECIMAL(14,4) | Y | 그날 유효 시장 가격의 **정확한 중앙값**(짝수 개면 가운데 두 값의 평균, 반올림 없음). `TRADED`만 값 있음, 양수 |
+| `valid_market_count` | SMALLINT UNSIGNED | N | 중앙값에 쓴 유효 시장 수 |
+| `missing_market_count` | SMALLINT UNSIGNED | N | 그날 원천 가격이 `-`인 시장 수 |
+| `calc_rule_version` | VARCHAR(40) as_cs | N | 대표값 산출 규칙 버전(ML 발급). 표시 규칙 버전과 별개. 값 자체는 미정(ML 실험의 `REGION_MEDIAN_V1_PROVISIONAL`은 실험용 이름) |
+| `collection_ref` | VARCHAR(128) as_cs | Y | 근거 수집 실행·시도 식별자(ML 발급, 예: manifest 식별자). `COLLECTION_FAILED`는 필수, 다른 상태는 선택 |
+
+- 유일 키: `(region_id, item_id, price_date)`. I-3 기간 조회와 D33 "직전 유효 거래가" 조회가 이 키의 범위 스캔이다.
+- 시장 단위 `-`와 지역 대표값 `MISSING`은 다르다. 그날 일부 시장만 `-`면 나머지 유효 시장의 중앙값으로 `TRADED`이고 `-` 수만 기록한다.
+
+### 5.2 결측 · 없음 · 수집 실패 (CHECK `ck_price_daily_actual_status`)
+
+| 상황 | 저장 | `price` | `valid_market_count` | `missing_market_count` | `collection_ref` | I-3 반환 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 유효 가격 시장 1곳 이상 | `TRADED` | > 0 (NOT NULL) | ≥ 1 | ≥ 0 | 선택 | `price`(표시 반올림), `TRADED` |
+| 그날 원천 행이 있는 시장이 모두 `-` | `MISSING` | NULL | 0 | ≥ 1 | 선택 | `price:null`, `MISSING` |
+| 수집 실패(실행 근거 있음) | `COLLECTION_FAILED` | NULL | 0 | 0 | **필수** | `COLLECTION_FAILED` |
+| 그 날짜에 원천 행 없음(주말·비수기 등) | **행 없음** | — | — | — | — | 반환하지 않음(`MISSING`·휴장으로 채우지 않음) |
+| 휴장·미거래 | 만들지 않음 | — | — | — | — | `CLOSED`·`NO_TRADE`는 CHECK로 거부 |
+
+- 0원으로 바꾸지 않고 0원 유효 가격도 저장하지 않는다(W6, `TRADED`는 `price > 0`). 현재 ML 입력과 충돌하지 않는다: ML 정규화는 양의 정수 가격만 유효(VALID)로 통과시키고(`price-db-adapter-mapping.md` §3.1), `-`·빈값은 0으로 바꾸지 않는다(`kamis-source-contract.md` §4.2). 원천이 실제 0원을 보내면 그 시장 값은 유효 가격이 아니며, 다른 상태로 표현할지는 팀 교차 확인 대상이다.
+- 자료가 하나도 없는 유효 조합은 I-3에서 `latest:null, prices:[]`이다(행 0건).
+- `calc_rule_version`은 `COLLECTION_FAILED`에도 NOT NULL이다. 산출이 없는 행에 무엇을 적을지는 미결 #4에 포함한다.
+
+### 5.3 `price_daily_actual_market` — 사용 시장 이력 (D18)
+
+PK `(daily_actual_id, source_market_id)`, `region_id`를 함께 저장해 복합 FK `(daily_actual_id, region_id)`·`(region_id, source_market_id)`로
+**같은 지역의 실측·시장만** 연결된다. 행 수 = `valid_market_count` 일치는 CHECK로 표현할 수 없으므로 적재기가 실측 행과 같은 트랜잭션에서 보장한다.
+`MISSING`·`COLLECTION_FAILED` 행은 링크 0건이다. 공개 API에는 노출하지 않는다("조사 시장 N곳 기준" 화면 표기는 검토 중, D18).
+
+### 5.4 재실행 규칙 (W2, 같은 키 `(region_id, item_id, price_date)`)
+
+비교 대상 값 = `status`, `price`, `valid_market_count`, `missing_market_count`, `calc_rule_version`, `collection_ref`, 사용 시장 집합(링크의 `source_market_id` 집합).
+
+| 기존 → 새 입력 | 동작 |
+| --- | --- |
+| 없음 → 무엇이든 | 실측 INSERT + 링크 INSERT (한 트랜잭션) |
+| 비교 값이 모두 같음 | **변경 0행** — `updated_at`도 바꾸지 않는다(단순 `ON DUPLICATE KEY UPDATE updated_at=…` 금지). 값 비교 후 같으면 쓰지 않는다 |
+| `COLLECTION_FAILED` → `TRADED`/`MISSING` | 허용. 실측 UPDATE(새 근거 `collection_ref` 포함) + 새 링크 INSERT (한 트랜잭션). 정정 승인 불필요 |
+| `TRADED`/`MISSING` → `COLLECTION_FAILED` | **쓰지 않는다.** 나중 실패는 기존 값을 덮지 않으며, 실패 사실은 수집 감사 산출물에만 남는다 |
+| `TRADED`/`MISSING`의 비교 값이 다른 새 값 | 자동 적용하지 않는다. **승인된 정정(§5.5)**으로만 적용하고, 승인 전에는 쓰지 않고 보고한다 |
+| 기존 행이 이번 입력에 없음 | 손대지 않는다(실측 DELETE 권한 없음) |
+
+### 5.5 승인된 정정 (W3) — 감사 기록 계약
+
+정정 = 기존 `TRADED`/`MISSING` 행의 비교 값(§5.4)을 바꾸는 것(재수집 결과 차이, 산출 규칙 개정, 사용 시장 집합 변경 포함).
+
+**보관 위치:** 새 DB 테이블이나 새 외부 저장소를 만들지 않는다. 기존 수집 감사 산출물(ML의 원천 보존 경로: 인증값 제거 원본 + manifest + 체크섬,
+git 제외·접근 제한, 배타 생성으로 쓰고 덮어쓰거나 지우지 않음)에 정정 기록 파일을 같은 규칙으로 추가한다. 통합 단계의 접근 제한 저장소·외부 백업은
+원천 보존과 같은 결정(D19·D23)을 따르며 이 계약이 새로 프로비저닝하지 않는다.
+
+**정정 기록 한 건 = 실측 키 하나의 정정 한 번.** 필수 필드:
+
+| 필드 | 내용 |
+| --- | --- |
+| `correction_id` | 적재기가 발급하는 고유 식별자. 파일 이름에도 포함 |
+| `key` | `source_region_code`, `category_code`/`product_code`/`variety_code`/`grade_code`/`unit`, `price_date`, 그리고 적용 시점의 `region_id`·`item_id`·`price_daily_actual.id` |
+| `before` | 적용 직전 DB 값: 비교 값 전체(가격은 정확한 십진 문자열) + 사용 시장 집합(시장마다 `source_market_id`, `market_code_status`, `market_code`, `source_market_name` 원문) |
+| `after` | 적용할 값: `before`와 같은 형식 |
+| `rule_revision` | `calc_rule_version` 이전 값 → 새 값(같으면 같은 값을 둘 다 적음)과 개정 사유 |
+| `evidence` | 새 값의 근거: `collection_ref`(들)와 근거 원본·manifest의 SHA-256 |
+| `approval` | 승인자 식별, 승인 시각(KST), 사유. 승인자 역할의 세부(누가 승인하는가)는 팀 교차 확인 대상 |
+| `recorded_at` | 기록 시각(KST) |
+| `record_sha256` | 기록 본문의 체크섬(manifest와 같은 방식) |
+
+**적용 순서:**
+
+1. 정정 기록을 배타 생성으로 쓰고 체크섬을 남긴다(쓰기 실패면 DB를 건드리지 않는다).
+2. 한 트랜잭션에서: 실측 행을 `SELECT … FOR UPDATE`로 잠그고 현재 값·시장 집합이 `before`와 **같은지 확인**(다르면 롤백 후 중단·보고 — 그 사이 다른 쓰기가 있었다는 뜻) → 실측 행 UPDATE(`after`) → 그 실측의 링크 전체 DELETE → `after` 시장 집합 링크 INSERT → 커밋. 실측과 링크가 따로 바뀐 상태는 커밋되지 않는다.
+3. 적용 여부는 DB 값과 `after`의 비교로 판정한다. 같은 정정을 다시 실행하면 DB가 이미 `after`와 같으므로 변경 0행(§5.4)이다. 2단계가 실패해 `before` 그대로면 기록은 미적용 의도로 남고 재시도할 수 있다.
+
+## 6. 예측 (D18·D21, I-4)
+
+### 6.1 `price_prediction_batch` — 행 하나 = 예측 실행 한 번
+
+| 컬럼 | 타입 | NULL | 뜻 |
+| --- | --- | --- | --- |
+| `id` | BIGINT PK | N | |
+| `batch_key` | VARCHAR(64) as_cs | N | ML이 발급하는 **고유 배치 식별자**. 유일. 재시도 때 같은 배치를 두 번 만들지 않기 위함 |
+| `base_date` | DATE | N | 예측 기준일(KST) = API `baseDate` |
+| `model_version` | VARCHAR(64) as_cs | N | API `modelVersion` |
+| `status` | VARCHAR(20) as_cs | N | `RUNNING` \| `SUCCEEDED` \| `FAILED` |
+| `generated_at` | DATETIME(6) | Y | 결과 생성 완료 시각(KST) = API `generatedAt`. `SUCCEEDED`면 필수 |
+
+- 상태 의미: `RUNNING` = 결과 적재 중(API 비노출), `SUCCEEDED` = 정상 배치(API 선택 대상), `FAILED` = 실패(내부 상태, 공개 실패 사유 코드 없음). 정상 배치에 특정 item·지역·간격 결과가 없으면 그 조합은 "미생성"이며 API는 `available:false`, `predictions:[]`.
+- **재생성·과거 기준일 재실행은 새 배치 행이다.** 같은 `base_date`·`model_version`의 배치가 여러 개 있을 수 있고 이전 배치·결과는 지우거나 덮어쓰지 않는다.
+- 쓰기 순서(BE 제안, ML 확인 필요): `RUNNING`으로 배치 INSERT → 결과 INSERT → `SUCCEEDED` + `generated_at`(또는 `FAILED`)으로 UPDATE. 결과 INSERT와 `SUCCEEDED` 전환을 한 트랜잭션에 두면 결과가 일부만 있는 정상 배치가 생기지 않는다. `SUCCEEDED`에서 되돌리지 않는 것, 같은 `batch_key` 재시도·오래된 `RUNNING` 처리는 스키마가 강제하지 않으며 미결이다(8장 #16).
+- 결과는 배치 FK(기본 동작 = 거부)로 묶여 있어 결과가 있는 배치는 지울 수 없다.
+
+### 6.2 `price_prediction_result` — 행 하나 = 배치·item·지역·대상일·간격
+
+| 컬럼 | 타입 | NULL | 뜻 |
+| --- | --- | --- | --- |
+| `batch_id` / `item_id` / `region_id` | FK | N | |
+| `target_date` | DATE | N | 예측 대상일(KST) = API `predictions[].date` |
+| `prediction_interval` | VARCHAR(20) as_cs | N | API `interval`(`INTERVAL`은 MySQL 예약어라 컬럼명을 바꿈). **허용 값 미정**: 검증된 간격만 제공, 주별은 검증 전 미제공 |
+| `predicted_price` | DECIMAL(14,4) | N | 원/단위. W5 규칙으로 변환한 값, 양수 |
+| `lower_bound`, `upper_bound` | DECIMAL(14,4) | Y | 구간 검증 전 NULL. 값이 있으면 W5 규칙으로 변환한 양수이고 `lower ≤ predicted ≤ upper` |
+| `created_at` | DATETIME(6) | N | 적재 후 수정하지 않으므로 `updated_at` 없음 |
+
+- 유일 키: `(batch_id, item_id, region_id, target_date, prediction_interval)`.
+- CHECK: `ck_price_prediction_result_amounts_positive`(예측값 > 0, null이 아닌 구간 > 0), `ck_price_prediction_result_bounds`(순서).
+
+**금액 변환 규칙 (W5, 적재기 책임)** — 예측값과 null이 아닌 각 구간 값에 같은 규칙을 적용한다:
+
+1. 입력은 유한 수여야 한다. NaN·±Infinity는 거부.
+2. **십진 표현으로 변환**한다: 이진 부동소수의 정확한 전개가 아니라 그 수의 최단 십진 표현 문자열을 쓴다(예: Python `Decimal(repr(x))`, Java `BigDecimal.valueOf(double)`). 이미 십진 수(Decimal 등)면 그대로 쓴다.
+3. 원값을 검증한다: 각 값 **> 0**, 구간이 있으면 `lower ≤ predicted ≤ upper`.
+4. **HALF_UP**으로 소수 넷째 자리에 맞춘다.
+5. 반올림 후 다시 검증한다: 0 이하가 되면 거부, `DECIMAL(14,4)` 범위(정수부 10자리, 최대 `9999999999.9999`)를 넘으면 거부, 순서가 깨지면 거부.
+6. 통과한 값을 정확히 소수 넷째 자리 십진 값으로 드라이버에 넘긴다(float 아님). DB가 다시 반올림할 일이 없어야 한다.
+
+**거부 시 처리(작업 결정, ML 어댑터 `price-db-adapter-mapping.md` §6.2와 일치):** 제공된 예측값·구간 중 하나라도 위 규칙에서 거부되면
+그 배치의 **결과 쓰기 트랜잭션 전체를 중단(롤백)**한다. 해당 행만 빼고 나머지를 쓰지 않는다. 결과 INSERT와 `SUCCEEDED` 전환은 같은 트랜잭션이므로
+그 배치는 결과 0건인 채 **절대 `SUCCEEDED`가 되지 않는다**(최신 정상 배치 선택 대상이 아님). 이후 `FAILED`로 표시하는 것은 기존 흐름(별도 트랜잭션,
+가능할 때)을 따르고, 표시하지 못해 남은 `RUNNING` 정리는 미결 #16이다.
+
+**예측 없음은 오류가 아니다:** 모델이 어떤 item·지역·대상일·간격에 정상적으로 예측을 내지 않으면(예: ML `predict`가 `None`) 그 조합은 **행을 만들지 않는다**.
+이것은 잘못된 숫자가 아니므로 위 거부·중단 대상이 아니며, 배치는 나머지 결과로 `SUCCEEDED`가 될 수 있다. 그 조합은 API에서 "미생성"(`available:false`, `predictions:[]`)이다.
+반면 NaN·±Infinity·0 이하처럼 **값으로 제공됐지만 유효하지 않은 숫자**는 예측 없음으로 바꾸지 않고 거부한다.
+
+구간(`lower_bound`·`upper_bound`)은 구간 검증 전까지 NULL로 둔다(NULL 구간은 거부 대상이 아님).
+
+### 6.3 최신 정상 배치 선택 (W7)
+
+```sql
+SELECT b.id FROM price_prediction_batch b
+WHERE b.status = 'SUCCEEDED'
+  AND EXISTS (SELECT 1 FROM price_prediction_result r
+              WHERE r.batch_id = b.id AND r.item_id = ? AND r.region_id = ? AND r.prediction_interval = ?)
+ORDER BY b.base_date DESC, b.generated_at DESC, b.id DESC
+LIMIT 1;
+```
+
+`base_date` 우선인 이유: `generated_at`만으로 고르면 과거 기준일 재실행(백필)이 늦게 생성됐다는 이유로 오늘 기준일 배치를 이긴다.
+같은 기준일 안에서는 나중에 생성된 재생성이 이기고, 생성 시각까지 같으면 `id`가 큰 쪽이다. 배치가 없으면 I-4 메타 필드는 `null`.
+API 구현은 범위 밖이며 이 쿼리는 조회 기준이다.
+
+## 7. 계정·권한 요구 (문서만, GRANT·계정 생성은 범위 밖)
+
+Notion 방향(결정완료(변경 가능)): ML 전용 계정은 필요한 가격·수집·예측 테이블에만 조회·쓰기, **DDL 없음**. BE 계정은 읽기 중심. 계정 이름은 미정(초안의 `ah_ml_writer`는 결정된 적 없음).
+아래 표는 그 방향을 이 스키마에 맞춘 최소 권한이다. DELETE 범위(W4)·카탈로그 SELECT만(W1)은 작업 결정이고, 나머지 세부는 BE 제안이다(미결 #1).
+
+| 테이블 | ML 계정 최소 권한 | 이유 |
+| --- | --- | --- |
+| `price_region`, `price_item` | SELECT | 카탈로그는 BE 카탈로그 관리자가 등록(W1). ML은 코드 → ID 조회만 |
+| `price_source_market` | SELECT, INSERT, UPDATE(`first_observed_date`, `last_observed_date`, `updated_at`)만 — **컬럼 단위** | 새 시장(UNKNOWN 포함) 등록과 관측 이력 갱신. 식별 컬럼(지역·코드·상태·원문 이름)은 수정 불가로 두어 병합·이름 덮어쓰기를 권한으로 막는다 |
+| `price_daily_actual` | SELECT, INSERT, UPDATE | `COLLECTION_FAILED` → 유효 갱신(§5.4), 승인된 정정(§5.5) |
+| `price_daily_actual_market` | SELECT, INSERT, **DELETE** | 정정 시 링크 원자 교체(§5.5). **ML의 DELETE는 이 테이블에만**(W4) |
+| `price_prediction_batch` | SELECT, INSERT, UPDATE(`status`, `generated_at`, `updated_at`) | 상태 전이 |
+| `price_prediction_result` | SELECT, INSERT | 이력 보존 — UPDATE·DELETE 없음 |
+| `flyway_schema_history` | SELECT | 적재기 시작 시 스키마 버전 가드(`local-db-integration.md` 4-4). 기대 버전 = 이 마이그레이션 `202612011700` 이상 |
+| 그 밖의 모든 테이블(회원·커뮤니티·알림 등) | 없음 | |
+| 전역 | DDL(CREATE/ALTER/DROP/INDEX/REFERENCES)·GRANT OPTION·FILE 없음 | Flyway만 스키마 변경 |
+
+BE 앱 계정은 가격 테이블에 SELECT면 충분하다(이 이슈 범위에서 쓰지 않음). 현재 로컬은 compose 계정 하나가 Flyway·앱을 겸하며 권한 분리는 강제되지 않는다(ML 문서 B3·V-5와 같은 한계).
+
+## 8. 미결 (정하지 않음 — 확정 아님)
+
+번호는 이전 판과 같게 유지한다. §0으로 옮긴 항목은 "→ W"로 표시했다(작업 결정, 팀 교차 확인 전).
+
+| # | 항목 | 이 스키마의 처리 | 결정 주체 |
+| --- | --- | --- | --- |
+| 1 | 테이블·컬럼·인덱스·상태 문자열·계정 이름, 7장 권한 세부 | BE 제안 | BE·ML 공동 검토 |
+| 2 | 지원 지역·품목·간격(카탈로그 데이터), 카탈로그 등록 수단 | 데이터 없음, `active` 플래그만 | W30·BE |
+| 3 | `prediction_interval` 허용 값, 주별 날짜 기준 | 문자열, 값 CHECK 없음 | D21·D22 |
+| 4 | `calc_rule_version` 값(`COLLECTION_FAILED` 행 포함), 표시(HALF_UP) 규칙 버전 저장 위치 | 산출 규칙 버전만 저장. 표시 규칙은 API 계층 | D18 |
+| 5 | 수집 실행 기록 테이블(재시도·실패·원본 연결), `collection_ref`·`correction_id` 형식 | 문자열 참조만. 실행 테이블 없음, 정정 기록은 감사 산출물(§5.5) | D19·D23 |
+| 6 | ~~"최신 정상 배치"의 정렬~~ | → W7 | — |
+| 7 | 시장 이름 변경·재등장 검토 기록 절차·테이블 | 없음(병합 금지만 강제) | D17 |
+| 8 | 시장 단위 원천 관측(L1) 저장 여부 | 없음 | BE·ML |
+| 9 | 정보 마감 시점·마지막 유효 관측일 저장(D18·D20) | 없음(실험 가정만 존재) | D18·D20 |
+| 10 | `target_date`와 `base_date` 관계(같은 날 허용 여부). (음수·0 예측값은 → W5·W6) | CHECK 없음 | ML·팀 |
+| 11 | ~~`price_daily_actual_market` DELETE 권한~~ | → W4 | — |
+| 12 | 원천 자동 삭제 기간, 운영 수집 시각·재시도 횟수, 모델 저장소(D24), EC2 사양·백업 | 범위 밖 | 15·결정 DB |
+| 13 | ~~예측값 저장 정밀도·양자화~~ | → W5 | — |
+| 14 | ~~새 `price_item` 행을 누가 넣는가~~ | → W1 | — |
+| 15 | ~~0원 유효 가격·저장 금액 부호~~ (원천 0원을 다른 상태로 표현할지는 교차 확인 대상, §5.2) | → W6 | — |
+| 16 | 같은 `batch_key` 재시도 시 `RUNNING`/`FAILED` 처리, 오래된 `RUNNING` 정리, `SUCCEEDED` 되돌림 금지. (W5 거부 시 처리는 → W5: 결과 쓰기 트랜잭션 전체 중단, 배치는 `SUCCEEDED` 불가, §6.2) | 스키마 강제 없음 | BE·ML |
+| 17 | `active=false` 지역·품목에 실측·예측을 써도 되는가, 시장 관측일에 `-` 행을 포함하는가 | 강제 없음 | BE·ML (D17) |
+| 18 | 기존 `COLLECTION_FAILED` 행에 다른 실패 근거가 다시 기록될 때 `collection_ref` 갱신 여부 | 정하지 않음(W2는 유효 → 실패 덮기만 금지) | BE·ML |
+| 19 | 정정 승인자 역할(누가 승인하는가) | 기록 필드만 정함(§5.5) | 팀 |
+
+## 9. 검증
+
+`PriceSchemaTest`(Testcontainers MySQL 8.4, Flyway 적용, 테스트 전용 합성 카탈로그):
+
+- Flyway 이력에 `202612011700 create price` 성공 기록.
+- 카탈로그: 단위만 다른 item은 별개 행, 지역코드·item 조합 유일, 빈 코드 거부.
+- 시장: UNKNOWN 지역 + 원문 이름 유일, 다른 지역·대소문자·끝 공백·같은 이름 CONFIRMED는 별개 행(병합 없음), 공식 코드 지역 내 유일, 상태·코드 조합 CHECK, CONFIRMED 행의 UNKNOWN 키는 NULL.
+- 실측: 중앙값 `2985.5` 정확 저장, 상태별 가격(0원 거부)·시장 수·`collection_ref` CHECK, `CLOSED`·`NO_TRADE`·소문자 상태 거부, 날짜 키 유일, 사용 시장 이력의 지역 일치(복합 FK).
+- 예측: 배치 키 유일, `SUCCEEDED` 생성 시각 필수, 같은 기준일 재생성 허용, 결과 유일 키, 결과 있는 배치 삭제 거부, 구간 순서 CHECK, 양수 CHECK(`0.0000`·음수 예측값·0 구간 거부, `0.0001` 허용), 6.3 선택 쿼리(재생성 우선·백필 무시·FAILED/RUNNING·조건 불일치 배치 제외).
+
+스키마 테스트가 다루지 않는 것: §5.4 재실행·§5.5 정정·W5 변환과 거부 시 트랜잭션 중단은 적재기 규칙이라 적재기 구현 때 그 테스트로 검증한다(적재기는 이 이슈 범위 밖).
+Docker가 없으면 이 테스트는 건너뛰어진다(`disabledWithoutDocker`).
