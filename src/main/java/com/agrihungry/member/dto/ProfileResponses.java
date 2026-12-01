@@ -1,0 +1,44 @@
+package com.agrihungry.member.dto;
+
+import com.fasterxml.jackson.annotation.JsonProperty;
+import java.util.List;
+
+/**
+ * 프로필 응답(M-1·M-2·M-7, 35 API 명세 v2 §2). 두 응답의 네 통계는 같은 쿼리·같은 기준이다(15 D32).
+ *
+ * <p>노출 차이: 본인 응답만 {@code email}·{@code socialProviders}·{@code hasPassword}·{@code role}·가입 시각 {@code createdAt}(오프셋 포함
+ * ISO-8601)을 담는다. 공개 응답은 이메일·소셜 식별자·권한을 담지 않고 가입일 {@code joinedAt}({@code YYYY-MM-DD}, KST)과 조회자 기준 {@code isMe}·
+ * {@code isFollowing}을 담는다.
+ */
+public final class ProfileResponses {
+
+    private ProfileResponses() {}
+
+    public record MyProfile(
+            long memberId,
+            String nickname,
+            String bio,
+            String profileImageUrl,
+            long postCount,
+            long receivedLikeCount,
+            long followingCount,
+            long followerCount,
+            String email,
+            List<String> socialProviders,
+            boolean hasPassword,
+            String role,
+            String createdAt) {}
+
+    public record PublicProfile(
+            long memberId,
+            String nickname,
+            String bio,
+            String profileImageUrl,
+            long postCount,
+            long receivedLikeCount,
+            long followingCount,
+            long followerCount,
+            String joinedAt,
+            @JsonProperty("isMe") boolean me,
+            @JsonProperty("isFollowing") boolean following) {}
+}
