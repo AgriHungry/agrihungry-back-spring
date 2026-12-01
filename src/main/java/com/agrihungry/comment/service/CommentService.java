@@ -1,0 +1,155 @@
+package com.agrihungry.comment.service;
+
+import com.agrihungry.comment.dto.CommentResponse;
+import com.agrihungry.comment.dto.CommentResponse.Mention;
+import com.agrihungry.comment.repository.CommentJdbcRepository;
+import com.agrihungry.comment.repository.CommentJdbcRepository.CommentRow;
+import com.agrihungry.comment.repository.CommentJdbcRepository.LiveComment;
+import com.agrihungry.comment.repository.CommentJdbcRepository.MemberLock;
+import com.agrihungry.comment.repository.CommentJdbcRepository.MentionRow;
+import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.exception.BusinessException;
+import com.agrihungry.global.exception.ErrorCode;
+import com.agrihungry.global.response.PageParams;
+import com.agrihungry.global.response.PageResponse;
+import com.agrihungry.member.domain.MemberRole;
+import com.agrihungry.post.domain.Viewer;
+import com.agrihungry.post.dto.PostResponses.AuthorSummary;
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 댓글·언급(W20, R-1~R-3). 댓글은 1단계이며 {@code createdAt ASC, commentId ASC}로 정렬한다.
+ *
+ * <ul>
+ *   <li>삭제·없는 게시글의 댓글 목록·작성·삭제는 404 {@code POST_NOT_FOUND}(게시글 하위 접근 404).
+ *   <li>삭제는 soft delete이며 목록에서 자리를 유지한다(페이지 {@code totalElements}에 포함, 게시글 {@code commentCount}에서 제외).
+ *   <li>언급 ID는 중복을 한 번만 처리하고 요청 순서를 유지한다. 미존재·탈퇴 회원이 하나라도 있으면 404 {@code MEMBER_NOT_FOUND}이며 아무것도 저장하지 않는다.
+ *   <li>쓰기는 W16과 같이 작성 회원 행을 공유 잠금으로 읽어 활성·최신 역할을 확인한다(JWT의 역할을 믿지 않는다). 탈퇴했으면 401 {@code AUTH_UNAUTHORIZED}.
+ *   <li>알림(MENTION·COMMENT) 생성은 W35 범위이며 여기서 하지 않는다.
+ * </ul>
+ */
+@Service
+@RequiredArgsConstructor
+public class CommentService {
+
+    static final String WITHDRAWN_NICKNAME = "탈퇴한 회원";
+
+    private final CommentJdbcRepository comments;
+    private final Clock clock;
+
+    /** R-1. 게시글 확인·건수·페이지·언급을 한 읽기 트랜잭션(같은 스냅샷)에서 읽는다. */
+    @Transactional(readOnly = true)
+    public PageResponse<CommentResponse> list(long postId, Viewer viewer, PageParams page) {
+        if (!comments.livePostExists(postId)) {
+            throw new BusinessException(ErrorCode.POST_NOT_FOUND);
+        }
+        long total = comments.count(postId);
+        long offset = (long) (page.page() - 1) * page.size();
+        List<CommentResponse> content = List.of();
+        if (offset < total) {
+            List<CommentRow> rows = comments.page(postId, page.size(), offset);
+            content = toResponses(rows, viewer);
+        }
+        return PageResponse.from(new PageImpl<>(content, PageRequest.of(page.page() - 1, page.size()), total));
+    }
+
+    /** R-2. 잠금 순서: 작성 회원 → 게시글 → 언급 회원. */
+    @Transactional
+    public CommentResponse create(long memberId, long postId, String content, List<Long> mentionMemberIds) {
+        Viewer actor = activeActor(memberId);
+        if (!comments.lockLivePost(postId)) {
+            throw new BusinessException(ErrorCode.POST_NOT_FOUND);
+        }
+        if (!mentionMemberIds.isEmpty()
+                && new HashSet<>(comments.lockActiveMembers(mentionMemberIds)).size() != mentionMemberIds.size()) {
+            throw new BusinessException(ErrorCode.MEMBER_NOT_FOUND);
+        }
+        LocalDateTime now = now();
+        long commentId = comments.insertComment(postId, memberId, content, now);
+        comments.insertMentions(commentId, mentionMemberIds, now);
+        CommentRow row = comments.find(commentId).orElseThrow();
+        return toResponses(List.of(row), actor).get(0);
+    }
+
+    /** R-3. 작성자 또는 ADMIN. 잠금 순서: 작성 회원 → 게시글 → 댓글. */
+    @Transactional
+    public void delete(long memberId, long postId, long commentId) {
+        Viewer actor = activeActor(memberId);
+        if (!comments.lockLivePost(postId)) {
+            throw new BusinessException(ErrorCode.POST_NOT_FOUND);
+        }
+        LiveComment comment = comments.lockLiveComment(postId, commentId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.COMMENT_NOT_FOUND));
+        if (comment.memberId() != memberId && actor.role() != MemberRole.ADMIN) {
+            throw new BusinessException(ErrorCode.AUTH_FORBIDDEN);
+        }
+        LocalDateTime now = now();
+        comments.softDelete(commentId, now.isBefore(comment.createdAt()) ? comment.createdAt() : now);
+    }
+
+    private List<CommentResponse> toResponses(List<CommentRow> rows, Viewer viewer) {
+        List<Long> liveIds =
+                rows.stream().filter(row -> !row.deleted()).map(CommentRow::id).toList();
+        Map<Long, List<Mention>> mentions = comments.mentions(liveIds).stream()
+                .collect(Collectors.groupingBy(
+                        MentionRow::commentId, Collectors.mapping(CommentService::mention, Collectors.toList())));
+        boolean admin = viewer != null && viewer.role() == MemberRole.ADMIN;
+        return rows.stream()
+                .map(row -> {
+                    if (row.deleted()) {
+                        return new CommentResponse(
+                                row.id(), null, null, List.of(), true, false, false, kst(row.createdAt()));
+                    }
+                    boolean withdrawn = !"ACTIVE".equals(row.memberStatus());
+                    boolean mine = viewer != null && !withdrawn && viewer.memberId() == row.memberId();
+                    AuthorSummary author = new AuthorSummary(
+                            withdrawn ? null : row.memberId(),
+                            withdrawn ? WITHDRAWN_NICKNAME : row.nickname(),
+                            withdrawn ? null : row.profileImageUrl(),
+                            withdrawn);
+                    return new CommentResponse(
+                            row.id(),
+                            author,
+                            row.content(),
+                            mentions.getOrDefault(row.id(), List.of()),
+                            false,
+                            mine,
+                            mine || admin,
+                            kst(row.createdAt()));
+                })
+                .toList();
+    }
+
+    private static Mention mention(MentionRow row) {
+        boolean withdrawn = !"ACTIVE".equals(row.memberStatus());
+        return withdrawn ? new Mention(null, WITHDRAWN_NICKNAME) : new Mention(row.memberId(), row.nickname());
+    }
+
+    private Viewer activeActor(long memberId) {
+        MemberLock lock = comments.lockMember(memberId)
+                .filter(MemberLock::active)
+                .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_UNAUTHORIZED));
+        return new Viewer(memberId, MemberRole.valueOf(lock.role()));
+    }
+
+    private LocalDateTime now() {
+        return LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS);
+    }
+
+    private static String kst(LocalDateTime value) {
+        return DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(
+                value.atZone(JpaAuditingConfig.KST).toOffsetDateTime());
+    }
+}

@@ -174,3 +174,23 @@ erDiagram
 | --- | --- | --- |
 | W18 (이미지 업로드, D11) | 최종 `post_image` 행을 읽어 `imageId`·공개 URL(`app.community.image-base-url`/`COMMUNITY_IMAGE_BASE_URL` + 인코딩한 `object_key`)로 내린다. 접두어는 호스트가 있는 공개 http(s) URL이어야 하며 userinfo·query·fragment는 기동 시 거부한다. 접두어가 비어 있거나 객체 키에 `.`·`..` 경로 조각(브라우저가 정규화)이 있으면 `url`·`thumbnailUrl`은 null이고 저장소 위치를 추측하지 않는다. PATCH는 이 글의 기존 최종 첨부의 순서 변경·해제만 한다 | 임시 업로드·R2 업로드/삭제·MIME·용량·세션·정리, **새 첨부 연결(임시 핸들→`post_image` INSERT)**. 해제된 행의 R2 객체 정리도 W18 몫이다. 작성(POST)의 비어 있지 않은 `imageIds`는 W18 연결 방식이 정해질 때까지 404 `IMAGE_NOT_FOUND` |
 | W19 (조회수, D10) | `viewCount`를 `post_daily_view` 행 수로 읽기만 한다 | `post_daily_view` 쓰기, 비회원 쿠키 발급·해시, 집계 대상 정책, 상세 조회 시 기록 |
+
+## 6. W20 댓글·언급 API (SCRUM-34)
+
+범위는 R-1(목록)·R-2(작성)·R-3(삭제)와 언급 자동완성용 M-14(닉네임 접두 검색)다. W15 `comment`·`comment_mention`을 그대로 쓰며 마이그레이션을 추가하지 않는다. 코드: `com.agrihungry.comment`, `member.controller.MemberSearchController`. 알림(COMMENT·MENTION) 생성은 W35 범위라 하지 않는다.
+
+| 항목 | 규칙 |
+| --- | --- |
+| 경로·인증 | `GET /api/v1/posts/{postId}/comments`(선택 인증, P-2와 같은 방식: 전달된 토큰이 거부되면 401·503), `POST …/comments`(회원), `DELETE …/comments/{commentId}`(작성자·ADMIN), `GET /api/v1/members?nickname=&size=`(회원). 응답은 `Cache-Control: private, no-store`, `Vary: Authorization` |
+| 정렬·페이지 | 1단계 댓글, `created_at ASC, id ASC`(`idx_comment_post_id_created_at_id`). `PageParams`/`PageResponse` 공통 규칙(1부터, size 기본 20·최대 100, 범위 밖은 빈 `content`) |
+| 게시글 | 삭제·없는 게시글의 목록·작성·삭제는 404 `POST_NOT_FOUND`(게시글 하위 접근 404) |
+| 응답 | `commentId, author{memberId,nickname,profileImageUrl,withdrawn}, content, mentions[{memberId,nickname}], deleted, isMine, canDelete, createdAt(+09:00)`. `isMine`은 작성자 본인, `canDelete`는 본인 또는 ADMIN(필터가 요청마다 DB에서 읽은 역할). 비회원은 둘 다 false |
+| 삭제 표시 | soft delete(`deleted_at`·`updated_at`만 채움, 본문·언급 행 유지). 목록에서는 자리를 유지해 `totalElements`에 포함하고 `author:null, content:null, mentions:[], deleted:true, isMine:false, canDelete:false`로 내린다. 게시글 `commentCount`에서는 빠진다. 이미 삭제된 댓글·다른 게시글의 댓글 ID는 404 `COMMENT_NOT_FOUND` |
+| 탈퇴 표시 | 삭제되지 않은 댓글의 탈퇴 작성자는 `{memberId:null, nickname:"탈퇴한 회원", profileImageUrl:null, withdrawn:true}`. 작성 후 탈퇴한 언급 대상도 같은 규칙으로 `{memberId:null, nickname:"탈퇴한 회원"}`이다(가안, 아래 미결) |
+| 본문 | D09: CR·CRLF→LF 정규화 후 1~500 코드포인트, 앞뒤 공백은 그대로 저장. 공백만·NUL·짝 없는 서로게이트는 400 |
+| 언급 | `mentionMemberIds`는 생략·`null`·`[]`이면 언급 없음, 양의 JSON 정수 배열만 허용(그 외 400). 중복은 한 번만 처리하고 처음 나온 순서로 저장·응답한다. 미존재·탈퇴 회원이 하나라도 있으면 404 `MEMBER_NOT_FOUND`이며 댓글·언급 모두 저장하지 않는다. 자기 언급은 명세가 막지 않아 허용한다 |
+| 오류 순서 | 비로그인 401 → 본문 400 → (서비스) 탈퇴 작성자 401 → 게시글 404 → 언급 대상 404(작성) / 댓글 404 → 권한 403(삭제) |
+| 동시성 | 쓰기는 한 트랜잭션에서 작성 회원 `FOR SHARE`(ACTIVE·최신 role 확인, 아니면 401) → 게시글 `FOR SHARE`(삭제 안 된 행) → 언급 회원 `FOR SHARE`(ID 오름차순) 또는 댓글 `FOR UPDATE` 순으로 잠근다. 진행 중인 게시글 삭제·언급 대상 탈퇴·작성자 탈퇴가 커밋될 때까지 기다린 뒤 판단하므로 삭제된 글의 댓글, 탈퇴 회원 언급이 저장되지 않는다. 같은 댓글 동시 삭제는 하나만 성공한다 |
+| M-14 | 활성 회원(`active_nickname`)만, 닉네임 접두(대소문자 무시, `%`·`_` 문자 그대로), `active_nickname ASC, id ASC`, size 기본·최대 10(0·11은 400). nickname은 앞뒤 공백 제거 후 1~12자(누락·공백·13자 이상 400). 입력 중 자모 등 닉네임 규칙 밖의 값은 빈 목록. 응답 `{content:[{memberId,nickname,profileImageUrl}]}`. 본인 제외 등 멘션 대상 범위는 팀 확인 전이라 좁히지 않았다 |
+
+미결(팀 확인): 댓글 수정(명세상 팀 확인), 언급 자동완성 범위(본인·팔로우 관계 등), 작성 후 탈퇴한 언급 대상의 표시 방식(현재 탈퇴 표기 유지), 자기 언급 허용 여부, 한 댓글의 언급 수 상한(현재 없음, 중복 제거 후 활성 회원 수로만 제한), 삭제 댓글 표시 가안(D12).
