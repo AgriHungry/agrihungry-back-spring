@@ -345,7 +345,8 @@ class PostApiIntegrationTest {
                 .andExpect(jsonPath("$.images[0].url").value("https://img.example.test/posts/one.png"))
                 .andExpect(jsonPath("$.author.memberId").value((int) author))
                 .andExpect(jsonPath("$.author.isFollowing").value(false))
-                .andExpect(jsonPath("$.viewCount").value(1))
+                // 10일 전 비회원 조회 1행 + 이번 비회원 상세 조회가 기록한 오늘 1행(W19)
+                .andExpect(jsonPath("$.viewCount").value(2))
                 .andExpect(jsonPath("$.likeCount").value(2))
                 .andExpect(jsonPath("$.commentCount").value(1))
                 .andExpect(jsonPath("$.isLiked").value(false))
@@ -484,11 +485,15 @@ class PostApiIntegrationTest {
         String response = created.andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
         long id = ((Number) JsonPath.read(response, "$.postId")).longValue();
         assertThat(created.andReturn().getResponse().getHeader("Location")).isEqualTo("/api/v1/posts/" + id);
-        assertThat(fetch(POSTS + "/" + id, authorToken)
-                        .andReturn()
-                        .getResponse()
-                        .getContentAsString(StandardCharsets.UTF_8))
-                .isEqualTo(response);
+        String fetched = fetch(POSTS + "/" + id, authorToken)
+                .andReturn()
+                .getResponse()
+                .getContentAsString(StandardCharsets.UTF_8);
+        // 이어지는 GET은 W19 일별 조회 1행을 남기므로 viewCount만 0 → 1로 바뀌고 나머지 필드는 같다.
+        assertThat(detailWithoutViewCount(fetched)).isEqualTo(detailWithoutViewCount(response));
+        assertThat(((Number) JsonPath.read(response, "$.viewCount")).longValue())
+                .isZero();
+        assertThat(((Number) JsonPath.read(fetched, "$.viewCount")).longValue()).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT content FROM post WHERE id = ?", String.class, id))
                 .doesNotContain("\r");
         assertThat(jdbc.queryForObject("SELECT edited_at IS NULL FROM post WHERE id = ?", Boolean.class, id))
@@ -891,6 +896,15 @@ class PostApiIntegrationTest {
             request.param(keyValues[i], keyValues[i + 1]);
         }
         return request;
+    }
+
+    /** 상세 JSON을 구조(Map)로 읽고 상세 GET이 바꾸는 {@code viewCount}만 뺀다. */
+    private static Map<String, Object> detailWithoutViewCount(String json) {
+        Map<String, Object> parsed = JsonPath.parse(json).json();
+        Map<String, Object> detail = new HashMap<>(parsed);
+        assertThat(detail).containsKey("viewCount");
+        detail.remove("viewCount");
+        return detail;
     }
 
     private void assertIds(MockHttpServletRequestBuilder request, long... expected) throws Exception {
