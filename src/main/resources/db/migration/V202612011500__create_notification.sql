@@ -37,11 +37,15 @@ CREATE TABLE notification (
     CONSTRAINT uk_notification_source_recipient UNIQUE (source_type, source_id, recipient_id),
     -- 자기 행동은 알리지 않는다(API v2 §6 "다른 회원이").
     CONSTRAINT ck_notification_not_self CHECK (recipient_id <> actor_id),
+    -- 종류별 필수 target은 IS NOT NULL을 먼저 명시한다. MySQL CHECK는 결과가 UNKNOWN이어도 통과하므로
+    -- nullable 컬럼의 `post_id = source_id`만으로는 post_id가 NULL인 행을 막지 못한다(UNKNOWN OR FALSE = UNKNOWN).
+    -- 댓글 알림의 post_id가 그 댓글의 게시글인지는 다른 테이블 비교라 CHECK로 표현할 수 없어 서비스가 보장한다.
     CONSTRAINT ck_notification_type_source CHECK (
         (type = 'FOLLOW' AND source_type = 'FOLLOW' AND post_id IS NULL AND comment_id IS NULL)
-        OR (type = 'FOLLOWING_POST' AND source_type = 'POST' AND post_id = source_id AND comment_id IS NULL)
-        OR (type IN ('COMMENT', 'MENTION') AND source_type = 'COMMENT' AND comment_id = source_id
-            AND post_id IS NOT NULL)),
+        OR (type = 'FOLLOWING_POST' AND source_type = 'POST'
+            AND post_id IS NOT NULL AND post_id = source_id AND comment_id IS NULL)
+        OR (type IN ('COMMENT', 'MENTION') AND source_type = 'COMMENT'
+            AND comment_id IS NOT NULL AND comment_id = source_id AND post_id IS NOT NULL)),
     CONSTRAINT ck_notification_read_at CHECK (read_at IS NULL OR read_at >= created_at),
     -- N-1 목록: 수신자별 createdAt DESC, id DESC 키셋.
     INDEX idx_notification_recipient_id_created_at_id (recipient_id, created_at, id),

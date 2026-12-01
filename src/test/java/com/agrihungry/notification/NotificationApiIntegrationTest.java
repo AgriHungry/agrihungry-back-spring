@@ -355,6 +355,80 @@ class NotificationApiIntegrationTest {
     }
 
     @Test
+    @DisplayName("스키마: 종류별 필수 target이 NULL이거나 sourceId와 다르면 CHECK로 거부(UNKNOWN 통과 방지)")
+    void schemaTypeSourceCheck_rejectsNullOrMismatchedTarget() {
+        long postId = insertPost(alice);
+        long otherPostId = insertPost(alice);
+        long commentId = insertRawComment(postId, alice);
+        long otherCommentId = insertRawComment(otherPostId, alice);
+
+        // 정상 조합은 각 타입 모두 저장된다(원천이 겹치지 않도록 매번 지운다).
+        insertRaw("FOLLOW", "FOLLOW", 77L, null, null);
+        insertRaw("FOLLOWING_POST", "POST", postId, postId, null);
+        insertRaw("COMMENT", "COMMENT", commentId, postId, commentId);
+        insertRaw("MENTION", "COMMENT", commentId, postId, commentId);
+
+        // FOLLOW: post·comment는 NULL이어야 한다(기존 규칙 유지).
+        assertTypeSourceRejected("FOLLOW", "FOLLOW", 77L, postId, null);
+        assertTypeSourceRejected("FOLLOW", "FOLLOW", 77L, null, commentId);
+        // FOLLOWING_POST: post_id는 NOT NULL이며 source_id와 같아야 하고 comment_id는 NULL.
+        assertTypeSourceRejected("FOLLOWING_POST", "POST", postId, null, null);
+        assertTypeSourceRejected("FOLLOWING_POST", "POST", postId, otherPostId, null);
+        assertTypeSourceRejected("FOLLOWING_POST", "POST", postId, postId, commentId);
+        assertTypeSourceRejected("FOLLOWING_POST", "COMMENT", postId, postId, null);
+        // COMMENT·MENTION: comment_id는 NOT NULL이며 source_id와 같아야 하고 post_id는 NOT NULL.
+        for (String type : List.of("COMMENT", "MENTION")) {
+            assertTypeSourceRejected(type, "COMMENT", commentId, postId, null);
+            assertTypeSourceRejected(type, "COMMENT", commentId, otherPostId, otherCommentId);
+            assertTypeSourceRejected(type, "COMMENT", commentId, null, commentId);
+            assertTypeSourceRejected(type, "POST", commentId, postId, commentId);
+        }
+        // 알 수 없는 종류·대소문자 다른 값.
+        assertTypeSourceRejected("follow", "FOLLOW", 77L, null, null);
+        assertTypeSourceRejected("LIKE", "POST", postId, postId, null);
+
+        assertThat(count("SELECT COUNT(*) FROM notification")).isZero();
+    }
+
+    private void insertRaw(String type, String sourceType, Long sourceId, Long postId, Long commentId) {
+        jdbc.update(
+                "INSERT INTO notification (recipient_id, actor_id, type, source_type, source_id, post_id, comment_id,"
+                        + " created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                bob,
+                alice,
+                type,
+                sourceType,
+                sourceId,
+                postId,
+                commentId,
+                base,
+                base);
+        jdbc.update("DELETE FROM notification");
+    }
+
+    private void assertTypeSourceRejected(String type, String sourceType, Long sourceId, Long postId, Long commentId) {
+        assertThatThrownBy(() -> insertRaw(type, sourceType, sourceId, postId, commentId))
+                .as("%s/%s source=%s post=%s comment=%s", type, sourceType, sourceId, postId, commentId)
+                .isInstanceOf(DataAccessException.class)
+                .hasMessageContaining("ck_notification_type_source");
+    }
+
+    private long insertRawComment(long postId, long memberId) {
+        Map<String, Object> row = new HashMap<>();
+        row.put("post_id", postId);
+        row.put("member_id", memberId);
+        row.put("content", "댓글");
+        row.put("created_at", base);
+        row.put("updated_at", base);
+        return new SimpleJdbcInsert(jdbc)
+                .withTableName("comment")
+                .usingColumns(row.keySet().toArray(String[]::new))
+                .usingGeneratedKeyColumns("id")
+                .executeAndReturnKey(row)
+                .longValue();
+    }
+
+    @Test
     @DisplayName("동시성: 같은 수신자·원천을 두 트랜잭션이 동시에 넣으면 하나만 커밋된다")
     void concurrentDuplicateInsert_onlyOneCommits() throws Exception {
         ExecutorService pool = Executors.newFixedThreadPool(2);
