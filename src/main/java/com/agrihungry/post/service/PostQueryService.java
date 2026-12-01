@@ -57,23 +57,31 @@ public class PostQueryService {
         long offset = (long) (page.page() - 1) * page.size();
         List<PostSummary> content = List.of();
         if (offset < total) {
-            List<Long> ids = posts.pageIds(filter, sort, page.size(), offset);
-            if (!ids.isEmpty()) {
-                Map<Long, SummaryRow> rows =
-                        posts.summaries(ids).stream().collect(Collectors.toMap(SummaryRow::id, row -> row));
-                Set<Long> itemIds = rows.values().stream()
-                        .map(SummaryRow::itemId)
-                        .filter(Objects::nonNull)
-                        .collect(Collectors.toSet());
-                Map<Long, CatalogItem> items = catalog.findAll(itemIds);
-                content = ids.stream()
-                        .map(rows::get)
-                        .filter(Objects::nonNull)
-                        .map(row -> summary(row, items))
-                        .toList();
-            }
+            content = summariesInOrder(posts.pageIds(filter, sort, page.size(), offset));
         }
         return PageResponse.from(new PageImpl<>(content, PageRequest.of(page.page() - 1, page.size()), total));
+    }
+
+    /**
+     * 주어진 게시글 ID 순서 그대로 {@code PostSummary}를 만든다(요약 1회 + 카탈로그 조회). 삭제된 글은 빠진다. P-1과 프로필 목록(M-8·M-9)이 같은 요약·작성자 표시·카운트
+     * 정의를 쓰도록 공개한다. 호출자의 트랜잭션 안에서 호출해야 ID 조회와 같은 스냅샷을 읽는다.
+     */
+    public List<PostSummary> summariesInOrder(List<Long> ids) {
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, SummaryRow> rows =
+                posts.summaries(ids).stream().collect(Collectors.toMap(SummaryRow::id, row -> row));
+        Set<Long> itemIds = rows.values().stream()
+                .map(SummaryRow::itemId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, CatalogItem> items = catalog.findAll(itemIds);
+        return ids.stream()
+                .map(rows::get)
+                .filter(Objects::nonNull)
+                .map(row -> summary(row, items))
+                .toList();
     }
 
     @Transactional(readOnly = true)
