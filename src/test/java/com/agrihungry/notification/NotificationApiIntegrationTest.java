@@ -49,7 +49,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
-import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -342,13 +342,15 @@ class NotificationApiIntegrationTest {
                 .isInstanceOf(DuplicateKeyException.class);
         assertThatThrownBy(() -> tx.executeWithoutResult(s -> notificationRepository.insertAll(
                         List.of(new NewNotification(bob, bob, NotificationType.FOLLOW, 7L, null, null)), base)))
-                .isInstanceOf(DataIntegrityViolationException.class);
+                .isInstanceOf(DataAccessException.class)
+                .hasMessageContaining("ck_notification_not_self");
         long postId = insertPost(alice);
         assertThatThrownBy(() -> tx.executeWithoutResult(s -> notificationRepository.insertAll(
                         List.of(new NewNotification(
                                 bob, alice, NotificationType.FOLLOWING_POST, postId + 1, postId, null)),
                         base)))
-                .isInstanceOf(DataIntegrityViolationException.class);
+                .isInstanceOf(DataAccessException.class)
+                .hasMessageContaining("ck_notification_type_source");
         assertThat(count("SELECT COUNT(*) FROM notification")).isEqualTo(1);
     }
 
@@ -591,7 +593,7 @@ class NotificationApiIntegrationTest {
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.code").value("INVALID_CURSOR"));
         }
-        fetch(URL + "?cursor=%20%20", aliceToken)
+        send(get(URL).param("cursor", "  "), aliceToken, null)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content.length()").value(1));
     }
@@ -630,14 +632,23 @@ class NotificationApiIntegrationTest {
                             "'" + base.plusSeconds(20).toString().replace('T', ' ') + "'")
                     .replace(":afterId", "9223372036854775807")
                     .replace(":limit", "21");
-            Map<String, Object> row = jdbc.queryForList("EXPLAIN " + sql).stream()
+            List<Map<String, Object>> plan = jdbc.queryForList("EXPLAIN " + sql);
+            Map<String, Object> row = plan.stream()
                     .filter(r -> "n".equals(r.get("table")))
                     .findFirst()
                     .orElseThrow();
             assertThat(row.get("key"))
                     .as("cursor=" + hasCursor)
                     .isEqualTo("idx_notification_recipient_id_created_at_id");
-            assertThat(String.valueOf(row.get("Extra"))).doesNotContain("filesort");
+            assertThat(String.valueOf(row.get("Extra")))
+                    .doesNotContain("filesort")
+                    .doesNotContain("temporary");
+            Map<String, Object> actor = plan.stream()
+                    .filter(r -> "m".equals(r.get("table")))
+                    .findFirst()
+                    .orElseThrow();
+            assertThat(actor.get("key")).isEqualTo("PRIMARY");
+            assertThat(actor.get("type")).isEqualTo("eq_ref");
         }
     }
 

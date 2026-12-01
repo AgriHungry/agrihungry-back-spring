@@ -161,11 +161,12 @@ public class NotificationJdbcRepository {
         return sql.append(" ORDER BY n.created_at DESC, n.id DESC LIMIT :limit").toString();
     }
 
-    // notification을 먼저 읽고 LIMIT에서 멈추도록 조인 순서를 고정한다(팔로우 목록과 같은 이유).
+    // notification 인덱스를 역순으로 읽다가 LIMIT에서 멈추도록 조인 순서를 고정하고 actor는 PK로만 찾는다. 회원 수가 적으면 옵티마이저가
+    // member 해시 조인을 골라 임시 테이블·filesort가 생기는 것을 실제 MySQL 8.4 EXPLAIN에서 확인했다.
     private static final String SELECT =
             "SELECT n.id, n.type, n.actor_id, m.status, m.nickname, m.profile_image_url, n.post_id, n.comment_id,"
                     + " n.read_at, n.created_at"
-                    + " FROM notification n STRAIGHT_JOIN member m ON m.id = n.actor_id";
+                    + " FROM notification n STRAIGHT_JOIN member m FORCE INDEX (PRIMARY) ON m.id = n.actor_id";
 
     private static NotificationRow row(ResultSet rs, int rowNum) throws SQLException {
         return new NotificationRow(

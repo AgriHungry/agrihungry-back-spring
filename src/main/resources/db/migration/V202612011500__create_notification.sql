@@ -5,7 +5,7 @@
 --  * FOLLOW         : source = FOLLOW  / follow.id   (follow는 hard delete라 FK 없음)
 --  * FOLLOWING_POST : source = POST    / post.id     (post_id = source_id)
 --  * COMMENT·MENTION: source = COMMENT / comment.id  (comment_id = source_id, post_id = 댓글의 게시글)
--- 같은 수신자·같은 원천 이벤트는 uk_notification_recipient_source로 한 건만 허용한다.
+-- 같은 수신자·같은 원천 이벤트는 uk_notification_source_recipient로 한 건만 허용한다.
 -- 댓글과 언급이 같은 수신자에게 겹치면 원천이 같은 댓글이므로 한 건(MENTION 우선, 서비스가 결정)만 저장된다.
 --
 -- 미확정(15 D15): 보관 기간·삭제된 대상(target) 처리·탈퇴 actor 표시는 이 스키마에서 결정하지 않는다.
@@ -33,7 +33,8 @@ CREATE TABLE notification (
     CONSTRAINT fk_notification_post FOREIGN KEY (post_id) REFERENCES post (id),
     CONSTRAINT fk_notification_comment FOREIGN KEY (comment_id) REFERENCES comment (id),
     -- 같은 수신자에게 같은 원천 이벤트의 알림은 한 건(동시 요청 포함 최종 방어선).
-    CONSTRAINT uk_notification_recipient_source UNIQUE (recipient_id, source_type, source_id),
+    -- 원천을 앞에 둔다: 수신자 목록 쿼리가 이 키를 고르지 않게 하고, 원천(게시글·댓글) 기준 조회(D15 삭제 대상 처리)에도 쓸 수 있다.
+    CONSTRAINT uk_notification_source_recipient UNIQUE (source_type, source_id, recipient_id),
     -- 자기 행동은 알리지 않는다(API v2 §6 "다른 회원이").
     CONSTRAINT ck_notification_not_self CHECK (recipient_id <> actor_id),
     CONSTRAINT ck_notification_type_source CHECK (
