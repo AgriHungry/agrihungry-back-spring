@@ -136,7 +136,7 @@ erDiagram
 
 ### 5.3 P-4 작성 `POST /api/v1/posts` (인증)
 
-- 201, `Location: /api/v1/posts/{postId}`(상대 경로), 본문은 같은 트랜잭션에서 읽은 P-2 응답이므로 이어지는 GET과 같다(작성자 기준).
+- 201, `Location: /api/v1/posts/{postId}`(상대 경로), 본문은 같은 트랜잭션에서 읽은 P-2 응답이므로 이어지는 GET과 같다(작성자 기준). 단 W19(§7.2) 이후 이어지는 상세 GET은 일별 조회 1행을 남기므로 `viewCount`만 0 → 1로 다르다.
 - 필드: `category`·`title`·`content` 필수, `itemId`·`imageIds` 선택(null은 생략과 같다).
 - 정규화(저장 표현): CR·CRLF → LF를 먼저 하고 검증한다. 앞뒤 공백은 자르지 않고 그대로 저장한다. 제목 1~100, 본문 1~5000 **코드포인트**. 공백(유니코드 공백·구분자)만 있는 값, NUL, 짝 없는 서로게이트는 400. 카테고리는 대문자 정확 일치.
 - `itemId`는 양의 JSON 정수이며 카탈로그에 없으면 404 `ITEM_NOT_FOUND`(PATCH에서 기존 값과 같아도 명시하면 다시 검증, 생략하면 오래된 저장 값 유지). `imageIds`는 최대 5개·양의 정수·중복 없음(위반 400).
@@ -173,7 +173,7 @@ erDiagram
 | 후속 작업 | W16 적용 범위 | 후속 구현 범위 |
 | --- | --- | --- |
 | W18 (이미지 업로드, D11) | 최종 `post_image` 행을 읽어 `imageId`·공개 URL(`app.community.image-base-url`/`COMMUNITY_IMAGE_BASE_URL` + 인코딩한 `object_key`)로 내린다. 접두어는 호스트가 있는 공개 http(s) URL이어야 하며 userinfo·query·fragment는 기동 시 거부한다. 접두어가 비어 있거나 객체 키에 `.`·`..` 경로 조각(브라우저가 정규화)이 있으면 `url`·`thumbnailUrl`은 null이고 저장소 위치를 추측하지 않는다. PATCH는 이 글의 기존 최종 첨부의 순서 변경·해제만 한다 | 임시 업로드·R2 업로드/삭제·MIME·용량·세션·정리, **새 첨부 연결(임시 핸들→`post_image` INSERT)**. 해제된 행의 R2 객체 정리도 W18 몫이다. 작성(POST)의 비어 있지 않은 `imageIds`는 W18 연결 방식이 정해질 때까지 404 `IMAGE_NOT_FOUND` |
-| W19 (조회수, D10) | `viewCount`를 `post_daily_view` 행 수로 읽기만 한다 | `post_daily_view` 쓰기, 비회원 쿠키 발급·해시, 집계 대상 정책, 상세 조회 시 기록 |
+| W19 (조회수, D10) | `viewCount`를 `post_daily_view` 행 수로 읽기만 한다 | `post_daily_view` 쓰기, 비회원 쿠키 발급·해시, 집계 대상 정책, 상세 조회 시 기록 (기준선은 §7.2에서 구현, 정책은 미결) |
 
 ## 6. W20 댓글·언급 API (SCRUM-34)
 
@@ -194,3 +194,41 @@ erDiagram
 | M-14 | 활성 회원(`active_nickname`)만, 닉네임 접두(대소문자 무시, `%`·`_` 문자 그대로), `active_nickname ASC, id ASC`, size 기본·최대 10(0·11은 400). nickname은 앞뒤 공백 제거 후 1~12자(누락·공백·13자 이상 400). 입력 중 자모 등 닉네임 규칙 밖의 값은 빈 목록. 응답 `{content:[{memberId,nickname,profileImageUrl}]}`. 본인 제외 등 멘션 대상 범위는 팀 확인 전이라 좁히지 않았다 |
 
 미결(팀 확인): 댓글 수정(명세상 팀 확인), 언급 자동완성 범위(본인·팔로우 관계 등), 작성 후 탈퇴한 언급 대상의 표시 방식(현재 탈퇴 표기 유지), 자기 언급 허용 여부, 한 댓글의 언급 수 상한(현재 없음, 중복 제거 후 활성 회원 수로만 제한), 삭제 댓글 표시 가안(D12).
+
+## 7. W19 좋아요·일별 조회 기준선 (SCRUM-63)
+
+SCRUM-33(W19) 중 SCRUM-63 범위다. W15 `post_like`·`post_daily_view`를 그대로 쓰며 마이그레이션을 추가하지 않는다. 인증은 W08 `@PreAuthorize("isAuthenticated()")`를 재사용한다. 코드: `post.controller.PostLikeController`, `post.service.PostLikeService`, `post.repository.PostLikeJdbcRepository`, `post.view.*`. 중복 동작·KST 날짜 경계·동시성의 독립 교차 검증(SCRUM-64)은 담당자 몫이며 이 절과 이 브랜치의 테스트는 그 검증 완료를 뜻하지 않는다.
+
+### 7.1 P-7 좋아요 `POST /api/v1/posts/{postId}/likes` · P-8 취소 `DELETE /api/v1/posts/{postId}/likes` (인증)
+
+| 항목 | 규칙 |
+| --- | --- |
+| P-7 성공 | 201, `Location: /api/v1/posts/{postId}/likes`(35 API 명세 v2 P-7, 회원 ID 없음), 본문 `{postId, isLiked: true, likeCount}`, `Cache-Control: private, no-store` |
+| P-8 성공 | 204, 본문 없음. 해당 `post_like` 행을 지운다 |
+| 오류 | 비로그인·거부된 토큰 401 → 탈퇴(비활성) 요청 회원 401 `AUTH_UNAUTHORIZED` → 없거나 삭제된 글(0·음수 포함) 404 `POST_NOT_FOUND` → 중복 409 `ALREADY_LIKED` / 좋아요 없음 404 `LIKE_NOT_FOUND`. 숫자가 아닌 ID 400 |
+| 개수 | `likeCount`는 같은 트랜잭션에서 INSERT 직후 센 `post_like` 행 수. P-1 요약·`likeCount,desc` 정렬·P-2 상세·M-8/M-9와 같은 정의(비정규화 없음) |
+| 동시성 | 한 트랜잭션에서 회원 `FOR SHARE`(ACTIVE 확인) → 게시글 `FOR SHARE`(삭제 안 된 행) → 쓰기. 게시글 삭제(`FOR UPDATE`)와 직렬화되어 삭제가 커밋된 글에 좋아요가 새로 생기지 않는다. 같은 회원의 동시 좋아요는 `uk_post_like_post_member`로 하나만 성공하고 나머지는 409 |
+| 삭제 글 | 삭제된 글의 기존 좋아요 행은 지우지 않는다(P-6 보존 규칙). 삭제 글은 목록·상세에서 숨겨지므로 개수도 노출되지 않는다 |
+| 가안 | 자기 글 좋아요는 명세가 막지 않아 허용한다. 좋아요 알림은 알림 종류(§6)에 없어 만들지 않는다 |
+
+### 7.2 P-2 상세 조회 시 일별 조회 기록
+
+| 항목 | 규칙 |
+| --- | --- |
+| 시점 | P-2가 인증 판정을 통과한 뒤 기록하고 상세를 읽는다. 응답 `viewCount`에 이번 조회가 포함된다. 목록(P-1)·댓글 목록 등 다른 GET은 기록하지 않는다 |
+| 회원 | 같은 게시글·같은 KST 날짜(앱 `Clock`으로 계산)에 한 행(`uk_post_daily_view_member`). 날짜가 바뀌면 새 행 |
+| 비회원 | 쿠키 `guest_view_id`(서버가 만든 UUID v4, `HttpOnly; SameSite=Lax; Path=/api/v1/posts; Max-Age=86400`, Secure는 `app.auth.cookie.secure`). 소문자로 정규화한 값의 SHA-256 32바이트만 `guest_hash`에 저장하고 원본 쿠키·IP는 저장하지 않는다. 같은 해시·같은 KST 날짜에 한 행(`uk_post_daily_view_guest`). 형식이 틀린 값은 무시하고 새로 발급하며, 쿠키는 상세가 200일 때만 내려간다 |
+| 회원+쿠키 | 로그인 요청은 비회원 쿠키를 읽지도 발급하지도 않고 회원 행만 남긴다 |
+| 미기록 | 없거나 삭제된 글(404), 거부된 토큰(401·503) |
+| 쓰기 방식 | 트랜잭션 없이 `INSERT … SELECT … FROM post WHERE deleted_at IS NULL ON DUPLICATE KEY UPDATE` 한 문장. 같은 키 동시 기록은 한 행이며, 잠금 충돌(교착 등)로 실패하면 조회 기록만 건너뛰고 상세는 200이다 |
+
+### 7.3 미결 (정하지 않음)
+
+| 항목 | 현재 동작(정책 아님) |
+| --- | --- |
+| D10 작성자 본인 조회 | 다른 조회와 똑같이 센다 |
+| 비회원으로 본 뒤 같은 날 로그인 | 비회원 행과 회원 행이 각각 남을 수 있다(병합·중복 제거 없음) |
+| 쿠키 자정 만료 | 쿠키는 발급 후 24시간. 하루 판정은 DB의 KST `view_date`가 하므로 쿠키 수명과 무관하지만, 하루 중간에 쿠키가 만료되면(전날 발급분) 같은 날 새 식별자로 한 번 더 셀 수 있다 |
+| 조회 기록 보관·파기 | 정하지 않음(D10·D25). `idx_post_daily_view_view_date`만 있다 |
+| 해시 페퍼(HMAC) | 쓰지 않는다. 값이 122비트 무작위라 해시에서 원본을 추측할 수 없다고 보았다. 팀이 키를 요구하면 해시 함수만 바꾸면 된다(기존 행과는 호환되지 않음) |
+| 봇·크롤러 제외 | 하지 않는다 |

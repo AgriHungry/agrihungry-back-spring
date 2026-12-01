@@ -13,6 +13,8 @@ import com.agrihungry.post.dto.PostResponses.PostDetail;
 import com.agrihungry.post.dto.PostResponses.PostSummary;
 import com.agrihungry.post.service.PostCommandService;
 import com.agrihungry.post.service.PostQueryService;
+import com.agrihungry.post.view.GuestViewCookie;
+import com.agrihungry.post.view.PostViewService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.net.URI;
@@ -38,6 +40,8 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 커뮤니티 게시글 API(P-1·P-2·P-4·P-5·P-6). 목록은 공개이며 Authorization 헤더를 읽지 않는다. 상세는 선택 인증이다: 헤더가 없으면 비회원, 헤더가 있는데 인증에 실패하면 W08의 기록된 사유
  * (401 {@code AUTH_UNAUTHORIZED}·{@code AUTH_TOKEN_EXPIRED}, 503 {@code AUTH_STATE_UNAVAILABLE})로 응답한다. 상세·쓰기 응답은 사용자별이므로 공개 캐시를 금지한다.
+ *
+ * <p>상세는 W19 일별 조회 기록({@link PostViewService})을 먼저 남긴다. 비회원은 {@link GuestViewCookie}로 식별하며 쿠키가 없으면 성공 응답에 발급한다.
  */
 @RestController
 @RequestMapping("/api/v1/posts")
@@ -48,6 +52,8 @@ public class PostController {
 
     private final PostQueryService queries;
     private final PostCommandService commands;
+    private final PostViewService views;
+    private final GuestViewCookie guestCookie;
 
     @GetMapping
     public PageResponse<PostSummary> list(
@@ -91,7 +97,25 @@ public class PostController {
             // 필터가 기록한 실패 사유(401/503)를 AuthExceptionAdvice가 AuthFailures.from으로 응답한다.
             throw new AccessDeniedException("authorization header was supplied but not accepted");
         }
-        return noStore(ResponseEntity.ok()).body(queries.detail(postId, viewer(member)));
+        // 일별 조회 기록(W19) 후 상세를 읽어 응답 viewCount에 이번 조회가 포함되게 한다. 비회원 쿠키는 상세가 성공했을 때만 발급한다.
+        String issuedGuestId = null;
+        if (member != null) {
+            views.recordMemberView(postId, member.memberId());
+        } else {
+            String guestId = guestCookie.read(request).orElse(null);
+            if (guestId == null) {
+                guestId = guestCookie.newId();
+                issuedGuestId = guestId;
+            }
+            views.recordGuestView(postId, guestId);
+        }
+        PostDetail detail = queries.detail(postId, viewer(member));
+        ResponseEntity.BodyBuilder response = noStore(ResponseEntity.ok());
+        if (issuedGuestId != null) {
+            response.header(
+                    HttpHeaders.SET_COOKIE, guestCookie.issue(issuedGuestId).toString());
+        }
+        return response.body(detail);
     }
 
     @PostMapping

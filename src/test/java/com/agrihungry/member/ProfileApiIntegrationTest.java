@@ -59,7 +59,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 /**
  * 프로필 API(M-1·M-2·M-7~M-9)를 실제 MySQL·Redis와 W08 로그인으로 검증한다. 회원·글·좋아요·팔로우는 테스트가 직접 넣고 전후로 비운다(Testcontainers 전용 DB).
  *
- * <p>좋아요 API(P-7·P-8, W19)와 탈퇴 서비스(W13)는 아직 없으므로 좋아요 행은 직접 넣고, 탈퇴는 {@code docs/db/follow.md}의 잠금 규칙(회원 행 {@code FOR
+ * <p>좋아요 행은 P-7·P-8(W19 SCRUM-63)을 거치지 않고 직접 넣는다. 탈퇴 서비스(W13)는 아직 없으므로 탈퇴는 {@code docs/db/follow.md}의 잠금 규칙(회원 행 {@code FOR
  * UPDATE} 후 상태 변경)을 따르는 독립 트랜잭션으로 재현한다. 실제 W19·W13 구현과의 연결 검증은 각 작업 완료 후 다시 해야 한다.
  */
 @Testcontainers(disabledWithoutDocker = true)
