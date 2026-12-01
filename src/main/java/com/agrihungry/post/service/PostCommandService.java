@@ -3,6 +3,7 @@ package com.agrihungry.post.service;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.member.domain.MemberRole;
+import com.agrihungry.notification.service.NotificationWriter;
 import com.agrihungry.post.catalog.ItemCatalog;
 import com.agrihungry.post.domain.PostCreateCommand;
 import com.agrihungry.post.domain.PostPatchCommand;
@@ -36,6 +37,7 @@ public class PostCommandService {
     private final PostJdbcRepository posts;
     private final PostQueryService queries;
     private final ItemCatalog catalog;
+    private final NotificationWriter notifications;
     private final Clock clock;
 
     @Transactional
@@ -48,8 +50,11 @@ public class PostCommandService {
         if (!command.imageIds().isEmpty()) {
             throw new BusinessException(ErrorCode.IMAGE_NOT_FOUND);
         }
+        LocalDateTime now = now();
         long postId = posts.insertPost(
-                memberId, command.category().name(), command.itemId(), command.title(), command.content(), now());
+                memberId, command.category().name(), command.itemId(), command.title(), command.content(), now);
+        // 같은 트랜잭션: 게시글이 롤백되면 FOLLOWING_POST 알림도 남지 않는다(W35).
+        notifications.postCreated(memberId, postId, now);
         return queries.detail(postId, actor);
     }
 

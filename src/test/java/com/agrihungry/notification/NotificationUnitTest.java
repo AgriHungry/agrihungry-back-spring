@@ -1,0 +1,175 @@
+package com.agrihungry.notification;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import com.agrihungry.global.exception.InvalidRequestException;
+import com.agrihungry.notification.controller.NotificationController;
+import com.agrihungry.notification.domain.NotificationType;
+import com.agrihungry.notification.repository.NotificationJdbcRepository;
+import com.agrihungry.notification.repository.NotificationJdbcRepository.NewNotification;
+import com.agrihungry.notification.repository.NotificationJdbcRepository.NotificationRow;
+import com.agrihungry.notification.service.NotificationService;
+import com.agrihungry.notification.service.NotificationWriter;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.json.JsonMapper;
+
+/** DB 없이 검증하는 알림 규칙: 수신자 결정·중복 병합, 응답 형태(JSON), N-3 본문 검증. DB 경계는 {@link NotificationApiIntegrationTest}. */
+class NotificationUnitTest {
+
+    private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 1, 15, 0);
+
+    private final NotificationJdbcRepository repository = mock(NotificationJdbcRepository.class);
+    private final NotificationWriter writer = new NotificationWriter(repository);
+    private final JsonMapper json = JsonMapper.builder().build();
+
+    @Test
+    @DisplayName("댓글: 작성자가 언급되면 MENTION 한 건, 다른 언급 회원은 MENTION, 자기 자신은 제외")
+    void comment_mentionWinsOverComment() {
+        when(repository.activePostAuthorId(10L)).thenReturn(Optional.of(1L));
+        writer.commentCreated(2L, 10L, 100L, List.of(3L, 1L, 2L), NOW);
+
+        assertThat(captured())
+                .containsExactly(
+                        new NewNotification(3L, 2L, NotificationType.MENTION, 100L, 10L, 100L),
+                        new NewNotification(1L, 2L, NotificationType.MENTION, 100L, 10L, 100L));
+    }
+
+    @Test
+    @DisplayName("댓글: 언급이 없으면 게시글 작성자에게 COMMENT, 내 글에 내가 쓴 댓글·탈퇴 작성자는 없음")
+    void comment_authorOnly() {
+        when(repository.activePostAuthorId(10L)).thenReturn(Optional.of(1L));
+        writer.commentCreated(2L, 10L, 100L, List.of(), NOW);
+        assertThat(captured()).containsExactly(new NewNotification(1L, 2L, NotificationType.COMMENT, 100L, 10L, 100L));
+
+        NotificationJdbcRepository own = mock(NotificationJdbcRepository.class);
+        when(own.activePostAuthorId(10L)).thenReturn(Optional.of(1L));
+        new NotificationWriter(own).commentCreated(1L, 10L, 101L, List.of(1L), NOW);
+        assertThat(captured(own)).isEmpty();
+
+        NotificationJdbcRepository gone = mock(NotificationJdbcRepository.class);
+        when(gone.activePostAuthorId(10L)).thenReturn(Optional.empty());
+        new NotificationWriter(gone).commentCreated(2L, 10L, 102L, List.of(), NOW);
+        assertThat(captured(gone)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("게시글: 활성 팔로워 각각에게 FOLLOWING_POST, 팔로우: 대상에게 FOLLOW, 자기 자신은 없음")
+    void postAndFollow() {
+        when(repository.activeFollowerIds(1L)).thenReturn(List.of(2L, 3L));
+        writer.postCreated(1L, 50L, NOW);
+        assertThat(captured())
+                .containsExactly(
+                        new NewNotification(2L, 1L, NotificationType.FOLLOWING_POST, 50L, 50L, null),
+                        new NewNotification(3L, 1L, NotificationType.FOLLOWING_POST, 50L, 50L, null));
+
+        NotificationJdbcRepository follow = mock(NotificationJdbcRepository.class);
+        new NotificationWriter(follow).followed(1L, 2L, 7L, NOW);
+        assertThat(captured(follow))
+                .containsExactly(new NewNotification(2L, 1L, NotificationType.FOLLOW, 7L, null, null));
+
+        NotificationJdbcRepository self = mock(NotificationJdbcRepository.class);
+        new NotificationWriter(self).followed(1L, 1L, 7L, NOW);
+        verifyNoInteractions(self);
+    }
+
+    @Test
+    @DisplayName("종류별 중복 판정 원천: 댓글·언급은 같은 원천(COMMENT)")
+    void sourceTypes() {
+        assertThat(NotificationType.FOLLOW.sourceType()).isEqualTo("FOLLOW");
+        assertThat(NotificationType.FOLLOWING_POST.sourceType()).isEqualTo("POST");
+        assertThat(NotificationType.COMMENT.sourceType()).isEqualTo(NotificationType.MENTION.sourceType());
+    }
+
+    @Test
+    @DisplayName("응답 JSON: API v2 §6 예시의 필드와 종류별 target 형태, 탈퇴 actor 가림")
+    void responseJson() throws Exception {
+        Map<String, Object> mention = toJson(
+                new NotificationRow(900L, NotificationType.MENTION, 5L, "ACTIVE", "초보농부", null, 101L, 501L, null, NOW));
+        assertThat(mention)
+                .containsOnlyKeys("notificationId", "type", "actor", "target", "message", "read", "createdAt");
+        assertThat(mention.get("notificationId")).isEqualTo(900);
+        assertThat(mention.get("type")).isEqualTo("MENTION");
+        assertThat(mention.get("actor")).isEqualTo(actor(5, "초보농부", false));
+        assertThat(mention.get("target")).isEqualTo(Map.of("type", "POST", "postId", 101, "commentId", 501));
+        assertThat(mention.get("message")).isEqualTo("초보농부님이 댓글에서 회원님을 언급했어요.");
+        assertThat(mention.get("read")).isEqualTo(false);
+        assertThat(mention.get("createdAt")).isEqualTo("2026-12-01T15:00:00+09:00");
+
+        Map<String, Object> post = toJson(new NotificationRow(
+                1L, NotificationType.FOLLOWING_POST, 5L, "ACTIVE", "초보농부", "u", 101L, null, NOW, NOW));
+        assertThat(post.get("target")).isEqualTo(Map.of("type", "POST", "postId", 101));
+        assertThat(post.get("read")).isEqualTo(true);
+
+        Map<String, Object> follow = toJson(
+                new NotificationRow(2L, NotificationType.FOLLOW, 5L, "WITHDRAWN", "옛닉네임", "u", null, null, null, NOW));
+        assertThat(follow.get("actor")).isEqualTo(actor(null, "탈퇴한 회원", true));
+        Map<String, Object> memberTarget = new HashMap<>();
+        memberTarget.put("type", "MEMBER");
+        memberTarget.put("memberId", null);
+        assertThat(follow.get("target")).isEqualTo(memberTarget);
+        assertThat(follow.get("message")).isEqualTo("탈퇴한 회원님이 회원님을 팔로우했어요.");
+    }
+
+    @Test
+    @DisplayName("N-3 본문: read는 정확히 true만 허용")
+    void markReadBody() {
+        NotificationController.requireReadTrue(Map.of("read", true));
+        Map<String, Object> nullRead = new HashMap<>();
+        nullRead.put("read", null);
+        for (Map<String, Object> bad : List.of(
+                Map.<String, Object>of("read", false),
+                Map.<String, Object>of("read", "true"),
+                Map.<String, Object>of("read", 1),
+                Map.<String, Object>of(),
+                nullRead)) {
+            assertThatThrownBy(() -> NotificationController.requireReadTrue(bad))
+                    .isInstanceOf(InvalidRequestException.class)
+                    .satisfies(e -> assertThat(((InvalidRequestException) e)
+                                    .getErrors()
+                                    .get(0)
+                                    .field())
+                            .isEqualTo("read"));
+        }
+    }
+
+    private Map<String, Object> toJson(NotificationRow row) throws Exception {
+        String body = json.writeValueAsString(NotificationService.toResponse(row));
+        return json.readValue(body, new TypeReference<>() {});
+    }
+
+    private static Map<String, Object> actor(Integer memberId, String nickname, boolean withdrawn) {
+        Map<String, Object> actor = new HashMap<>();
+        actor.put("memberId", memberId);
+        actor.put("nickname", nickname);
+        actor.put("profileImageUrl", null);
+        actor.put("withdrawn", withdrawn);
+        return actor;
+    }
+
+    private List<NewNotification> captured() {
+        return captured(repository);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<NewNotification> captured(NotificationJdbcRepository repo) {
+        ArgumentCaptor<Collection<NewNotification>> captor = ArgumentCaptor.forClass(Collection.class);
+        verify(repo).insertAll(captor.capture(), eq(NOW));
+        return new ArrayList<>(captor.getValue());
+    }
+}

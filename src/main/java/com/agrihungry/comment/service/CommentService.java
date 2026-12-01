@@ -13,6 +13,7 @@ import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.global.response.PageParams;
 import com.agrihungry.global.response.PageResponse;
 import com.agrihungry.member.domain.MemberRole;
+import com.agrihungry.notification.service.NotificationWriter;
 import com.agrihungry.post.domain.Viewer;
 import com.agrihungry.post.dto.PostResponses.AuthorSummary;
 import java.time.Clock;
@@ -37,7 +38,7 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>삭제는 soft delete이며 목록에서 자리를 유지한다(페이지 {@code totalElements}에 포함, 게시글 {@code commentCount}에서 제외).
  *   <li>언급 ID는 중복을 한 번만 처리하고 요청 순서를 유지한다. 미존재·탈퇴 회원이 하나라도 있으면 404 {@code MEMBER_NOT_FOUND}이며 아무것도 저장하지 않는다.
  *   <li>쓰기는 W16과 같이 작성 회원 행을 공유 잠금으로 읽어 활성·최신 역할을 확인한다(JWT의 역할을 믿지 않는다). 탈퇴했으면 401 {@code AUTH_UNAUTHORIZED}.
- *   <li>알림(MENTION·COMMENT) 생성은 W35 범위이며 여기서 하지 않는다.
+ *   <li>알림(MENTION·COMMENT, W35)은 {@link NotificationWriter}가 같은 트랜잭션에서 저장한다. 댓글 저장이 롤백되면 알림도 남지 않는다.
  * </ul>
  */
 @Service
@@ -47,6 +48,7 @@ public class CommentService {
     static final String WITHDRAWN_NICKNAME = "탈퇴한 회원";
 
     private final CommentJdbcRepository comments;
+    private final NotificationWriter notifications;
     private final Clock clock;
 
     /** R-1. 게시글 확인·건수·페이지·언급을 한 읽기 트랜잭션(같은 스냅샷)에서 읽는다. */
@@ -79,6 +81,7 @@ public class CommentService {
         LocalDateTime now = now();
         long commentId = comments.insertComment(postId, memberId, content, now);
         comments.insertMentions(commentId, mentionMemberIds, now);
+        notifications.commentCreated(memberId, postId, commentId, mentionMemberIds, now);
         CommentRow row = comments.find(commentId).orElseThrow();
         return toResponses(List.of(row), actor).get(0);
     }

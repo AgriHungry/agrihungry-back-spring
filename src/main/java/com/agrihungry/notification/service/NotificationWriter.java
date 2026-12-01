@@ -1,0 +1,80 @@
+package com.agrihungry.notification.service;
+
+import com.agrihungry.notification.domain.NotificationType;
+import com.agrihungry.notification.repository.NotificationJdbcRepository;
+import com.agrihungry.notification.repository.NotificationJdbcRepository.NewNotification;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 원천 이벤트(팔로우·게시글·댓글)를 쓴 트랜잭션 안에서 알림을 저장한다(W35).
+ *
+ * <ul>
+ *   <li>{@link Propagation#MANDATORY}: 호출한 쓰기 트랜잭션에 참여한다. 원천 쓰기가 롤백되면 알림도 함께 롤백되고, 알림 저장이 실패하면 원천 쓰기도 롤백된다.
+ *       트랜잭션 밖에서 부르면 {@code IllegalTransactionStateException}이다.
+ *   <li>자기 자신에게는 알리지 않는다. 수신자는 쓰는 시점의 활성 회원이다.
+ *   <li>같은 수신자·같은 원천은 한 건이다. 댓글에서 게시글 작성자를 언급하면 COMMENT 대신 MENTION 한 건만 저장한다(15 D15 가안).
+ * </ul>
+ *
+ * 실시간 전달(N-5 SSE)은 W37 범위이며 여기서 하지 않는다.
+ */
+@Component
+@RequiredArgsConstructor
+public class NotificationWriter {
+
+    private final NotificationJdbcRepository notifications;
+
+    /** M-12 팔로우 성공. 두 회원은 호출자가 이미 활성으로 잠가 확인했다. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void followed(long followerId, long targetId, long followId, LocalDateTime now) {
+        if (followerId == targetId) {
+            return;
+        }
+        notifications.insertAll(
+                List.of(new NewNotification(targetId, followerId, NotificationType.FOLLOW, followId, null, null)), now);
+    }
+
+    /** P-4 게시글 작성. 작성자를 팔로우하는 활성 회원 모두에게 한 건씩. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void postCreated(long authorId, long postId, LocalDateTime now) {
+        List<NewNotification> batch = new ArrayList<>();
+        for (long follower : notifications.activeFollowerIds(authorId)) {
+            if (follower != authorId) {
+                batch.add(
+                        new NewNotification(follower, authorId, NotificationType.FOLLOWING_POST, postId, postId, null));
+            }
+        }
+        notifications.insertAll(batch, now);
+    }
+
+    /**
+     * R-2 댓글 작성. 언급 회원(활성 확인·중복 제거는 호출자가 했다)에게 MENTION, 게시글 작성자에게 COMMENT. 작성자가 언급되었으면 MENTION 한 건이다.
+     *
+     * @param mentionMemberIds 중복 제거된 활성 언급 회원(요청 순서)
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void commentCreated(
+            long commenterId, long postId, long commentId, List<Long> mentionMemberIds, LocalDateTime now) {
+        Map<Long, NotificationType> recipients = new LinkedHashMap<>();
+        for (long mentioned : mentionMemberIds) {
+            if (mentioned != commenterId) {
+                recipients.putIfAbsent(mentioned, NotificationType.MENTION);
+            }
+        }
+        notifications
+                .activePostAuthorId(postId)
+                .filter(author -> author != commenterId)
+                .ifPresent(author -> recipients.putIfAbsent(author, NotificationType.COMMENT));
+        List<NewNotification> batch = recipients.entrySet().stream()
+                .map(e -> new NewNotification(e.getKey(), commenterId, e.getValue(), commentId, postId, commentId))
+                .toList();
+        notifications.insertAll(batch, now);
+    }
+}

@@ -7,6 +7,8 @@ import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Repository;
 
 /**
@@ -76,15 +78,25 @@ public class FollowJdbcRepository {
     /**
      * 관계를 넣는다. 같은 관계가 이미 있으면 유일 키 {@code uk_follow_follower_id_following_id}가
      * {@link org.springframework.dao.DuplicateKeyException}을 던진다(동시 요청 포함).
+     *
+     * @return 생성된 관계 행 ID(알림 원천, W35)
      */
-    public void insert(long followerId, long followingId, LocalDateTime now) {
+    public long insert(long followerId, long followingId, LocalDateTime now) {
+        KeyHolder keys = new GeneratedKeyHolder();
         jdbc.update(
                 "INSERT INTO follow (follower_id, following_id, created_at, updated_at)"
                         + " VALUES (:follower, :following, :now, :now)",
                 new MapSqlParameterSource()
                         .addValue("follower", followerId)
                         .addValue("following", followingId)
-                        .addValue("now", now));
+                        .addValue("now", now),
+                keys,
+                new String[] {"id"});
+        Number key = keys.getKey();
+        if (key == null) {
+            throw new IllegalStateException("follow id was not generated");
+        }
+        return key.longValue();
     }
 
     /** 관계를 물리 삭제한다(hard delete). 지운 행 수(0 또는 1). */
