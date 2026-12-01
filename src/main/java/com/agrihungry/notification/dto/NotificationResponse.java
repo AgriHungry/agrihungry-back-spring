@@ -1,0 +1,48 @@
+package com.agrihungry.notification.dto;
+
+import com.agrihungry.notification.domain.NotificationType;
+import com.agrihungry.post.dto.PostResponses.AuthorSummary;
+
+/**
+ * N-1·N-3의 {@code Notification}(35 API 명세 v2 §6).
+ *
+ * @param actor {@code MemberSummary}. 탈퇴 회원은 {@code memberId:null, nickname:"탈퇴한 회원", profileImageUrl:null, withdrawn:true}
+ * @param target 종류별 대상. 삭제된 대상의 {@code target:null} 처리는 미정(15 D15)이라 현재는 저장된 ID를 그대로 내린다
+ * @param message 서버가 만든 표시 문구(가안)
+ */
+public record NotificationResponse(
+        long notificationId,
+        NotificationType type,
+        AuthorSummary actor,
+        Target target,
+        String message,
+        boolean read,
+        String createdAt) {
+
+    /** 대상. 종류별로 필드가 다르며 API v2 §6 표의 형태를 그대로 따른다. */
+    public sealed interface Target permits MemberTarget, PostTarget, CommentTarget {}
+
+    /** FOLLOW: {@code {type:"MEMBER", memberId}}. 탈퇴한 회원이면 공개 응답 규칙에 따라 {@code memberId:null}. */
+    public record MemberTarget(String type, Long memberId) implements Target {
+        public MemberTarget(Long memberId) {
+            this("MEMBER", memberId);
+        }
+    }
+
+    /** FOLLOWING_POST: {@code {type:"POST", postId}}. */
+    public record PostTarget(String type, long postId) implements Target {
+        public PostTarget(long postId) {
+            this("POST", postId);
+        }
+    }
+
+    /** COMMENT·MENTION: {@code {type:"POST", postId, commentId}}. */
+    public record CommentTarget(String type, long postId, long commentId) implements Target {
+        public CommentTarget(long postId, long commentId) {
+            this("POST", postId, commentId);
+        }
+    }
+
+    /** N-2. */
+    public record UnreadCount(long count) {}
+}

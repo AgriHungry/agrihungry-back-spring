@@ -118,6 +118,7 @@ class CommentApiIntegrationTest {
     @AfterEach
     void clean() {
         for (String table : List.of(
+                "notification",
                 "comment_mention",
                 "comment",
                 "post_like",

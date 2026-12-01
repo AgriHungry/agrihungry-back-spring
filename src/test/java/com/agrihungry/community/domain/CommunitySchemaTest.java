@@ -44,7 +44,14 @@ class CommunitySchemaTest {
     void cleanUp() {
         // FK가 삭제를 막으므로 자식부터 지운다. 다른 스키마 테스트의 member 정리를 방해하지 않도록 끝나고도 비운다.
         for (String table : List.of(
-                "post_daily_view", "post_like", "comment_mention", "comment", "post_image", "post", "social_account")) {
+                "notification",
+                "post_daily_view",
+                "post_like",
+                "comment_mention",
+                "comment",
+                "post_image",
+                "post",
+                "social_account")) {
             jdbc.update("DELETE FROM " + table);
         }
         jdbc.update("DELETE FROM member");

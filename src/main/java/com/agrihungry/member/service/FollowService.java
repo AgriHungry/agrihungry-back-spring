@@ -12,6 +12,7 @@ import com.agrihungry.member.dto.FollowResponses.MemberListItem;
 import com.agrihungry.member.repository.FollowJdbcRepository;
 import com.agrihungry.member.repository.FollowJdbcRepository.Direction;
 import com.agrihungry.member.repository.FollowJdbcRepository.MemberRow;
+import com.agrihungry.notification.service.NotificationWriter;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
@@ -57,6 +58,7 @@ public class FollowService {
     private static final String ACTIVE = "ACTIVE";
 
     private final FollowJdbcRepository follows;
+    private final NotificationWriter notifications;
     private final Clock clock;
 
     // ---------------------------------------------------------------- 목록(M-10·M-11)
@@ -101,11 +103,15 @@ public class FollowService {
             throw new BusinessException(ErrorCode.CANNOT_FOLLOW_SELF);
         }
         lockActive(viewerId, targetId);
+        LocalDateTime now = now();
+        long followId;
         try {
-            follows.insert(viewerId, targetId, now());
+            followId = follows.insert(viewerId, targetId, now);
         } catch (DuplicateKeyException e) {
             throw new BusinessException(ErrorCode.ALREADY_FOLLOWING);
         }
+        // 같은 트랜잭션: 관계가 롤백되면 FOLLOW 알림도 남지 않는다(W35).
+        notifications.followed(viewerId, targetId, followId, now);
         return new FollowResult(targetId, true, follows.countActiveFollowers(targetId));
     }
 
