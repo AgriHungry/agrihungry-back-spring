@@ -9,7 +9,11 @@
 - 근거: Notion 15 설계 착수 전 결정 사항(DB 구성 "확정 기준": MySQL · BE Flyway 소유 · ML 쓰기/BE 읽기), 가격 결정 DB(D17·D18·D19·D21·D22, SCRUM-40 행),
   35 API 명세 v2 §5 I-3·I-4. Notion을 직접 읽지 않고, ML 저장소의 git 추적 문서를 근거로 삼았다:
   `agrihungry-ml/docs/price-data-contract.md`(2026-11-30 Notion 대조), `kamis-source-contract.md`(원천 코드·단위 관측), `local-db-integration.md`(연동 순서·차단 요소 B1·B3).
-  ML의 적재 매핑 제안 `agrihungry-ml/docs/price-db-adapter-mapping.md`(이 문서의 이전 판을 해시로 고정해 작성됨)의 불일치 M3·M4·M8과 미결 A3~A5·A9를 반영했다.
+  ML의 적재 매핑 제안 `agrihungry-ml/docs/price-db-adapter-mapping.md`의 작성 중 판에서 보인 불일치·미결(M3·M4·M8, A3~A5·A9)을 반영했다.
+  **정정(2026-12-02, SCRUM-66, ML PR #17 검토 F2):** 병합된 매핑 문서(ML `dev` `d05ca24`, blob `55f19b07…`, PR #16 커밋 `d3bb416`)는
+  머리말에서 BE 문서를 "특정 리비전에 고정하지 않습니다"라고 적는다. 이전 판에 있던 "해시로 고정해 작성됨"은 병합본과 맞지 않아 지웠다.
+  병합본에서 M4·M8·A3·A4·A5·A9는 §9.1 "해소한 항목" 열에 "이전 …"으로만 남고(§0 W1·W2~W4·W5에 대응), M3은 병합본에 없다.
+  병합본의 현재 식별자는 §9.1 W1~W4, §9.2 M1·M2·M5, §9.3 A1·A2·A6~A8·A10·A11·M6·M7이다. ML 저장소 로컬 git 이력에서 매핑 문서의 병합 전 판은 확인되지 않았다(이 파일을 바꾼 커밋은 `d3bb416` 하나).
 - 스키마: `src/main/resources/db/migration/V202612011700__create_price.sql`
 - 검증: `src/test/java/com/agrihungry/price/PriceSchemaTest.java` (Testcontainers MySQL 8.4 + Flyway)
 
@@ -128,7 +132,15 @@ erDiagram
 | 그 날짜에 원천 행 없음(주말·비수기 등) | **행 없음** | — | — | — | — | 반환하지 않음(`MISSING`·휴장으로 채우지 않음) |
 | 휴장·미거래 | 만들지 않음 | — | — | — | — | `CLOSED`·`NO_TRADE`는 CHECK로 거부 |
 
-- 0원으로 바꾸지 않고 0원 유효 가격도 저장하지 않는다(W6, `TRADED`는 `price > 0`). 현재 ML 입력과 충돌하지 않는다: ML 정규화는 양의 정수 가격만 유효(VALID)로 통과시키고(`price-db-adapter-mapping.md` §3.1), `-`·빈값은 0으로 바꾸지 않는다(`kamis-source-contract.md` §4.2). 원천이 실제 0원을 보내면 그 시장 값은 유효 가격이 아니며, 다른 상태로 표현할지는 팀 교차 확인 대상이다.
+- 0원으로 바꾸지 않고 0원 유효 가격도 저장하지 않는다(W6, `TRADED`는 `price > 0`). 현재 ML 코드로 0원·소수 가격이 `TRADED`로 가지 않는 결과는 성립하지만,
+  걸러지는 위치는 정규화가 아니라 집계다(2026-12-02 정정, ML PR #17 검토 F3, ML `dev` `d05ca24` 코드로 확인):
+  - 정규화 `kamis_quality.parse_price`(`kamis_quality.py:81-96`)는 숫자(천 단위 쉼표 허용)와 선택적 소수부를 받는 정규식이라 `"0"`·`"1,234.5"`·`"1234.0"`을 **VALID**로 분류한다.
+    음수 기호 등 형식 밖 문자열은 `INVALID`(격리 `QUARANTINE_INVALID_PRICE`), `-`는 `DASH`, 빈값은 `EMPTY`이며 0으로 바꾸지 않는다(`kamis-source-contract.md` §4.2).
+    0·소수 VALID 행은 격리되지 않고 `market_rows.csv`에 `price_krw` = `"0"`·`"1234.5"`처럼 남는다.
+  - 지역 집계 `region_daily.aggregate`(`region_daily.py:163-169`)는 VALID 행의 `price_krw`가 숫자로만 된 문자열이 아니면 `VALID_WITHOUT_INTEGER_PRICE`, 정수가 0 이하이면
+    `NONPOSITIVE_PRICE`로 `AggregationError`를 내 **집계 실행 전체를 중단**한다(해당 시장만 빼는 격리가 아님). 그래서 0원 시장 하나가 있으면 그 입력 전체에서 실측 행이 나오지 않는다.
+  - 매핑 문서 §3.1의 "VALID는 양의 정수만 통과"도 같은 축약 표현이며 이 문서가 고치지 않는다(ML 문서).
+  - 원천 0원을 다른 상태로 표현할지, 실행 전체 중단을 유지할지는 정하지 않았다(팀 교차 확인 대상, 이 정정은 정책을 바꾸지 않는다).
 - 자료가 하나도 없는 유효 조합은 I-3에서 `latest:null, prices:[]`이다(행 0건).
 - `calc_rule_version`은 `COLLECTION_FAILED`에도 NOT NULL이다. 산출이 없는 행에 무엇을 적을지는 미결 #4에 포함한다.
 
@@ -290,6 +302,7 @@ BE 앱 계정은 가격 테이블에 SELECT면 충분하다(이 이슈 범위에
 | 17 | `active=false` 지역·품목에 실측·예측을 써도 되는가, 시장 관측일에 `-` 행을 포함하는가 | 강제 없음 | BE·ML (D17) |
 | 18 | 기존 `COLLECTION_FAILED` 행에 다른 실패 근거가 다시 기록될 때 `collection_ref` 갱신 여부 | 정하지 않음(W2는 유효 → 실패 덮기만 금지) | BE·ML |
 | 19 | 정정 승인자 역할(누가 승인하는가) | 기록 필드만 정함(§5.5) | 팀 |
+| 20 | (2026-12-02 추가, ML PR #17 검토 F8) §5.4 비교 값에 `collection_ref`가 들어 있어, 값·상태·시장 집합이 같은 재수집이 실행마다 다른 `collection_ref`를 채우면 "다른 값"이 되어 §5.5 승인된 정정을 요구하게 된다. W2 "같은 값 재실행은 변경 0행"과 어떻게 맞출지 정하지 않음. 현재는 매핑 §9.2 M5(형식 결정 전 `TRADED`/`MISSING`의 `collection_ref`는 `NULL`)로 드러나지 않음 | 비교 값 집합·W2 그대로(변경 없음) | BE·ML (#5·#18, 매핑 A10·A11과 함께) |
 
 ## 9. 검증
 
@@ -300,6 +313,10 @@ BE 앱 계정은 가격 테이블에 SELECT면 충분하다(이 이슈 범위에
 - 시장: UNKNOWN 지역 + 원문 이름 유일, 다른 지역·대소문자·끝 공백·같은 이름 CONFIRMED는 별개 행(병합 없음), 공식 코드 지역 내 유일, 상태·코드 조합 CHECK, CONFIRMED 행의 UNKNOWN 키는 NULL.
 - 실측: 중앙값 `2985.5` 정확 저장, 상태별 가격(0원 거부)·시장 수·`collection_ref` CHECK, `CLOSED`·`NO_TRADE`·소문자 상태 거부, 날짜 키 유일, 사용 시장 이력의 지역 일치(복합 FK).
 - 예측: 배치 키 유일, `SUCCEEDED` 생성 시각 필수, 같은 기준일 재생성 허용, 결과 유일 키, 결과 있는 배치 삭제 거부, 구간 순서 CHECK, 양수 CHECK(`0.0000`·음수 예측값·0 구간 거부, `0.0001` 허용), 6.3 선택 쿼리(재생성 우선·백필 무시·FAILED/RUNNING·조건 불일치 배치 제외).
+
+2026-12-02 문서 정정(SCRUM-66)의 근거 확인: ML 로컬 저장소 `d05ca24`(PR #17 병합, fetch 없음)를 `git show`로 읽고, 그 커밋의 `src`를 저장소 밖에 풀어
+`parse_price`·`aggregate`를 직접 호출해 §5.2 서술을 확인했다(`parse_price("0")`·`("1,234.5")` = VALID, 집계 `NONPOSITIVE_PRICE`·`VALID_WITHOUT_INTEGER_PRICE`, 10건 통과).
+이 정정은 문서만 바꾸며 마이그레이션·테스트·코드·실제 DB 상태와 무관하고, 팀 전체 승인을 뜻하지 않는다.
 
 스키마 테스트가 다루지 않는 것: §5.4 재실행·§5.5 정정·W5 변환과 거부 시 트랜잭션 중단은 적재기 규칙이라 적재기 구현 때 그 테스트로 검증한다(적재기는 이 이슈 범위 밖).
 Docker가 없으면 이 테스트는 건너뛰어진다(`disabledWithoutDocker`).
