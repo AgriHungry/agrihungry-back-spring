@@ -117,7 +117,7 @@ erDiagram
 | `valid_market_count` | SMALLINT UNSIGNED | N | 중앙값에 쓴 유효 시장 수 |
 | `missing_market_count` | SMALLINT UNSIGNED | N | 그날 원천 가격이 `-`인 시장 수 |
 | `calc_rule_version` | VARCHAR(40) as_cs | N | 대표값 산출 규칙 버전(ML 발급). 표시 규칙 버전과 별개. 값 자체는 미정(ML 실험의 `REGION_MEDIAN_V1_PROVISIONAL`은 실험용 이름) |
-| `collection_ref` | VARCHAR(128) as_cs | Y | 근거 수집 실행·시도 식별자(ML 발급, 예: manifest 식별자). `COLLECTION_FAILED`는 필수, 다른 상태는 선택 |
+| `collection_ref` | VARCHAR(128) as_cs | Y | 근거 수집 실행·시도 식별자. 발급 주체·형식은 미결(#5·#20). `COLLECTION_FAILED`는 필수, 다른 상태는 선택 |
 
 - 유일 키: `(region_id, item_id, price_date)`. I-3 기간 조회와 D33 "직전 유효 거래가" 조회가 이 키의 범위 스캔이다.
 - 시장 단위 `-`와 지역 대표값 `MISSING`은 다르다. 그날 일부 시장만 `-`면 나머지 유효 시장의 중앙값으로 `TRADED`이고 `-` 수만 기록한다.
@@ -153,13 +153,15 @@ PK `(daily_actual_id, source_market_id)`, `region_id`를 함께 저장해 복합
 ### 5.4 재실행 규칙 (W2, 같은 키 `(region_id, item_id, price_date)`)
 
 내용 비교 값 = `status`, `price`, `valid_market_count`, `missing_market_count`, `calc_rule_version`, 사용 시장 집합(링크의 `source_market_id` 집합).
-`collection_ref`는 근거 식별자이며 **내용 비교 값에 넣지 않는다**(2026-12-02 SCRUM-40 정정: Notion `SCRUM-40 · collection_ref 발급과 실측 정정 경계`에서 경민님이 채택한 방향 — `collection_ref`만 다르고 가격·상태·사용 시장·산출 규칙이 같으면 실측 행을 유지하고 수집 이력만 기록한다. 같은 Notion 행이 `논의 중`이고 BE·ML 공동 확인 전이라 팀 합의가 아니다). `COLLECTION_FAILED` 행의 `collection_ref` 비교는 이 규칙이 아니라 미결 #18을 따른다.
+`collection_ref`는 근거 식별자이며, **기존 `TRADED`/`MISSING` 행의 내용 비교 값에는 넣지 않는다**(2026-12-02 SCRUM-40: Notion `SCRUM-40 · collection_ref 발급과 실측 정정 경계`에서 경민님이 채택한 방향 — `collection_ref`만 다르고 가격·상태·사용 시장·산출 규칙이 같으면 실측 행을 유지하고 수집 이력만 기록한다. 같은 Notion 행이 `논의 중`이고 BE·ML 공동 확인 전이라 팀 합의가 아니다).
+이 "변경 0행" 규칙은 **기존 `TRADED`/`MISSING` 행에만** 적용한다. 기존 `COLLECTION_FAILED` 행에 다른 실패 근거가 다시 오는 경우는 이 규칙으로 읽지 않고 미결 #18로 분리한다(실패 행은 가격 NULL·시장 수 0·0·링크 0이라 `collection_ref` 말고는 비교 값이 달라질 일이 거의 없어, 이 규칙을 확장하면 #18이 사실상 결정된다).
 
 | 기존 → 새 입력 | 동작 |
 | --- | --- |
 | 없음 → 무엇이든 | 실측 INSERT + 링크 INSERT (한 트랜잭션) |
-| 내용 비교 값이 모두 같음(`collection_ref`가 같든 다르든) | **변경 0행** — `updated_at`도 바꾸지 않는다(단순 `ON DUPLICATE KEY UPDATE updated_at=…` 금지). 값 비교 후 같으면 쓰지 않는다. `TRADED`/`MISSING` 행의 기존 `collection_ref`(NULL 포함)를 그대로 두고, 새 `collection_ref`는 수집 감사 산출물(§5.5 보관 위치)에 수집 이력으로만 남긴다 |
-| `COLLECTION_FAILED` → `TRADED`/`MISSING` | 허용. 실측 UPDATE(새 근거 `collection_ref` 포함) + 새 링크 INSERT (한 트랜잭션). 정정 승인 불필요 |
+| 기존 `TRADED`/`MISSING`과 내용 비교 값이 모두 같음(`collection_ref`가 같든 다르든·NULL이든) | **변경 0행** — `updated_at`도 바꾸지 않는다(단순 `ON DUPLICATE KEY UPDATE updated_at=…` 금지). 값 비교 후 같으면 쓰지 않는다. 기존 `collection_ref`(NULL 포함)를 그대로 두고, 새 `collection_ref`는 수집 감사 산출물(§5.5 보관 위치)에 수집 이력으로만 남긴다 |
+| `COLLECTION_FAILED` → `TRADED`/`MISSING` | 허용. 실측 UPDATE + 새 링크 INSERT (한 트랜잭션). 정정 승인 불필요. 이때 행의 `collection_ref`에 저장할 값(실패 때 값 유지·새 식별자·NULL 중 무엇인지)은 **미결** — `collection_ref` 형식·근거를 BE·ML이 공동 확인하기 전까지 정하지 않는다(#5·#20) |
+| `COLLECTION_FAILED` → `COLLECTION_FAILED`(다른 실패 근거가 다시 옴) | **정하지 않음**(#18). 위 `TRADED`/`MISSING`의 "변경 0행" 행을 확장하지 않는다. `collection_ref` 갱신 여부·`updated_at` 처리는 미결 |
 | `TRADED`/`MISSING` → `COLLECTION_FAILED` | **쓰지 않는다.** 나중 실패는 기존 값을 덮지 않으며, 실패 사실은 수집 감사 산출물에만 남는다 |
 | `TRADED`/`MISSING`의 내용 비교 값이 다른 새 값 | 자동 적용하지 않는다. **승인된 정정(§5.5)**으로만 적용하고, 승인 전에는 쓰지 않고 보고한다 |
 | 기존 행이 이번 입력에 없음 | 손대지 않는다(실측 DELETE 권한 없음) |
@@ -301,9 +303,9 @@ BE 앱 계정은 가격 테이블에 SELECT면 충분하다(이 이슈 범위에
 | 15 | ~~0원 유효 가격·저장 금액 부호~~ (원천 0원을 다른 상태로 표현할지는 교차 확인 대상, §5.2) | → W6 | — |
 | 16 | 같은 `batch_key` 재시도 시 `RUNNING`/`FAILED` 처리, 오래된 `RUNNING` 정리, `SUCCEEDED` 되돌림 금지. (W5 거부 시 처리는 → W5: 결과 쓰기 트랜잭션 전체 중단, 배치는 `SUCCEEDED` 불가, §6.2) | 스키마 강제 없음 | BE·ML |
 | 17 | `active=false` 지역·품목에 실측·예측을 써도 되는가, 시장 관측일에 `-` 행을 포함하는가 | 강제 없음 | BE·ML (D17) |
-| 18 | 기존 `COLLECTION_FAILED` 행에 다른 실패 근거가 다시 기록될 때 `collection_ref` 갱신 여부 | 정하지 않음(W2는 유효 → 실패 덮기만 금지) | BE·ML |
+| 18 | 기존 `COLLECTION_FAILED` 행에 다른 실패 근거가 다시 기록될 때 `collection_ref` 갱신 여부·`updated_at` 처리 | 정하지 않음(W2는 유효 → 실패 덮기만 금지). §5.4의 `TRADED`/`MISSING` "변경 0행" 규칙은 이 경우에 적용하지 않는다 | BE·ML |
 | 19 | 정정 승인자 역할(누가 승인하는가) | 기록 필드만 정함(§5.5) | 팀 |
-| 20 | (2026-12-02 추가, ML PR #17 검토 F8; 같은 날 SCRUM-40 방향 반영) 이전에는 §5.4 비교 값에 `collection_ref`가 들어 있어, 값·상태·시장 집합이 같은 재수집이 실행마다 다른 `collection_ref`를 채우면 "다른 값"이 되어 §5.5 승인된 정정을 요구했다. **방향(경민님 채택, Notion `논의 중`, 공동 확인 전):** `collection_ref`만 다르면 실측 행을 유지하고 수집 이력만 기록 → §5.4가 `collection_ref`를 내용 비교 값에서 뺐다. **여전히 미결:** `collection_ref` 형식·발급 담당, 기존 `NULL` 행에 첫 `collection_ref`를 채울지(지금은 채우지 않음), 수집 이력을 감사 산출물 어디에 어떤 키로 남길지, `collectedAt`의 출처(DB에 근거 컬럼 없음). ML 매핑 문서 §5.3은 아직 `collection_ref`를 비교 값에 포함한다(ML 문서, 이 변경이 고치지 않음) | 내용 비교 값에서 `collection_ref` 제외(§5.4) | BE·ML (#5·#18, 매핑 A10·A11과 함께) |
+| 20 | (2026-12-02 추가, ML PR #17 검토 F8; 같은 날 SCRUM-40 방향 반영) 이전에는 §5.4 비교 값에 `collection_ref`가 들어 있어, 값·상태·시장 집합이 같은 재수집이 실행마다 다른 `collection_ref`를 채우면 "다른 값"이 되어 §5.5 승인된 정정을 요구했다. **방향(경민님 채택, Notion `논의 중`, 공동 확인 전):** 기존 `TRADED`/`MISSING` 행에서 `collection_ref`만 다르면 실측 행을 유지하고 수집 이력만 기록한다(§5.4). 기존 `COLLECTION_FAILED` 행의 반복 실패에는 확장하지 않는다(#18). **여전히 미결:** `collection_ref` 형식·발급 담당, `COLLECTION_FAILED` → `TRADED`/`MISSING` 때 행에 저장할 `collection_ref` 값, 기존 `NULL` 행에 첫 `collection_ref`를 채울지(지금은 채우지 않음), 수집 이력을 감사 산출물 어디에 어떤 키로 남길지, `collectedAt`의 출처(DB에 근거 컬럼 없음) | 기존 `TRADED`/`MISSING`의 내용 비교 값에서 `collection_ref` 제외(§5.4) | BE·ML (#5·#18, 매핑 A10·A11과 함께) |
 
 ## 9. 검증
 
@@ -322,4 +324,5 @@ BE 앱 계정은 가격 테이블에 SELECT면 충분하다(이 이슈 범위에
 스키마 테스트가 다루지 않는 것: §5.4 재실행·§5.5 정정·W5 변환과 거부 시 트랜잭션 중단은 적재기 규칙이라 적재기 구현 때 그 테스트로 검증한다(적재기는 이 이슈 범위 밖).
 Docker가 없으면 이 테스트는 건너뛰어진다(`disabledWithoutDocker`).
 
-2026-12-02 문서 정정(SCRUM-40 운영 계약 대조): §5.4·§5.5·§8 #20만 바꿨다. 근거는 Notion `SCRUM-40 · collection_ref 발급과 실측 정정 경계`(경민님 채택, `논의 중`)이며 마이그레이션·테스트·코드·실제 DB와 무관하고 팀 전체 승인을 뜻하지 않는다. 현재 구현(`dev` `424d449`에는 가격 스키마 마이그레이션·`PriceSchemaTest`만 있고 적재기·가격 API 코드는 없다. PR #16 `b204710`의 조회 코드는 쓰기 SQL이 없다)과 제안된 운영 정책을 구분한다.
+2026-12-02 문서 정정(SCRUM-40): §5.4·§8 #18·#20과 `collection_ref` 컬럼 설명만 바꿨다. 근거는 Notion `SCRUM-40 · collection_ref 발급과 실측 정정 경계`(경민님 채택, `논의 중`)와 ML 매핑 문서 개정의 검토(ML `a877dfc`: §5.3 "같은 내용 무변경" 행은 `TRADED`/`MISSING`에만 적용, 반복 실패는 #18)이며, 마이그레이션·테스트·코드·실제 DB와 무관하고 팀 전체 승인을 뜻하지 않는다. 이 변경으로 운영 매핑·목록·`collection_ref` 발급 형식·정정 승인자·적재 구현은 확정되지 않는다.
+현재 구현은 가격 스키마 마이그레이션과 `PriceSchemaTest`뿐이고 적재기 쓰기 코드는 없다. §5.4·§5.5는 적재기를 만들 때 따를 계약 방향이며 구현·검증된 동작이 아니다. §5.5 정정 기록의 `before`/`after` 값(`collection_ref` 포함)은 이 정정으로 바뀌지 않았다.
