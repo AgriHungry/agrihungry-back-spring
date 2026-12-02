@@ -22,6 +22,12 @@ public final class PostResponses {
 
     public record ImageRef(long imageId, String url) {}
 
+    /**
+     * P-3 응답. {@code url}은 업로더 전용 미리보기 경로(Authorization 필요), {@code expiresAt}은 임시 업로드 만료 시각({@code +09:00}). 만료 전 P-4·P-5의
+     * {@code imageIds}로 첨부해야 한다.
+     */
+    public record UploadedImage(long imageId, String url, String expiresAt) {}
+
     public record PostRef(long postId, String title) {}
 
     public record PostSummary(

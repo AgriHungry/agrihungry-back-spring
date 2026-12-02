@@ -8,7 +8,7 @@ import com.agrihungry.global.response.PageResponse;
 import com.agrihungry.member.domain.MemberRole;
 import com.agrihungry.post.catalog.ItemCatalog;
 import com.agrihungry.post.catalog.ItemCatalog.CatalogItem;
-import com.agrihungry.post.config.ImageUrlResolver;
+import com.agrihungry.post.config.PostImageUrls;
 import com.agrihungry.post.domain.PostFilter;
 import com.agrihungry.post.domain.PostSort;
 import com.agrihungry.post.domain.Viewer;
@@ -49,7 +49,7 @@ public class PostQueryService {
 
     private final PostJdbcRepository posts;
     private final ItemCatalog catalog;
-    private final ImageUrlResolver imageUrls;
+    private final PostImageUrls imageUrls;
 
     @Transactional(readOnly = true)
     public PageResponse<PostSummary> list(PostFilter filter, PostSort sort, PageParams page) {
@@ -90,7 +90,7 @@ public class PostQueryService {
         DetailRow row =
                 posts.detail(postId, viewerId).orElseThrow(() -> new BusinessException(ErrorCode.POST_NOT_FOUND));
         List<ImageRef> images = posts.images(postId).stream()
-                .map(image -> new ImageRef(image.id(), imageUrls.url(image.objectKey())))
+                .map(image -> new ImageRef(image.id(), imageUrls.url(image.id(), image.storage(), image.objectKey())))
                 .toList();
         PostRef prev = posts.previous(row.createdAt(), row.id())
                 .map(PostQueryService::ref)
@@ -139,7 +139,12 @@ public class PostQueryService {
                 item(row.itemId(), row.itemId() == null ? null : items.get(row.itemId())),
                 row.title(),
                 excerpt(row.content()),
-                row.thumbnailKey() == null ? null : imageUrls.url(row.thumbnailKey()),
+                row.thumbnail() == null
+                        ? null
+                        : imageUrls.url(
+                                row.thumbnail().id(),
+                                row.thumbnail().storage(),
+                                row.thumbnail().objectKey()),
                 new AuthorSummary(
                         withdrawn ? null : author.memberId(),
                         withdrawn ? WITHDRAWN_NICKNAME : author.nickname(),
