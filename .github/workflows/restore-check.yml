@@ -1,0 +1,60 @@
+# SCRUM-79: 깨끗한 GitHub-hosted 러너에서 합성 MySQL 백업을 새 일회용 대상에 복원해 확인한다. 운영 복구 준비의 증거가 아니다.
+# 필수 체크가 아니다(paths 필터가 있어 ruleset의 필수 체크로 지정하지 않는다).
+# 저장소·조직 Secrets는 쓰지 않고, 덤프는 아티팩트로 올리지 않는다.
+# 단계 구현: scripts/ci/restore-check.sh (scripts/ci/deploy-stack-check.sh의 함수를 재사용)
+name: restore-check
+
+on:
+  pull_request:
+    branches: [main, dev]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - deploy/**
+      - scripts/ci/deploy-stack-check.sh
+      - scripts/ci/restore-check.sh
+      - scripts/ci/restore-check-seed.sql
+      - .github/workflows/restore-check.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: restore-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build image (Dockerfile)
+        run: bash scripts/ci/restore-check.sh build
+
+      - name: Source stack (Flyway schema, synthetic example data)
+        run: bash scripts/ci/restore-check.sh source
+
+      - name: Backup with restricted account
+        run: bash scripts/ci/restore-check.sh backup
+
+      - name: Restore into a new disposable target
+        run: bash scripts/ci/restore-check.sh restore
+
+      - name: Verify restored target (schema, data, Flyway history, app boot)
+        run: bash scripts/ci/restore-check.sh verify
+
+      - name: Diagnose (service state and masked log tail)
+        if: failure()
+        run: bash scripts/ci/restore-check.sh diagnose
+
+      # 이 실행의 compose 프로젝트(agrihungry-restore-<run id>-<attempt>-src·dst)에만 한정한다.
+      - name: Cleanup (this run only)
+        if: always()
+        run: |
+          [ -f scripts/ci/restore-check.sh ] || exit 0
+          bash scripts/ci/restore-check.sh cleanup
