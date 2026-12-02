@@ -152,20 +152,21 @@ PK `(daily_actual_id, source_market_id)`, `region_id`를 함께 저장해 복합
 
 ### 5.4 재실행 규칙 (W2, 같은 키 `(region_id, item_id, price_date)`)
 
-비교 대상 값 = `status`, `price`, `valid_market_count`, `missing_market_count`, `calc_rule_version`, `collection_ref`, 사용 시장 집합(링크의 `source_market_id` 집합).
+내용 비교 값 = `status`, `price`, `valid_market_count`, `missing_market_count`, `calc_rule_version`, 사용 시장 집합(링크의 `source_market_id` 집합).
+`collection_ref`는 근거 식별자이며 **내용 비교 값에 넣지 않는다**(2026-12-02 SCRUM-40 정정: Notion `SCRUM-40 · collection_ref 발급과 실측 정정 경계`에서 경민님이 채택한 방향 — `collection_ref`만 다르고 가격·상태·사용 시장·산출 규칙이 같으면 실측 행을 유지하고 수집 이력만 기록한다. 같은 Notion 행이 `논의 중`이고 BE·ML 공동 확인 전이라 팀 합의가 아니다). `COLLECTION_FAILED` 행의 `collection_ref` 비교는 이 규칙이 아니라 미결 #18을 따른다.
 
 | 기존 → 새 입력 | 동작 |
 | --- | --- |
 | 없음 → 무엇이든 | 실측 INSERT + 링크 INSERT (한 트랜잭션) |
-| 비교 값이 모두 같음 | **변경 0행** — `updated_at`도 바꾸지 않는다(단순 `ON DUPLICATE KEY UPDATE updated_at=…` 금지). 값 비교 후 같으면 쓰지 않는다 |
+| 내용 비교 값이 모두 같음(`collection_ref`가 같든 다르든) | **변경 0행** — `updated_at`도 바꾸지 않는다(단순 `ON DUPLICATE KEY UPDATE updated_at=…` 금지). 값 비교 후 같으면 쓰지 않는다. `TRADED`/`MISSING` 행의 기존 `collection_ref`(NULL 포함)를 그대로 두고, 새 `collection_ref`는 수집 감사 산출물(§5.5 보관 위치)에 수집 이력으로만 남긴다 |
 | `COLLECTION_FAILED` → `TRADED`/`MISSING` | 허용. 실측 UPDATE(새 근거 `collection_ref` 포함) + 새 링크 INSERT (한 트랜잭션). 정정 승인 불필요 |
 | `TRADED`/`MISSING` → `COLLECTION_FAILED` | **쓰지 않는다.** 나중 실패는 기존 값을 덮지 않으며, 실패 사실은 수집 감사 산출물에만 남는다 |
-| `TRADED`/`MISSING`의 비교 값이 다른 새 값 | 자동 적용하지 않는다. **승인된 정정(§5.5)**으로만 적용하고, 승인 전에는 쓰지 않고 보고한다 |
+| `TRADED`/`MISSING`의 내용 비교 값이 다른 새 값 | 자동 적용하지 않는다. **승인된 정정(§5.5)**으로만 적용하고, 승인 전에는 쓰지 않고 보고한다 |
 | 기존 행이 이번 입력에 없음 | 손대지 않는다(실측 DELETE 권한 없음) |
 
 ### 5.5 승인된 정정 (W3) — 감사 기록 계약
 
-정정 = 기존 `TRADED`/`MISSING` 행의 비교 값(§5.4)을 바꾸는 것(재수집 결과 차이, 산출 규칙 개정, 사용 시장 집합 변경 포함).
+정정 = 기존 `TRADED`/`MISSING` 행의 내용 비교 값(§5.4)을 바꾸는 것(재수집 결과 차이, 산출 규칙 개정, 사용 시장 집합 변경 포함). `collection_ref`만 바꾸는 재수집은 정정이 아니다.
 
 **보관 위치:** 새 DB 테이블이나 새 외부 저장소를 만들지 않는다. 기존 수집 감사 산출물(ML의 원천 보존 경로: 인증값 제거 원본 + manifest + 체크섬,
 git 제외·접근 제한, 배타 생성으로 쓰고 덮어쓰거나 지우지 않음)에 정정 기록 파일을 같은 규칙으로 추가한다. 통합 단계의 접근 제한 저장소·외부 백업은
@@ -302,7 +303,7 @@ BE 앱 계정은 가격 테이블에 SELECT면 충분하다(이 이슈 범위에
 | 17 | `active=false` 지역·품목에 실측·예측을 써도 되는가, 시장 관측일에 `-` 행을 포함하는가 | 강제 없음 | BE·ML (D17) |
 | 18 | 기존 `COLLECTION_FAILED` 행에 다른 실패 근거가 다시 기록될 때 `collection_ref` 갱신 여부 | 정하지 않음(W2는 유효 → 실패 덮기만 금지) | BE·ML |
 | 19 | 정정 승인자 역할(누가 승인하는가) | 기록 필드만 정함(§5.5) | 팀 |
-| 20 | (2026-12-02 추가, ML PR #17 검토 F8) §5.4 비교 값에 `collection_ref`가 들어 있어, 값·상태·시장 집합이 같은 재수집이 실행마다 다른 `collection_ref`를 채우면 "다른 값"이 되어 §5.5 승인된 정정을 요구하게 된다. W2 "같은 값 재실행은 변경 0행"과 어떻게 맞출지 정하지 않음. 현재는 매핑 §9.2 M5(형식 결정 전 `TRADED`/`MISSING`의 `collection_ref`는 `NULL`)로 드러나지 않음 | 비교 값 집합·W2 그대로(변경 없음) | BE·ML (#5·#18, 매핑 A10·A11과 함께) |
+| 20 | (2026-12-02 추가, ML PR #17 검토 F8; 같은 날 SCRUM-40 방향 반영) 이전에는 §5.4 비교 값에 `collection_ref`가 들어 있어, 값·상태·시장 집합이 같은 재수집이 실행마다 다른 `collection_ref`를 채우면 "다른 값"이 되어 §5.5 승인된 정정을 요구했다. **방향(경민님 채택, Notion `논의 중`, 공동 확인 전):** `collection_ref`만 다르면 실측 행을 유지하고 수집 이력만 기록 → §5.4가 `collection_ref`를 내용 비교 값에서 뺐다. **여전히 미결:** `collection_ref` 형식·발급 담당, 기존 `NULL` 행에 첫 `collection_ref`를 채울지(지금은 채우지 않음), 수집 이력을 감사 산출물 어디에 어떤 키로 남길지, `collectedAt`의 출처(DB에 근거 컬럼 없음). ML 매핑 문서 §5.3은 아직 `collection_ref`를 비교 값에 포함한다(ML 문서, 이 변경이 고치지 않음) | 내용 비교 값에서 `collection_ref` 제외(§5.4) | BE·ML (#5·#18, 매핑 A10·A11과 함께) |
 
 ## 9. 검증
 
@@ -320,3 +321,5 @@ BE 앱 계정은 가격 테이블에 SELECT면 충분하다(이 이슈 범위에
 
 스키마 테스트가 다루지 않는 것: §5.4 재실행·§5.5 정정·W5 변환과 거부 시 트랜잭션 중단은 적재기 규칙이라 적재기 구현 때 그 테스트로 검증한다(적재기는 이 이슈 범위 밖).
 Docker가 없으면 이 테스트는 건너뛰어진다(`disabledWithoutDocker`).
+
+2026-12-02 문서 정정(SCRUM-40 운영 계약 대조): §5.4·§5.5·§8 #20만 바꿨다. 근거는 Notion `SCRUM-40 · collection_ref 발급과 실측 정정 경계`(경민님 채택, `논의 중`)이며 마이그레이션·테스트·코드·실제 DB와 무관하고 팀 전체 승인을 뜻하지 않는다. 현재 구현(`dev` `424d449`에는 가격 스키마 마이그레이션·`PriceSchemaTest`만 있고 적재기·가격 API 코드는 없다. PR #16 `b204710`의 조회 코드는 쓰기 SQL이 없다)과 제안된 운영 정책을 구분한다.
