@@ -28,6 +28,11 @@ spring:
       password: ${REDIS_PASSWORD:}
   jackson:
     time-zone: Asia/Seoul
+  servlet:
+    multipart:
+      # 컨테이너 단계 상한. 파일 한도는 app.image.max-bytes와 같게 두고, 요청 한도는 multipart 경계·헤더 여유만 더한다.
+      max-file-size: 20000000B
+      max-request-size: 20100000B
 
 server:
   port: ${SERVER_PORT:8080}
@@ -52,6 +57,50 @@ app:
     # 최종 이미지 공개 URL 접두어(http(s) 절대 URL). 비어 있으면 이미지 url은 null로 내려간다. 값을 임의로 정하지 않는다.
     image-base-url: ${COMMUNITY_IMAGE_BASE_URL:}
     # W26 카탈로그 확정 전 품목 설정(app.community.items[n].id/name). 운영 기본은 비어 있다.
+  image:
+    # 이미지 한 장 최대 바이트(확정: 20 MB). [임시] 10^6/2^20 환산은 D11 미결이라 두 해석 모두를 넘지 않는 보수적 값 20,000,000을 둔다.
+    # D11 확정 시 이 값과 위 spring.servlet.multipart 한도를 함께 바꾼다. 초과는 413 IMAGE_TOO_LARGE.
+    max-bytes: 20000000
+    # none(기본): 업로드가 503 IMAGE_STORAGE_UNAVAILABLE로 실패하고 아무 곳에도 쓰지 않는다.
+    # local: 로컬 개발 전용 디렉터리 저장. local 프로필이 아니면 기동을 거부한다.
+    # r2: Cloudflare R2. 명시적으로 IMAGE_STORAGE=r2와 아래 R2_* 값을 모두 줘야 한다(하나라도 없으면 기동 거부).
+    # 업로드에는 공개 URL 접두어(app.community.image-base-url)도 필요하다. 비어 있으면 저장 전에 503이다.
+    storage: ${IMAGE_STORAGE:none}
+    r2:
+      account-id: ${R2_ACCOUNT_ID:}
+      bucket: ${R2_BUCKET:}
+      # 비밀 값. 환경 변수로만 주입하고 커밋·로그에 남기지 않는다.
+      access-key-id: ${R2_ACCESS_KEY_ID:}
+      secret-access-key: ${R2_SECRET_ACCESS_KEY:}
+      # 선택: 관할 구역 엔드포인트 등. 비우면 https://<account-id>.r2.cloudflarestorage.com
+      endpoint: ${R2_ENDPOINT:}
+      connect-timeout: 5s
+      socket-timeout: 30s
+      api-call-attempt-timeout: 60s
+      api-call-timeout: 120s
+  post-image:
+    # 게시글 이미지(P-3·P-9·P-4·P-5 첨부, D11). 기본 none = 꺼짐(P-3은 503, 새 첨부 불가). 명시적으로 켠다.
+    # local: local 프로필 전용 디렉터리(프로필 디렉터리와 달라야 함). r2: 비공개 버킷(공개 프로필 버킷과 달라야 함, 공개 접근 끔).
+    storage: ${POST_IMAGE_STORAGE:none}
+    local-directory: ${POST_IMAGE_LOCAL_DIRECTORY:}
+    # 이미지 URL 접두어 = API 서버 공개 origin(경로 없음). 저장소를 켜면 필수. 요청 Host 헤더로 URL을 만들지 않는다.
+    public-base-url: ${POST_IMAGE_PUBLIC_BASE_URL:}
+    r2:
+      account-id: ${POST_IMAGE_R2_ACCOUNT_ID:}
+      bucket: ${POST_IMAGE_R2_BUCKET:}
+      # 비밀 값. 환경 변수로만 주입한다. 해당 비공개 버킷 Object Read & Write 전용 토큰을 권장한다.
+      access-key-id: ${POST_IMAGE_R2_ACCESS_KEY_ID:}
+      secret-access-key: ${POST_IMAGE_R2_SECRET_ACCESS_KEY:}
+      endpoint: ${POST_IMAGE_R2_ENDPOINT:}
+      connect-timeout: 5s
+      socket-timeout: 30s
+      api-call-attempt-timeout: 60s
+      api-call-timeout: 120s
+    maintenance:
+      # 만료(24h) 임시 업로드 정리 + 삭제 대기열 처리. 저장소가 none이면 실행돼도 아무것도 하지 않는다. 간격은 ISO-8601(PT1M).
+      enabled: ${POST_IMAGE_MAINTENANCE_ENABLED:true}
+      interval: PT1M
+      batch-size: 100
   price:
     read-api:
       # 가격 조회 API(I-0~I-3). 기본 꺼짐(503 PRICE_API_UNAVAILABLE). 지역 × 품목 제공 여부 등 계약 공백이 남아 있어 개발·테스트 전용으로만
@@ -81,3 +130,7 @@ app:
   auth:
     cookie:
       secure: ${AUTH_COOKIE_SECURE:false}
+  image:
+    # 로컬에서 디렉터리에 저장해 보려면 IMAGE_STORAGE=local, 저장소 밖의 절대 경로 IMAGE_LOCAL_DIRECTORY,
+    # COMMUNITY_IMAGE_BASE_URL(응답 URL 접두어. local 저장소는 파일을 서빙하지 않는다)을 함께 준다.
+    local-directory: ${IMAGE_LOCAL_DIRECTORY:}

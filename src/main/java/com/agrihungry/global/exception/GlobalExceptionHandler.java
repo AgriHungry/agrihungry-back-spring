@@ -18,6 +18,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.ServletWebRequest;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 /**
@@ -83,6 +85,23 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                                 result.getMethodParameter().getParameterName(), error.getDefaultMessage())))
                 .toList();
         return problemResponse(ProblemDetails.of(ErrorCode.INVALID_INPUT, null, path(request), errors), headers);
+    }
+
+    /*
+     * multipart 파싱 오류. multipart를 받는 API는 이미지 업로드(M-3)뿐이므로 이미지 오류 코드로 응답한다. 새 multipart API가 생기면 경로별로 나눈다.
+     */
+
+    /** 컨테이너 multipart 한도({@code spring.servlet.multipart.*}) 초과. 애플리케이션 검증({@code app.image.max-bytes})과 같은 413. */
+    @Override
+    protected ResponseEntity<Object> handleMaxUploadSizeExceededException(
+            MaxUploadSizeExceededException ex, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+        return problemResponse(ProblemDetails.of(ErrorCode.IMAGE_TOO_LARGE, null, path(request)), headers);
+    }
+
+    /** 깨진 multipart 요청(경계 누락 등). 크기 초과({@link MaxUploadSizeExceededException})는 위에서 더 구체적으로 처리된다. */
+    @ExceptionHandler(MultipartException.class)
+    public ResponseEntity<ProblemDetail> handleMultipart(MultipartException e, HttpServletRequest request) {
+        return respond(ProblemDetails.of(ErrorCode.INVALID_IMAGE, null, request.getRequestURI()));
     }
 
     /** 나머지 Spring MVC 기본 예외(405, 415, 타입 불일치, 필수 파라미터 누락, 본문 파싱 실패 등)를 공통 형식으로 맞춘다. */

@@ -87,7 +87,8 @@ public class SecurityConfig {
                 HttpMethod.OPTIONS.name()));
         configuration.setAllowedHeaders(
                 List.of(HttpHeaders.AUTHORIZATION, HttpHeaders.CONTENT_TYPE, HttpHeaders.ACCEPT));
-        configuration.setExposedHeaders(List.of(HttpHeaders.RETRY_AFTER));
+        // Location: P-3(201) 응답의 임시 업로드 미리보기 경로를 교차 출처 FE가 읽을 수 있게 한다.
+        configuration.setExposedHeaders(List.of(HttpHeaders.RETRY_AFTER, HttpHeaders.LOCATION));
         configuration.setAllowCredentials(true);
         configuration.setMaxAge(Duration.ofHours(1));
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();

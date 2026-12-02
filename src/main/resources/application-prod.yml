@@ -9,3 +9,10 @@ app:
     cookie:
       # 운영은 항상 Secure. 환경 변수로 끌 수 없다.
       secure: true
+  image:
+    # 기본은 none(업로드 503). R2는 env 파일에 IMAGE_STORAGE=r2와 R2_*·COMMUNITY_IMAGE_BASE_URL을 명시했을 때만 켜진다.
+    # local은 local 프로필 전용이라 운영에서 선택하면 기동이 거부된다(ImageConfig).
+    storage: ${IMAGE_STORAGE:none}
+  post-image:
+    # 기본 none(게시글 이미지 꺼짐). POST_IMAGE_STORAGE=r2와 POST_IMAGE_R2_*·POST_IMAGE_PUBLIC_BASE_URL을 명시했을 때만 켜진다.
+    storage: ${POST_IMAGE_STORAGE:none}

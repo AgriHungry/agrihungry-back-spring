@@ -7,6 +7,7 @@ import com.agrihungry.global.response.Cursor;
 import com.agrihungry.global.response.CursorCodec;
 import com.agrihungry.global.response.CursorParams;
 import com.agrihungry.global.response.CursorResponse;
+import com.agrihungry.global.transaction.DeadlockRetryTransaction;
 import com.agrihungry.member.dto.FollowResponses.FollowResult;
 import com.agrihungry.member.dto.FollowResponses.MemberListItem;
 import com.agrihungry.member.repository.FollowJdbcRepository;
@@ -35,6 +36,22 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>탈퇴가 먼저 커밋하면 팔로우는 잠금을 얻은 뒤 {@code WITHDRAWN}을 읽고 쓰지 않는다(요청자 401, 대상 404).
  * </ul>
  *
+ * <h2>교착 재시도</h2>
+ *
+ * 회원 행 잠금은 공유 잠금이라 같은 두 회원의 쓰기끼리는 직렬화하지 않는다. 같은 관계의 M-13 DELETE가 관계 행을 X 잠그는 동안 M-12 INSERT 여러 건이 중복
+ * 키 S 잠금을 기다리다가, DELETE 커밋 뒤 함께 삽입 의도 잠금을 요청하면 InnoDB 교착(1213)이 난다. CI 실행 46792159547에서 이 경합 중 {@code INSERT INTO
+ * follow} 교착 3건이 500이 된 것을 관찰했고, 위 경로는 그 관찰에 대한 해석이다(P-7·P-8과 같은 구조). 그래서 팔로우·해제는 {@link DeadlockRetryTransaction}으로
+ * 실행한다.
+ *
+ * <ul>
+ *   <li>교착 희생 시도는 InnoDB가 관계와 FOLLOW 알림을 함께 롤백하고, 재시도는 <b>새 트랜잭션</b>에서 회원 잠금(ID 오름차순)부터 다시 해 커밋된 현재 상태로
+ *       201/409·204/404를 정한다. 롤백된 시도의 결과나 알림은 남지 않는다.
+ *   <li>재시도 대상은 1213뿐이다. 잠금 대기 초과·비즈니스 예외·커밋 실패는 재시도하지 않으며, 최대 횟수를 넘기면 500이고 커밋된 쓰기는 없다.
+ *   <li>바깥 트랜잭션 안에서 호출되면 재시도하지 않고 한 번만 실행한다(현재 호출자는 컨트롤러뿐이다).
+ *   <li>회원 행을 {@code FOR UPDATE}로 바꿔 직렬화하지 않는다. 인기 회원을 팔로우하는 모든 요청이 한 줄로 서고, 다른 {@code FOR SHARE} 경로와 새 대기 순환을 만들 수
+ *       있어서다.
+ * </ul>
+ *
  * 탈퇴 서비스(W13, 아직 없음)가 지켜야 할 규칙은 {@code docs/db/follow.md} §7.4에 적었다: 관계를 지우기 <b>전에</b> 자기 회원 행을 {@code FOR UPDATE}(또는
  * 상태 {@code UPDATE})로 잠가야 하고, 다른 회원 행은 잠그지 않는다.
  *
@@ -60,6 +77,7 @@ public class FollowService {
     private final FollowJdbcRepository follows;
     private final NotificationWriter notifications;
     private final Clock clock;
+    private final DeadlockRetryTransaction tx;
 
     // ---------------------------------------------------------------- 목록(M-10·M-11)
 
@@ -97,11 +115,23 @@ public class FollowService {
 
     // ---------------------------------------------------------------- 쓰기(M-12·M-13)
 
-    @Transactional
     public FollowResult follow(long viewerId, long targetId) {
         if (viewerId == targetId) {
             throw new BusinessException(ErrorCode.CANNOT_FOLLOW_SELF);
         }
+        return tx.execute("follow", () -> followOnce(viewerId, targetId));
+    }
+
+    public void unfollow(long viewerId, long targetId) {
+        if (viewerId == targetId) {
+            // 자기 관계는 CHECK 제약상 존재할 수 없다.
+            throw new BusinessException(ErrorCode.NOT_FOLLOWING);
+        }
+        tx.run("unfollow", () -> unfollowOnce(viewerId, targetId));
+    }
+
+    /** 한 시도. {@link DeadlockRetryTransaction}이 연 트랜잭션 안에서 실행된다. */
+    private FollowResult followOnce(long viewerId, long targetId) {
         lockActive(viewerId, targetId);
         LocalDateTime now = now();
         long followId;
@@ -115,12 +145,8 @@ public class FollowService {
         return new FollowResult(targetId, true, follows.countActiveFollowers(targetId));
     }
 
-    @Transactional
-    public void unfollow(long viewerId, long targetId) {
-        if (viewerId == targetId) {
-            // 자기 관계는 CHECK 제약상 존재할 수 없다.
-            throw new BusinessException(ErrorCode.NOT_FOLLOWING);
-        }
+    /** 한 시도. {@link DeadlockRetryTransaction}이 연 트랜잭션 안에서 실행된다. */
+    private void unfollowOnce(long viewerId, long targetId) {
         lockActive(viewerId, targetId);
         if (follows.delete(viewerId, targetId) == 0) {
             throw new BusinessException(ErrorCode.NOT_FOLLOWING);

@@ -1,7 +1,8 @@
 # 실측 가격 조회 API (SCRUM-41 / W27, I-0~I-3)
 
-> **상태: 검토용 부분 구현.** Jira 완료·팀 합의·교차 승인을 뜻하지 않는다. SCRUM-40/65는 열려 있고, 가격 스키마(`V202612011700__create_price.sql`)는
-> BE 제안이며 확정 계약이 아니다. 이 문서는 구현이 따른 근거, 근거가 없어 고른 **임시 선택(BE 제안)**, 그리고 **막힌 동작**을 나눠 적는다.
+> **상태: 검토용 부분 구현.** Jira 완료·팀 합의·교차 승인을 뜻하지 않는다. SCRUM-65(BE·ML 데이터 계약 하위 작업)는 Jira `완료`지만 상위 SCRUM-40과
+> SCRUM-41은 `해야 할 일`이다(2026-12-02 확인). 가격 스키마(`V202612011700__create_price.sql`)는 BE 제안이며 확정 계약이 아니고, SCRUM-65 완료가 아래 공백
+> (지역 × 품목 제공 여부·I-1 합집합·`collectedAt`)을 풀지 않았다. 이 문서는 구현이 따른 근거, 근거가 없어 고른 **임시 선택(BE 제안)**, 그리고 **막힌 동작**을 나눠 적는다.
 > I-4 예측 API는 범위 밖이다. 기존 가격 마이그레이션은 바꾸지 않았고 새 마이그레이션도 만들지 않았다.
 
 - 근거(2026-12-02 읽음): Notion 35 API 명세 v2 §0·§5·§7, 가격 데이터·아키텍처 팀 검토 DB(D17·D18·D19·D33 관련 행, 모두 `결정완료(변경 가능)`), Jira SCRUM-41,
@@ -114,3 +115,18 @@ Docker가 없으면 통합 테스트는 실패가 아니라 **skipped**다(`disa
 
 **미검증:** 이 변경(기본 꺼짐 보호)을 만든 환경에는 Docker가 없어 두 통합 테스트와 가격 SQL(`PriceActualJdbcRepository`·`PriceCatalogJdbcRepository`)은
 실제 MySQL에서 **실행되지 않았다**(skipped). 비-Docker 테스트(단위·WebMvc·컨텍스트 러너)만 통과를 확인했다. DB 연동은 0.1장 4번이 끝나기 전까지 검증되지 않은 것으로 본다.
+
+## 5. dev 병합 기록 (origin/dev `497c52e`, 2026-12-02)
+
+PR #16 브랜치(기준 `11ebe5c`)에 origin/dev `497c52e`(SCRUM-64·SCRUM-37 수정, PR #19 SCRUM-32 이미지 수명주기, SCRUM-36 검증)를 병합했다.
+
+- 충돌은 `application.yml` 한 곳뿐이었다: `app.image`·`app.post-image`(dev)와 `app.price.read-api`(이 브랜치)가 같은 `app:` 아래 나란히 추가된 것. 두 블록을 모두
+  그대로 두었고 `app.price.read-api.enabled: false`도 그대로다. 값·주석은 바꾸지 않았다.
+- `ErrorCode`는 자동 병합됐다. dev의 `IMAGE_ALREADY_ATTACHED`·`INVALID_IMAGE`·`IMAGE_TOO_LARGE`·`IMAGE_STORAGE_UNAVAILABLE`과 이 브랜치의 `REGION_NOT_FOUND`·
+  `ITEM_NOT_AVAILABLE_IN_REGION`·`PRICE_API_UNAVAILABLE`이 모두 있고 이름·상태가 겹치지 않는다.
+- 확인한 통합 지점: `application-prod.yml`·`application-test.yml`(dev가 이미지 설정만 추가, 가격 스위치는 켜지 않음), `SecurityConfig`(dev는 CORS 노출 헤더에
+  `Location`만 추가, 전체 `permitAll` 유지라 가격 경로 영향 없음), `GlobalExceptionHandler`(multipart 처리 추가, 가격 경로는 multipart를 받지 않음), 경로 충돌 없음
+  (`/api/v1/price-regions`·`/items`·`/prices*`는 가격 컨트롤러에만 있음). 운영 활성화는 하지 않았다.
+- 병합 후에도 0.1장의 전제 조건은 하나도 충족되지 않았다. D17 공통 itemId는 Notion에서 여전히 `논의 중`(2026-12-02 확인)이고 지역 × 품목 제공 여부(B3·P1),
+  I-1 합집합(B2), `collectedAt`(B1)은 미해결이다.
+- 병합 후 검증 결과는 이 문서가 아니라 커밋·작업 보고에 적는다. Docker가 필요한 통합 테스트는 이 환경에서 skipped이며 CI 실행이 필요하다.

@@ -277,5 +277,21 @@ class CommonContractWebMvcTest {
                     .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                     .andExpect(jsonPath("$.code").value("NOT_ACCEPTABLE"));
         }
+
+        @Test
+        @DisplayName("컨테이너 multipart 한도 초과는 413 IMAGE_TOO_LARGE이다(이미지 업로드 오류 계약)")
+        void multipart_tooLarge() throws Exception {
+            mockMvc.perform(post(BASE + "/multipart-too-large"))
+                    .andExpect(status().is(413))
+                    .andExpect(jsonPath("$.code").value("IMAGE_TOO_LARGE"));
+        }
+
+        @Test
+        @DisplayName("깨진 multipart 요청은 400 INVALID_IMAGE이다")
+        void multipart_malformed() throws Exception {
+            mockMvc.perform(post(BASE + "/multipart-malformed"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("INVALID_IMAGE"));
+        }
     }
 }
