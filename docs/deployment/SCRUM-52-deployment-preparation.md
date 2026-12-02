@@ -3,7 +3,7 @@
 - 작성일 2026-12-02, 브랜치 `docs/SCRUM-52-deployment-preparation`, 기준 커밋 `0a99ecb`
 - 근거: Notion D26·D28([D26·D28 첫 HTTPS 배포 주소 구조](https://app.notion.com/p/429790e5641881f98182ee0c445a5360)), D28·D29([EC2 사양과 백업·복구](https://app.notion.com/p/428790e56418817d82c1fb2ad8c07809)), [31 CI/CD 및 배포 운영](https://app.notion.com/p/41a790e56418809da8a0f0e2b3e16331), 저장소 [SCRUM-75 검토](../verification/SCRUM-75-auth-deployment-review.md)
 - 저장소에 `AGENTS.md`·`CLAUDE.md`는 없다. 비밀 값·실제 계정·실제 서버 값은 이 문서와 저장소 어디에도 없다.
-- **이 문서의 모든 구성은 후보안이며 어떤 서버·계정에도 적용하지 않았다.** 상태 표기: **확인**(이 저장소의 코드·설정을 읽거나 로컬에서 실행해 확인), **사용자 보고**(사용자가 알려 준 사실, 이 작업에서 재확인하지 않음), **중계 조회**(조정자가 전달한 DNS 조회 결과, 이 작업에서 재실행하지 않음), **추정/미검증**.
+- **이 문서의 모든 구성은 후보안이며 어떤 서버·계정에도 적용하지 않았다.** 상태 표기: **확인**(이 저장소의 코드·설정을 읽거나 로컬에서 실행해 확인), **CI 확인(합성)**(GitHub Actions 격리 러너에서 가짜 값으로 실행된 결과. §11 "PR #28 격리 CI 증거". 실제 AWS·가비아·Vercel·브라우저·TLS와는 무관), **사용자 보고**(사용자가 알려 준 사실, 이 작업에서 재확인하지 않음), **중계 조회**(조정자가 전달한 DNS 조회 결과, 이 작업에서 재실행하지 않음), **추정/미검증**.
 
 ## 0. 현재 상태 한눈에 보기
 
@@ -15,7 +15,7 @@
 | Vercel 프로젝트 | **이 문서 초안 시점에는 "없음"으로 적었으나 현재는 사용자가 생성했다고 알려 왔다.** 프로젝트 설정·도메인 연결 상태는 이 작업에서 확인하지 않았다 | 사용자 보고(중계) |
 | 가비아 DNS 레코드 | 사용자가 A·CNAME 레코드를 등록했다고 알려 옴. 중계된 1.1.1.1 조회: `agrimate.site`의 NS는 가비아 네임서버(`ns.gabia.co.kr`, `ns1.gabia.co.kr`, `ns.gabia.net`)로 조회되고, apex A와 `www` CNAME(Vercel 대상)은 응답, **`app.agrimate.site`는 NXDOMAIN**(캐시·미등록 여부 미구분). 실제 등록된 이름·대상·인증서 상태는 미확인 | 사용자 보고 + 중계 조회. 이 작업에서 재조회하지 않았다 |
 | 과거 DNS 상태(해소 여부 재확인 필요) | 이 작업의 이전 세션(2026-12-02, 레코드 등록 전)에는 세 공개 리졸버에서 `agrimate.site`가 SERVFAIL이었다. 위 중계 조회가 NS를 정상 반환하므로 **과거 상태**로 본다(원인은 끝내 미확인, §8) | 이전 세션 로컬 조회 |
-| BE 이미지 | `Dockerfile` 준비됨. Maven 패키징·계층 추출·`JarLauncher` 시작은 로컬(Windows)에서 확인, **`docker build`와 Linux 컨테이너 실행은 미실행**(Docker 엔진을 켜지 않음) | §11 |
+| BE 이미지 | `Dockerfile` 준비됨. Maven 패키징·계층 추출·`JarLauncher` 시작은 로컬(Windows)에서 확인. **`docker build`와 Linux 컨테이너 실행은 로컬에서는 하지 않았고**(Docker 엔진을 켜지 않음), PR #28의 GitHub 격리 러너(가짜 값 합성 스택)에서는 빌드·기동이 통과했다(**CI 확인(합성)**). 실제 서버에서의 빌드·기동은 아니다 | §11 |
 | 운영 DB·Redis | **존재 여부를 알지 못한다.** 사용자가 말한 것은 "EC2가 없다"뿐이며, 다른 곳(관리형 서비스, 다른 인스턴스 등)에 DB·Redis가 이미 있는지는 확인된 바 없다. `deploy/compose.prod.yaml`은 **새 단일 호스트에 앱·MySQL·Redis를 함께 두는 후보**(D28 "결정완료(변경 가능)")의 초안이다 | D28·D29 페이지, 미확인 |
 | OAuth·KAMIS | 이 준비에서 사용·호출하지 않음. OAuth 실험은 계속 보류. KAMIS 키는 현재 코드가 읽지 않는다(§5) | D26·D28 페이지, 코드 grep |
 
@@ -121,7 +121,7 @@
 | GitHub Actions Secrets(배포 자동화 시) | GitHub 저장소 Settings → Secrets | 워크플로는 아직 없다. 만들면 배포용 최소 권한 키를 따로 쓴다. |
 | Vercel 환경 변수 | Vercel 프로젝트 설정 | `VITE_` 값은 **브라우저에 노출**되므로 비밀을 넣지 않는다(FE 규칙 41-7). |
 
-- **`secrets/mysql_root_password`는 처음부터 컨테이너의 `mysql` 사용자(uid:gid) 소유 + 모드 `400`으로 둔다(관리자 소유 `600`으로 시작하지 않는다).** 근거(정적 읽기, 이 변경에서 실행·검증하지 않음): 공식 `mysql` 이미지 엔트리포인트는 root로 시작해 `MYSQL_ROOT_PASSWORD_FILE`을 읽은 뒤 `mysql` 사용자로 전환하고 같은 스크립트를 다시 실행해 그 파일을 **다시** 읽는 것으로 알려져 있고, Compose의 파일 시크릿은 호스트 파일의 바인드 마운트라 호스트의 소유자·모드가 컨테이너에서도 그대로 보인다. 그러면 관리자 소유 `600` 파일은 `mysql` 사용자가 읽지 못해 첫 초기화가 `Permission denied`로 실패한다(기동 실패이므로 안전 쪽 실패). 절차: `docker compose … pull mysql` 후 `docker run --rm --network none --entrypoint id <mysql 이미지> -u mysql`·`-g mysql`로 uid·gid를 확인하고, `sudo chown <uid>:<gid> secrets/mysql_root_password; sudo chmod 400 secrets/mysql_root_password`. `644`·`666`처럼 다른 사용자가 읽는 모드로 푸는 것으로 해결하지 않는다. 같은 소유자라 호스트 관리자는 `sudo` 없이 이 파일을 읽지 못한다(비밀번호 관리자에 따로 보관, §6). `mysql_backup_password`는 컨테이너 안에서 root(`dc exec`)로만 읽으므로 이 문제가 없고 관리자 소유 `600`이면 된다. `secrets/` 디렉터리는 `700` 관리자 소유로 둔다(Docker 데몬은 root라 디렉터리 권한과 무관하게 마운트한다고 알려져 있으나 미검증). 이 절차(와 위 가정)는 PR 전용 GitHub Actions 점검(`.github/workflows/deploy-stack-check.yml`, `scripts/ci/deploy-stack-check.sh`)이 가짜 값으로 시험하도록 작성했으나 **아직 실행되지 않았다.**
+- **`secrets/mysql_root_password`는 처음부터 컨테이너의 `mysql` 사용자(uid:gid) 소유 + 모드 `400`으로 둔다(관리자 소유 `600`으로 시작하지 않는다).** 근거(정적 읽기, 이 변경에서 실행·검증하지 않음): 공식 `mysql` 이미지 엔트리포인트는 root로 시작해 `MYSQL_ROOT_PASSWORD_FILE`을 읽은 뒤 `mysql` 사용자로 전환하고 같은 스크립트를 다시 실행해 그 파일을 **다시** 읽는 것으로 알려져 있고, Compose의 파일 시크릿은 호스트 파일의 바인드 마운트라 호스트의 소유자·모드가 컨테이너에서도 그대로 보인다. 그러면 관리자 소유 `600` 파일은 `mysql` 사용자가 읽지 못해 첫 초기화가 `Permission denied`로 실패한다(기동 실패이므로 안전 쪽 실패). 절차: `docker compose … pull mysql` 후 `docker run --rm --network none --entrypoint id <mysql 이미지> -u mysql`·`-g mysql`로 uid·gid를 확인하고, `sudo chown <uid>:<gid> secrets/mysql_root_password; sudo chmod 400 secrets/mysql_root_password`. `644`·`666`처럼 다른 사용자가 읽는 모드로 푸는 것으로 해결하지 않는다. 같은 소유자라 호스트 관리자는 `sudo` 없이 이 파일을 읽지 못한다(비밀번호 관리자에 따로 보관, §6). `mysql_backup_password`는 컨테이너 안에서 root(`dc exec`)로만 읽으므로 이 문제가 없고 관리자 소유 `600`이면 된다. `secrets/` 디렉터리는 `700` 관리자 소유로 둔다(Docker 데몬은 root라 디렉터리 권한과 무관하게 마운트한다고 알려져 있으나 미검증). 이 절차(와 위 가정)는 PR 전용 GitHub Actions 점검(`.github/workflows/deploy-stack-check.yml`, `scripts/ci/deploy-stack-check.sh`)이 가짜 값으로 시험한다. 격리 러너 실행(run 46890824526, 커밋 `41ac303`)에서 `mysql:8.4` 이미지의 mysql 사용자가 uid:gid 999:999로 확인됐고, 이 소유자·모드 `0400` 파일로 root 비밀번호 초기화·로그인이 통과했다(**CI 확인(합성)**, §11). 이는 해당 러너·이미지 조합의 결과일 뿐 EC2 호스트·실제 비밀 값에서 확인한 것이 아니며, 실제 서버에서는 uid:gid를 위 절차대로 다시 확인한다.
 - EC2의 `prod.env`와 `secrets/` 파일은 `chmod 600`(디렉터리는 700, 위 root 비밀번호 파일 예외 외), 소유자 한 명. 생성 명령은 값을 출력하지 않으므로(`> 파일`) 화면·셸 히스토리·에이전트 출력에 남지 않는다. 저장소의 `.gitignore`는 `deploy/prod.env`와 `deploy/secrets/`를 막는다.
 - 비밀번호 관리자(사용자 소유)에 root·백업·앱 DB·Redis·JWT 비밀을 따로 보관한다. 호스트 파일이 유일한 사본이면 호스트 디스크를 잃을 때 root를 복구할 수 없다. 저장소에는 `deploy/prod.env.example`만 커밋한다(비밀·크기 값은 **일부러 비워 두어** 채우지 않으면 compose가 거부한다. `REPLACE_ME` 같은 채워진 자리표시자는 잊으면 그대로 실제 비밀번호가 되므로 쓰지 않는다). `.dockerignore`는 `.env*`·`*.env`·`application-local.yml`을 빌드 컨텍스트에서 제외한다.
 - `docker run --env-file`은 줄 끝 인라인 주석을 제거하지 않는다. 저장소 루트의 `.env.example`은 인라인 주석이 있으므로 **그대로 `--env-file`에 쓰지 말고** `deploy/prod.env.example`을 쓴다.
@@ -147,7 +147,7 @@
 ### 이미지 빌드·실행 특성 (`Dockerfile`)
 
 - 빌드: `eclipse-temurin:25-jdk` + 저장소의 Maven Wrapper(`./mvnw`, Maven 3.10.2는 Wrapper가 내려받음). `-DskipTests package`만 수행한다. 테스트·Spotless는 CI(`ci.yml`)가 맡는다.
-- 실행: `eclipse-temurin:25-jre`, 비루트 사용자(uid 10001), Spring Boot 계층 추출(`-Djarmode=tools … extract --layers --launcher`). 시작 명령(`java $JAVA_OPTS org.springframework.boot.loader.launch.JarLauncher`)은 Spring Boot 4.2.0이 실제로 만든 추출 결과를 4개 계층 순서대로 합쳐 같은 방식으로 실행해 **검증**했다(§11). `docker build` 자체와 Linux 컨테이너 실행은 미검증이다.
+- 실행: `eclipse-temurin:25-jre`, 비루트 사용자(uid 10001), Spring Boot 계층 추출(`-Djarmode=tools … extract --layers --launcher`). 시작 명령(`java $JAVA_OPTS org.springframework.boot.loader.launch.JarLauncher`)은 Spring Boot 4.2.0이 실제로 만든 추출 결과를 4개 계층 순서대로 합쳐 같은 방식으로 실행해 **검증**했다(§11). `docker build`와 Linux 컨테이너 기동은 PR #28 격리 러너에서 통과했다(**CI 확인(합성)**, §11). 실제 서버에서의 빌드·기동은 미검증이다.
 - **`SPRING_PROFILES_ACTIVE=prod`가 이미지 기본값**이다(프로필 누락 위험 방지). `SERVER_FORWARD_HEADERS_STRATEGY=none`도 이미지에 고정했다(아래 "신뢰 프록시").
 - 포트 8080(`SERVER_PORT`). `JAVA_OPTS` 기본값 `-XX:MaxRAMPercentage=75.0`은 **컨테이너 메모리 한도(`APP_MEM_LIMIT`)의 75%**를 힙 상한으로 쓴다(§4). 바꾸려면 `prod.env`의 `JAVA_OPTS`.
 - 이미지에 HEALTHCHECK는 두지 않았다(JRE 이미지에 curl 보장 없음). 헬스는 호스트에서 `curl -fsS http://127.0.0.1:8080/actuator/health`로 확인한다. `management.endpoints.web.exposure.include`는 `health,info`다.
@@ -378,13 +378,37 @@ curl -si -X OPTIONS https://api.agrimate.site/api/v1/auth/refresh \
 | 가이드의 셸 예시 | `bash -n` 문법 통과(`<registry>` 자리표시 블록 제외). 백업 계정 생성·`mysqldump` 명령에 대한 가짜 `mysql`/`mysqldump` 스텁 시험은 실행 중 기존 로컬 MySQL에 접속한 사고가 있었으므로(위 정정) **증거에서 제외**한다. 이 명령들의 동작(시크릿 읽기, `@PW@` 치환, 권한 충분성)은 검증되지 않았다 |
 | 기본 이미지 태그 존재 | Docker Hub 공개 읽기 API로 `eclipse-temurin:25-jdk`·`25-jre`가 amd64·arm64를 포함함을 확인 |
 
+### PR #28 격리 CI 증거 (GitHub 합성 실행, 2026-12-02)
+
+- 실행: [`deploy-stack-check` run 46890824526](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/46890824526), 이벤트 `pull_request`(PR #28), 기준 커밋 `41ac303`, 러너 `ubuntu-latest`, 잡 `deploy-stack` 결과 success. 단계 전부 success(`Diagnose`는 실패가 없어 건너뜀). 이 기록은 해당 실행의 로그와 결과를 읽어 옮긴 것이다(이 작업에서 워크플로를 다시 실행하거나 서버·로컬 도커에 접속하지 않았다).
+- **성격: 러너에서 매 실행 새로 만든 가짜 자격 증명과 이 실행 전용 볼륨·네트워크로 띄운 합성 스택이다.** 저장소·조직 Secrets를 쓰지 않았다. 운영 값·실제 서버·계정과 무관하다.
+
+| 점검 (로그의 PASS 항목) | 결과 |
+| --- | --- |
+| Dockerfile 이미지 빌드(Linux, BuildKit) | 통과 |
+| 게시 포트가 app의 `127.0.0.1:8080` 하나뿐(compose 해석), 실제 바인딩도 `127.0.0.1:8080` | 통과 (러너 호스트에서의 loopback 바인딩. 외부 도달 불가의 증명은 아님) |
+| root 비밀 파일: mysql uid:gid(999:999) 소유 0400, 컨테이너의 mysql 사용자가 읽음, 그 값으로 초기화된 root 로그인 성공·틀린 비밀번호 거부 | 통과 |
+| 백업 비밀 파일은 root만 읽음(mysql 사용자는 못 읽음) | 통과 (파일 권한 점검만. 백업 계정 생성·`mysqldump`는 이 점검에 없음) |
+| Redis: 인증 없는 요청 `NOAUTH`, 틀린 비밀번호 `WRONGPASS`, 올바른 비밀번호 `PING`=`PONG`, `noeviction`·AOF·maxmemory 설정 반영 | 통과 |
+| 앱 준비: `/actuator/health` = UP, 대기 중 종료·재시작 없음 | 통과 (대기 약 7초, 한도 300초) |
+| Flyway: 저장소 `V*.sql` 9개와 `flyway_schema_history` 성공 버전 목록이 정확히 일치, 이력 행 9개, 실패 0개 | 통과 |
+| actuator 구성요소 `db`·`redis` 가 UP (`/actuator/health` 본문 기준) | 통과. **CI 전용 `MANAGEMENT_ENDPOINT_HEALTH_SHOW_COMPONENTS=always`를 추가한 환경에서의 결과**이며 운영 설정이 아니다. 운영 기본 설정에서 인증 없는 응답이 구성요소를 숨기는지는 이 실행으로 알 수 없다(첫 실행의 개별 경로 404 원인도 여전히 미확인) |
+| app 컨테이너가 비루트(uid 10001), PID 1이 java, 로그에 prod 프로필 활성화 | 통과 |
+| app 컨테이너 환경·마운트에 MySQL root·백업 비밀 없음(환경 변수 이름·마운트 기준) | 통과 |
+| 종합 | 실패 항목 없음, **UNKNOWN 0개** |
+| 정리(이 compose 프로젝트만) | 컨테이너·볼륨·네트워크 0개 남음 확인 |
+
+이 증거가 **보여 주는 것**: 이 저장소의 `Dockerfile`·`compose.prod.yaml`과 점검 스크립트가, 깨끗한 Linux 러너에서 빈 DB로 MySQL 초기화(파일 시크릿)·Redis 인증·Flyway 9개 마이그레이션·앱 prod 프로필 기동·비루트 실행까지 일관되게 동작한다는 것.
+
+이 증거가 **보여 주지 않는 것(계속 미검증)**: 실제 AWS(EC2·Elastic IP·보안 그룹·EBS·리전·사양·메모리 한도의 적정성), 가비아 DNS·Vercel 실제 상태·도메인 연결, 브라우저·쿠키·CORS 실환경, TLS 발급·프록시(Caddy 등) 설정과 헤더 동작, `AUTH_TRUSTED_PROXIES` 안전 구조, 백업 계정·`mysqldump`·복원 시험, 실제 서버 배포. 러너의 합성 실행 성공은 이들 중 어느 것도 대신 증명하지 않는다.
+
 **검증하지 못한 것(선행 조건 포함):**
 
-- `docker build`·컨테이너 기동·`/actuator/health` 응답: Docker 엔진을 켜지 않았다. 첫 빌드는 사용자 PC나 CI에서 확인한다. Linux 컨테이너에서의 `JarLauncher` 실행(위 검증은 Windows 로컬).
+- 로컬에서의 `docker build`·컨테이너 기동·`/actuator/health` 응답: Docker 엔진을 켜지 않았다. Linux 컨테이너 빌드·기동·`/actuator/health`=UP은 위 격리 CI에서 합성 값으로 확인됐고, **실제 서버·실제 값에서는 미검증**이다. Linux에서의 `JarLauncher` 직접 실행 로그는 이 문서에 따로 없다(컨테이너 안 PID 1 java와 UP 응답으로만 간접 확인).
 - `AUTH_TRUSTED_PROXIES`를 채워도 안전한 구조(프록시만 가질 수 있는 출발지 주소): 설계안만 있고 구현·검증이 없다. 그때까지 빈 값이며 요청 제한은 전 사용자 공용이다(§6).
-- `MYSQL_ROOT_PASSWORD_FILE` 초기화, 파일 시크릿 마운트·소유자·권한(mysql 사용자 소유 400이 초기화에 충분한지, §5), mysql 헬스체크(`start_period` 포함), 백업 계정 생성·`mysqldump` 권한 충분성, 복원 시험. 이 중 앞의 세 가지와 Redis 인증·Flyway·actuator는 `.github/workflows/deploy-stack-check.yml`(PR에서 배포 파일을 건드릴 때 러너에서 실행)이 점검하도록 작성했으나 **이 변경 시점에는 한 번도 실행되지 않았다.** 백업 계정·`mysqldump`·복원은 그 점검에도 없다.
-- `compose.prod.yaml`의 MySQL·Redis 기동, 앱의 prod 프로필 DB·Redis 접속(위 시작 검증은 DB 연결 실패까지만), Flyway 첫 마이그레이션 실제 실행.
-- PR #28의 첫 CI 실행(run 46889861843)에서 확인된 것: 빌드, MySQL·Redis 기동, root 비밀 파일 인증, Redis 인증은 통과했다. 같은 실행에서 Flyway 점검이 앱 준비 전에 돌아 `flyway_schema_history` 테이블 없음으로 실패했고(`docker compose up --wait`는 app이 "running"이 되면 돌아오며 app에는 헬스체크가 없다), 이후 `/actuator/health`는 UP이 되었으며 `/actuator/health/db`·`/redis`는 404였다. 404의 원인은 확인하지 못했다(인증 없는 요청에는 `show-components` 기본값 `never`가 개별 경로를 숨기거나 해당 HealthIndicator가 없을 수 있다. 두 가설 모두 미검증). 이에 맞춘 수정(미실행): `scripts/ci/deploy-stack-check.sh`가 `/actuator/health = UP`(시간 한도 `APP_READY_TIMEOUT_SECONDS`, 기본 300초, app 종료·재시작 시 즉시 실패)을 기다린 뒤에만 Flyway를 점검하고, Flyway는 개수 대신 저장소 `V*.sql`의 버전 목록과 `flyway_schema_history`의 성공 버전 목록이 정확히 같은지(실패 0건, 이력 행 수 일치) 비교한다. DB·Redis 구성요소 상태는 CI 전용 `MANAGEMENT_ENDPOINT_HEALTH_SHOW_COMPONENTS=always`(운영 설정 아님)로 `/actuator/health` 본문의 `components.db`·`components.redis`를 읽고, 응답에 없으면 통과가 아니라 UNKNOWN으로 표시한다. 개별 구성요소 경로는 더 쓰지 않는다. 이 수정판도 아직 실행되지 않았다.
+- `MYSQL_ROOT_PASSWORD_FILE` 초기화, 파일 시크릿 마운트·소유자·권한(mysql 사용자 소유 400이 초기화에 충분한지, §5), mysql 헬스체크(`start_period` 포함), 백업 계정 생성·`mysqldump` 권한 충분성, 복원 시험. 이 중 앞의 세 가지와 Redis 인증·Flyway·actuator는 위 "PR #28 격리 CI 증거"에서 **러너의 합성 스택에 한해** 통과했다(mysql 헬스체크는 `Healthy`로 전이됨. `start_period`의 적정성은 별도 판단 없음). 백업 계정·`mysqldump`·복원은 그 점검에도 없어 **여전히 미검증**이다.
+- 실제 서버에서의 `compose.prod.yaml` MySQL·Redis 기동, 앱의 prod 프로필 DB·Redis 접속, Flyway 첫 마이그레이션 실제 실행: 합성 러너에서는 통과(위 표), 실제 호스트·실제 값에서는 미실행.
+- PR #28의 첫 CI 실행(run 46889861843)에서 확인된 것: 빌드, MySQL·Redis 기동, root 비밀 파일 인증, Redis 인증은 통과했다. 같은 실행에서 Flyway 점검이 앱 준비 전에 돌아 `flyway_schema_history` 테이블 없음으로 실패했고(`docker compose up --wait`는 app이 "running"이 되면 돌아오며 app에는 헬스체크가 없다), 이후 `/actuator/health`는 UP이 되었으며 `/actuator/health/db`·`/redis`는 404였다. 404의 원인은 확인하지 못했다(인증 없는 요청에는 `show-components` 기본값 `never`가 개별 경로를 숨기거나 해당 HealthIndicator가 없을 수 있다. 두 가설 모두 미검증). 이에 맞춘 수정(이후 run 46890824526에서 실행·통과, 위 "PR #28 격리 CI 증거" 참고): `scripts/ci/deploy-stack-check.sh`가 `/actuator/health = UP`(시간 한도 `APP_READY_TIMEOUT_SECONDS`, 기본 300초, app 종료·재시작 시 즉시 실패)을 기다린 뒤에만 Flyway를 점검하고, Flyway는 개수 대신 저장소 `V*.sql`의 버전 목록과 `flyway_schema_history`의 성공 버전 목록이 정확히 같은지(실패 0건, 이력 행 수 일치) 비교한다. DB·Redis 구성요소 상태는 CI 전용 `MANAGEMENT_ENDPOINT_HEALTH_SHOW_COMPONENTS=always`(운영 설정 아님)로 `/actuator/health` 본문의 `components.db`·`components.redis`를 읽고, 응답에 없으면 통과가 아니라 UNKNOWN으로 표시한다. 개별 구성요소 경로는 더 쓰지 않는다. 이 수정판은 run 46890824526에서 통과했다(Flyway 9/9, db·redis UP, UNKNOWN 0).
 - 메모리 한도의 적정 값, JVM 25% 비힙 여유의 충분성.
 - Caddy 설정, TLS 발급, 보안 그룹, `AUTH_TRUSTED_PROXIES`의 실제 값과 프록시의 헤더 동작.
 - DNS·Vercel 현재 상태(사용자 보고와 중계 조회에만 근거), 브라우저에서의 쿠키·CORS.
