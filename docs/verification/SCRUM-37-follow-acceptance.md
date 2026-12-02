@@ -1,6 +1,6 @@
 # SCRUM-37 팔로우 API 인수 검토 (M-10~M-13)
 
-> 독립 검토 기록이다. 팀의 기능 코드(`member/controller|service|repository|dto/Follow*`)와 기존 테스트는 바꾸지 않았다. 정책을 확정하지 않으며, 의심 결함은 별도 수정 작업 전에 마스터 검토로 넘긴다.
+> 독립 검토 기록이다. 처음 커밋(`7ae1dc8`·`d03c71e`)은 테스트·문서만 추가했다. CI에서 F1이 확인되어(§4·§6) 후속 커밋에서 `FollowService`의 쓰기 두 메서드만 교착 재시도로 감쌌다. 컨트롤러·저장소·DTO·기존 팀 테스트의 단언은 바꾸지 않았다(단위 테스트 생성자 배선만 바뀜). 정책은 확정하지 않으며 수정은 마스터 검토 대상이다.
 
 - 기준 커밋: `692ee81`(origin/dev 최신). 팔로우 구현은 PR #7(스키마)·#10(API)로 dev에 병합됐다.
 - 근거(읽기 전용 조회, 2026-12-02): Jira SCRUM-37 완료 기준, Notion 35 API 명세 v2 §0·§2, 15 설계 착수 전 결정 사항(D14·D32), 15-1 설계 결정 검토표, `docs/db/follow.md`.
@@ -10,7 +10,7 @@
 
 | Jira 완료 기준 | 구현 | 근거 | 판정 |
 | --- | --- | --- | --- |
-| 자기 팔로우·중복·탈퇴 차단, 팔로우/해제, 안정적 커서, 권한별 플래그 | 자기 팔로우 400 `CANNOT_FOLLOW_SELF`(+ DB CHECK), 중복 409 `ALREADY_FOLLOWING`(유일 키), 탈퇴 대상 404·탈퇴 요청자 401, 회원 행 ID 오름차순 `FOR SHARE`, `(created_at, id)` 키셋 커서, 게스트 플래그 false | 팀 `FollowApiIntegrationTest` 26건·`FollowSchemaTest` 12건: dev 최신 CI [`46790284196`](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/46790284196) 352 run, 0 fail, 0 skip. 이번 검토의 새 테스트(§3) | **충족**. 단 F1(동시 해제·재팔로우) 미검증 |
+| 자기 팔로우·중복·탈퇴 차단, 팔로우/해제, 안정적 커서, 권한별 플래그 | 자기 팔로우 400 `CANNOT_FOLLOW_SELF`(+ DB CHECK), 중복 409 `ALREADY_FOLLOWING`(유일 키), 탈퇴 대상 404·탈퇴 요청자 401, 회원 행 ID 오름차순 `FOR SHARE`, `(created_at, id)` 키셋 커서, 게스트 플래그 false | 팀 `FollowApiIntegrationTest` 26건·`FollowSchemaTest` 12건: dev 최신 CI [`46790284196`](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/46790284196) 352 run, 0 fail, 0 skip. 이번 검토의 새 테스트(§3) | **충족**(F1 수정 포함, CI 재확인 전) |
 | 팔로잉 탭의 페이지 방식 확정 | M-10은 M-11과 같은 커서(API v2 "팔로잉 탭 적용 가안") | 15 D14 상태 **세부 조건 미정**(페이지 편집 2026-12-02 01:45 기준). 15-1에 "팔로워와 같은 커서" 권장안이 있으나 확정 기록 없음. 코드 주석·follow.md §7.5도 "확정 아님" | **미충족**: 팀 결정 필요. 이 검토가 확정하지 않는다 |
 | 실제 완료 선행 충족, 인수 조건·관련 PR 병합·CI 통과 | 완료 선행 W04(SCRUM-18)·W06(SCRUM-20)·W08(SCRUM-22) 모두 Jira **완료**. PR #10 체크 `ci` SUCCESS([`46435546678`](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/46435546678)) 후 dev 병합 | `gh pr view 10`, Jira 링크 | **부분**: dev 병합·CI는 확인. origin/main에는 아직 없음(main 반영이 기준인지는 팀 판단). 위 두 기준이 남아 있음 |
 
@@ -33,13 +33,15 @@
 | --- | --- | --- | --- |
 | `member/service/FollowServiceAcceptanceTest` 13건 | 단위(Mockito, Docker 불필요) | 자기 팔로우·해제는 DB 접근 전 거부, 잠금 ID 오름차순(양방향), 요청자 비활성 401 우선, 대상 없음/탈퇴 404에서 쓰기·알림 없음, 중복 409에서 알림 없음, 성공 시 KST 마이크로초 시각·같은 관계 ID로 알림, 게스트 플래그 강제 false, `isMe` 계산, 잘못된 커서는 대상 조회 전 400, `nextCursor` 마이크로초 왕복 | **PASS 13/13** |
 | `member/FollowAcceptanceCrossCheckIntegrationTest` 6건 | Testcontainers | 페이지 사이 경계 관계 해제·경계 회원 탈퇴 뒤 누락·중복 없음, 재팔로우한 회원이 다음 페이지에 반복되지 않음, 자기 목록 플래그, M-12/M-13 직후 플래그 즉시 변경, D32 세 값 일치 | **SKIPPED**(Docker 없음, `disabledWithoutDocker`) |
-| `member/FollowUnfollowRefollowRaceIntegrationTest` 1건 | Testcontainers, 비결정적 | 같은 회원의 해제 1 + 재팔로우 3 동시 HTTP ×15라운드: 201/204/409/404 이외(500) 없음, 행 수·FOLLOW 알림 수가 결과와 일치 | **SKIPPED**(Docker 없음) |
+| `member/FollowUnfollowRefollowRaceIntegrationTest` 1건 | Testcontainers, 비결정적 | 같은 회원의 해제 1 + 재팔로우 3 동시 HTTP ×15라운드: 201/204/409/404 이외(500) 없음, 행 수·FOLLOW 알림 수가 결과와 일치. 수정 후에도 단언을 약하게 하지 않고 회귀 테스트로 유지 | 로컬 **SKIPPED**(Docker 없음). CI `46792159547`에서 **FAIL**(§6) |
+| `member/service/FollowServiceDeadlockRetryTest` 12건 | 단위(Mockito, Docker 불필요) | INSERT 교착 → 롤백 → 새 트랜잭션에서 잠금(오름차순)부터 재시도 후 알림 1회·커밋 1회, 알림을 쓴 뒤 교착이면 시도 전체 롤백 후 새 관계 ID로 알림, 교착 뒤 중복 409·대상 탈퇴 404(커밋·알림 없음), 해제 교착 뒤 204/404, 팔로우·해제 3회 소진 시 교착 예외·커밋 0, 1205·커밋 실패·바깥 트랜잭션은 재시도 없음, 자기 요청은 트랜잭션을 열지 않음 | **PASS 12/12** |
+| `member/FollowDeadlockRetryIntegrationTest` 4건 | Testcontainers(결정적, 합성 1213) | 관계·FOLLOW 알림 INSERT 뒤 교착 → 둘 다 롤백, 재시도 201·관계 1행·알림 1건(커밋된 관계 ID 참조). 매번 교착 → 500·관계 0·알림 0. 해제 DELETE 뒤 교착 → 재시도 204. 매번 교착 → 500·관계 유지 | **SKIPPED**(Docker 없음) |
 
 ## 4. 발견 사항
 
 | # | 분류 | 내용 | 처리 |
 | --- | --- | --- | --- |
-| F1 | **의심 결함(미검증)** | SCRUM-64에서 같은 회원의 좋아요 취소·재좋아요 경합이 InnoDB 교착(1213)으로 500을 냈고 `DeadlockRetryTransaction`으로 고쳤다(SCRUM-64 보고서 §6). `FollowService.follow/unfollow`는 같은 구조(회원 `FOR SHARE` → 유일 키 관계 INSERT/DELETE)인데 `@Transactional` 단일 시도라 재시도가 없다. 같은 경합에서 500 `INTERNAL_ERROR`가 날 가능성이 높다 | 탐침 테스트만 추가. 로컬 미실행이라 결함을 관찰하지 못했다. CI에서 실패하면 로그의 `Deadlock found`로 확인한 뒤 별도 수정 작업(예: 좋아요와 같은 재시도 실행기 적용)으로 넘긴다. **마스터 판단 전에는 이 테스트를 수정 없이 병합하면 CI가 실패할 수 있다** |
+| F1 | **결함(CI 확인, 수정함)** | SCRUM-64에서 같은 회원의 좋아요 취소·재좋아요 경합이 InnoDB 교착(1213)으로 500을 냈고 `DeadlockRetryTransaction`으로 고쳤다(SCRUM-64 보고서 §6). `FollowService.follow/unfollow`는 같은 구조(회원 `FOR SHARE` → 유일 키 관계 INSERT/DELETE)인데 `@Transactional` 단일 시도라 재시도가 없다. 같은 경합에서 500 `INTERNAL_ERROR`가 날 가능성이 높다 | CI `46792159547`에서 확인(§6). `follow/unfollow`를 `DeadlockRetryTransaction`(1213만, 최대 3회, 새 트랜잭션)으로 감쌌다. 수정 후 CI는 아직 돌지 않았다 |
 | F2 | 관찰 | follow.md §7.2의 "첫 페이지 이후에 생긴 관계는 커서 앞"은 `created_at` 순서 ≈ 커밋 순서를 전제한다. 시각은 INSERT 직전에 정해지므로, 커서 발급과 동시에 커밋되는 관계는 커서 뒤(이후 페이지)에 나타날 수 있다. 기존 항목의 누락·중복은 아니며 영향은 작다 | 문서 표현 조정 여부만 팀 판단 |
 | F3 | 미충족 기준 | D14 미확정(§1) | 팀 결정 |
 
@@ -47,9 +49,20 @@
 
 | 명령 | 결과 |
 | --- | --- |
-| `./mvnw -B spotless:apply` 후 `./mvnw -B verify` | BUILD SUCCESS. Tests run 372, Failures 0, Errors 0, **Skipped 257**(Testcontainers 전부, Docker 없음). spotless:check 통과 |
-| `./mvnw -B test -Dtest=FollowServiceAcceptanceTest,FollowAcceptanceCrossCheckIntegrationTest,FollowUnfollowRefollowRaceIntegrationTest,FollowApiIntegrationTest` | 46 run, 0 fail, 33 skipped(단위 13건만 실제 실행) |
+| (첫 커밋) `./mvnw -B spotless:apply` 후 `./mvnw -B verify` | BUILD SUCCESS. Tests run 372, Failures 0, Errors 0, **Skipped 257**(Testcontainers 전부, Docker 없음) |
+| (수정 후) `./mvnw -B spotless:apply` 후 `./mvnw -B verify` | BUILD SUCCESS. Tests run 388, Failures 0, Errors 0, **Skipped 261**(Testcontainers 전부, Docker 없음). spotless:check 통과 |
+| (수정 후) `./mvnw -B test -Dtest=FollowServiceDeadlockRetryTest,FollowServiceAcceptanceTest,FollowDeadlockRetryIntegrationTest,FollowUnfollowRefollowRaceIntegrationTest,DeadlockRetryTransactionTest,PostLikeServiceDeadlockRetryTest` | 44 run, 0 fail, 5 skipped(Testcontainers 5건) |
 | `python scripts/hooks/test_hooks.py` | 15 OK |
+| `git diff --check` | 출력 없음 |
 
-- 새 Testcontainers 7건은 로컬·CI 모두 **아직 실행되지 않았다**. 통과·실패 모두 이 문서에서 주장하지 않는다.
-- 팀 팔로우 테스트 26건의 통과 근거는 dev 최신 CI 1회(`46790284196`)다. 로컬에서는 건너뛰었다.
+- 로컬 Testcontainers 테스트는 **하나도 실행되지 않았다**(Docker 없음). 수정 후의 `FollowDeadlockRetryIntegrationTest` 4건·`FollowUnfollowRefollowRaceIntegrationTest`·`FollowAcceptanceCrossCheckIntegrationTest`·팀 `FollowApiIntegrationTest`는 수정 커밋 기준으로 로컬·CI 모두 미실행이다.
+
+## 6. CI 근거와 한계
+
+CI [`46792159547`](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/46792159547)(head `d03c71e`, 수정 전): Tests run 372, Failures 1, Errors 0, Skipped 0.
+
+- 실패: `FollowUnfollowRefollowRaceIntegrationTest.unfollowAndRefollowSameMember_noServerErrorAndRowsMatchOutcomes` — 15라운드 중 2·8라운드에서 M-12 응답 500 `INTERNAL_ERROR` 3건.
+- 같은 시간대 서버 로그(필터해 확인, 인증 값·HTTP 덤프는 옮기지 않음): `GlobalExceptionHandler` "unhandled exception" 3건, 각각 `CannotAcquireLockException` ← `MySQLTransactionRollbackException: Deadlock found when trying to get lock`, SQL `INSERT INTO follow`, 위치 `FollowService.follow`(INSERT 줄). 잠금 대기 초과(1205)·DELETE 쪽 교착은 이 실행에서 보이지 않았다. 500 수와 교착 로그 수가 같아 실패와 교착을 연결했다.
+- 해석: 회원 행 `FOR SHARE`는 공유 잠금이라 같은 관계의 쓰기를 직렬화하지 않는다. DELETE가 관계 행을 잡은 동안 INSERT 여러 건이 중복 검사 잠금을 기다리다 함께 삽입 의도 잠금을 요청하면 교착이 날 수 있다(SCRUM-64 `post_like`와 같은 구조). InnoDB 내부 잠금 기록(`SHOW ENGINE INNODB STATUS`)은 보지 않았으므로 경로는 관찰에 대한 해석이다.
+- 같은 실행에서 통과: 이번 검토의 새 테스트 `FollowAcceptanceCrossCheckIntegrationTest` 6/6, `FollowServiceAcceptanceTest` 13/13. 팀 `FollowApiIntegrationTest` 26/26, `FollowSchemaTest` 12/12, `ProfileApiIntegrationTest` 24/24도 통과.
+- 한계: CI 한 번의 실패로 교착을 관찰했을 뿐이며, 수정 후 CI가 한 번 통과하더라도 경합 자체가 없다는 증명은 아니다(비결정적 탐침). 재시도 3회를 모두 교착으로 소진하면 여전히 500이며 이는 설계상 한계다. D14(팔로잉 탭 방식)는 여전히 **미결**이고 이 수정과 무관하다.

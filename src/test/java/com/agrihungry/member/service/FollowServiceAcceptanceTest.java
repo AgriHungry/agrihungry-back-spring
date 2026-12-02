@@ -20,6 +20,7 @@ import com.agrihungry.global.response.Cursor;
 import com.agrihungry.global.response.CursorCodec;
 import com.agrihungry.global.response.CursorParams;
 import com.agrihungry.global.response.CursorResponse;
+import com.agrihungry.global.transaction.DeadlockRetryTransaction;
 import com.agrihungry.member.dto.FollowResponses.FollowResult;
 import com.agrihungry.member.dto.FollowResponses.MemberListItem;
 import com.agrihungry.member.repository.FollowJdbcRepository;
@@ -35,6 +36,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 
 /**
  * SCRUM-37 인수 검토(M-10~M-13)의 Docker 없는 서비스 단위 검증. Testcontainers 통합 테스트({@code FollowApiIntegrationTest})는 로컬에서
@@ -58,8 +61,13 @@ class FollowServiceAcceptanceTest {
 
     private final FollowJdbcRepository repo = mock(FollowJdbcRepository.class);
     private final NotificationWriter notifications = mock(NotificationWriter.class);
-    private final FollowService service =
-            new FollowService(repo, notifications, Clock.fixed(NOW, JpaAuditingConfig.KST));
+    private final PlatformTransactionManager tm = mock(PlatformTransactionManager.class);
+    private final FollowService service = new FollowService(
+            repo, notifications, Clock.fixed(NOW, JpaAuditingConfig.KST), new DeadlockRetryTransaction(tm));
+
+    FollowServiceAcceptanceTest() {
+        when(tm.getTransaction(any())).thenAnswer(invocation -> new SimpleTransactionStatus(true));
+    }
 
     // ---------------------------------------------------------------- M-12·M-13 자기 자신
 

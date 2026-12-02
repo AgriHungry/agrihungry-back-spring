@@ -45,8 +45,9 @@ import org.testcontainers.junit.jupiter.Testcontainers;
  * SCRUM-37 인수 검토: 같은 회원의 M-13 해제와 M-12 재팔로우가 겹치는 HTTP 경합 탐침.
  *
  * <p>SCRUM-64에서 같은 구조(회원 {@code FOR SHARE} → 유일 키 관계 INSERT/DELETE)의 P-7·P-8이 이 경합에서 InnoDB 교착(1213)으로 500을
- * 냈고 {@code DeadlockRetryTransaction}으로 고쳤다(docs/verification/SCRUM-64-engagement-verification.md §6). {@code FollowService}는
- * 같은 잠금 구조에 재시도가 없다. 이 테스트는 결과가 201/204/409/404뿐이고 남은 행 수가 결과와 맞는지만 본다.
+ * 냈고 {@code DeadlockRetryTransaction}으로 고쳤다(docs/verification/SCRUM-64-engagement-verification.md §6). 이 탐침은 CI 실행
+ * 46792159547에서 {@code FollowService.follow}의 {@code INSERT INTO follow} 교착(1213) 3건이 500이 되는 것을 잡았고, 이후 팔로우·해제도 같은
+ * 재시도 실행기를 쓴다. 회귀 테스트로 그대로 둔다: 결과가 201/204/409/404뿐이고 남은 행 수·FOLLOW 알림 수가 결과와 맞는지 본다.
  *
  * <p>비결정적 경합 테스트다. 실패만으로 교착을 증명하지 않으며(로그의 {@code Deadlock found}로 확인), 통과도 교착이 없다는 증명이 아니다. 로컬에서는
  * Docker가 없으면 건너뛴다.
