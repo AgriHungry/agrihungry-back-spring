@@ -9,8 +9,8 @@ import org.springframework.core.env.Profiles;
 /**
  * 가격 조회 API(I-0~I-3) 활성화 스위치. <b>기본은 꺼짐</b>이며 개발·테스트 전용 opt-in이다.
  *
- * <p>현재 구현은 팀이 정하지 않은 임시 규칙(지역 × 품목 제공 여부를 "활성 지역 = 모든 활성 품목"으로 가정, I-1 {@code region} 생략 시 400 등)에 기대고
- * 있어 일반 공개 API로 내보낼 수 없다({@code docs/price/price-read-api.md} 0장). 켜도 계약 공백이 풀리지 않는다 — 격리된 개발·테스트에서 부분 구현을 검토할 수
+ * <p>현재 구현은 팀이 아직 확정하지 않은 운영 조합 목록·세부 매핑에 대해 설정으로 주입한 개발·테스트 전용 허용 목록
+ * ({@code ConfiguredRegionItemAvailability}, 기본 빈 목록)에 기대고 있어 일반 공개 API로 내보낼 수 없다({@code docs/price/price-read-api.md} 0장). 켜도 계약 공백이 풀리지 않는다 — 격리된 개발·테스트에서 부분 구현을 검토할 수
  * 있게 할 뿐이다.
  *
  * <ul>

@@ -1,6 +1,5 @@
 package com.agrihungry.price.controller;
 
-import com.agrihungry.global.exception.InvalidRequestException;
 import com.agrihungry.price.config.PriceReadApiGate;
 import com.agrihungry.price.controller.PriceRequestParser.SeriesQuery;
 import com.agrihungry.price.dto.PriceResponses.Item;
@@ -20,7 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 지역·품목·최신·기간 실측 가격 조회(W27 SCRUM-41, 35 API 명세 v2 §5 I-0~I-3). 모두 공개(게스트 허용)이며 응답에 개인 정보가 없다. I-4 예측은 범위 밖이다.
  *
  * <p><b>기본 꺼짐.</b> {@value PriceReadApiGate#ENABLED_PROPERTY}{@code =true}(local·test 프로필 전용)일 때만 등록된다. 꺼져 있으면 같은 경로는
- * {@link PriceReadApiDisabledController}가 503으로 응답한다. 켜도 계약 공백(지역 × 품목 제공 여부, I-1 합집합, collectedAt)은 그대로다.
+ * {@link PriceReadApiDisabledController}가 503으로 응답한다. 켜도 계약 공백(운영 조합 목록·세부 매핑, collectedAt)은 그대로다.
  *
  * <p>파라미터는 {@code String}으로 받아 {@link PriceRequestParser}가 검증한다(누락·형식 오류를 field별 {@code errors}로 내리기 위함).
  */
@@ -39,19 +38,13 @@ public class PriceController {
     }
 
     /**
-     * I-1. {@code region} 지정 시 지역별 카탈로그.
-     *
-     * <p>{@code region} 생략(명세: 게시글 태그용 전체 서비스 품목 합집합)은 <b>제공하지 않고 400</b>으로 응답한다. 게시글 태그(P-1·P-4)는 아직
-     * {@code app.community.items} 설정의 itemId를 쓰고, 가격 {@code price_item.id}가 공통 itemId인지(D17, 논의 중)가 정해지지 않아 합집합을 내리면
-     * 게시글 태그와 맞지 않는 ID를 줄 수 있기 때문이다.
+     * I-1. {@code region} 지정 시 지역별 카탈로그, 생략 시 활성 제공 지역들의 활성 품목 합집합(중복 없이 itemId 오름차순). 값은 {@code price_item.id}(공통 숫자
+     * itemId 방향, Notion 승인)이며 게시글 태그의 {@code app.community.items}와의 이전·정합은 이 변경 범위 밖이다. 제공 조합은
+     * {@link com.agrihungry.price.service.RegionItemAvailability}가 정한다.
      */
     @GetMapping("/items")
     public List<Item> items(@RequestParam(required = false) String region) {
-        if (region == null) {
-            throw new InvalidRequestException(
-                    "region", "region은 필수입니다. 전체 품목 목록(region 생략)은 공통 itemId 확정 전까지 제공하지 않습니다.");
-        }
-        return prices.items(PriceRequestParser.region(region));
+        return prices.items(region == null ? null : PriceRequestParser.region(region));
     }
 
     /** I-2. */

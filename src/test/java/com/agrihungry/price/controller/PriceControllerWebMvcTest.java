@@ -7,6 +7,7 @@ import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -79,14 +80,14 @@ class PriceControllerWebMvcTest {
     }
 
     @Test
-    @DisplayName("I-1: region 생략은 지원하지 않고 400 INVALID_INPUT(field=region)")
-    void items_regionOmitted_rejected() throws Exception {
-        mockMvc.perform(get("/api/v1/items"))
+    @DisplayName("I-1: region 생략은 합집합 조회(null 전달), 공백만 있는 region은 400")
+    void items_regionOmitted_union() throws Exception {
+        when(service.items(null)).thenReturn(List.of());
+        mockMvc.perform(get("/api/v1/items")).andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(0)));
+        verify(service).items(null);
+        mockMvc.perform(get("/api/v1/items").param("region", " "))
                 .andExpect(status().isBadRequest())
-                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
-                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
                 .andExpect(jsonPath("$.errors[0].field").value("region"));
-        verifyNoInteractions(service);
     }
 
     @Test

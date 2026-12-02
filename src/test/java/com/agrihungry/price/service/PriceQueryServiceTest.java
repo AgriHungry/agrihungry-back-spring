@@ -130,6 +130,44 @@ class PriceQueryServiceTest {
         assertThat(o.currency()).isEqualTo("KRW");
     }
 
+    @Test
+    @DisplayName("I-1 region 생략: 활성 지역들의 제공 품목 합집합을 중복 없이 itemId 오름차순으로")
+    void items_union_dedupedAndSorted() {
+        RegionRow other = new RegionRow(12, "9003", "다른지역", true);
+        RegionRow empty = new RegionRow(13, "9004", "미설정지역", true);
+        ItemRow second = new ItemRow(5, "무", "가을", "상품", "1개", true);
+        when(catalog.activeRegions()).thenReturn(List.of(REGION, other, empty));
+        when(availability.itemsIn(REGION)).thenReturn(List.of(second, ITEM));
+        when(availability.itemsIn(other)).thenReturn(List.of(second));
+        when(availability.itemsIn(empty)).thenReturn(List.of());
+
+        assertThat(service.items(null)).extracting(i -> i.itemId()).containsExactly(1L, 5L);
+    }
+
+    @Test
+    @DisplayName("I-1 region 생략: 제공 지역이 없으면 []")
+    void items_union_noneConfigured() {
+        when(catalog.activeRegions()).thenReturn(List.of(REGION));
+        when(availability.itemsIn(REGION)).thenReturn(List.of());
+        assertThat(service.items(null)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("지원하지만 실측이 없는 조합은 latest null·prices [] (200), 미지원 조합은 ITEM_NOT_AVAILABLE_IN_REGION")
+    void supportedWithoutObservation_vs_unsupported() {
+        ItemRow other = new ItemRow(7, "무", "가을", "상품", "1개", true);
+        when(catalog.findItem(7)).thenReturn(Optional.of(other));
+        when(availability.isAvailable(REGION, other)).thenReturn(false);
+        when(actuals.latest(10, 1)).thenReturn(Optional.empty());
+        when(actuals.series(10, 1, D20, D20)).thenReturn(List.of());
+
+        PriceSeries s = service.series("9001", 1, D20, D20);
+        assertThat(s.latest()).isNull();
+        assertThat(s.prices()).isEmpty();
+        assertThat(s.collectedAt()).isNull(); // updated_at 등으로 대체하지 않는다
+        assertCode(() -> service.series("9001", 7, D20, D20), ErrorCode.ITEM_NOT_AVAILABLE_IN_REGION);
+    }
+
     private static void assertCode(Runnable call, ErrorCode code) {
         assertThatThrownBy(call::run)
                 .isInstanceOf(BusinessException.class)

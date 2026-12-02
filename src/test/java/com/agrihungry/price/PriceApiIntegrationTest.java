@@ -10,11 +10,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.price.config.PriceReadApiGate;
+import com.agrihungry.price.repository.PriceCatalogJdbcRepository;
+import com.agrihungry.price.repository.PriceCatalogJdbcRepository.ItemRow;
+import com.agrihungry.price.repository.PriceCatalogJdbcRepository.RegionRow;
+import com.agrihungry.price.service.ConfiguredRegionItemAvailability;
+import com.agrihungry.price.service.RegionItemAvailability;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -22,7 +29,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpHeaders;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.SimpleJdbcInsert;
@@ -37,8 +47,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
  * <p>지역 A(9001, 활성)의 배추(1포기) 시계열: 11-15 TRADED 3700 · 11-16 행 없음 · 11-17 MISSING · 11-18 COLLECTION_FAILED · 11-19 행 없음 · 11-20
  * TRADED 3800.5. 같은 지역 배추(10개)는 11-19 TRADED 9000 한 건뿐. 지역 C(9003, 활성)는 실측 없음. 지역 B(9002)와 품목 무는 비활성.
  *
- * <p>API는 기본 꺼짐이라 test 프로필에서 스위치를 <b>명시적으로 켠다</b>. 켜진 상태의 결과도 임시 규칙(활성 지역 = 모든 활성 품목, I-1 region 필수)을 따르며 계약
- * 확정을 뜻하지 않는다. 꺼진 기본 동작은 PriceApiDefaultOffIntegrationTest가 본다.
+ * <p>API는 기본 꺼짐이라 test 프로필에서 스위치를 <b>명시적으로 켠다</b>. 조합 제공 여부는 테스트가 setUp에서 주입하는 <b>합성 허용 목록</b>이다(운영 목록 아님, 팀 승인 조합 아님).
+ * 지역 9001은 배추 1포기·10개(+비활성 무), 지역 9003은 배추 1포기만 제공한다. 켜진 상태의 결과는 계약 확정을 뜻하지 않는다. 꺼진 기본 동작은 PriceApiDefaultOffIntegrationTest가 본다.
  */
 @Testcontainers(disabledWithoutDocker = true)
 @Import(TestcontainersConfiguration.class)
@@ -56,6 +66,31 @@ class PriceApiIntegrationTest {
             "price_source_market",
             "price_item",
             "price_region");
+
+    /** 합성 허용 목록을 setUp에서 바꿔 끼우는 대역. itemId는 적재 때 생성되므로 정적 설정으로는 줄 수 없다. */
+    private static final AtomicReference<RegionItemAvailability> ALLOWED = new AtomicReference<>();
+
+    @TestConfiguration
+    static class SyntheticAvailabilityConfig {
+        @Bean
+        @Primary
+        RegionItemAvailability syntheticAvailability() {
+            return new RegionItemAvailability() {
+                @Override
+                public List<ItemRow> itemsIn(RegionRow region) {
+                    return ALLOWED.get().itemsIn(region);
+                }
+
+                @Override
+                public boolean isAvailable(RegionRow region, ItemRow item) {
+                    return ALLOWED.get().isAvailable(region, item);
+                }
+            };
+        }
+    }
+
+    @Autowired
+    private PriceCatalogJdbcRepository catalog;
 
     @Autowired
     private MockMvc mockMvc;
@@ -77,6 +112,13 @@ class PriceApiIntegrationTest {
         cabbage = item("211", "1포기", "배추", true);
         cabbage10 = item("211", "10개", "배추", true);
         radish = item("231", "1개", "무", false);
+        // 합성 허용 목록: 9001={배추1포기, 배추10개, 무(비활성)}, 9003={배추1포기}. 9002(비활성 지역)도 목록에 넣어 무시됨을 본다.
+        ALLOWED.set(new ConfiguredRegionItemAvailability(
+                catalog,
+                Map.of(
+                        "9001", Set.of(cabbage, cabbage10, radish),
+                        "9002", Set.of(cabbage),
+                        "9003", Set.of(cabbage))));
 
         actual(regionA, cabbage, "2026-11-15", "TRADED", "3700.0000", 2, 0, null);
         actual(regionA, cabbage, "2026-11-17", "MISSING", null, 0, 2, null);
@@ -123,6 +165,22 @@ class PriceApiIntegrationTest {
                 .andExpect(jsonPath("$[0].grade").value("상품"))
                 .andExpect(jsonPath("$[0].unit").value("1포기"))
                 .andExpect(jsonPath("$[1].unit").value("10개"));
+    }
+
+    @Test
+    @DisplayName("I-1: region 생략은 활성 제공 지역들의 합집합(중복 없이 itemId 오름차순, 비활성 품목 제외)")
+    void items_union() throws Exception {
+        mockMvc.perform(get("/api/v1/items"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].itemId", contains((int) cabbage, (int) cabbage10)));
+    }
+
+    @Test
+    @DisplayName("I-1: 지역마다 다른 제공 목록(9003은 배추 1포기만)")
+    void items_differentPerRegion() throws Exception {
+        mockMvc.perform(get("/api/v1/items").param("region", "9003"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].itemId", contains((int) cabbage)));
     }
 
     @Test
@@ -232,6 +290,14 @@ class PriceApiIntegrationTest {
                 .andExpect(jsonPath("$.latest").value(nullValue()))
                 .andExpect(jsonPath("$.prices", hasSize(0)))
                 .andExpect(jsonPath("$.collectedAt").value(nullValue()));
+    }
+
+    @Test
+    @DisplayName("I-3: 존재하고 활성이지만 그 지역이 제공하지 않는 조합은 404 ITEM_NOT_AVAILABLE_IN_REGION")
+    void series_unsupportedCombination() throws Exception {
+        mockMvc.perform(series(cabbage10, "9003", "2026-11-01", "2026-11-30"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("ITEM_NOT_AVAILABLE_IN_REGION"));
     }
 
     @Test

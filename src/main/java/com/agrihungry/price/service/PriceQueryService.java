@@ -21,9 +21,11 @@ import com.agrihungry.price.repository.PriceCatalogJdbcRepository;
 import com.agrihungry.price.repository.PriceCatalogJdbcRepository.ItemRow;
 import com.agrihungry.price.repository.PriceCatalogJdbcRepository.RegionRow;
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
@@ -40,7 +42,7 @@ import org.springframework.transaction.annotation.Transactional;
  * <p>정해지지 않은 규칙과 이 구현의 임시 선택은 {@code docs/price/price-read-api.md}에 모았다. 요약:
  *
  * <ul>
- *   <li>조합 제공 여부: {@link RegionItemAvailability}(현재 임시 규칙 {@link ActiveCatalogAvailability}).
+ *   <li>조합 제공 여부: {@link RegionItemAvailability}(개발·테스트 전용 설정 허용 목록 {@link ConfiguredRegionItemAvailability}).
  *   <li>{@code collectedAt}: 수집 시각을 보장하는 저장 위치가 없어 항상 {@code null}(명세의 "최신 수집 시각이 없으면 null").
  *   <li>I-2 {@code baseDate}: 그 지역의 제공 품목 행 중 가장 최근 날짜(상태 무관). {@code items}는 그 날짜에 행이 있는 품목만 담는다 — 행이 없는 품목을
  *       {@code MISSING}으로 채우지 않는다(D19).
@@ -63,10 +65,22 @@ public class PriceQueryService {
                 .toList();
     }
 
-    /** I-1(region 지정). */
+    /**
+     * I-1. {@code regionCode}가 {@code null}이면 활성 지역들이 제공하는 활성 품목의 합집합(중복 없이 itemId 오름차순), 지정하면 그 지역의 제공 품목.
+     * 어느 지역도 제공하지 않으면 {@code []}.
+     */
     public List<Item> items(String regionCode) {
-        RegionRow region = activeRegion(regionCode);
-        return availability.itemsIn(region).stream()
+        Collection<ItemRow> rows;
+        if (regionCode == null) {
+            Map<Long, ItemRow> union = new TreeMap<>();
+            for (RegionRow region : catalog.activeRegions()) {
+                availability.itemsIn(region).forEach(i -> union.putIfAbsent(i.id(), i));
+            }
+            rows = union.values();
+        } else {
+            rows = availability.itemsIn(activeRegion(regionCode));
+        }
+        return rows.stream()
                 .map(i -> new Item(i.id(), i.productName(), i.varietyName(), i.gradeName(), i.unit()))
                 .toList();
     }

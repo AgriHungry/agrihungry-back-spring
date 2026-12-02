@@ -7,7 +7,7 @@ import com.agrihungry.price.controller.PriceController;
 import com.agrihungry.price.controller.PriceReadApiDisabledController;
 import com.agrihungry.price.repository.PriceActualJdbcRepository;
 import com.agrihungry.price.repository.PriceCatalogJdbcRepository;
-import com.agrihungry.price.service.ActiveCatalogAvailability;
+import com.agrihungry.price.service.ConfiguredRegionItemAvailability;
 import com.agrihungry.price.service.PriceQueryService;
 import com.agrihungry.price.service.RegionItemAvailability;
 import java.io.IOException;
@@ -22,7 +22,7 @@ import org.springframework.core.env.PropertySource;
 import org.springframework.core.io.ClassPathResource;
 
 /**
- * 가격 조회 API 스위치의 빈 구성과 기동 거부를 실제 조건 평가로 본다(DB 없음, 저장소는 대역). 꺼짐이면 임시 조합 규칙({@link ActiveCatalogAvailability})을 포함한
+ * 가격 조회 API 스위치의 빈 구성과 기동 거부를 실제 조건 평가로 본다(DB 없음, 저장소는 대역). 꺼짐이면 임시 조합 규칙({@link ConfiguredRegionItemAvailability})을 포함한
  * 조회 빈이 아예 없어야 한다.
  */
 class PriceReadApiGateTest {
@@ -32,7 +32,7 @@ class PriceReadApiGateTest {
             .withBean(PriceActualJdbcRepository.class, () -> mock(PriceActualJdbcRepository.class))
             .withUserConfiguration(
                     PriceReadApiGate.class,
-                    ActiveCatalogAvailability.class,
+                    ConfiguredRegionItemAvailability.class,
                     PriceQueryService.class,
                     PriceController.class,
                     PriceReadApiDisabledController.class);
