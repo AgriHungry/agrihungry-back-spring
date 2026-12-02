@@ -3,7 +3,7 @@
 - 대상: SCRUM-33 인수 조건 "좋아요 중복·취소, KST 일 기준 회원/게스트 조회 중복, 공개 집계와 정렬 일치"
 - 검증 기준 코드: `origin/dev` = `11ebe5c` (2026-12-02 fetch로 확인). SCRUM-63 구현 `9dc2dcc`, PR #14 병합 `3db2797`
 - 근거 문서(공식 Notion MCP로 읽음, 쓰기 없음): 35 API 명세 v2(P-1·P-2·P-7·P-8, §3 카운트), 15 설계 결정 D10·D32, 41-5 Backend 규칙. Jira SCRUM-64·SCRUM-33 읽기만 함
-- 1차 커밋 `abac093`은 테스트 2개와 이 보고서만 추가했다. CI가 F1을 관찰한 뒤 2차 작업에서 `PostLikeService`에 교착 재시도를 넣었다(§6).
+- 1차 커밋 `abac093`은 테스트 2개와 이 보고서만 추가했다. CI가 F1을 관찰한 뒤 2차 작업 `318eb65`에서 `PostLikeService`에 교착 재시도를 넣었다(§6). `318eb65`의 CI 실행 결과는 §6.7에 적었다.
 
 ## 1. 실행 환경과 결과
 
@@ -21,7 +21,7 @@
 | `mvnw spotless:check test-compile` | PASS (새 테스트 포함 전체 테스트 소스 컴파일) |
 | `mvnw test -Dtest=<Docker 불필요 15개 클래스>` | PASS: 88 run, 0 failures, 0 errors, 0 skipped. 그중 새 `PostViewKstBoundaryTest` 9건 PASS |
 | `python scripts/hooks/test_hooks.py` | PASS: 15건 |
-| `@Testcontainers` 클래스 14개(팀 `PostEngagementIntegrationTest`, 새 `PostEngagementCrossCheckIntegrationTest` 포함) | **NOT RUN**. 컨테이너 기동 가능성을 피하려고 `-Dtest`로 제외했다. 통과 여부는 CI(ubuntu-latest, Docker)에서만 판단할 수 있다 |
+| `@Testcontainers` 클래스 14개(팀 `PostEngagementIntegrationTest`, 새 `PostEngagementCrossCheckIntegrationTest` 포함) | 로컬 **NOT RUN**. 컨테이너 기동 가능성을 피하려고 `-Dtest`로 제외했다. CI(ubuntu-latest, Docker) 결과는 §6.1(`abac093`, 실패 1건)과 §6.7(`318eb65`, 전부 통과)에 적었다 |
 
 전체 `mvnw verify`는 실행하지 않았다. 실행하면 Docker 데몬이 있을 때 컨테이너가 뜰 수 있어서다.
 
@@ -54,16 +54,16 @@
 
 | ID | 분류 | 내용 | 상태 |
 | --- | --- | --- | --- |
-| F1 | 결함(CI 관찰) | `PostLikeService`가 InnoDB 교착을 처리하지 않아 `GlobalExceptionHandler(Exception)`이 500 `INTERNAL_ERROR`로 응답했다. 관찰 근거와 해석은 §6에 나눠 적었다 | **CI에서 관찰됨, 2차 작업에서 수정**(§6). 수정 후 CI 결과는 아직 없다 |
+| F1 | 결함(CI 관찰) | `PostLikeService`가 InnoDB 교착을 처리하지 않아 `GlobalExceptionHandler(Exception)`이 500 `INTERNAL_ERROR`로 응답했다. 관찰 근거와 해석은 §6에 나눠 적었다 | **CI에서 관찰됨, 2차 작업에서 수정**(§6). 수정 후 CI 실행 `46788500740`에서 테스트 1 포함 전부 통과(§6.7). 1회 실행 결과이며 경합이 사라졌다는 증명은 아니다 |
 | F2 | 테스트 공백 | `MutableClock.withZone()`이 시간대를 무시해 KST 변환 회귀를 통합 테스트가 잡지 못한다 | 단위 테스트로 보완했고 PASS |
 | F3 | 관찰 | P-7 응답 likeCount는 커밋 전 시점의 개수라 동시 요청끼리 중복되거나 순서가 뒤바뀔 수 있다(1~N). 최종 공개 집계는 일치한다. 명세의 "조회 시 계산"과 모순되지 않는다 | 테스트 2가 범위만 확인한다 |
-| F4 | 관찰 | 조회 기록은 잠금 실패를 건너뛰므로 드물게 응답 viewCount에 이번 조회가 빠질 수 있다. 클래스 주석에 기록된 의도된 절충이다. 테스트 3의 "모든 응답에 그 행이 포함" 단언은 문서화된 계약보다 강하다. 불안정성 평가는 §6.4 | CI `46786585749`에서 테스트 3 PASS. 단언은 유지했다 |
+| F4 | 관찰 | 조회 기록은 잠금 실패를 건너뛰므로 드물게 응답 viewCount에 이번 조회가 빠질 수 있다. 클래스 주석에 기록된 의도된 절충이다. 테스트 3의 "모든 응답에 그 행이 포함" 단언은 문서화된 계약보다 강하다. 불안정성 평가는 §6.4 | CI `46786585749`·`46788500740` 두 실행에서 테스트 3 PASS. 단언은 유지했다 |
 | F5 | 정책 미결(D10) | 작성자 본인 조회도 센다. 같은 날 비회원 조회 뒤 로그인하면 2행이 된다. 쿠키 수명 24h는 KST 날짜와 독립이다(23:59 발급 쿠키는 다음 날에도 유효하고, 쿠키를 지우면 같은 날 추가 집계). 보관 기간도 정하지 않았다 | 새 테스트는 이 동작을 고정하지 않는다 |
 | F6 | 범위 밖 | 탈퇴 회원의 좋아요 행은 W13 탈퇴 처리 전까지 P-1·M-7에 계속 집계된다(팀 문서화) | 해당 없음 |
 
 ## 5. 제약과 미해결 조건
 
-- Testcontainers 테스트(팀 15건, 1차의 새 5건, 2차의 새 4건)는 로컬에서 실행하지 않았다. CI 결과 전까지 통과로 간주하지 않는다.
+- Testcontainers 테스트(팀 15건, 1차의 새 5건, 2차의 새 4건)는 로컬에서 실행하지 않았다(Docker 미사용). 통과 근거는 CI 실행 `46788500740` 1회뿐이다(§6.7).
 - 새 테스트 1은 비결정적 경합 테스트다. 실패만으로는 교착의 증명이 아니다(다른 원인의 500, 행 수 불일치도 같은 방식으로 실패한다). 교착이라는 판단은 §6.1의 CI 로그 문구에 근거한다. 통과해도 결함이 없다는 증명은 아니다.
 - 테스트 3(HTTP 동시 요청)은 MockMvc를 여러 스레드에서 쓴다. 요청·응답 객체가 호출마다 새로 만들어지므로 일반적으로 안전하다.
 - push·PR·Jira/Notion 쓰기는 하지 않았다. 기존 DB·서버·KAMIS·OAuth에는 접근하지 않았다.
@@ -110,4 +110,18 @@
 | --- | --- |
 | `mvnw -B spotless:check test -Dtest=<Docker 불필요 17개 클래스>` | exit 0. 102 run, 0 failures, 0 errors, 0 skipped. 전체 테스트 소스 컴파일 포함 |
 | `python scripts/hooks/test_hooks.py` | exit 0. 15건 OK |
-| Testcontainers 클래스 전부 | **로컬 미검증**(Docker 미사용). 수정 효과는 CI에서만 판단한다. 경합 테스트가 통과해도 교착이 사라졌다는 증명은 아니다. 수정 후에도 교착은 날 수 있고, 재시도로 흡수되면 WARN `deadlock, retrying`으로 남는다 |
+| Testcontainers 클래스 전부 | **로컬 미검증**(Docker 미사용). CI 결과는 §6.7. 경합 테스트가 통과해도 교착이 사라졌다는 증명은 아니다. 수정 후에도 교착은 날 수 있고, 재시도로 흡수되면 WARN `deadlock, retrying`으로 남는다 |
+
+### 6.7 CI 결과 (GitHub Actions, ubuntu-latest·Docker)
+
+| 실행 | 커밋 | 결과 |
+| --- | --- | --- |
+| [`46786585749`](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/46786585749) | `abac093` (1차) | 334 run, 1 failure. 겹치는 좋아요·취소에서 MySQL 1213 `INSERT post_like` 교착과 HTTP 500 관찰(§6.1) |
+| [`46788500740`](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/46788500740) | `318eb65` (2차) | 352 run, 0 failures, 0 errors, 0 skipped. 그중 `PostEngagementCrossCheckIntegrationTest` 5건, `PostLikeDeadlockRetryIntegrationTest` 4건, `PostViewKstBoundaryTest` 9건 PASS |
+
+해석과 한계:
+
+- 2차 실행은 **CI 1회** 결과다. 경합 테스트 1은 비결정적이므로 이번 통과가 모든 경합에서 교착이나 500이 나지 않는다는 증명은 아니다. 재시도로 흡수된 교착이 있었는지는 WARN `deadlock, retrying` 로그로만 알 수 있으며 여기서는 집계하지 않았다.
+- 재시도는 최대 3회로 제한된다. 교착이 연속 3회 나면 재시도가 소진되어 여전히 500 `INTERNAL_ERROR`가 난다(커밋 없음).
+- 잠금 대기 초과(1205)는 재시도하지 않으므로 잠금 대기 초과에 의한 500은 여전히 가능하다.
+- Testcontainers 테스트는 여전히 로컬에서 실행하지 않았다. CI 원본 로그는 이 문서에 싣지 않았다.
