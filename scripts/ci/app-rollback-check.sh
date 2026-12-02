@@ -5,10 +5,12 @@
 # 하는 일: 현재 소스와 고정된 이전 커밋의 이미지를 각각 빌드하고, 일회용 compose 스택에 현재 앱을 띄워 합성 계정의 가입·로그인·
 #   M-5 비밀번호 변경·세션 전환을 확인한 뒤, 같은 MySQL·Redis를 둔 채 app 서비스만 이전 이미지로 다시 만들어 헬스, DB·Redis 동일성,
 #   Flyway 이력 불변, 새·옛 비밀번호 로그인, 현재 버전이 남긴 세션의 재발급을 확인한다. 하나라도 FAIL·UNKNOWN이면 실패로 끝난다.
+# 격리: app·MySQL·Redis는 이 실행의 Docker internal 네트워크 하나에만 붙고 호스트 포트를 게시하지 않는다.
+#   러너는 그 브리지의 app 컨테이너 내부 주소로 직접 접속한다. 격리는 실제 구성과 컨테이너의 경로표로 확인하며 외부 주소에 접속해 보지 않는다.
 # 하지 않는 일: 실제 자격 증명·실데이터·운영 서버·R2·OAuth·KAMIS 사용, 레지스트리 게시·배포, 비밀번호·토큰·쿠키·응답 본문 출력이나 업로드.
 # 보여 주지 않는 것: 운영 롤백 절차·중단 시간·이미지 보관, 스키마가 다른 버전 사이의 롤백. 이전 버전에는 M-5(비밀번호 변경) API가 없다.
 #
-# deploy-stack-check.sh를 source해 스택 준비·준비 대기·정리 함수를 그대로 쓴다(그 파일은 바꾸지 않는다).
+# deploy-stack-check.sh를 source해 스택 준비·준비 대기·정리 함수를 그대로 쓴다. 앱에 닿는 경로만 dc()·fetch_health()를 대신해 바꾼다.
 # SC2016: 작은따옴표 안의 $·백틱은 컨테이너 셸에서 확장하거나 SQL·Lua 문자 그대로 넘기려는 것이다.
 # shellcheck disable=SC2016
 
@@ -32,7 +34,8 @@ IMAGE=$CURRENT_IMAGE
 PREVIOUS_SRC="$WORK_DIR/previous-src"
 CONTROLLER_DIR=com/agrihungry/auth/controller
 ORIGIN=https://rollback-check.example.invalid
-BASE_URL=http://127.0.0.1:8080
+NETWORK="${PROJECT}_backend"   # 이 실행의 internal 네트워크. app·mysql·redis가 붙는 유일한 네트워크다.
+SERVICES=(app mysql redis)
 EMAIL="rollback-$RUN_KEY@example.invalid"
 HTTP_STATUS=000
 
@@ -112,52 +115,167 @@ build_both() {
 }
 
 # ---------------------------------------------------------------- isolation
-# mysql·redis는 외부 경로가 없는 internal 네트워크에만, app은 거기에 더해 loopback 게시용 브리지(IP masquerade 끔)에만 붙인다.
+# 세 서비스를 internal 네트워크 하나에만 붙이고 app의 호스트 포트 게시를 없앤다(!reset: compose 파일 병합에서 목록을 비운다).
 write_isolation() {
   cat > "$STACK_DIR/compose.isolation.yaml" <<'YAML'
 services:
   app:
-    networks: [backend, edge]
+    ports: !reset []
+    networks: [backend]
   mysql:
     networks: [backend]
   redis:
     networks: [backend]
 networks:
   backend:
-    internal: true
-  edge:
     driver: bridge
-    driver_opts:
-      com.docker.network.bridge.enable_ip_masquerade: "false"
+    internal: true
+    enable_ipv6: false
 YAML
   [[ $(grep -c '^CORS_ALLOWED_ORIGINS=' "$STACK_DIR/prod.env") == 1 ]] || die "prod.env의 CORS_ALLOWED_ORIGINS 줄이 하나가 아니다"
   sed -i "s|^CORS_ALLOWED_ORIGINS=.*|CORS_ALLOWED_ORIGINS=$ORIGIN|" "$STACK_DIR/prod.env"
   dc config --quiet
 }
 
+# 컨테이너를 띄우기 전의 관문. config 결과에는 비밀이 있으므로 출력하지 않고 jq 판정만 쓴다.
+compose_isolated() { # 표준 입력: docker compose config --format json
+  jq -e --arg net "$NETWORK" '
+    ((.services | keys) == ["app", "mysql", "redis"])
+    and all(.services[];
+      (((.ports // []) | length) == 0)
+      and (has("network_mode") | not)
+      and (((.networks // {}) | keys) == ["backend"]))
+    and (.networks.backend.name == $net)
+    and (.networks.backend.internal == true)
+    and ((.networks.backend.external // false) == false)' >/dev/null
+}
+check_compose_isolation() { dc config --format json | compose_isolated; }
+
+# internal 네트워크 컨테이너의 DNS 질의가 외부 이름 서버로 전달되던 결함(CVE-2024-29018)이 고쳐진 엔진인지. 26 이상만 받는다.
+check_engine_version() {
+  local version
+  version=$(docker version --format '{{.Server.Version}}') || return 2
+  log "      Docker Engine $version"
+  [[ $version =~ ^([0-9]+)\. ]] || return 2
+  ((10#${BASH_REMATCH[1]} >= 26))
+}
+
+service_id() { # 서비스. 컨테이너가 정확히 하나일 때 전체 ID
+  local cid
+  cid=$(dc ps --all -q "$1") || return 1
+  [[ -n $cid && $cid != *$'\n'* ]] || return 1
+  docker inspect -f '{{.Id}}' "$cid"
+}
 service_networks() {
-  docker inspect -f '{{range $name, $net := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$(dc ps --all -q "$1")" \
+  local cid
+  cid=$(service_id "$1") || return 1
+  docker inspect -f '{{range $name, $net := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$cid" \
     | sed '/^$/d' | LC_ALL=C sort | paste -sd' ' -
 }
 check_network_layout() {
-  [[ $(docker network inspect -f '{{.Internal}}' "${PROJECT}_backend") == true ]] \
-    && [[ $(docker network inspect -f '{{index .Options "com.docker.network.bridge.enable_ip_masquerade"}}' "${PROJECT}_edge") == false ]] \
-    && [[ $(service_networks mysql) == "${PROJECT}_backend" ]] \
-    && [[ $(service_networks redis) == "${PROJECT}_backend" ]] \
-    && [[ $(service_networks app) == "${PROJECT}_backend ${PROJECT}_edge" ]]
+  local svc cid expected="" members
+  [[ $(docker network ls --filter "label=com.docker.compose.project=$PROJECT" --format '{{.Name}}') == "$NETWORK" ]] \
+    || { log "      이 프로젝트의 네트워크가 $NETWORK 하나가 아니다"; return 1; }
+  [[ $(docker network inspect -f '{{.Driver}} {{.Internal}} {{.EnableIPv6}} {{index .Labels "com.docker.compose.project"}}' "$NETWORK") == "bridge true false $PROJECT" ]] \
+    || { log "      네트워크 속성(bridge, internal, IPv6 끔, 이 프로젝트 라벨)이 다르다"; return 1; }
+  for svc in "${SERVICES[@]}"; do
+    [[ $(service_networks "$svc") == "$NETWORK" ]] || { log "      $svc 가 $NETWORK 외의 네트워크 구성이다"; return 1; }
+    cid=$(service_id "$svc") || return 1
+    expected+="$cid"$'\n'
+  done
+  members=$(docker network inspect -f '{{range $id, $c := .Containers}}{{println $id}}{{end}}' "$NETWORK") || return 1
+  [[ $(sed '/^$/d' <<<"$members" | LC_ALL=C sort) == "$(sed '/^$/d' <<<"$expected" | LC_ALL=C sort)" ]] \
+    || { log "      $NETWORK 에 붙은 컨테이너가 app·mysql·redis 셋과 다르다"; return 1; }
 }
+
+ports_unpublished() { # 표준 입력: {"bindings": HostConfig.PortBindings, "ports": NetworkSettings.Ports, "all": PublishAllPorts}
+  jq -e '
+    (((.bindings // {}) | length) == 0)
+    and (([(.ports // {})[] | (. // [])[]] | length) == 0)
+    and (.all == false)' >/dev/null
+}
+check_no_published_ports() {
+  local svc cid state
+  for svc in "${SERVICES[@]}"; do
+    cid=$(service_id "$svc") || return 1
+    state=$(docker inspect -f '{"bindings":{{json .HostConfig.PortBindings}},"ports":{{json .NetworkSettings.Ports}},"all":{{json .HostConfig.PublishAllPorts}}}' "$cid") || return 1
+    ports_unpublished <<<"$state" || { log "      $svc 에 호스트 포트 게시가 있다"; return 1; }
+  done
+}
+
+# 표준 입력: 컨테이너의 /proc/net/route(IPv4). 0=직결 경로만 있음, 1=기본 경로나 게이트웨이를 거치는 경로가 있음, 2=판정할 수 없음
+only_direct_routes() {
+  local iface dest gateway mask rest rows=0
+  read -r iface rest || return 2
+  [[ $iface == Iface ]] || return 2
+  while read -r _ dest gateway _ _ _ _ mask _; do   # 열: Iface Destination Gateway Flags RefCnt Use Metric Mask ...
+    [[ $dest =~ ^[0-9A-F]{8}$ && $gateway =~ ^[0-9A-F]{8}$ && $mask =~ ^[0-9A-F]{8}$ ]] || return 2
+    [[ $gateway == 00000000 && $mask != 00000000 ]] || return 1
+    rows=$((rows + 1))
+  done
+  ((rows > 0)) || return 2
+}
+check_no_default_route() {
+  local svc routes rc
+  for svc in "${SERVICES[@]}"; do
+    routes=$(dc exec -T "$svc" cat /proc/net/route </dev/null) || { log "      $svc 의 경로표를 읽지 못했다"; return 2; }
+    rc=0
+    only_direct_routes <<<"$routes" || rc=$?
+    ((rc == 0)) || { log "      $svc 의 경로표: 직결 경로만 있다고 확인되지 않는다"; return "$rc"; }
+  done
+}
+
 tcp_from() { # 서비스, 호스트, 포트
   dc exec -T "$1" timeout 5 bash -c 'exec 3<>"/dev/tcp/$0/$1"' "$2" "$3" </dev/null >/dev/null 2>&1
 }
-check_internal_tcp() {
-  tcp_from app mysql 3306 && tcp_from app redis 6379 && tcp_from mysql 127.0.0.1 3306 && tcp_from redis 127.0.0.1 6379
+check_internal_tcp() { tcp_from app mysql 3306 && tcp_from app redis 6379; }
+
+# ---------------------------------------------------------------- local path (runner -> app)
+private_ipv4() { # RFC 1918 주소만
+  local a b c d n
+  [[ $1 =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || return 1
+  a=${BASH_REMATCH[1]} b=${BASH_REMATCH[2]} c=${BASH_REMATCH[3]} d=${BASH_REMATCH[4]}
+  for n in "$a" "$b" "$c" "$d"; do ((10#$n <= 255)) || return 1; done
+  ((10#$a == 10 || (10#$a == 172 && 10#$b >= 16 && 10#$b <= 31) || (10#$a == 192 && 10#$b == 168)))
 }
-check_no_egress() {
-  # 대조군 1: 러너에서도 닿지 않으면 컨테이너의 실패는 아무것도 보여 주지 않는다(UNKNOWN).
-  timeout 5 bash -c 'exec 3<>/dev/tcp/1.1.1.1/443' 2>/dev/null || { log "      러너에서도 외부 주소에 닿지 않는다"; return 2; }
-  # 대조군 2: 같은 방법의 내부 접속은 성공해야 한다.
-  check_internal_tcp || { log "      내부 TCP 대조 접속 실패"; return 1; }
-  ! tcp_from app 1.1.1.1 443 && ! tcp_from mysql 1.1.1.1 443 && ! tcp_from redis 1.1.1.1 443
+# app을 다시 만들면 주소가 바뀔 수 있으므로 요청할 때마다 읽는다.
+app_address() {
+  local cid address
+  cid=$(service_id app) || return 1
+  address=$(docker inspect -f "{{with index .NetworkSettings.Networks \"$NETWORK\"}}{{.IPAddress}}{{end}}" "$cid") || return 1
+  private_ipv4 "$address" || return 1
+  printf '%s' "$address"
+}
+app_url() { # 경로
+  local address
+  address=$(app_address) || return 1
+  printf 'http://%s:8080%s' "$address" "$1"
+}
+# deploy-stack-check.sh의 fetch_health()를 대신한다: wait_app_ready가 app의 내부 주소를 쓴다.
+fetch_health() {
+  local url
+  url=$(app_url /actuator/health) || return 1
+  curl -fsS --noproxy '*' --max-time 5 "$url" 2>/dev/null
+}
+direct_route_via() { # 인터페이스 이름. 표준 입력: ip -4 route get <주소>
+  local line
+  read -r line || return 1
+  [[ " $line " == *" dev $1 "* && " $line " != *" via "* ]]
+}
+check_host_path() { # 러너에서 app 주소로 가는 경로가 이 실행의 브리지(br-<네트워크 ID 앞 12자>)에 직결인지
+  local address id route
+  address=$(app_address) || { log "      app의 내부(사설) 주소를 얻지 못했다"; return 1; }
+  id=$(docker network inspect -f '{{.Id}}' "$NETWORK") || return 1
+  route=$(ip -4 route get "$address") || { log "      러너의 경로를 조회하지 못했다"; return 2; }
+  direct_route_via "br-${id:0:12}" <<<"$route" || { log "      app 주소의 경로가 이 실행의 브리지 직결이 아니다"; return 1; }
+}
+
+isolation_checks() { # 이름 접두어
+  run_check "${1}네트워크: app·mysql·redis는 이 실행의 internal 브리지 하나에만, 붙은 컨테이너도 그 셋뿐" check_network_layout
+  run_check "${1}세 컨테이너에 호스트 포트 게시 없음(실제 상태)" check_no_published_ports
+  run_check "${1}세 컨테이너의 IPv4 경로표에 기본·게이트웨이 경로 없음" check_no_default_route
+  run_check "${1}러너→app 경로가 app 내부 주소로 가는 이 실행의 브리지 직결" check_host_path
+  run_check "${1}app→mysql·redis 내부 TCP 접속" check_internal_tcp
 }
 
 # ---------------------------------------------------------------- app identity
@@ -171,7 +289,7 @@ check_app_image() { # current|previous
 
 # ---------------------------------------------------------------- HTTP (응답 본문·헤더는 파일로만 둔다)
 request() { # 메서드, 경로, 본문 파일 또는 -, [추가 헤더 파일...]
-  local method=$1 path=$2 body=$3 header; shift 3
+  local method=$1 path=$2 body=$3 header url; shift 3
   printf 'Content-Type: application/json\n' > "$WORK_DIR/req.headers"
   for header in "$@"; do cat "$header" >> "$WORK_DIR/req.headers" || return 1; done
   local -a args=(-sS --noproxy '*' --max-time 20 -X "$method" -H "@$WORK_DIR/req.headers"
@@ -179,7 +297,8 @@ request() { # 메서드, 경로, 본문 파일 또는 -, [추가 헤더 파일..
   [[ $body == - ]] || args+=(--data-binary "@$body")
   : > "$WORK_DIR/resp.headers"
   : > "$WORK_DIR/resp.body"
-  HTTP_STATUS=$(curl "${args[@]}" "$BASE_URL$path") || { HTTP_STATUS=000; log "      요청 실패: $method $path"; return 1; }
+  url=$(app_url "$path") || { HTTP_STATUS=000; log "      app 내부 주소를 얻지 못했다: $method $path"; return 1; }
+  HTTP_STATUS=$(curl "${args[@]}" "$url") || { HTTP_STATUS=000; log "      요청 실패: $method $path"; return 1; }
 }
 problem_code() {
   local code
@@ -370,11 +489,11 @@ deploy_current() {
   [[ -s $WORK_DIR/current.image-id && -s $WORK_DIR/previous.image-id ]] || die "먼저 build를 실행해야 한다"
   prepare_stack            # 새 가짜 비밀, 이 실행 전용 프로젝트·볼륨. APP_IMAGE=현재 이미지.
   write_isolation
+  run_check "compose 해석: 세 서비스가 internal 네트워크 하나에만, 게시 포트 없음" check_compose_isolation
+  run_check "Docker Engine 26 이상(internal 네트워크의 외부 DNS 전달 수정 포함)" check_engine_version
+  finish_checks "기동 전 격리 구성"
   start_stack
-  run_check "게시 포트가 app의 127.0.0.1:8080 하나뿐(compose 해석)" check_ports_loopback_only
-  run_check "app 실제 바인딩이 127.0.0.1:8080" check_runtime_binding
-  run_check "네트워크: mysql·redis는 internal에만, app의 게시용 브리지는 masquerade 끔" check_network_layout
-  run_check "컨테이너에서 외부 TCP 접속 불가(내부 접속·러너 접속 대조)" check_no_egress
+  isolation_checks ""
   run_check "실행 중인 app이 현재 이미지·현재 소스 SHA" check_app_image current
   run_check "Flyway: 저장소의 마이그레이션 버전이 전부·정확히 성공 기록됨" check_flyway_applied
   run_check "actuator 구성요소 db 가 UP" component_health db
@@ -456,7 +575,7 @@ verify_previous() {
   run_check "이전: actuator 구성요소 redis 가 UP" component_health redis
   run_check "이전: 실행 중인 app이 이전 이미지·이전 소스 SHA" check_app_image previous
   run_check "이전: app 로그에 prod 프로필 활성화" check_app_prod_profile
-  run_check "이전: 네트워크 배치 유지" check_network_layout
+  isolation_checks "이전: "
 
   # 현재 버전이 남긴 저장 상태를 이전 버전이 같게 해석하는지
   run_check "이전: 현재 버전에서 승격된 A access 200" me_ok A

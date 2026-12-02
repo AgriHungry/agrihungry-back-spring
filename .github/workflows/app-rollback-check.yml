@@ -1,5 +1,6 @@
 # SCRUM-79: 깨끗한 GitHub-hosted 러너에서 현재 앱을 이전 커밋의 앱 이미지로 다시 배포해 확인한다(같은 일회용 MySQL·Redis). 운영 롤백 준비의 증거가 아니다.
 # 필수 체크가 아니다(paths 필터가 있어 ruleset의 필수 체크로 지정하지 않는다).
+# 스택은 실행별 Docker internal 네트워크에만 붙고 호스트 포트를 게시하지 않는다. 러너는 app의 내부 주소로 접속하며 외부 주소 접속 시험은 하지 않는다.
 # 저장소·조직 Secrets는 쓰지 않고, 이미지를 게시하지 않으며, 아티팩트를 올리지 않는다.
 # 단계 구현: scripts/ci/app-rollback-check.sh (scripts/ci/deploy-stack-check.sh의 함수를 재사용)
 name: app-rollback-check
@@ -39,7 +40,7 @@ jobs:
       - name: Build current and previous images
         run: bash scripts/ci/app-rollback-check.sh build
 
-      - name: Deploy current version (synthetic isolated stack)
+      - name: Deploy current version (synthetic stack on a run-scoped internal network, no published ports)
         run: bash scripts/ci/app-rollback-check.sh deploy
 
       - name: Exercise current version (signup, login, password change, sessions)
@@ -48,7 +49,7 @@ jobs:
       - name: Redeploy previous app image only (same MySQL and Redis)
         run: bash scripts/ci/app-rollback-check.sh rollback
 
-      - name: Verify previous version (credentials, sessions, stored state)
+      - name: Verify previous version (network isolation, credentials, sessions, stored state)
         run: bash scripts/ci/app-rollback-check.sh verify
 
       - name: Diagnose (service state and masked log tail)

@@ -254,12 +254,15 @@ app_container_alive() { # 0=실행 중이고 종료·재시작 이력 없음, 1=
   fi
 }
 
+# 앱의 /actuator/health 응답. 앱에 닿는 경로가 다른 점검(app-rollback-check.sh)은 이 함수만 바꿔 쓴다.
+fetch_health() { curl -fsS --max-time 5 http://127.0.0.1:8080/actuator/health 2>/dev/null; }
+
 wait_app_ready() {
   local deadline=$((SECONDS + APP_READY_TIMEOUT_SECONDS)) body
   log "== 앱 준비 대기: /actuator/health = UP (최대 ${APP_READY_TIMEOUT_SECONDS}초, app 종료·재시작 시 즉시 실패)"
   while ((SECONDS < deadline)); do
     app_container_alive || return 1
-    if body=$(curl -fsS --max-time 5 http://127.0.0.1:8080/actuator/health 2>/dev/null) \
+    if body=$(fetch_health) \
       && [[ $(jq -r '.status // empty' <<<"$body" 2>/dev/null) == UP ]]; then
       app_container_alive || return 1   # UP 응답 직후에도 종료·재시작이 없었는지 확인
       HEALTH_BODY=$body
