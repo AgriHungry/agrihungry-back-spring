@@ -29,6 +29,9 @@ public final class ProfileResponses {
             String role,
             String createdAt) {}
 
+    /** M-3 응답. 성공 시 항상 사용할 수 있는 공개 URL이다(만들 수 없으면 503). */
+    public record ProfileImage(String profileImageUrl) {}
+
     public record PublicProfile(
             long memberId,
             String nickname,

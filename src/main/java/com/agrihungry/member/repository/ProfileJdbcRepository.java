@@ -166,6 +166,38 @@ public class ProfileJdbcRepository {
                         .addValue("active", ACTIVE));
     }
 
+    // ---------------------------------------------------------------- 프로필 이미지(M-3·M-4)
+
+    /** @param imageKey 서비스가 업로드한 객체 키. {@code null}이면 소유 객체가 없다(외부·이전 URL만 있을 수 있음) */
+    public record ProfileImageLock(String status, String imageKey, String imageUrl) {
+        public boolean active() {
+            return ACTIVE.equals(status);
+        }
+    }
+
+    /** 회원 행을 배타 잠금으로 읽는다. M-2·탈퇴와 같은 회원 행 잠금으로 직렬화된다. */
+    public Optional<ProfileImageLock> lockProfileImage(long memberId) {
+        List<ProfileImageLock> rows = jdbc.query(
+                "SELECT status, profile_image_key, profile_image_url FROM member WHERE id = :id FOR UPDATE",
+                new MapSqlParameterSource("id", memberId),
+                (rs, i) -> new ProfileImageLock(
+                        rs.getString("status"), rs.getString("profile_image_key"), rs.getString("profile_image_url")));
+        return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
+    }
+
+    /** 키와 공개 URL을 함께 바꾼다. 둘 다 {@code null}이면 해제다. */
+    public void updateProfileImage(long memberId, String imageKey, String imageUrl, LocalDateTime now) {
+        jdbc.update(
+                "UPDATE member SET profile_image_key = :key, profile_image_url = :url, updated_at = :now"
+                        + " WHERE id = :id AND status = :active",
+                new MapSqlParameterSource()
+                        .addValue("id", memberId)
+                        .addValue("key", imageKey, Types.VARCHAR)
+                        .addValue("url", imageUrl, Types.VARCHAR)
+                        .addValue("now", now)
+                        .addValue("active", ACTIVE));
+    }
+
     // ---------------------------------------------------------------- 작성 글(M-8)
 
     public long countPosts(long memberId) {

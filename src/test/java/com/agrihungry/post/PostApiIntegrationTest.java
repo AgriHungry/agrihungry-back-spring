@@ -723,6 +723,9 @@ class PostApiIntegrationTest {
         assertThat(positions(id)).containsExactly(Map.entry(c, 1), Map.entry(a, 2), Map.entry(b, 3));
         assertThat(jdbc.queryForObject("SELECT object_key FROM post_image WHERE id = ?", String.class, a))
                 .isEqualTo("posts/a.png");
+        // 레거시 행은 재배치(삭제 후 재삽입) 뒤에도 LEGACY_PUBLIC이며 공개 접두어 URL 규칙을 유지한다(삭제 대기열 대상 아님).
+        assertThat(jdbc.queryForList("SELECT DISTINCT storage FROM post_image WHERE post_id = ?", String.class, id))
+                .containsExactly("LEGACY_PUBLIC");
 
         send(patch(POSTS + "/" + id), authorToken, "{\"imageIds\":[" + b + "]}")
                 .andExpect(status().isOk())
@@ -735,6 +738,7 @@ class PostApiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.images").isEmpty());
         assertThat(count("post_image")).isZero();
+        assertThat(count("post_image_cleanup")).isZero();
     }
 
     @Test
@@ -1018,6 +1022,10 @@ class PostApiIntegrationTest {
                 .longValue();
     }
 
+    /**
+     * W18 이전 방식의 첨부 행. 지정한 컬럼만 넣어 {@code storage}는 DB 기본값 {@code LEGACY_PUBLIC}이 된다(SimpleJdbcInsert가 나머지 컬럼에 NULL을 명시하지
+     * 않도록 {@code usingColumns}).
+     */
     private long image(long postId, String objectKey, int position) {
         Map<String, Object> row = new HashMap<>();
         row.put("post_id", postId);
@@ -1027,6 +1035,7 @@ class PostApiIntegrationTest {
         return new SimpleJdbcInsert(jdbc)
                 .withTableName("post_image")
                 .usingGeneratedKeyColumns("id")
+                .usingColumns(row.keySet().toArray(String[]::new))
                 .executeAndReturnKey(row)
                 .longValue();
     }

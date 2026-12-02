@@ -81,7 +81,7 @@ erDiagram
 | soft delete | `deleted_at`을 채우고 원본 행·내용은 보존한다. API는 삭제된 게시글을 404로 숨기며(작성자·내용을 null로 내리지 않음), 작성자·내용이 null로 내려가는 것은 삭제된 댓글뿐이다. 댓글 수는 `deleted_at IS NULL`만 센다. `deleted_at`·`edited_at`은 `created_at`보다 앞설 수 없다 |
 | 개수 | 좋아요·댓글·조회수는 비정규화 컬럼 없이 관계 행을 `COUNT`한다. 댓글 수는 `idx_comment_post_id_deleted_at`, 좋아요 수는 `uk_post_like_post_member`, 조회수는 `uk_post_daily_view_member`·`uk_post_daily_view_guest`가 커버한다 |
 | 목록 인덱스 | 정렬은 `created_at DESC, id DESC`(`Cursor`와 동일). 전체 `(created_at, id)`, 카테고리 `(category, created_at, id)`, 품목 `(item_id, created_at, id)`, 작성자 `(member_id, created_at, id)`. 키워드 부분 문자열 검색용 인덱스는 만들지 않는다(일반 B-tree로 `LIKE '%q%'`를 돕지 못하며 검색 방식은 별도 결정) |
-| 이미지 | `post_image`는 **최종 첨부만** 저장한다. `id`는 안정 식별자라 임시 핸들이 최종 첨부가 될 때 같은 값으로 쓸 수 있다. `position` 1~5 CHECK, `(post_id, position)` 유일, `object_key`는 대소문자 구분 유일. 임시 메타데이터·최대 바이트·세션·MIME·정리는 W18(D11) 결정이며 여기서 정하지 않는다 |
+| 이미지 | `position` 1~5 CHECK, `(post_id, position)` 유일, `object_key`는 대소문자 구분 유일. W18(V202612021000)부터 임시 업로드도 같은 행(같은 `id`)이며 `post_id`·`position`이 NULL이다. 상태·저장소 구분·삭제 대기열은 `post-image.md` |
 | 멘션 | `comment_mention (comment_id, mentioned_member_id)` 유일. API가 받은 멘션 ID를 저장할 뿐 알림 발송은 하지 않는다. 자기 멘션·탈퇴 회원 멘션 허용 여부는 API 정책 |
 | 좋아요 | `(post_id, member_id)` 유일. 취소는 해당 행 삭제(회원 데이터 삭제가 아님)로 가정한다 |
 | 일별 조회 | `view_date`는 앱이 계산한 KST 날짜(DB `DEFAULT`·세션 시간대 비의존). `member_id` 또는 `guest_hash` 중 정확히 하나(CHECK). 유일성은 `(post_id, view_date, member_id)`와 `(post_id, view_date, guest_hash)` 두 개의 독립 UNIQUE(MySQL은 NULL 중복 허용). 원본 쿠키·IP는 저장하지 않고 정규화·해시한 32바이트(`VARBINARY(32)` + `LENGTH = 32` CHECK)만 저장한다 |
@@ -140,7 +140,7 @@ erDiagram
 - 필드: `category`·`title`·`content` 필수, `itemId`·`imageIds` 선택(null은 생략과 같다).
 - 정규화(저장 표현): CR·CRLF → LF를 먼저 하고 검증한다. 앞뒤 공백은 자르지 않고 그대로 저장한다. 제목 1~100, 본문 1~5000 **코드포인트**. 공백(유니코드 공백·구분자)만 있는 값, NUL, 짝 없는 서로게이트는 400. 카테고리는 대문자 정확 일치.
 - `itemId`는 양의 JSON 정수이며 카탈로그에 없으면 404 `ITEM_NOT_FOUND`(PATCH에서 기존 값과 같아도 명시하면 다시 검증, 생략하면 오래된 저장 값 유지). `imageIds`는 최대 5개·양의 정수·중복 없음(위반 400).
-- 비어 있지 않은 `imageIds`는 W18 전까지 거부한다. 새 글에는 붙일 수 있는 최종 첨부가 없으므로 404 `IMAGE_NOT_FOUND`.
+- `imageIds`는 요청자 본인의 만료 전 임시 업로드(P-3)여야 하며 요청 순서대로 같은 id로 첨부된다. 다른 회원의 것·만료·취소·없는 ID·다른 글의 첨부는 404 `IMAGE_NOT_FOUND`이고 글도 만들어지지 않는다(`post-image.md`).
 
 ### 5.4 P-5 수정 `PATCH /api/v1/posts/{postId}` (작성자만, 관리자도 불가)
 
@@ -151,7 +151,7 @@ erDiagram
 | `imageIds` | 유지 | 400 | `[]`이면 전체 해제, 아니면 요청 순서로 재배치 |
 
 - 변경이 하나라도 있으면(정규화한 값 기준, 이미지 순서·구성 포함) `edited_at`과 `updated_at`을 같은 시각으로 채운다(`created_at`보다 앞서지 않게 보정). 변경이 없으면 행을 쓰지 않고 `{}`도 200이다.
-- 이미지: 요청 ID는 **이 글의 현재 `post_image` 행**이어야 한다. 다른 글의 이미지·없는 ID는 404 `IMAGE_NOT_FOUND`이고 같은 요청의 다른 변경도 롤백된다(다른 글의 이미지는 옮겨지지 않는다). `(post_id, position)` UNIQUE는 지연 검사가 안 되므로 위치가 바뀌는 행을 먼저 삭제하고 **같은 `id`·`object_key`·`created_at`으로** 새 위치에 다시 넣는다(한 트랜잭션, 이미지 id 안정). 요청에 없는 행은 삭제(첨부 해제)된다.
+- 이미지: 요청 ID는 **이 글의 현재 `post_image` 행** 또는 **요청자 본인의 만료 전 임시 업로드**(새 첨부, W18)여야 한다. 다른 글의 이미지·다른 회원·만료·없는 ID는 404 `IMAGE_NOT_FOUND`이고 같은 요청의 다른 변경도 롤백된다(다른 글의 이미지는 옮겨지지 않는다). `(post_id, position)` UNIQUE는 지연 검사가 안 되므로 위치가 바뀌는 행을 먼저 삭제하고 **같은 `id`·`object_key`·`created_at`으로** 새 위치에 다시 넣는다(한 트랜잭션, 이미지 id 안정). 요청에 없는 행은 삭제(첨부 해제)되며, 비공개(`PRIVATE`) 행의 객체는 같은 트랜잭션에서 삭제 대기열에 들어간다(`post-image.md`).
 - 오류 순서: 본문 검증 400 → 글 없음 404 → 작성자 아님 403 `AUTH_FORBIDDEN` → 품목·이미지 404.
 
 ### 5.5 P-6 삭제 `DELETE /api/v1/posts/{postId}` (작성자 또는 ADMIN)
@@ -172,7 +172,7 @@ erDiagram
 
 | 후속 작업 | W16 적용 범위 | 후속 구현 범위 |
 | --- | --- | --- |
-| W18 (이미지 업로드, D11) | 최종 `post_image` 행을 읽어 `imageId`·공개 URL(`app.community.image-base-url`/`COMMUNITY_IMAGE_BASE_URL` + 인코딩한 `object_key`)로 내린다. 접두어는 호스트가 있는 공개 http(s) URL이어야 하며 userinfo·query·fragment는 기동 시 거부한다. 접두어가 비어 있거나 객체 키에 `.`·`..` 경로 조각(브라우저가 정규화)이 있으면 `url`·`thumbnailUrl`은 null이고 저장소 위치를 추측하지 않는다. PATCH는 이 글의 기존 최종 첨부의 순서 변경·해제만 한다 | 임시 업로드·R2 업로드/삭제·MIME·용량·세션·정리, **새 첨부 연결(임시 핸들→`post_image` INSERT)**. 해제된 행의 R2 객체 정리도 W18 몫이다. 작성(POST)의 비어 있지 않은 `imageIds`는 W18 연결 방식이 정해질 때까지 404 `IMAGE_NOT_FOUND` |
+| W18 (이미지 업로드, D11) | 최종 `post_image` 행을 읽어 `imageId`·공개 URL(`app.community.image-base-url`/`COMMUNITY_IMAGE_BASE_URL` + 인코딩한 `object_key`)로 내린다. 접두어는 호스트가 있는 공개 http(s) URL이어야 하며 userinfo·query·fragment는 기동 시 거부한다. 접두어가 비어 있거나 객체 키에 `.`·`..` 경로 조각(브라우저가 정규화)이 있으면 `url`·`thumbnailUrl`은 null이고 저장소 위치를 추측하지 않는다. 이 규칙은 `LEGACY_PUBLIC` 행에 그대로 유지된다 | **구현됨(SCRUM-32)**: 임시 업로드(P-3)·취소(P-9)·P-4/P-5 새 첨부·비공개 버킷·읽기 경로·만료·삭제 대기열. `PRIVATE` 행 URL은 API 경로다. 계약은 `post-image.md` |
 | W19 (조회수, D10) | `viewCount`를 `post_daily_view` 행 수로 읽기만 한다 | `post_daily_view` 쓰기, 비회원 쿠키 발급·해시, 집계 대상 정책, 상세 조회 시 기록 (기준선은 §7.2에서 구현, 정책은 미결) |
 
 ## 6. W20 댓글·언급 API (SCRUM-34)
