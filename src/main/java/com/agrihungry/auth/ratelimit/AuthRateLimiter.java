@@ -23,6 +23,7 @@ import org.springframework.stereotype.Component;
  * <ul>
  *   <li>A-4 로그인: 실패 횟수를 정규화한 이메일 5회/15분, IP 30회/15분으로 센다. 하나라도 넘으면 제한한다(ANY). 이메일이 없는 계정도 같은 규칙이다.
  *   <li>A-1·A-2 가용성 조회: IP 30회/분을 함께 쓴다.
+ *   <li>M-5 현재 비밀번호 확인(잠정 값, D04 범위 밖): 로그인과 같은 한도를 회원 5회/15분·IP 30회/15분으로 쓰되 키를 분리해 로그인 카운터에 영향을 주지 않는다.
  * </ul>
  *
  * <p>로그인은 비밀번호 검증 <b>전에</b> 두 카운터를 한 스크립트로 원자적으로 확인·예약하고, 성공하면 되돌린다. 그래서 동시 요청이 검증 전에 한꺼번에 통과해 한도를
@@ -79,15 +80,24 @@ public class AuthRateLimiter {
 
     /** 로그인 시도를 예약한다. 한도를 넘으면 429(Retry-After), 저장소 오류면 503. */
     public LoginReservation reserveLogin(String normalizedEmail, String clientIp) {
+        return reserve("auth:rl:login:email:", normalizedEmail, "auth:rl:login:ip:", clientIp);
+    }
+
+    /** M-5 현재 비밀번호 확인 시도를 예약한다. 되돌리기는 {@link #refundLogin}과 같다. 한도를 넘으면 429, 저장소 오류면 503. */
+    public LoginReservation reservePasswordCheck(long memberId, String clientIp) {
+        return reserve("auth:rl:password:member:", Long.toString(memberId), "auth:rl:password:ip:", clientIp);
+    }
+
+    private LoginReservation reserve(String subjectPrefix, String subject, String ipPrefix, String clientIp) {
         long window = LOGIN_WINDOW.toSeconds();
         long bucket = bucket(window);
-        String emailKey = "auth:rl:login:email:" + bucket + ":" + digest(normalizedEmail);
-        String ipKey = "auth:rl:login:ip:" + bucket + ":" + digest(clientIp);
+        String subjectKey = subjectPrefix + bucket + ":" + digest(subject);
+        String ipKey = ipPrefix + bucket + ":" + digest(clientIp);
         Long result;
         try {
             result = redis.execute(
                     RESERVE_SCRIPT,
-                    List.of(emailKey, ipKey),
+                    List.of(subjectKey, ipKey),
                     Integer.toString(LOGIN_EMAIL_LIMIT),
                     Integer.toString(LOGIN_IP_LIMIT),
                     Long.toString(secondsLeft(window, bucket) + 1));
@@ -100,7 +110,7 @@ public class AuthRateLimiter {
         if (result != 0L) {
             throw new RateLimitExceededException(secondsLeft(window, bucket));
         }
-        return new LoginReservation(emailKey, ipKey);
+        return new LoginReservation(subjectKey, ipKey);
     }
 
     /** 로그인 성공(또는 자격 증명 실패가 아닌 사유로 끝남) 시 예약을 되돌린다. 실패해도 더 엄격한 쪽이므로 흐름을 막지 않는다. */

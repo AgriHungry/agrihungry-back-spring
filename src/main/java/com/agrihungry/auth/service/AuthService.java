@@ -124,7 +124,7 @@ public class AuthService {
         if (current) {
             Optional<Member> member = authenticator.findMember(state.memberId());
             if (member.isEmpty() || !member.get().isActive() || member.get().getAuthVersion() != state.authVersion()) {
-                sessions.revokeQuietly(presented.sessionId(), state.memberId());
+                sessions.revokeQuietly(presented.sessionId(), state.memberId(), state.authVersion());
                 throw unauthorized();
             }
             expectedVersion = state.authVersion();
