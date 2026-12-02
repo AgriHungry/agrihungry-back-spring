@@ -1,0 +1,143 @@
+package com.agrihungry.price.service;
+
+import com.agrihungry.global.exception.BusinessException;
+import com.agrihungry.global.exception.ErrorCode;
+import com.agrihungry.price.domain.PriceDisplay;
+import com.agrihungry.price.domain.PriceDisplay.Comparison;
+import com.agrihungry.price.domain.PriceStatus;
+import com.agrihungry.price.dto.PriceResponses;
+import com.agrihungry.price.dto.PriceResponses.DailyPrice;
+import com.agrihungry.price.dto.PriceResponses.Item;
+import com.agrihungry.price.dto.PriceResponses.ItemRef;
+import com.agrihungry.price.dto.PriceResponses.Latest;
+import com.agrihungry.price.dto.PriceResponses.LatestItem;
+import com.agrihungry.price.dto.PriceResponses.LatestPriceOverview;
+import com.agrihungry.price.dto.PriceResponses.PriceRegion;
+import com.agrihungry.price.dto.PriceResponses.PriceSeries;
+import com.agrihungry.price.repository.PriceActualJdbcRepository;
+import com.agrihungry.price.repository.PriceActualJdbcRepository.ActualRow;
+import com.agrihungry.price.repository.PriceCatalogJdbcRepository;
+import com.agrihungry.price.repository.PriceCatalogJdbcRepository.ItemRow;
+import com.agrihungry.price.repository.PriceCatalogJdbcRepository.RegionRow;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 실측 가격 조회(W27 SCRUM-41, I-0~I-3). 읽기 전용이며 한 요청의 조회는 한 읽기 트랜잭션(InnoDB 일관 스냅샷)에서 한다. 그래서 I-2의 기준일과 품목 행, I-3의
+ * {@code latest}와 {@code prices}가 적재 도중 서로 다른 시점을 보지 않는다.
+ *
+ * <p>정해지지 않은 규칙과 이 구현의 임시 선택은 {@code docs/price/price-read-api.md}에 모았다. 요약:
+ *
+ * <ul>
+ *   <li>조합 제공 여부: {@link RegionItemAvailability}(현재 임시 규칙 {@link ActiveCatalogAvailability}).
+ *   <li>{@code collectedAt}: 수집 시각을 보장하는 저장 위치가 없어 항상 {@code null}(명세의 "최신 수집 시각이 없으면 null").
+ *   <li>I-2 {@code baseDate}: 그 지역의 제공 품목 행 중 가장 최근 날짜(상태 무관). {@code items}는 그 날짜에 행이 있는 품목만 담는다 — 행이 없는 품목을
+ *       {@code MISSING}으로 채우지 않는다(D19).
+ * </ul>
+ */
+@Service
+@RequiredArgsConstructor
+@Transactional(readOnly = true)
+public class PriceQueryService {
+
+    private final PriceCatalogJdbcRepository catalog;
+    private final PriceActualJdbcRepository actuals;
+    private final RegionItemAvailability availability;
+
+    /** I-0. */
+    public List<PriceRegion> regions() {
+        return catalog.activeRegions().stream()
+                .map(r -> new PriceRegion(r.regionCode(), r.name()))
+                .toList();
+    }
+
+    /** I-1(region 지정). */
+    public List<Item> items(String regionCode) {
+        RegionRow region = activeRegion(regionCode);
+        return availability.itemsIn(region).stream()
+                .map(i -> new Item(i.id(), i.productName(), i.varietyName(), i.gradeName(), i.unit()))
+                .toList();
+    }
+
+    /** I-2. */
+    public LatestPriceOverview latest(String regionCode) {
+        RegionRow region = activeRegion(regionCode);
+        Map<Long, ItemRow> items =
+                availability.itemsIn(region).stream().collect(Collectors.toMap(ItemRow::id, Function.identity()));
+        Optional<LocalDate> baseDate = actuals.latestDate(region.id(), items.keySet());
+        List<LatestItem> rows = baseDate.map(date -> actuals.rowsOn(region.id(), date, items.keySet()).stream()
+                        .map(row -> {
+                            ItemRow item = items.get(row.itemId());
+                            return LatestItem.of(
+                                    ref(item),
+                                    item.unit(),
+                                    PriceDisplay.price(row.price()),
+                                    row.status(),
+                                    compare(region, row));
+                        })
+                        .toList())
+                .orElse(List.of());
+        return new LatestPriceOverview(
+                region.regionCode(),
+                baseDate.orElse(null),
+                PriceResponses.SOURCE,
+                PriceResponses.PRICE_TYPE,
+                PriceResponses.CURRENCY,
+                null,
+                rows);
+    }
+
+    /** I-3. 지역 → 품목 → 조합 순으로 검사한다(지역·품목이 모두 없으면 {@code REGION_NOT_FOUND}). */
+    public PriceSeries series(String regionCode, long itemId, LocalDate from, LocalDate to) {
+        RegionRow region = activeRegion(regionCode);
+        ItemRow item = catalog.findItem(itemId)
+                .filter(ItemRow::active)
+                .orElseThrow(() -> new BusinessException(ErrorCode.ITEM_NOT_FOUND));
+        if (!availability.isAvailable(region, item)) {
+            throw new BusinessException(ErrorCode.ITEM_NOT_AVAILABLE_IN_REGION);
+        }
+        Latest latest = actuals.latest(region.id(), item.id())
+                .map(row -> Latest.of(row.date(), PriceDisplay.price(row.price()), row.status(), compare(region, row)))
+                .orElse(null);
+        List<DailyPrice> prices = actuals.series(region.id(), item.id(), from, to).stream()
+                .map(row -> new DailyPrice(row.date(), PriceDisplay.price(row.price()), row.status()))
+                .toList();
+        return new PriceSeries(
+                ref(item),
+                region.regionCode(),
+                item.unit(),
+                PriceResponses.SOURCE,
+                PriceResponses.PRICE_TYPE,
+                PriceResponses.CURRENCY,
+                null,
+                latest,
+                prices);
+    }
+
+    private RegionRow activeRegion(String regionCode) {
+        return catalog.findRegionByCode(regionCode)
+                .filter(RegionRow::active)
+                .orElseThrow(() -> new BusinessException(ErrorCode.REGION_NOT_FOUND));
+    }
+
+    /** D33: 현재 행이 {@code TRADED}일 때만 직전 유효 거래가를 찾는다. */
+    private Comparison compare(RegionRow region, ActualRow row) {
+        if (row.status() != PriceStatus.TRADED) {
+            return Comparison.NONE;
+        }
+        return actuals.previousTraded(region.id(), row.itemId(), row.date())
+                .map(prev -> PriceDisplay.compare(row.price(), prev.date(), prev.price()))
+                .orElse(Comparison.NONE);
+    }
+
+    private static ItemRef ref(ItemRow item) {
+        return new ItemRef(item.id(), item.productName());
+    }
+}

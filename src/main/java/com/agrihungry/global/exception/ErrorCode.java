@@ -55,7 +55,11 @@ public enum ErrorCode {
     COMMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "댓글을 찾을 수 없습니다."),
 
     // 알림(W35, N-1~N-4). 미존재·타인 알림을 구분하지 않는다.
-    NOTIFICATION_NOT_FOUND(HttpStatus.NOT_FOUND, "알림을 찾을 수 없습니다.");
+    NOTIFICATION_NOT_FOUND(HttpStatus.NOT_FOUND, "알림을 찾을 수 없습니다."),
+
+    // 가격 조회(W27 SCRUM-41, I-0~I-3). 품목 미존재는 위의 ITEM_NOT_FOUND를 같이 쓴다.
+    REGION_NOT_FOUND(HttpStatus.NOT_FOUND, "지역을 찾을 수 없습니다."),
+    ITEM_NOT_AVAILABLE_IN_REGION(HttpStatus.NOT_FOUND, "해당 지역에서 제공하지 않는 품목입니다.");
 
     private final HttpStatus status;
     private final String message;

@@ -1,0 +1,81 @@
+# 실측 가격 조회 API (SCRUM-41 / W27, I-0~I-3)
+
+> **상태: 검토용 부분 구현.** Jira 완료·팀 합의·교차 승인을 뜻하지 않는다. SCRUM-40/65는 열려 있고, 가격 스키마(`V202612011700__create_price.sql`)는
+> BE 제안이며 확정 계약이 아니다. 이 문서는 구현이 따른 근거, 근거가 없어 고른 **임시 선택(BE 제안)**, 그리고 **막힌 동작**을 나눠 적는다.
+> I-4 예측 API는 범위 밖이다. 기존 가격 마이그레이션은 바꾸지 않았고 새 마이그레이션도 만들지 않았다.
+
+- 근거(2026-12-02 읽음): Notion 35 API 명세 v2 §0·§5·§7, 가격 데이터·아키텍처 팀 검토 DB(D17·D18·D19·D33 관련 행, 모두 `결정완료(변경 가능)`), Jira SCRUM-41,
+  `docs/db/price.md`(SCRUM-65), ML `docs/price-contract-reconciliation.md`(agrihungry-ml PR #14, merge `ad03d6f`), 이전 준비 문서(`cumulus308/scrum41-price-readiness` `72b0024`).
+- 코드: `src/main/java/com/agrihungry/price/**`, 오류 코드 `REGION_NOT_FOUND`·`ITEM_NOT_AVAILABLE_IN_REGION`(`ErrorCode`).
+
+## 1. 경로
+
+모두 공개(게스트 허용). 잘못된 Bearer가 와도 공개 경로라 200이다(기존 `BearerAuthenticationFilter` 동작).
+
+| # | 경로 | 응답 |
+| --- | --- | --- |
+| I-0 | `GET /api/v1/price-regions` | `[{regionCode, name}]` — `active` 지역, 지역코드 오름차순 |
+| I-1 | `GET /api/v1/items?region=` | `[{itemId, name, kind, grade, unit}]` — `region` **필수**(아래 3장 B2) |
+| I-2 | `GET /api/v1/prices/latest?region=` | `LatestPriceOverview` |
+| I-3 | `GET /api/v1/prices?itemId=&region=&from=&to=` | `PriceSeries` |
+
+필드 매핑: `regionCode`=`price_region.source_region_code`, `itemId`=`price_item.id`, `name`=`product_name`, `kind`=`variety_name`, `grade`=`grade_name`,
+`unit`=`price_item.unit`. `source`·`priceType`·`currency`는 고정 `KAMIS`·`RETAIL`·`KRW`(스키마에 원천·가격 유형 컬럼이 없고 카탈로그가 KAMIS 소매만 전제).
+
+## 2. 근거 있는 규칙 (그대로 구현)
+
+| 규칙 | 근거 | 구현 |
+| --- | --- | --- |
+| 기간 양끝 포함, `from ≤ to`, 일별 목록 날짜 내림차순 | API v2 §5 | `BETWEEN`, `ORDER BY price_date DESC` |
+| I-3 `latest`는 요청 기간과 무관한 최신 관측 | API v2 §5 | 기간 조건 없는 최신 행(상태 무관) |
+| 원천 행이 없는 날짜는 반환하지 않음(MISSING·휴장으로 채우지 않음). `-`는 `MISSING`+`price:null`, 수집 실패는 근거 행이 있을 때만 `COLLECTION_FAILED` | D19 행 | 저장된 행만 반환. `CLOSED`·`NO_TRADE`는 저장소 CHECK가 거부하므로 나오지 않음 |
+| 자료 없는 유효 조합은 `latest:null, prices:[]`; 이력 없는 지원 지역의 I-2는 `baseDate:null, collectedAt:null, items:[]` | API v2 §5, D19 행 | 그대로 |
+| D33: 같은 지역·item(품목·품종·등급·단위)의 **직전 유효 거래가**와 비교, MISSING·실패·행 없음 건너뜀, 현재가·비교가 없으면 세 필드 모두 null | 15 D33, API v2 §5 | `status='TRADED' AND price_date < 현재일` 최신 1건. 단위가 다른 item과는 비교하지 않음 |
+| 저장은 정확한 소수, 표시는 정수 원 HALF_UP(소수 첫째 자리) | D18 두 행 | `PriceDisplay.price` |
+| 오류: 400 `INVALID_INPUT`+`errors[{field,message}]`, 404 `REGION_NOT_FOUND`·`ITEM_NOT_FOUND`·`ITEM_NOT_AVAILABLE_IN_REGION`, ProblemDetail | API v2 §0·§7 | `PriceRequestParser`가 필드별 오류를 모아 던짐 |
+| nullable 필드는 생략하지 않고 `null` | API v2 §0 | record 필드 그대로 직렬화(테스트로 키 존재 확인) |
+
+## 3. 계약 공백과 이 구현의 선택
+
+### 3.1 임시 선택 (BE 제안, 근거 없음 — 바뀔 수 있음)
+
+| # | 공백 | 이 구현의 선택 | 바꿀 곳 |
+| --- | --- | --- | --- |
+| P1 | 지역 × 품목 제공 여부(ML 대조 R8): 스키마에 조합 테이블이 없고 `active` 플래그만 있음 | **활성 지역에서는 모든 활성 품목을 제공한다고 본다**(`ActiveCatalogAvailability`). ML 수집 계획의 데카르트 곱과 같은 가정일 뿐 "모든 조합 지원" 결정이 아니다. 이 규칙에서는 `ITEM_NOT_AVAILABLE_IN_REGION`이 실제로 나오지 않는다(경로는 구현·단위 테스트됨) | `RegionItemAvailability` 구현 교체 |
+| P2 | 비활성 지역·품목 | 비활성 지역 = `REGION_NOT_FOUND`, 비활성 품목 = `ITEM_NOT_FOUND`(서비스 미지원과 같게 취급) | `PriceQueryService` |
+| P3 | I-2 `baseDate` 정의(준비 문서 #4) | 그 지역 **제공 품목 행 중 가장 최근 `price_date`**(상태 무관, 수집 실패 행 포함). `items`는 **그날 행이 있는 품목만**. 그날 행이 없는 품목은 빼고 `MISSING`으로 채우지 않는다(D19). I-2 항목에는 날짜 필드가 없어 다른 날짜 행을 섞지 않는다 | `PriceQueryService.latest` |
+| P4 | `changeAmount` 기준(#5) | **표시된 두 정수의 차이**(화면 숫자와 맞도록). 소수 차이를 반올림하는 방식과 x.5 경계에서 1원 다를 수 있다 | `PriceDisplay.compare` |
+| P5 | `changeRate` 자릿수·반올림(#5) | `changeAmount / 표시 비교가 × 100`, 소수 첫째 자리 HALF_UP(0에서 먼 쪽). API v2 예시 `100/3700 → 2.7`과 일치. 표시 비교가가 0원(저장값 < 0.5)이면 증감률만 `null` | `PriceDisplay.compare` |
+| P6 | 직전 유효가 탐색 한도(#6) | **한도 없음**(D33에 한도 없음). 시즌 품목은 수개월 전 값과 비교될 수 있다 | `PriceActualJdbcRepository.previousTraded` |
+| P7 | "과거 보관 범위 4년 이내 기준안"(#7) | **요청 기간 길이 ≤ 4년**(`to ≤ from + 4년`)으로 해석. 시작일이 오늘 기준 4년 안이어야 한다는 해석은 적용하지 않음. 미래 날짜는 허용(행이 없으면 빈 목록) | `PriceRequestParser` |
+| P8 | I-0 정렬(#2) | 지역코드 오름차순 | `PriceCatalogJdbcRepository.activeRegions` |
+| P9 | I-1 정렬 | itemId 오름차순 | `PriceCatalogJdbcRepository.activeItems` |
+| P10 | 지역·품목이 모두 잘못됨(R3-9) | `REGION_NOT_FOUND` 먼저 | `PriceQueryService.series` |
+| P11 | `region` 값 정규화 | 다듬지 않고 정확 일치(컬럼 `as_cs`). 공백만 있으면 누락(400) | `PriceRequestParser` |
+| P12 | 표시 규칙 버전 저장 위치(price.md §8 #4) | 코드 상수 `PriceDisplay.RULE_VERSION = KRW_INT_HALF_UP_V1`만. 응답·DB에 남기지 않음 | — |
+
+### 3.2 막힌 동작 (결정 전에는 명세대로 구현하지 않음)
+
+| # | 명세 동작 | 막힌 이유 | 현재 응답 | 풀리려면 |
+| --- | --- | --- | --- | --- |
+| B1 | I-2·I-3 `collectedAt` = 최신 수집 시각 | 수집 시각을 보장하는 저장 위치가 없다. 수집 실행 기록 테이블이 없고(price.md §8 #5, ML R3), 실측 행의 `created_at`·`updated_at`은 정정(W3) 때 바뀌는 행 시각이라 수집 시각이 아니다 | 항상 `collectedAt:null`(명세의 "최신 수집 시각이 없으면 null") | 수집 실행 기록 또는 행 단위 수집 시각의 계약 |
+| B2 | I-1 `region` 생략 → 전체 서비스 품목 합집합(게시글 태그용) | 게시글 태그(P-1·P-4)는 아직 `app.community.items` 설정의 itemId를 쓴다. `price_item.id`가 공통 itemId인지(D17 "공통 숫자형 itemId" 행, **논의 중**)가 정해지지 않아, 합집합을 내리면 게시글 태그와 다른 ID를 줄 수 있다 | 400 `INVALID_INPUT`(field `region`) | D17 공통 itemId 결정 + 게시글 카탈로그를 `price_item`으로 옮기는 작업 |
+| B3 | `ITEM_NOT_AVAILABLE_IN_REGION`이 실제 미제공 조합에서 나옴 | 조합 제공 여부를 담을 곳이 없다(P1, ML R8, W30 지원 범위 미정) | P1 임시 규칙상 발생하지 않음 | 조합 표현(테이블·설정) 결정 후 `RegionItemAvailability` 교체 |
+| B4 | `CLOSED`·`NO_TRADE` 상태 | D19: 근거 없이 만들지 않음. 저장소 CHECK도 거부 | 나오지 않음 | 휴장·미거래 판정 근거가 생기고 스키마가 바뀌어야 함 |
+| B5 | 실제 데이터로 검증 | 카탈로그·실측 데이터가 없다(마이그레이션은 데이터를 넣지 않음, 지원 범위 W30 미정) | 합성 데이터 테스트만 | 적재기·카탈로그 등록 |
+
+### 3.3 FE mock과의 알려진 차이 (준비 문서 #8·#9 그대로, 이 작업에서 FE를 고치지 않음)
+
+FE mock은 미지원 지역·품목을 400으로 응답하고 `region` 생략을 400으로 처리한다. 이 구현은 API v2대로 404 도메인 코드를 쓰며, `region` 생략은 B2 때문에 400이다.
+
+## 4. 테스트
+
+| 테스트 | Docker | 다루는 것 |
+| --- | --- | --- |
+| `price/domain/PriceDisplayTest` | 불필요 | HALF_UP 표시, D33 증감(증가·감소·0·x.5 경계·0원 비교가), 상태 매핑 |
+| `price/controller/PriceRequestParserTest` | 불필요 | 필수·형식·`from>to`·4년 한도·필드별 오류 |
+| `price/service/PriceQueryServiceTest` | 불필요 | 오류 우선순위, `ITEM_NOT_AVAILABLE_IN_REGION` 경로, latest MISSING이면 비교 없음, 이력 없는 I-2 |
+| `price/controller/PriceControllerWebMvcTest` | 불필요 | 경로·ProblemDetail·JSON 모양(문자열 regionCode, 정수 가격, null 키 존재) |
+| `price/PriceApiIntegrationTest` | **필요**(Testcontainers MySQL 8.4·Redis 7.4) | 합성 카탈로그·실측으로 I-0~I-3 끝까지: 활성 필터, D19 행 없음, D33 건너뛰기, 단위가 다른 item 비교 안 함, 양끝 포함, latest 기간 무관, 빈 조합, 오류 코드, 공개 경로 잘못된 Bearer |
+
+Docker가 없으면 통합 테스트는 실패가 아니라 **skipped**다(`disabledWithoutDocker`). 실행 결과는 PR·작업 보고에 적는다.
