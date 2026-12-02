@@ -51,8 +51,12 @@ public class ConfiguredRegionItemAvailability implements RegionItemAvailability 
 
     private static Map<String, Set<Long>> bind(Environment environment) {
         Map<String, List<Long>> raw = Binder.get(environment)
-                .bind(REGIONS_PROPERTY, Bindable.<Map<String, List<Long>>>of(ResolvableType.forClassWithGenerics(
-                        Map.class, ResolvableType.forClass(String.class), ResolvableType.forClassWithGenerics(List.class, Long.class))))
+                .bind(
+                        REGIONS_PROPERTY,
+                        Bindable.<Map<String, List<Long>>>of(ResolvableType.forClassWithGenerics(
+                                Map.class,
+                                ResolvableType.forClass(String.class),
+                                ResolvableType.forClassWithGenerics(List.class, Long.class))))
                 .orElse(Map.of());
         return raw.entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey, e -> Set.copyOf(e.getValue())));
     }

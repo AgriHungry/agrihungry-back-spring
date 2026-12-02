@@ -73,8 +73,8 @@ class ConfiguredRegionItemAvailabilityTest {
     @Test
     @DisplayName("설정 키 app.price.read-api.availability.regions.<코드>에서 바인딩하고, 목록의 중복 itemId는 한 번만 나온다")
     void bindsFromEnvironment_dedupes() {
-        MockEnvironment env =
-                new MockEnvironment().withProperty(ConfiguredRegionItemAvailability.REGIONS_PROPERTY + ".A1", "20,10,20");
+        MockEnvironment env = new MockEnvironment()
+                .withProperty(ConfiguredRegionItemAvailability.REGIONS_PROPERTY + ".A1", "20,10,20");
         ConfiguredRegionItemAvailability availability = new ConfiguredRegionItemAvailability(catalog, env);
         assertThat(availability.itemsIn(A)).containsExactly(X, Y);
         assertThat(availability.itemsIn(B)).isEmpty();
@@ -83,6 +83,7 @@ class ConfiguredRegionItemAvailabilityTest {
     @Test
     @DisplayName("설정이 없으면 빈 목록으로 바인딩된다")
     void noProperty_isEmpty() {
-        assertThat(new ConfiguredRegionItemAvailability(catalog, new MockEnvironment()).itemsIn(A)).isEmpty();
+        assertThat(new ConfiguredRegionItemAvailability(catalog, new MockEnvironment()).itemsIn(A))
+                .isEmpty();
     }
 }
