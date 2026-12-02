@@ -23,6 +23,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
 
 /** 공통 응답·오류 계약을 검증하기 위한 테스트 전용 컨트롤러. */
 @RestController
@@ -79,6 +81,17 @@ class CommonContractTestController {
     @GetMapping("/business")
     Item business() {
         throw new BusinessException(ErrorCode.AUTH_FORBIDDEN);
+    }
+
+    /** 컨테이너 multipart 한도 초과를 흉내 낸다(MockMvc는 multipart 한도를 적용하지 않는다). */
+    @PostMapping("/multipart-too-large")
+    Item multipartTooLarge() {
+        throw new MaxUploadSizeExceededException(20_000_000L);
+    }
+
+    @PostMapping("/multipart-malformed")
+    Item multipartMalformed() {
+        throw new MultipartException("Failed to parse multipart servlet request");
     }
 
     @GetMapping("/unexpected")

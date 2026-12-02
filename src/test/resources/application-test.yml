@@ -14,3 +14,11 @@ app:
       secret: AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfGhIjKlMnOpQrStUvWx
     cookie:
       secure: false
+  image:
+    # 개발자 셸의 IMAGE_STORAGE·R2_* 값과 무관하게 테스트는 클라우드·디스크에 쓰지 않는다. 필요한 테스트는 가짜 저장소 빈을 쓴다.
+    storage: none
+  post-image:
+    # 테스트는 클라우드·디스크에 쓰지 않는다. 게시글 이미지 테스트는 가짜 저장소 빈과 public-base-url을 직접 준다. 스케줄러는 끄고 작업을 직접 호출한다.
+    storage: none
+    maintenance:
+      enabled: false

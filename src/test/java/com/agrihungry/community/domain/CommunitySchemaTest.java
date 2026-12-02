@@ -283,6 +283,39 @@ class CommunitySchemaTest {
     }
 
     @Test
+    @DisplayName(
+            "W18: PRIVATE 행은 소유자·형식·크기가 모두 NOT NULL이어야 한다(NULL이 CHECK의 UNKNOWN으로 통과하지 않는다). 레거시 행은 기본 LEGACY_PUBLIC")
+    void postImage_privateRowRequiresMetadata() {
+        long member = insertMember("a@example.com", "농부1");
+        long post = insertPost(member, "FREE");
+        String sql = "INSERT INTO post_image (post_id, member_id, object_key, storage, content_type, byte_size,"
+                + " position, expires_at, created_at) VALUES (NULL, ?, ?, 'PRIVATE', ?, ?, NULL, ?, ?)";
+        LocalDateTime expires = T0.plusHours(24);
+
+        jdbc.update(sql, member, "post-images/ok.png", "image/png", 10, expires, T0);
+        assertThatThrownBy(() -> jdbc.update(sql, member, "post-images/a.png", null, 10, expires, T0))
+                .isInstanceOf(DataAccessException.class)
+                .hasMessageContaining("ck_post_image_private");
+        assertThatThrownBy(() -> jdbc.update(sql, member, "post-images/b.png", "image/png", null, expires, T0))
+                .isInstanceOf(DataAccessException.class)
+                .hasMessageContaining("ck_post_image_private");
+        assertThatThrownBy(() -> jdbc.update(sql, null, "post-images/c.png", "image/png", 10, expires, T0))
+                .isInstanceOf(DataAccessException.class)
+                .hasMessageContaining("ck_post_image_private");
+        assertThatThrownBy(() -> jdbc.update(sql, member, "post-images/d.gif", "image/gif", 10, expires, T0))
+                .isInstanceOf(DataAccessException.class)
+                .hasMessageContaining("ck_post_image_private");
+        assertThatThrownBy(() -> jdbc.update(sql, member, "post-images/e.png", "image/png", 0, expires, T0))
+                .isInstanceOf(DataAccessException.class)
+                .hasMessageContaining("ck_post_image_private");
+
+        insertImage(post, "posts/legacy.png", 1);
+        assertThat(jdbc.queryForObject(
+                        "SELECT storage FROM post_image WHERE object_key = 'posts/legacy.png'", String.class))
+                .isEqualTo("LEGACY_PUBLIC");
+    }
+
+    @Test
     @DisplayName("댓글은 존재하는 게시글·회원이 필요하고 500 코드포인트까지 저장한다")
     void comment_fkAndContentLimit() {
         long member = insertMember("a@example.com", "농부1");

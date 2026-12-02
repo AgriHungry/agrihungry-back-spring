@@ -46,6 +46,16 @@ public enum ErrorCode {
     POST_NOT_FOUND(HttpStatus.NOT_FOUND, "게시글을 찾을 수 없습니다."),
     ITEM_NOT_FOUND(HttpStatus.NOT_FOUND, "품목을 찾을 수 없습니다."),
     IMAGE_NOT_FOUND(HttpStatus.NOT_FOUND, "이미지를 찾을 수 없습니다."),
+    /** P-9: 이미 게시글에 첨부된 이미지는 업로드 취소로 지울 수 없다(게시글 수정 P-5로 해제). */
+    IMAGE_ALREADY_ATTACHED(HttpStatus.CONFLICT, "이미 게시글에 첨부된 이미지입니다."),
+
+    // 이미지 업로드(W18 SCRUM-32, M-3, 35 API 명세 v2)
+    /** 파일 누락·빈 파일·읽을 수 없는 파일·허용하지 않는 형식, 깨진 multipart 요청. */
+    INVALID_IMAGE(HttpStatus.BAD_REQUEST, "올바른 이미지 파일이 아닙니다."),
+    /** 이미지 한 장 최대 바이트 초과(애플리케이션 검증·컨테이너 multipart 한도 모두). */
+    IMAGE_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "이미지 파일이 너무 큽니다."),
+    /** 저장소 미설정·쓰기 실패, 공개 URL을 만들 수 없음. */
+    IMAGE_STORAGE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "이미지 저장소를 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."),
 
     // 좋아요(W19 SCRUM-63, P-7·P-8)
     ALREADY_LIKED(HttpStatus.CONFLICT, "이미 좋아요한 게시글입니다."),

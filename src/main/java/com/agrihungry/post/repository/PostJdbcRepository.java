@@ -46,7 +46,41 @@ public class PostJdbcRepository {
             String content,
             LocalDateTime createdAt) {}
 
-    public record ImageRow(long id, String objectKey, int position, LocalDateTime createdAt) {}
+    /**
+     * {@code post_image} 한 행(V202612021000). 임시 업로드는 {@code postId}·{@code position}이 {@code null}이고 {@code expiresAt}이 있다.
+     *
+     * @param storage {@code LEGACY_PUBLIC}(기존 공개 URL 규칙) 또는 {@code PRIVATE}(비공개 게시글 이미지 버킷)
+     */
+    public record ImageRow(
+            long id,
+            Long postId,
+            Long memberId,
+            String objectKey,
+            String storage,
+            String contentType,
+            Integer byteSize,
+            Integer position,
+            LocalDateTime expiresAt,
+            LocalDateTime createdAt) {
+
+        public static final String PRIVATE = "PRIVATE";
+
+        public boolean privateStorage() {
+            return PRIVATE.equals(storage);
+        }
+
+        public boolean temporary() {
+            return postId == null;
+        }
+
+        public ImageRow withPosition(int newPosition) {
+            return new ImageRow(
+                    id, postId, memberId, objectKey, storage, contentType, byteSize, newPosition, expiresAt, createdAt);
+        }
+    }
+
+    /** 목록 썸네일(위치가 가장 작은 첨부). */
+    public record ThumbnailRow(long id, String storage, String objectKey) {}
 
     public record AuthorRow(long memberId, String status, String nickname, String profileImageUrl) {
         public boolean withdrawn() {
@@ -66,7 +100,7 @@ public class PostJdbcRepository {
             long viewCount,
             long likeCount,
             long commentCount,
-            String thumbnailKey) {}
+            ThumbnailRow thumbnail) {}
 
     public record DetailRow(
             long id,
@@ -156,10 +190,31 @@ public class PostJdbcRepository {
 
     public List<ImageRow> lockImages(long postId) {
         return jdbc.query(
-                "SELECT id, object_key, position, created_at FROM post_image WHERE post_id = :postId"
-                        + " ORDER BY position FOR UPDATE",
+                "SELECT " + IMAGE_COLUMNS + " FROM post_image WHERE post_id = :postId ORDER BY position FOR UPDATE",
                 new MapSqlParameterSource("postId", postId),
                 IMAGE_MAPPER);
+    }
+
+    /** 요청한 이미지 행을 id 순서로 잠근다(첨부 대상 임시 업로드 포함). 게시글 이미지 잠금({@link #lockImages}) 뒤에 부른다. */
+    public List<ImageRow> lockImagesById(Collection<Long> imageIds) {
+        if (imageIds.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.query(
+                "SELECT " + IMAGE_COLUMNS + " FROM post_image WHERE id IN (:ids) ORDER BY id FOR UPDATE",
+                new MapSqlParameterSource("ids", imageIds),
+                IMAGE_MAPPER);
+    }
+
+    /** 잠근 임시 업로드를 첨부로 바꾼다(같은 id, 만료 해제). 이미 첨부된 행은 바꾸지 않는다. */
+    public int attachImage(long imageId, long postId, int position) {
+        return jdbc.update(
+                "UPDATE post_image SET post_id = :postId, position = :position, expires_at = NULL"
+                        + " WHERE id = :id AND post_id IS NULL",
+                new MapSqlParameterSource()
+                        .addValue("id", imageId)
+                        .addValue("postId", postId)
+                        .addValue("position", position));
     }
 
     public void deleteImages(Collection<Long> imageIds) {
@@ -169,7 +224,7 @@ public class PostJdbcRepository {
         jdbc.update("DELETE FROM post_image WHERE id IN (:ids)", new MapSqlParameterSource("ids", imageIds));
     }
 
-    /** 안정 식별자(id)를 유지한 채 새 위치로 다시 넣는다. 호출 전에 같은 행이 삭제되어 있어야 한다. */
+    /** 안정 식별자(id)와 나머지 값을 모두 유지한 채 새 위치로 다시 넣는다. 호출 전에 같은 행이 삭제되어 있어야 한다. */
     public void insertImages(long postId, List<ImageRow> rows) {
         if (rows.isEmpty()) {
             return;
@@ -178,13 +233,18 @@ public class PostJdbcRepository {
                 .map(row -> new MapSqlParameterSource()
                         .addValue("id", row.id())
                         .addValue("postId", postId)
+                        .addValue("memberId", row.memberId(), Types.BIGINT)
                         .addValue("objectKey", row.objectKey())
+                        .addValue("storage", row.storage())
+                        .addValue("contentType", row.contentType(), Types.VARCHAR)
+                        .addValue("byteSize", row.byteSize(), Types.INTEGER)
                         .addValue("position", row.position())
                         .addValue("createdAt", row.createdAt()))
                 .toArray(SqlParameterSource[]::new);
         jdbc.batchUpdate(
-                "INSERT INTO post_image (id, post_id, object_key, position, created_at)"
-                        + " VALUES (:id, :postId, :objectKey, :position, :createdAt)",
+                "INSERT INTO post_image (id, post_id, member_id, object_key, storage, content_type, byte_size,"
+                        + " position, expires_at, created_at) VALUES (:id, :postId, :memberId, :objectKey, :storage,"
+                        + " :contentType, :byteSize, :position, NULL, :createdAt)",
                 batch);
     }
 
@@ -219,9 +279,10 @@ public class PostJdbcRepository {
                         + " (SELECT COUNT(*) FROM post_like l WHERE l.post_id = p.id) AS like_count,"
                         + " (SELECT COUNT(*) FROM comment c WHERE c.post_id = p.id AND c.deleted_at IS NULL)"
                         + " AS comment_count,"
-                        + " (SELECT i.object_key FROM post_image i WHERE i.post_id = p.id"
-                        + " ORDER BY i.position LIMIT 1) AS thumbnail_key"
+                        + " t.id AS thumbnail_id, t.storage AS thumbnail_storage, t.object_key AS thumbnail_key"
                         + " FROM post p JOIN member m ON m.id = p.member_id"
+                        + " LEFT JOIN post_image t ON t.post_id = p.id AND t.position ="
+                        + " (SELECT MIN(t2.position) FROM post_image t2 WHERE t2.post_id = p.id)"
                         + " WHERE p.id IN (:ids) AND p.deleted_at IS NULL",
                 new MapSqlParameterSource("ids", ids),
                 (rs, i) -> new SummaryRow(
@@ -236,7 +297,12 @@ public class PostJdbcRepository {
                         rs.getLong("view_count"),
                         rs.getLong("like_count"),
                         rs.getLong("comment_count"),
-                        rs.getString("thumbnail_key")));
+                        rs.getObject("thumbnail_id") == null
+                                ? null
+                                : new ThumbnailRow(
+                                        rs.getLong("thumbnail_id"),
+                                        rs.getString("thumbnail_storage"),
+                                        rs.getString("thumbnail_key"))));
     }
 
     // ---------------------------------------------------------------- 상세
@@ -277,7 +343,7 @@ public class PostJdbcRepository {
 
     public List<ImageRow> images(long postId) {
         return jdbc.query(
-                "SELECT id, object_key, position, created_at FROM post_image WHERE post_id = :postId ORDER BY position",
+                "SELECT " + IMAGE_COLUMNS + " FROM post_image WHERE post_id = :postId ORDER BY position",
                 new MapSqlParameterSource("postId", postId),
                 IMAGE_MAPPER);
     }
@@ -311,10 +377,19 @@ public class PostJdbcRepository {
                 (rs, i) -> new PostLink(rs.getLong("id"), rs.getString("title"))));
     }
 
-    private static final RowMapper<ImageRow> IMAGE_MAPPER = (rs, i) -> new ImageRow(
+    public static final String IMAGE_COLUMNS =
+            "id, post_id, member_id, object_key, storage, content_type, byte_size, position, expires_at, created_at";
+
+    public static final RowMapper<ImageRow> IMAGE_MAPPER = (rs, i) -> new ImageRow(
             rs.getLong("id"),
+            rs.getObject("post_id", Long.class),
+            rs.getObject("member_id", Long.class),
             rs.getString("object_key"),
-            rs.getInt("position"),
+            rs.getString("storage"),
+            rs.getString("content_type"),
+            rs.getObject("byte_size", Integer.class),
+            rs.getObject("position", Integer.class),
+            rs.getObject("expires_at", LocalDateTime.class),
             rs.getObject("created_at", LocalDateTime.class));
 
     private static AuthorRow author(ResultSet rs) throws SQLException {
