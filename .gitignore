@@ -36,6 +36,9 @@ build/
 .env
 .env.*
 !.env.example
+# 운영 환경 변수·시크릿 실제 파일(deploy/prod.env.example만 커밋한다)
+deploy/prod.env
+deploy/secrets/
 src/main/resources/application-local.yml
 
 ### OS ###

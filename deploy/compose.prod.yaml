@@ -1,0 +1,105 @@
+# 단일 호스트(예: EC2) 첫 통합 후보(D28: 앱·MySQL·Redis를 한 호스트에). SCRUM-52 준비본이며 어떤 서버에도 적용하지 않았다.
+# 사용자가 확인한 사실은 "EC2가 아직 없다"뿐이다. 운영 DB·Redis가 다른 곳에 있는지는 알지 못한다. 이 파일은 새 호스트에 DB·Redis를 함께 띄우는 후보 구성이며,
+# 어떤 호스트에서도 실행·검증되지 않았다(docker compose config의 정적 해석만 확인). 사양·백업 주기·복구 책임(D28·D29, SCRUM-54)이 정해지면 바꾼다.
+#
+# 호스트에 두는 파일(모두 커밋하지 않는다. 가이드 5절):
+#   prod.env                         앱 환경 변수 + 이 파일의 ${...} 값. 앱 컨테이너에 통째로 들어간다(env_file). MySQL root·백업 비밀을 넣지 않는다.
+#   secrets/mysql_root_password      MySQL root 비밀번호. 앱 컨테이너에 마운트·주입되지 않는다(mysql 서비스에만). 소유자·권한: 컨테이너의 mysql 사용자(uid:gid는
+#                                    이미지에서 `id -u mysql`·`id -g mysql`로 확인) 소유 + 모드 400으로 둔다. 근거(정적, 이 호스트에서는 미실행): 이미지 엔트리포인트가
+#                                    mysql 사용자로 전환한 뒤 이 파일을 다시 읽고, compose 파일 시크릿은 호스트의 소유자·모드를 그대로 보여 주므로 호스트 관리자 소유 600은
+#                                    첫 초기화에서 막힐 것으로 본다. 이 절차를 PR 전용 CI(.github/workflows/deploy-stack-check.yml)가 가짜 값으로 시험하도록 만들었으나
+#                                    아직 실행되지 않았다(가이드 5·11절).
+#   secrets/mysql_backup_password    백업 전용 MySQL 계정 비밀번호(가이드 6절). 앱 컨테이너에 마운트·주입되지 않는다.
+#
+# 실행(이 디렉터리에서). --env-file은 이 파일의 ${...} 보간용이고, 앱 컨테이너 환경은 service의 env_file(./prod.env)이 따로 정한다.
+#   docker compose --env-file prod.env -f compose.prod.yaml config --quiet     # 값 누락 점검(출력에 비밀이 나오므로 --quiet 없이 쓰지 않는다)
+#   docker compose --env-file prod.env -f compose.prod.yaml pull
+#   docker compose --env-file prod.env -f compose.prod.yaml up -d
+#
+# 호스트에 공개하는 포트는 app의 127.0.0.1:8080 하나뿐이다. MySQL(3306)·Redis(6379)는 호스트 포트를 열지 않는다.
+# TLS 종단(80/443)은 별도 리버스 프록시가 맡는다(가이드 참고). 앱을 0.0.0.0에 직접 열지 않는다.
+
+# 로그 파일이 디스크를 채우지 않게 한다(Docker 기본 json-file은 회전하지 않는다). 크기는 보수적 시작값이며 호스트 디스크가 정해지면 조정한다.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  app:
+    image: "${APP_IMAGE:?APP_IMAGE에 실제 이미지 참조(레지스트리/이름:태그 또는 @sha256 digest)를 prod.env에 지정한다}"
+    restart: unless-stopped
+    env_file: ./prod.env
+    # 같은 호스트의 MySQL·Redis와 메모리를 나눠 쓴다. 값은 호스트 사양 확정 후 prod.env에 직접 정한다(가이드 4절). 빈 값은 거부된다.
+    mem_limit: "${APP_MEM_LIMIT:?APP_MEM_LIMIT(예: 형식 512m)를 호스트 사양에 맞춰 prod.env에 정한다}"
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    logging: *default-logging
+
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: agrihungry
+      MYSQL_USER: ${DB_USERNAME:?}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?}
+      # root 비밀번호는 환경 변수가 아니라 파일 시크릿으로만 받는다. 앱 컨테이너(env_file)와 `docker inspect` 설정에 나타나지 않고,
+      # MYSQL_RANDOM_ROOT_PASSWORD처럼 로그에 한 번 찍히고 사라지는 값도 아니다. 이 값은 "최초 데이터 디렉터리 초기화" 때만 쓰인다(가이드 6절 회전·복구).
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/mysql_root_password
+      TZ: Asia/Seoul
+    secrets:
+      - mysql_root_password
+      - mysql_backup_password
+    mem_limit: "${MYSQL_MEM_LIMIT:?MYSQL_MEM_LIMIT(예: 형식 1g)를 호스트 사양에 맞춰 prod.env에 정한다}"
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --default-time-zone=+09:00
+      # 컨테이너 한도 안에 버퍼 풀이 들어가도록 직접 정한다(JVM·Redis·OS 몫을 남긴다). 이미지 기본값에 맡기지 않는다.
+      - "--innodb-buffer-pool-size=${MYSQL_INNODB_BUFFER_POOL_SIZE:?MYSQL_INNODB_BUFFER_POOL_SIZE(예: 형식 256M)를 MYSQL_MEM_LIMIT보다 충분히 작게 정한다}"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      # TCP(127.0.0.1)로 앱 계정 로그인을 확인한다. 소켓·ping은 최초 초기화 중 임시 서버에도 응답하고 인증 실패도 성공으로 취급해서 쓰지 않는다.
+      # 비밀번호는 MYSQL_PWD 환경 변수로 넘겨 명령행 인자에 남기지 않는다.
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql -h 127.0.0.1 -u\"$$MYSQL_USER\" -e 'SELECT 1' >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      # 첫 초기화(Flyway와 별개로 데이터 디렉터리 생성)가 느릴 수 있어 이 시간 동안 실패를 세지 않는다.
+      start_period: 60s
+    logging: *default-logging
+
+  redis:
+    image: redis:7.4
+    restart: unless-stopped
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?}
+    mem_limit: "${REDIS_MEM_LIMIT:?REDIS_MEM_LIMIT(예: 형식 256m)를 호스트 사양에 맞춰 prod.env에 정한다}"
+    # 인증 세션이 임의로 삭제되지 않도록 noeviction(35 API 명세 v2), 재시작 보존을 위해 AOF. 비밀번호 필수.
+    # noeviction + maxmemory: 한도에 닿으면 Redis가 OOM으로 죽는 대신 쓰기를 거부한다(앱은 로그인·요청 제한에서 503). REDIS_MAXMEMORY는 REDIS_MEM_LIMIT보다 충분히 작게 정한다.
+    command: ["sh", "-c", "exec redis-server --maxmemory ${REDIS_MAXMEMORY:?REDIS_MAXMEMORY(예: 형식 128mb)를 REDIS_MEM_LIMIT보다 작게 정한다} --maxmemory-policy noeviction --appendonly yes --requirepass \"$$REDISCLI_AUTH\""]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging: *default-logging
+
+secrets:
+  mysql_root_password:
+    file: ./secrets/mysql_root_password
+  mysql_backup_password:
+    file: ./secrets/mysql_backup_password
+
+volumes:
+  mysql-data:
+  redis-data:
