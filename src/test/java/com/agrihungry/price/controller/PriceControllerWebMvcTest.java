@@ -1,5 +1,6 @@
 package com.agrihungry.price.controller;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
@@ -15,6 +16,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
+import com.agrihungry.price.config.PriceReadApiGate;
 import com.agrihungry.price.domain.PriceDisplay.Comparison;
 import com.agrihungry.price.domain.PriceStatus;
 import com.agrihungry.price.dto.PriceResponses.DailyPrice;
@@ -31,14 +33,19 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.ApplicationContext;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
  * 가격 API의 HTTP 계약(경로·파라미터 검증·ProblemDetail·JSON 모양)만 본다. 서비스는 대역이다. Docker 없이 돈다. 인증 필터 동작은 PriceApiIntegrationTest가 본다.
+ *
+ * <p>API는 기본 꺼짐이라 이 테스트는 개발·테스트 전용 스위치를 <b>명시적으로 켠다</b>. 꺼진 기본 동작은 PriceReadApiDisabledWebMvcTest가 본다.
  */
-@WebMvcTest(controllers = PriceController.class)
+@WebMvcTest(
+        controllers = {PriceController.class, PriceReadApiDisabledController.class},
+        properties = PriceReadApiGate.ENABLED_PROPERTY + "=true")
 @AutoConfigureMockMvc(addFilters = false)
 class PriceControllerWebMvcTest {
 
@@ -47,6 +54,17 @@ class PriceControllerWebMvcTest {
 
     @MockitoBean
     private PriceQueryService service;
+
+    @Autowired
+    private ApplicationContext context;
+
+    @Test
+    @DisplayName("명시적으로 켜면 실제 컨트롤러만 등록되고 꺼짐 응답 컨트롤러는 없다")
+    void enabled_onlyRealController() {
+        assertThat(context.getBeanNamesForType(PriceController.class)).hasSize(1);
+        assertThat(context.getBeanNamesForType(PriceReadApiDisabledController.class))
+                .isEmpty();
+    }
 
     @Test
     @DisplayName("I-0: regionCode는 문자열로 직렬화된다")

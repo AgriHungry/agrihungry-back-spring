@@ -2,6 +2,7 @@ package com.agrihungry.price.service;
 
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
+import com.agrihungry.price.config.PriceReadApiGate;
 import com.agrihungry.price.domain.PriceDisplay;
 import com.agrihungry.price.domain.PriceDisplay.Comparison;
 import com.agrihungry.price.domain.PriceStatus;
@@ -26,12 +27,15 @@ import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 실측 가격 조회(W27 SCRUM-41, I-0~I-3). 읽기 전용이며 한 요청의 조회는 한 읽기 트랜잭션(InnoDB 일관 스냅샷)에서 한다. 그래서 I-2의 기준일과 품목 행, I-3의
  * {@code latest}와 {@code prices}가 적재 도중 서로 다른 시점을 보지 않는다.
+ *
+ * <p>{@link PriceReadApiGate}가 켜졌을 때만 빈으로 등록된다(기본 꺼짐, 개발·테스트 전용).
  *
  * <p>정해지지 않은 규칙과 이 구현의 임시 선택은 {@code docs/price/price-read-api.md}에 모았다. 요약:
  *
@@ -44,6 +48,7 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 @RequiredArgsConstructor
+@ConditionalOnProperty(name = PriceReadApiGate.ENABLED_PROPERTY, havingValue = "true")
 @Transactional(readOnly = true)
 public class PriceQueryService {
 

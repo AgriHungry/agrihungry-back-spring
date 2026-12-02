@@ -6,11 +6,40 @@
 
 - 근거(2026-12-02 읽음): Notion 35 API 명세 v2 §0·§5·§7, 가격 데이터·아키텍처 팀 검토 DB(D17·D18·D19·D33 관련 행, 모두 `결정완료(변경 가능)`), Jira SCRUM-41,
   `docs/db/price.md`(SCRUM-65), ML `docs/price-contract-reconciliation.md`(agrihungry-ml PR #14, merge `ad03d6f`), 이전 준비 문서(`cumulus308/scrum41-price-readiness` `72b0024`).
-- 코드: `src/main/java/com/agrihungry/price/**`, 오류 코드 `REGION_NOT_FOUND`·`ITEM_NOT_AVAILABLE_IN_REGION`(`ErrorCode`).
+- 코드: `src/main/java/com/agrihungry/price/**`, 오류 코드 `REGION_NOT_FOUND`·`ITEM_NOT_AVAILABLE_IN_REGION`·`PRICE_API_UNAVAILABLE`(`ErrorCode`).
+
+## 0. 기본 꺼짐 (개발·테스트 전용 opt-in)
+
+독립 리뷰에서 지적된 두 가지 때문에 I-0~I-3은 **기본으로 꺼져 있다**. 둘 다 팀 정책이 정해지지 않은 임시 동작이며, 이를 일반 공개 API로 내보내면 "모든 조합 지원"이나
+"region 필수"를 계약처럼 주장하게 된다.
+
+- **P1/B3** `ActiveCatalogAvailability`는 활성 지역마다 모든 활성 품목을 제공한다고 가정한다(지역별 제공 여부 미정).
+- **B2** I-1 `region` 생략은 명세(전체 서비스 품목 합집합)와 달리 400이다.
+
+| 상태 | 설정 | 동작 |
+| --- | --- | --- |
+| 꺼짐(기본) | `app.price.read-api.enabled` 없음 또는 `false`(`application.yml`에 `false`로 명시) | 네 경로 모두 파라미터·DB를 보지 않고 **503 `PRICE_API_UNAVAILABLE`** ProblemDetail(`PriceReadApiDisabledController`, OpenAPI 문서에서 숨김). `PriceController`·`PriceQueryService`·`ActiveCatalogAvailability` 빈은 **만들어지지 않는다** |
+| 켜짐(개발·테스트만) | `app.price.read-api.enabled=true` + `local` 또는 `test` 프로필, `prod` 프로필 없음 | 아래 1~3장의 부분 구현이 그대로 동작한다 |
+| 기동 실패 | `true`인데 `prod` 프로필이 있거나 `local`·`test`가 없음, 또는 값이 `true`/`false`가 아님(`yes`·`on`·`1` 등) | `PriceReadApiGate`가 `IllegalStateException`으로 기동을 막는다(환경 변수 `APP_PRICE_READAPI_ENABLED`로 켜도 같음) |
+
+- 503·`PRICE_API_UNAVAILABLE`은 기존 `AUTH_STATE_UNAVAILABLE`과 같은 "서비스 사용 불가" 관례(ProblemDetail + `code`)를 따랐다. API v2 §7 확정 코드가 아닌 BE 보호용이며,
+  FE가 의존할 계약으로 제안하는 것이 아니다. `Retry-After`는 붙이지 않는다(언제 풀릴지 모름).
+- 운영 설정(`application.yml`·`application-prod.yml`·`application-local.example.yml`)은 켜지 않으며, 이를 `PriceReadApiGateTest`가 확인한다.
+- **켜도 계약은 풀리지 않는다.** 켜진 상태의 응답은 1~3장의 임시 선택(P1~P12)과 막힌 동작(B1~B5)을 그대로 가진다. 개발·테스트에서 부분 구현을 검토하기 위한
+  것이지 지원 범위나 공개 계약을 주장하지 않는다. 지역·품목 데이터는 만들지 않았다(테스트는 합성 값).
+
+### 0.1 운영 활성화 전제 조건 (모두 필요, 현재 하나도 충족되지 않음)
+
+1. 지역 × 품목 제공 범위와 표현(테이블·설정) 팀 결정(ML R8, W30) → `ActiveCatalogAvailability`를 그 표현으로 **교체**(B3·P1).
+2. D17 공통 itemId 결정과 게시글 카탈로그 이전 → I-1 `region` 생략 합집합 구현(B2).
+3. `collectedAt` 저장 위치 계약(B1)과 3.1장 임시 선택(P1~P12)의 팀 확인 또는 수정.
+4. Docker(Testcontainers MySQL·Redis)로 `PriceApiIntegrationTest`·`PriceApiDefaultOffIntegrationTest` 실행 통과, 실제 적재 데이터로 검증(B5).
+5. 그 뒤 `PriceReadApiGate`의 프로필 제한을 풀거나 스위치를 제거하는 **별도 변경**과 리뷰. 이 작업에서는 하지 않는다.
 
 ## 1. 경로
 
-모두 공개(게스트 허용). 잘못된 Bearer가 와도 공개 경로라 200이다(기존 `BearerAuthenticationFilter` 동작).
+모두 공개(게스트 허용). 잘못된 Bearer가 와도 공개 경로라 200이다(기존 `BearerAuthenticationFilter` 동작). **아래 내용은 0장 스위치를 켠 개발·테스트
+환경에서만 적용된다.** 기본(꺼짐)에서는 네 경로 모두 503 `PRICE_API_UNAVAILABLE`이다.
 
 | # | 경로 | 응답 |
 | --- | --- | --- |
@@ -75,7 +104,13 @@ FE mock은 미지원 지역·품목을 400으로 응답하고 `region` 생략을
 | `price/domain/PriceDisplayTest` | 불필요 | HALF_UP 표시, D33 증감(증가·감소·0·x.5 경계·0원 비교가), 상태 매핑 |
 | `price/controller/PriceRequestParserTest` | 불필요 | 필수·형식·`from>to`·4년 한도·필드별 오류 |
 | `price/service/PriceQueryServiceTest` | 불필요 | 오류 우선순위, `ITEM_NOT_AVAILABLE_IN_REGION` 경로, latest MISSING이면 비교 없음, 이력 없는 I-2 |
-| `price/controller/PriceControllerWebMvcTest` | 불필요 | 경로·ProblemDetail·JSON 모양(문자열 regionCode, 정수 가격, null 키 존재) |
-| `price/PriceApiIntegrationTest` | **필요**(Testcontainers MySQL 8.4·Redis 7.4) | 합성 카탈로그·실측으로 I-0~I-3 끝까지: 활성 필터, D19 행 없음, D33 건너뛰기, 단위가 다른 item 비교 안 함, 양끝 포함, latest 기간 무관, 빈 조합, 오류 코드, 공개 경로 잘못된 Bearer |
+| `price/config/PriceReadApiGateTest` | 불필요 | 기본·`false`면 조회 빈·`ActiveCatalogAvailability` 없음, `local`·`test`+`true`만 등록, `prod`·프로필 없음·모호한 값은 기동 실패, 배포 설정이 켜지 않음 |
+| `price/controller/PriceReadApiDisabledWebMvcTest` | 불필요 | 기본·명시적 `false`에서 네 경로(정상·누락·형식 오류 파라미터 모두) 503 `PRICE_API_UNAVAILABLE`, 서비스 호출 없음 |
+| `price/controller/PriceControllerWebMvcTest` | 불필요 | (명시적 `true`) 경로·ProblemDetail·JSON 모양(문자열 regionCode, 정수 가격, null 키 존재), 꺼짐 컨트롤러 미등록 |
+| `price/PriceApiDefaultOffIntegrationTest` | **필요** | 스위치 없는 전체 앱·보안 체인에서 네 경로 503, 지역 행이 있어도 노출 없음 |
+| `price/PriceApiIntegrationTest` | **필요**(Testcontainers MySQL 8.4·Redis 7.4) | (명시적 `true`) 합성 카탈로그·실측으로 I-0~I-3 끝까지: 활성 필터, D19 행 없음, D33 건너뛰기, 단위가 다른 item 비교 안 함, 양끝 포함, latest 기간 무관, 빈 조합, 오류 코드, 공개 경로 잘못된 Bearer |
 
 Docker가 없으면 통합 테스트는 실패가 아니라 **skipped**다(`disabledWithoutDocker`). 실행 결과는 PR·작업 보고에 적는다.
+
+**미검증:** 이 변경(기본 꺼짐 보호)을 만든 환경에는 Docker가 없어 두 통합 테스트와 가격 SQL(`PriceActualJdbcRepository`·`PriceCatalogJdbcRepository`)은
+실제 MySQL에서 **실행되지 않았다**(skipped). 비-Docker 테스트(단위·WebMvc·컨텍스트 러너)만 통과를 확인했다. DB 연동은 0.1장 4번이 끝나기 전까지 검증되지 않은 것으로 본다.

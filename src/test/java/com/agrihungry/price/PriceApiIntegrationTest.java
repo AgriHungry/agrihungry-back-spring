@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.agrihungry.TestcontainersConfiguration;
+import com.agrihungry.price.config.PriceReadApiGate;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -35,12 +36,15 @@ import org.testcontainers.junit.jupiter.Testcontainers;
  *
  * <p>지역 A(9001, 활성)의 배추(1포기) 시계열: 11-15 TRADED 3700 · 11-16 행 없음 · 11-17 MISSING · 11-18 COLLECTION_FAILED · 11-19 행 없음 · 11-20
  * TRADED 3800.5. 같은 지역 배추(10개)는 11-19 TRADED 9000 한 건뿐. 지역 C(9003, 활성)는 실측 없음. 지역 B(9002)와 품목 무는 비활성.
+ *
+ * <p>API는 기본 꺼짐이라 test 프로필에서 스위치를 <b>명시적으로 켠다</b>. 켜진 상태의 결과도 임시 규칙(활성 지역 = 모든 활성 품목, I-1 region 필수)을 따르며 계약
+ * 확정을 뜻하지 않는다. 꺼진 기본 동작은 PriceApiDefaultOffIntegrationTest가 본다.
  */
 @Testcontainers(disabledWithoutDocker = true)
 @Import(TestcontainersConfiguration.class)
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
-@SpringBootTest
+@SpringBootTest(properties = PriceReadApiGate.ENABLED_PROPERTY + "=true")
 class PriceApiIntegrationTest {
 
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 1, 10, 0);
