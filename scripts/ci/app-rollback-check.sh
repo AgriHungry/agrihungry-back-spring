@@ -1,0 +1,531 @@
+#!/usr/bin/env bash
+# SCRUM-79: GitHub-hosted runner의 pull_request 전용 "이전 앱 버전 격리 재배포" 점검. 로컬·운영 호스트에서 실행하지 않는다.
+# (.github/workflows/app-rollback-check.yml이 단계별로 호출한다.)
+#
+# 하는 일: 현재 소스와 고정된 이전 커밋의 이미지를 각각 빌드하고, 일회용 compose 스택에 현재 앱을 띄워 합성 계정의 가입·로그인·
+#   M-5 비밀번호 변경·세션 전환을 확인한 뒤, 같은 MySQL·Redis를 둔 채 app 서비스만 이전 이미지로 다시 만들어 헬스, DB·Redis 동일성,
+#   Flyway 이력 불변, 새·옛 비밀번호 로그인, 현재 버전이 남긴 세션의 재발급을 확인한다. 하나라도 FAIL·UNKNOWN이면 실패로 끝난다.
+# 하지 않는 일: 실제 자격 증명·실데이터·운영 서버·R2·OAuth·KAMIS 사용, 레지스트리 게시·배포, 비밀번호·토큰·쿠키·응답 본문 출력이나 업로드.
+# 보여 주지 않는 것: 운영 롤백 절차·중단 시간·이미지 보관, 스키마가 다른 버전 사이의 롤백. 이전 버전에는 M-5(비밀번호 변경) API가 없다.
+#
+# deploy-stack-check.sh를 source해 스택 준비·준비 대기·정리 함수를 그대로 쓴다(그 파일은 바꾸지 않는다).
+# SC2016: 작은따옴표 안의 $·백틱은 컨테이너 셸에서 확장하거나 SQL·Lua 문자 그대로 넘기려는 것이다.
+# shellcheck disable=SC2016
+
+[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${GITHUB_EVENT_NAME:-} == pull_request ]] \
+  || { echo "::error::GitHub-hosted runner의 pull_request 전용이다. 다른 환경에서는 실행하지 않는다." >&2; exit 2; }
+
+# shellcheck source=scripts/ci/deploy-stack-check.sh
+source "$(dirname "${BASH_SOURCE[0]}")/deploy-stack-check.sh"   # set -Eeuo pipefail, umask 077 포함
+
+RUN_KEY="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT:-1}"
+PROJECT="agrihungry-rollback-$RUN_KEY"
+[[ $PROJECT =~ ^agrihungry-rollback-[0-9]+-[0-9]+$ ]] || die "프로젝트 이름 형식 오류"
+STACK_DIR="$RUNNER_TEMP/$PROJECT"
+WORK_DIR="$RUNNER_TEMP/$PROJECT-work"   # 합성 자격 증명·응답·스냅숏. 700, 업로드하지 않고 cleanup에서 지운다.
+
+PREVIOUS_SHA=f55bc9d2e2ad566ad503b151f4ae2167b9510b9c   # PR #28 병합. M-5(PR #30) 이전.
+CURRENT_IMAGE="agrihungry-be:rollback-$RUN_KEY-current"
+PREVIOUS_IMAGE="agrihungry-be:rollback-$RUN_KEY-previous"
+# shellcheck disable=SC2034  # source한 스크립트의 write_env·cleanup이 쓴다.
+IMAGE=$CURRENT_IMAGE
+PREVIOUS_SRC="$WORK_DIR/previous-src"
+CONTROLLER_DIR=com/agrihungry/auth/controller
+ORIGIN=https://rollback-check.example.invalid
+BASE_URL=http://127.0.0.1:8080
+EMAIL="rollback-$RUN_KEY@example.invalid"
+HTTP_STATUS=000
+
+# deploy-stack-check.sh의 dc()를 대신한다: 격리 네트워크 덮어쓰기 파일이 있으면 함께 읽는다.
+dc() {
+  local -a files=(-f "$STACK_DIR/compose.prod.yaml")
+  [[ ! -f $STACK_DIR/compose.isolation.yaml ]] || files+=(-f "$STACK_DIR/compose.isolation.yaml")
+  docker compose -p "$PROJECT" --env-file "$STACK_DIR/prod.env" "${files[@]}" "$@"
+}
+
+finish_checks() {
+  ((FAILED == 0)) || die "$1 단계에 실패 항목이 있다(위 FAIL 줄)"
+  ((UNKNOWNS == 0)) || die "$1 단계에 확인하지 못한 항목이 있다(위 UNKNOWN 줄). 성공으로 처리하지 않는다."
+  log "$1 단계: 실패·미확인 항목 없음"
+}
+
+# ---------------------------------------------------------------- build
+check_sources() {
+  local head previous_tree current_tree path
+  head=$(git rev-parse HEAD)
+  [[ $head == "${CURRENT_SHA:?CURRENT_SHA 없음(PR head SHA)}" ]] || die "체크아웃한 커밋이 PR head와 다르다: $head"
+  [[ $head != "$PREVIOUS_SHA" ]] || die "현재 커밋이 이전 버전과 같다"
+  [[ $(git rev-parse --verify "$PREVIOUS_SHA^{commit}") == "$PREVIOUS_SHA" ]] || die "이전 커밋이 없다(checkout fetch-depth: 0 필요)"
+  git merge-base --is-ancestor "$PREVIOUS_SHA" HEAD || die "이전 커밋이 현재 커밋의 조상이 아니다"
+  previous_tree=$(git rev-parse "$PREVIOUS_SHA:$MIGRATION_DIR")
+  current_tree=$(git rev-parse "HEAD:$MIGRATION_DIR")
+  [[ $previous_tree == "$current_tree" ]] \
+    || die "Flyway 마이그레이션이 두 버전에서 다르다. 앱만 되돌리는 이 점검의 범위가 아니다."
+  [[ -z $(git status --porcelain -- "$MIGRATION_DIR" src pom.xml Dockerfile deploy) ]] || die "작업 트리가 커밋과 다르다"
+  log "Flyway 마이그레이션 동일: $MIGRATION_DIR tree $current_tree"
+  for path in src/main/resources pom.xml Dockerfile deploy src/main/java; do
+    if [[ $(git rev-parse "$PREVIOUS_SHA:$path") == $(git rev-parse "HEAD:$path") ]]; then
+      log "  $path: 동일"
+    else
+      log "  $path: 다름"
+    fi
+  done
+  git cat-file -e "HEAD:src/main/java/$CONTROLLER_DIR/PasswordController.java" || die "현재 소스에 M-5 컨트롤러가 없다"
+  ! git cat-file -e "$PREVIOUS_SHA:src/main/java/$CONTROLLER_DIR/PasswordController.java" 2>/dev/null \
+    || die "이전 소스에 M-5 컨트롤러가 있다(전제와 다름)"
+}
+
+image_has_class() { # 이미지, 컨트롤러 클래스 이름
+  docker run --rm --pull never --network none --entrypoint test "$1" -f "/app/BOOT-INF/classes/$CONTROLLER_DIR/$2.class"
+}
+
+build_both() {
+  require_tools
+  install -d -m 700 "$WORK_DIR"
+  check_sources
+  log "== 이미지 빌드: 현재 $CURRENT_SHA"
+  docker build --pull --label "org.opencontainers.image.revision=$CURRENT_SHA" --tag "$CURRENT_IMAGE" .
+  log "== 이미지 빌드: 이전 $PREVIOUS_SHA (git archive로 꺼낸 추적 파일만, 같은 베이스 이미지)"
+  rm -rf "$PREVIOUS_SRC"
+  install -d -m 755 "$PREVIOUS_SRC"
+  # 체크아웃한 현재 소스와 같은 파일 모드로 풀어 두 빌드의 조건을 맞춘다.
+  git archive --format=tar "$PREVIOUS_SHA" | (umask 022 && tar -x -C "$PREVIOUS_SRC")
+  docker build --label "org.opencontainers.image.revision=$PREVIOUS_SHA" --tag "$PREVIOUS_IMAGE" "$PREVIOUS_SRC"
+
+  docker image inspect -f '{{.Id}}' "$CURRENT_IMAGE" > "$WORK_DIR/current.image-id"
+  docker image inspect -f '{{.Id}}' "$PREVIOUS_IMAGE" > "$WORK_DIR/previous.image-id"
+  [[ $(<"$WORK_DIR/current.image-id") != "$(<"$WORK_DIR/previous.image-id")" ]] || die "두 이미지 ID가 같다"
+  # AuthController는 대조군: 클래스 경로가 틀려서 "없음"으로 보이는 경우를 거른다.
+  image_has_class "$CURRENT_IMAGE" AuthController || die "현재 이미지에서 대조 클래스(AuthController)를 찾지 못했다"
+  image_has_class "$PREVIOUS_IMAGE" AuthController || die "이전 이미지에서 대조 클래스(AuthController)를 찾지 못했다"
+  image_has_class "$CURRENT_IMAGE" PasswordController || die "현재 이미지에 M-5 클래스가 없다"
+  ! image_has_class "$PREVIOUS_IMAGE" PasswordController || die "이전 이미지에 M-5 클래스가 있다"
+
+  local row
+  for row in "current $CURRENT_SHA $CURRENT_IMAGE" "previous $PREVIOUS_SHA $PREVIOUS_IMAGE"; do
+    local side sha image
+    read -r side sha image <<<"$row"
+    log "$side: source=$sha image=$image id=$(<"$WORK_DIR/$side.image-id")"
+    [[ -z ${GITHUB_STEP_SUMMARY:-} ]] \
+      || printf -- '- %s: source `%s`, image `%s`, id `%s`\n' "$side" "$sha" "$image" "$(<"$WORK_DIR/$side.image-id")" >> "$GITHUB_STEP_SUMMARY"
+  done
+}
+
+# ---------------------------------------------------------------- isolation
+# mysql·redis는 외부 경로가 없는 internal 네트워크에만, app은 거기에 더해 loopback 게시용 브리지(IP masquerade 끔)에만 붙인다.
+write_isolation() {
+  cat > "$STACK_DIR/compose.isolation.yaml" <<'YAML'
+services:
+  app:
+    networks: [backend, edge]
+  mysql:
+    networks: [backend]
+  redis:
+    networks: [backend]
+networks:
+  backend:
+    internal: true
+  edge:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+YAML
+  [[ $(grep -c '^CORS_ALLOWED_ORIGINS=' "$STACK_DIR/prod.env") == 1 ]] || die "prod.env의 CORS_ALLOWED_ORIGINS 줄이 하나가 아니다"
+  sed -i "s|^CORS_ALLOWED_ORIGINS=.*|CORS_ALLOWED_ORIGINS=$ORIGIN|" "$STACK_DIR/prod.env"
+  dc config --quiet
+}
+
+service_networks() {
+  docker inspect -f '{{range $name, $net := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$(dc ps --all -q "$1")" \
+    | sed '/^$/d' | LC_ALL=C sort | paste -sd' ' -
+}
+check_network_layout() {
+  [[ $(docker network inspect -f '{{.Internal}}' "${PROJECT}_backend") == true ]] \
+    && [[ $(docker network inspect -f '{{index .Options "com.docker.network.bridge.enable_ip_masquerade"}}' "${PROJECT}_edge") == false ]] \
+    && [[ $(service_networks mysql) == "${PROJECT}_backend" ]] \
+    && [[ $(service_networks redis) == "${PROJECT}_backend" ]] \
+    && [[ $(service_networks app) == "${PROJECT}_backend ${PROJECT}_edge" ]]
+}
+tcp_from() { # 서비스, 호스트, 포트
+  dc exec -T "$1" timeout 5 bash -c 'exec 3<>"/dev/tcp/$0/$1"' "$2" "$3" </dev/null >/dev/null 2>&1
+}
+check_internal_tcp() {
+  tcp_from app mysql 3306 && tcp_from app redis 6379 && tcp_from mysql 127.0.0.1 3306 && tcp_from redis 127.0.0.1 6379
+}
+check_no_egress() {
+  # 대조군 1: 러너에서도 닿지 않으면 컨테이너의 실패는 아무것도 보여 주지 않는다(UNKNOWN).
+  timeout 5 bash -c 'exec 3<>/dev/tcp/1.1.1.1/443' 2>/dev/null || { log "      러너에서도 외부 주소에 닿지 않는다"; return 2; }
+  # 대조군 2: 같은 방법의 내부 접속은 성공해야 한다.
+  check_internal_tcp || { log "      내부 TCP 대조 접속 실패"; return 1; }
+  ! tcp_from app 1.1.1.1 443 && ! tcp_from mysql 1.1.1.1 443 && ! tcp_from redis 1.1.1.1 443
+}
+
+# ---------------------------------------------------------------- app identity
+check_app_image() { # current|previous
+  local cid sha=$PREVIOUS_SHA
+  [[ $1 == previous ]] || sha=$CURRENT_SHA
+  cid=$(dc ps --all -q app) || return 1
+  [[ $(docker inspect -f '{{.Image}}' "$cid") == "$(<"$WORK_DIR/$1.image-id")" ]] \
+    && [[ $(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$cid") == "$sha" ]]
+}
+
+# ---------------------------------------------------------------- HTTP (응답 본문·헤더는 파일로만 둔다)
+request() { # 메서드, 경로, 본문 파일 또는 -, [추가 헤더 파일...]
+  local method=$1 path=$2 body=$3 header; shift 3
+  printf 'Content-Type: application/json\n' > "$WORK_DIR/req.headers"
+  for header in "$@"; do cat "$header" >> "$WORK_DIR/req.headers" || return 1; done
+  local -a args=(-sS --noproxy '*' --max-time 20 -X "$method" -H "@$WORK_DIR/req.headers"
+    -D "$WORK_DIR/resp.headers" -o "$WORK_DIR/resp.body" -w '%{http_code}')
+  [[ $body == - ]] || args+=(--data-binary "@$body")
+  : > "$WORK_DIR/resp.headers"
+  : > "$WORK_DIR/resp.body"
+  HTTP_STATUS=$(curl "${args[@]}" "$BASE_URL$path") || { HTTP_STATUS=000; log "      요청 실패: $method $path"; return 1; }
+}
+problem_code() {
+  local code
+  code=$(jq -r '.code // empty' "$WORK_DIR/resp.body" 2>/dev/null) || code=""
+  [[ $code =~ ^[A-Z_]+$ ]] && printf '%s' "$code"
+  return 0
+}
+expect_response() { # 상태, [오류 코드]
+  local code; code=$(problem_code)
+  [[ $HTTP_STATUS == "$1" && ( -z ${2:-} || $code == "$2" ) ]] \
+    || { log "      기대=$1 ${2:-} 실제=$HTTP_STATUS $code"; return 1; }
+}
+
+# 세션 파일: <이름>.bearer·.cookie(요청 헤더 한 줄), .sid(Redis 키 확인용). 값은 저장 직후 마스킹하고 출력하지 않는다.
+save_session() {
+  local name=$1 token line cookie
+  token=$(jq -r '.accessToken // empty' "$WORK_DIR/resp.body") || return 1
+  line=$(grep -i '^set-cookie: refresh_token=' "$WORK_DIR/resp.headers" | tr -d '\r') || { log "      refresh 쿠키가 없다"; return 1; }
+  cookie=${line#*refresh_token=}
+  cookie=${cookie%%;*}
+  [[ $token =~ ^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$ ]] || { log "      access token이 없거나 형식이 다르다"; return 1; }
+  [[ $cookie =~ ^[0-9a-f-]{36}\.[A-Za-z0-9_-]{43}$ ]] || { log "      refresh 쿠키 형식이 다르다"; return 1; }
+  mask "$token"
+  mask "$cookie"
+  [[ $line == *HttpOnly* && $line == *Secure* && $line == *"Path=/api/v1/auth"* ]] || { log "      refresh 쿠키 속성이 다르다"; return 1; }
+  printf 'Authorization: Bearer %s\n' "$token" > "$WORK_DIR/$name.bearer"
+  printf 'Cookie: refresh_token=%s\n' "$cookie" > "$WORK_DIR/$name.cookie"
+  printf '%s' "${cookie%%.*}" > "$WORK_DIR/$name.sid"
+}
+copy_session() {
+  local ext
+  for ext in bearer cookie sid; do cp "$WORK_DIR/$1.$ext" "$WORK_DIR/$2.$ext" || return 1; done
+}
+# 새 자격 증명이 같은 세션(sid)의 것이고 이전 값과 다른지
+save_successor() { # 이름
+  copy_session "$1" previous-value || return 1
+  save_session "$1" || return 1
+  cmp -s "$WORK_DIR/$1.sid" "$WORK_DIR/previous-value.sid" \
+    && ! cmp -s "$WORK_DIR/$1.cookie" "$WORK_DIR/previous-value.cookie" \
+    && ! cmp -s "$WORK_DIR/$1.bearer" "$WORK_DIR/previous-value.bearer"
+}
+
+write_accounts() {
+  local old new third
+  old=$(gen_hex); new=$(gen_hex); third=$(gen_hex)
+  mask "$old"; mask "$new"; mask "$third"
+  printf '{"email":"%s","password":"%s","nickname":"롤백회원","agreements":{"terms":true,"privacy":true,"marketing":false}}' \
+    "$EMAIL" "$old" > "$WORK_DIR/signup.json"
+  printf '{"email":"%s","password":"%s"}' "$EMAIL" "$old" > "$WORK_DIR/login-old.json"
+  printf '{"email":"%s","password":"%s"}' "$EMAIL" "$new" > "$WORK_DIR/login-new.json"
+  printf '{"currentPassword":"%s","newPassword":"%s"}' "$old" "$new" > "$WORK_DIR/change.json"
+  printf '{"currentPassword":"%s","newPassword":"%s"}' "$new" "$third" > "$WORK_DIR/change-again.json"
+  printf '{}' > "$WORK_DIR/empty.json"
+  printf 'Origin: %s\n' "$ORIGIN" > "$WORK_DIR/origin.header"
+}
+
+signup() {
+  local id
+  request POST /api/v1/members "$WORK_DIR/signup.json" && expect_response 201 || return 1
+  id=$(jq -r '.memberId // empty' "$WORK_DIR/resp.body") || return 1
+  [[ $id =~ ^[0-9]+$ ]] || return 1
+  printf '%s' "$id" > "$WORK_DIR/member-id"
+}
+login_ok() { # 세션 이름, 본문 파일
+  request POST /api/v1/auth/login "$WORK_DIR/$2" && expect_response 200 && save_session "$1"
+}
+login_rejected() { # 본문 파일
+  request POST /api/v1/auth/login "$WORK_DIR/$1" && expect_response 401 AUTH_INVALID_CREDENTIALS
+}
+me_ok() {
+  request GET /api/v1/members/me - "$WORK_DIR/$1.bearer" && expect_response 200 \
+    && [[ $(jq -r '.memberId // empty' "$WORK_DIR/resp.body") == "$(<"$WORK_DIR/member-id")" ]]
+}
+me_rejected() {
+  request GET /api/v1/members/me - "$WORK_DIR/$1.bearer" && expect_response 401 AUTH_UNAUTHORIZED
+}
+refresh_ok() {
+  request POST /api/v1/auth/refresh "$WORK_DIR/empty.json" "$WORK_DIR/$1.cookie" "$WORK_DIR/origin.header" \
+    && expect_response 200 && save_successor "$1"
+}
+refresh_rejected() { # 세션 이름, 오류 코드
+  request POST /api/v1/auth/refresh "$WORK_DIR/empty.json" "$WORK_DIR/$1.cookie" "$WORK_DIR/origin.header" \
+    && expect_response 401 "$2"
+}
+change_password() { # 세션 이름. 200 + 새 자격 증명(재로그인 요구 응답이 아님)
+  request PATCH /api/v1/members/me/password "$WORK_DIR/change.json" "$WORK_DIR/$1.bearer" \
+    && expect_response 200 \
+    && jq -e '.reauthenticationRequired != true' "$WORK_DIR/resp.body" >/dev/null \
+    && save_successor "$1"
+}
+password_change_unsupported() { # 세션 이름. 이전 버전에는 M-5 경로가 없다.
+  request PATCH /api/v1/members/me/password "$WORK_DIR/change-again.json" "$WORK_DIR/$1.bearer" \
+    && expect_response 404 RESOURCE_NOT_FOUND
+}
+
+# ---------------------------------------------------------------- stored state
+redis_cmd() { dc exec -T redis redis-cli -e --raw "$@" </dev/null; }
+session_version() { # 세션 이름, 기대 authVersion
+  local got
+  got=$(redis_cmd hget "auth:session:$(<"$WORK_DIR/$1.sid")" authVersion) || return 1
+  [[ $got == "$2" ]] || { log "      Redis authVersion: 기대=$2 실제=${got:-없음}"; return 1; }
+}
+session_absent() { [[ $(redis_cmd exists "auth:session:$(<"$WORK_DIR/$1.sid")") == 0 ]]; }
+member_version() { # 기대 auth_version
+  local got
+  got=$(mysql_app_query "SELECT auth_version FROM member WHERE id = $(<"$WORK_DIR/member-id")") || return 1
+  [[ $got == "$1" ]] || { log "      member.auth_version: 기대=$1 실제=$got"; return 1; }
+}
+
+# auth:session:*·auth:member:* 의 키·타입·값을 정렬해 돌려준다. 결과는 파이프로 해시만 남긴다(TTL은 줄어드므로 제외).
+REDIS_AUTH_DUMP='
+local keys = redis.call("KEYS", "auth:session:*")
+for _, k in ipairs(redis.call("KEYS", "auth:member:*")) do keys[#keys + 1] = k end
+table.sort(keys)
+local out = {}
+for _, k in ipairs(keys) do
+  local kind = redis.call("TYPE", k).ok
+  local values = {}
+  if kind == "hash" then
+    local flat = redis.call("HGETALL", k)
+    for i = 1, #flat, 2 do values[#values + 1] = flat[i] .. "=" .. flat[i + 1] end
+  elseif kind == "set" then
+    values = redis.call("SMEMBERS", k)
+  else
+    return redis.error_reply("unexpected auth key type")
+  end
+  table.sort(values)
+  out[#out + 1] = k .. " " .. kind .. " " .. table.concat(values, ",")
+end
+return table.concat(out, "\n")
+'
+
+container_identity() { # 서비스, 데이터 경로
+  local cid
+  cid=$(dc ps --all -q "$1") || return 1
+  [[ -n $cid ]] || return 1
+  docker inspect -f "{{.Id}} {{.State.StartedAt}}{{range .Mounts}}{{if eq .Destination \"$2\"}} {{.Name}}{{end}}{{end}}" "$cid"
+}
+# <접두>.identity: mysql·redis의 컨테이너·시작 시각·볼륨, MySQL server_uuid, Redis run_id
+snapshot_identity() {
+  local out=$1 mysql_id redis_id uuid run_id
+  mysql_id=$(container_identity mysql /var/lib/mysql) || return 1
+  redis_id=$(container_identity redis /data) || return 1
+  uuid=$(mysql_app_query "SELECT @@server_uuid") || return 1
+  run_id=$(redis_cmd info server | tr -d '\r' | sed -n 's/^run_id://p') || return 1
+  [[ $mysql_id == *" ${PROJECT}_mysql-data" && $redis_id == *" ${PROJECT}_redis-data" && -n $uuid && -n $run_id ]] || return 1
+  printf 'mysql %s\nredis %s\nserver_uuid %s\nredis_run_id %s\n' "$mysql_id" "$redis_id" "$uuid" "$run_id" > "$out.identity"
+}
+snapshot_flyway() {
+  mysql_app_query "SELECT installed_rank, version, description, type, script, checksum, installed_by, installed_on, execution_time, success FROM flyway_schema_history ORDER BY installed_rank" > "$1.flyway" \
+    && [[ -s $1.flyway ]]
+}
+snapshot_schema() {
+  local tables t
+  tables=$(mysql_app_query "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME") || return 1
+  [[ -n $tables ]] || return 1
+  : > "$1.schema"
+  for t in $tables; do
+    [[ $t =~ ^[a-z_]+$ ]] || return 1
+    mysql_app_query "SHOW CREATE TABLE \`$t\`" >> "$1.schema" || return 1
+  done
+}
+snapshot_member() { # 합성 회원·동의 행. 비밀번호 해시가 들어 있어 sha256만 남긴다.
+  local rows consent
+  rows=$(mysql_app_query "SELECT * FROM member ORDER BY id") || return 1
+  consent=$(mysql_app_query "SELECT * FROM member_signup_consent ORDER BY 1") || return 1
+  [[ -n $rows && -n $consent ]] || return 1
+  printf '%s\n%s\n' "$rows" "$consent" | sha256sum > "$1.member"
+}
+snapshot_redis_auth() {
+  local dump
+  dump=$(redis_cmd eval "$REDIS_AUTH_DUMP" 0) || return 1
+  [[ $dump == *auth:session:* && $dump == *auth:member:* ]] || return 1
+  printf '%s\n' "$dump" | sha256sum > "$1.redis-auth"
+}
+snapshot_persistent() { # 로그인·재발급으로 바뀌지 않아야 하는 것
+  snapshot_identity "$1" && snapshot_flyway "$1" && snapshot_schema "$1" && snapshot_member "$1"
+}
+snapshot_all() { snapshot_persistent "$1" && snapshot_redis_auth "$1"; }
+same_snapshot() { # 종류, 접두 A, 접두 B. 차이는 내용 없이 알린다.
+  [[ -s $WORK_DIR/$2.$1 && -s $WORK_DIR/$3.$1 ]] || { log "      비교할 스냅숏이 없다: $1"; return 1; }
+  cmp -s "$WORK_DIR/$2.$1" "$WORK_DIR/$3.$1"
+}
+
+# ---------------------------------------------------------------- deploy (current)
+deploy_current() {
+  require_tools
+  [[ -s $WORK_DIR/current.image-id && -s $WORK_DIR/previous.image-id ]] || die "먼저 build를 실행해야 한다"
+  prepare_stack            # 새 가짜 비밀, 이 실행 전용 프로젝트·볼륨. APP_IMAGE=현재 이미지.
+  write_isolation
+  start_stack
+  run_check "게시 포트가 app의 127.0.0.1:8080 하나뿐(compose 해석)" check_ports_loopback_only
+  run_check "app 실제 바인딩이 127.0.0.1:8080" check_runtime_binding
+  run_check "네트워크: mysql·redis는 internal에만, app의 게시용 브리지는 masquerade 끔" check_network_layout
+  run_check "컨테이너에서 외부 TCP 접속 불가(내부 접속·러너 접속 대조)" check_no_egress
+  run_check "실행 중인 app이 현재 이미지·현재 소스 SHA" check_app_image current
+  run_check "Flyway: 저장소의 마이그레이션 버전이 전부·정확히 성공 기록됨" check_flyway_applied
+  run_check "actuator 구성요소 db 가 UP" component_health db
+  run_check "actuator 구성요소 redis 가 UP" component_health redis
+  finish_checks "현재 버전 배포"
+}
+
+# ---------------------------------------------------------------- exercise (current: signup, login, M-5)
+exercise_current() {
+  write_accounts
+  run_check "현재: 합성 계정 가입 201" signup
+  run_check "현재: 로그인 세션 A(비밀번호를 바꿀 기기)" login_ok A login-old.json
+  run_check "현재: 로그인 세션 B(변경 뒤 현재 버전에서 재발급 시도)" login_ok B login-old.json
+  run_check "현재: 로그인 세션 C(변경 뒤 건드리지 않고 이전 버전에서 재발급 시도)" login_ok C login-old.json
+  run_check "현재: 변경 전 A access로 내 정보 200" me_ok A
+  run_check "현재: 변경 전 B access 200" me_ok B
+  run_check "현재: 변경 전 C access 200" me_ok C
+  finish_checks "가입·로그인"
+
+  copy_session A A-before || die "세션 A 복사 실패"
+  run_check "현재: M-5 비밀번호 변경 200, 같은 세션의 새 access·refresh" change_password A
+  run_check "현재: DB auth_version = 1" member_version 1
+  run_check "현재: Redis의 A 세션이 authVersion 1로 승격" session_version A 1
+  run_check "현재: 승격된 A access 200" me_ok A
+  run_check "현재: 변경 전 A access 거부" me_rejected A-before
+  run_check "현재: B access 거부" me_rejected B
+  run_check "현재: B 재발급 거부" refresh_rejected B AUTH_UNAUTHORIZED
+  run_check "현재: 재발급을 거부한 B 세션이 Redis에서 삭제됨" session_absent B
+  run_check "현재: C access 거부" me_rejected C
+  run_check "현재: C 세션은 옛 버전(0)으로 Redis에 남아 있음" session_version C 0
+  run_check "현재: 옛 비밀번호 로그인 거부" login_rejected login-old.json
+  run_check "현재: 새 비밀번호 로그인 세션 D" login_ok D login-new.json
+  run_check "현재: D access 200" me_ok D
+  run_check "현재: Redis의 D 세션 authVersion 1" session_version D 1
+  finish_checks "M-5·세션 전환"
+}
+
+# ---------------------------------------------------------------- rollback (app only)
+rollback_app() {
+  local old_app new_app
+  old_app=$(dc ps --all -q app)
+  [[ -n $old_app ]] || die "교체할 app 컨테이너가 없다"
+  dc stop --timeout 30 app   # 앱 쓰기를 멈춘 상태에서 저장 상태를 기록한다. mysql·redis는 계속 실행한다.
+  snapshot_all "$WORK_DIR/before" || die "교체 전 상태를 기록하지 못했다"
+
+  [[ $(grep -c '^APP_IMAGE=' "$STACK_DIR/prod.env") == 1 ]] || die "prod.env의 APP_IMAGE 줄이 하나가 아니다"
+  sed -i "s|^APP_IMAGE=.*|APP_IMAGE=$PREVIOUS_IMAGE|" "$STACK_DIR/prod.env"
+  log "== app 서비스만 다시 생성: $PREVIOUS_IMAGE (--no-deps)"
+  dc up --detach --no-deps --pull never --force-recreate app
+  if wait_app_ready; then
+    pass "이전 버전 앱 준비 완료: /actuator/health = UP, 대기 중 종료·재시작 없음"
+  else
+    fail "이전 버전 앱 준비 완료: /actuator/health = UP, 대기 중 종료·재시작 없음"
+    finish_checks "이전 버전 재배포"
+  fi
+  new_app=$(dc ps --all -q app)
+  run_check "app 컨테이너가 새로 만들어짐" test "$new_app" != "$old_app"
+  run_check "실행 중인 app이 이전 이미지·이전 소스 SHA" check_app_image previous
+
+  snapshot_all "$WORK_DIR/after" || die "교체 후 상태를 기록하지 못했다"
+  run_check "같은 MySQL·Redis(컨테이너·시작 시각·볼륨·server_uuid·run_id)" same_snapshot identity before after
+  run_check "Flyway 이력 전체 열 불변" same_snapshot flyway before after
+  run_check "Flyway 성공 버전이 저장소 마이그레이션과 정확히 일치" check_flyway_applied
+  run_check "테이블 정의 불변" same_snapshot schema before after
+  run_check "합성 회원·동의 행 불변(해시 비교)" same_snapshot member before after
+  run_check "Redis 인증 세션 키·값 불변(해시 비교)" same_snapshot redis-auth before after
+  finish_checks "이전 버전 재배포"
+}
+
+# ---------------------------------------------------------------- verify (previous)
+verify_previous() {
+  if wait_app_ready; then
+    pass "이전: 앱 헬스 UP"
+  else
+    fail "이전: 앱 헬스 UP"
+    finish_checks "이전 버전 확인"
+  fi
+  run_check "이전: actuator 구성요소 db 가 UP" component_health db
+  run_check "이전: actuator 구성요소 redis 가 UP" component_health redis
+  run_check "이전: 실행 중인 app이 이전 이미지·이전 소스 SHA" check_app_image previous
+  run_check "이전: app 로그에 prod 프로필 활성화" check_app_prod_profile
+  run_check "이전: 네트워크 배치 유지" check_network_layout
+
+  # 현재 버전이 남긴 저장 상태를 이전 버전이 같게 해석하는지
+  run_check "이전: 현재 버전에서 승격된 A access 200" me_ok A
+  run_check "이전: 승격된 A 세션 재발급 200(회전)" refresh_ok A
+  run_check "이전: 재발급한 A access 200" me_ok A
+  run_check "이전: 현재 버전에서 로그인한 D 세션 재발급 200" refresh_ok D
+  run_check "이전: 변경 전 A access 거부" me_rejected A-before
+  run_check "이전: B access 거부" me_rejected B
+  run_check "이전: 옛 버전 C access 거부" me_rejected C
+  run_check "이전: 옛 버전 C 재발급 거부" refresh_rejected C AUTH_UNAUTHORIZED
+  run_check "이전: 거부한 C 세션이 Redis에서 삭제됨" session_absent C
+
+  run_check "이전: 새 비밀번호 로그인 성공(세션 E)" login_ok E login-new.json
+  run_check "이전: E access 200" me_ok E
+  run_check "이전: 옛 비밀번호 로그인 거부" login_rejected login-old.json
+  run_check "이전: M-5 미지원(PATCH /members/me/password 404)" password_change_unsupported E
+
+  # M-5 승격이 :used에 넣은 변경 전 refresh를 이전 버전이 재사용으로 판정하는지(A 세션이 닫히므로 마지막에 한다).
+  run_check "이전: 변경 전 A refresh는 재사용으로 거부" refresh_rejected A-before AUTH_REFRESH_REUSED
+  run_check "이전: 재사용 판정 뒤 A 세션 재발급 거부" refresh_rejected A AUTH_UNAUTHORIZED
+  run_check "이전: A 세션이 Redis에서 삭제됨" session_absent A
+  run_check "이전: 다른 세션 D는 계속 200" me_ok D
+
+  snapshot_persistent "$WORK_DIR/final" || die "마지막 상태를 기록하지 못했다"
+  run_check "마지막: 같은 MySQL·Redis" same_snapshot identity before final
+  run_check "마지막: Flyway 이력 전체 열 불변" same_snapshot flyway before final
+  run_check "마지막: 테이블 정의 불변" same_snapshot schema before final
+  run_check "마지막: 합성 회원·동의 행 불변(M-5 시도 포함)" same_snapshot member before final
+  run_check "마지막: DB auth_version = 1" member_version 1
+  run_check "마지막: app 컨테이너가 종료·재시작 없이 실행 중" app_container_alive
+  finish_checks "이전 버전 확인"
+}
+
+# ---------------------------------------------------------------- cleanup
+leftovers() { # 이 프로젝트 라벨의 컨테이너·볼륨·네트워크와 이 실행의 앱 이미지 수
+  local lbl="label=com.docker.compose.project=$PROJECT" c v n i p
+  c=$(docker ps -aq --filter "$lbl") || return 1
+  v=$(docker volume ls -q --filter "$lbl") || return 1
+  n=$(docker network ls -q --filter "$lbl") || return 1
+  i=$(docker image ls -q --filter "reference=$CURRENT_IMAGE") || return 1
+  p=$(docker image ls -q --filter "reference=$PREVIOUS_IMAGE") || return 1
+  printf '%s\n' "$c" "$v" "$n" "$i" "$p" | grep -c . || true
+}
+
+cleanup_run() {
+  local left
+  cleanup   # deploy-stack-check.sh: 이 PROJECT의 compose 자원, 현재 이미지 태그, STACK_DIR만 지운다.
+  set -e    # cleanup이 set +e를 남긴다.
+  docker image rm "$PREVIOUS_IMAGE" >/dev/null 2>&1 || true   # 빌드 전에 실패했으면 없다. 아래에서 잔여를 확인한다.
+  rm -rf "$WORK_DIR"
+  left=$(leftovers) || left=unknown
+  [[ $left == 0 ]] || die "정리 후 자원이 남았거나 확인하지 못했다: $left"
+  [[ ! -e $WORK_DIR && ! -e $STACK_DIR ]] || die "작업 디렉터리가 남았다"
+  log "정리 완료: $PROJECT 의 컨테이너·볼륨·네트워크, 두 앱 이미지 태그, 작업 디렉터리 0개"
+}
+
+rollback_usage() { log "사용법: $0 {build|deploy|exercise|rollback|verify|diagnose|cleanup}"; }
+
+rollback_main() {
+  case "${1:-}" in
+    build) build_both ;;
+    deploy) deploy_current ;;
+    exercise) exercise_current ;;
+    rollback) rollback_app ;;
+    verify) verify_previous ;;
+    diagnose) diagnose ;;
+    cleanup) cleanup_run ;;
+    *) rollback_usage; exit 2 ;;
+  esac
+}
+
+rollback_main "$@"
