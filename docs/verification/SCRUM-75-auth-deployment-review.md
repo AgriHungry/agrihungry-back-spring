@@ -9,7 +9,7 @@
 | 항목 | 상태 |
 | --- | --- |
 | 로컬 인증(로그인·재발급·로그아웃·쿠키·CORS) | **로컬 테스트 통과** |
-| 운영/스테이징 HTTPS 동작 | **보류·미검증** (D26·D28, 도메인 선택 전. 실제 URL·계정 없음) |
+| 운영/스테이징 HTTPS 동작 | **미검증** (D26·D28 Notion 상태 ‘논의 중’, 미확정. 검토 시점(2026-12-02)에는 ‘보류’·도메인 선택 전이었으나 이후 `agrimate.site` 구매로 도메인 미확보 보류는 해제됐다. 구체적 FE/API 호스트·DNS 관리·인증서·배포·CORS/쿠키 정책·실제 브라우저 확인은 아직 검증하지 않았다. 실제 URL·계정 없음) |
 | OAuth 콜백(A-7·A-8) | **준비 안 됨** (API 미구현) |
 
 ## 1. 확인한 설정 (소스·문서 근거)
@@ -26,7 +26,7 @@
 | refresh 쿠키 | `refresh_token`, `HttpOnly; SameSite=Lax; Path=/api/v1/auth`, `Domain` 없음, 14일. `SameSite`는 코드 고정 | `J/controller/RefreshCookieFactory.java`, `R/application.yml:110-117` |
 | 재발급(A-5) | 정확한 `Origin` 필수(403), JSON `{}`, 성공 시 회전. 401(`AUTH_UNAUTHORIZED`·`AUTH_REFRESH_REUSED`)만 쿠키 삭제, 503은 유지 | `J/controller/AuthController.java`, `J/security/CredentialedRequestFilter.java` |
 | 로그아웃(A-6) | refresh 쿠키가 있으면 `Origin` 필수. 현재 기기 세션만 폐기, 204에서 같은 속성으로 쿠키 삭제, 400·503은 유지(D05) | 위 두 파일, `docs/db/member-auth.md` "로그아웃 자격 증명" |
-| 로그인 | 기존 쿠키의 이전 세션은 폐기하지 않음(TTL 만료) | `docs/db/member-auth.md:219` |
+| 로그인 | 기존 쿠키의 이전 세션은 폐기하지 않음(TTL 만료) | `docs/db/member-auth.md` §2 ‘남은 작업·주의’ |
 
 ## 2. 로컬 HTTP와 HTTPS 배포
 
@@ -34,18 +34,18 @@
 | --- | --- | --- |
 | 프로필 | `local` | `prod`를 **명시해야 함** |
 | 쿠키 `Secure` | 꺼짐 | 켜짐 |
-| FE↔BE | `localhost:5173`↔`localhost:8080`: same-site, cross-origin | same-site 여부는 도메인 결정에 달림 |
+| FE↔BE | `localhost:5173`↔`localhost:8080`: same-site, cross-origin | same-site 여부는 FE·API 호스트 배정에 달림(`agrimate.site` 하위 도메인 방향은 수용됐으나 구체 호스트·DNS·배포 미확인) |
 | Origin | 기본값 | 실제 FE origin(`https://…`)을 `CORS_ALLOWED_ORIGINS`에 지정 |
 
 README에는 HTTPS·`prod` 배포 절차가 없다. 저장소에는 배포 워크플로·Dockerfile도 없고, `R/application-prod.yml` 주석만 EC2 `docker run --env-file`을 언급한다.
 
-## 3. D26 · 운영 주소 구조: 보류
+## 3. D26 · 운영 주소 구조: 논의 중
 
-현재 상태는 **도메인 선택 전까지 보류**다. same-site HTTPS 구성은 확정이 아닌 **조건부 권장안**이다.
+검토 시점(2026-12-02)의 기록은 ‘도메인 선택 전까지 보류’였다(과거 기록). 이후 사용자가 `agrimate.site` 구매를 전달했고, 코디네이터(master)가 Notion을 직접 확인해 도메인 미확보 보류가 해제되고 상태가 ‘논의 중’으로 갱신됐음을 확인했다. 같은 사이트 하위 도메인 방향은 수용됐지만 구체적 FE/API 호스트명, DNS 관리, 인증서, 배포, CORS/쿠키 정책, 실제 브라우저 확인은 **모두 미검증**이다. 따라서 D26·D28은 **미확정**이며 전체가 완료된 것이 아니고, same-site HTTPS 구성은 확정이 아닌 **조건부 권장안**이다. OAuth 추가 실험은 계속 보류한다.
 
 - [15 설계 착수 전 결정 사항 · D26](https://app.notion.com/p/15-41c790e5641881bc85c8da389def8533): "방향 미정". 운영 FE·API에 같은 사이트의 HTTPS 커스텀 도메인을 구성할 수 있으면 A안(HttpOnly 쿠키)을 우선 적용하는 방향이며, W38에서 도메인 확보·허용 Origin·credentials·CSRF·실제 브라우저 로그인/재발급/로그아웃을 확인한 뒤 확정한다. 조건을 충족하지 못하면 B안(응답 본문)을 별도 검토한다. 로컬은 HttpOnly 쿠키를 유지한다.
-- [D26·D28 · 첫 HTTPS 배포 주소 구조](https://app.notion.com/p/D26-D28-HTTPS-429790e5641881f98182ee0c445a5360): 상태 **보류**. 2026-12-02 기록에 따라 도메인 선택 전까지 HTTPS 주소 구조 결정과 실제 통합 배포 검증을 보류하고, 도메인과 FE·API 주소가 정해지면 권장안을 다시 확인한다.
-- 저장소 문서도 운영 전달 방식을 D26 확정 전까지 보류로 적는다(`docs/db/member-auth.md:143`).
+- [D26·D28 · 첫 HTTPS 배포 주소 구조](https://app.notion.com/p/D26-D28-HTTPS-429790e5641881f98182ee0c445a5360): 현재 상태 **논의 중**(코디네이터가 직접 확인·갱신, 이 문서 작성자는 재조회하지 않음). 검토 시점(2026-12-02)의 과거 기록은 ‘보류’로, 도메인 선택 전까지 HTTPS 주소 구조 결정과 실제 통합 배포 검증을 보류하고 도메인과 FE·API 주소가 정해지면 권장안을 다시 확인한다고 적고 있었다. 도메인 구매로 이 보류 사유는 해소됐으나, 구체 호스트·DNS·인증서·배포·CORS/쿠키 정책·브라우저 검증이 남아 있다.
+- 저장소 문서(`docs/db/member-auth.md` §2 refresh token 설명의 D26 문장)도 운영 전달 방식을 D26 확정 전까지 미확정으로 적는다.
 - 코드의 `SameSite=Lax`·host-only 쿠키는 권장안(A안)과 맞는다. FE와 API가 cross-site(예: `*.vercel.app`과 별도 EC2 도메인)면 `Lax` 쿠키가 FE의 재발급 `fetch`에 실리지 않으며, B안 등 재결정과 코드 변경이 필요하다.
 
 ## 4. 배포 전 위험 (코드·설정에서 추론, 실환경 재현 안 함)
@@ -90,7 +90,7 @@ JDK 25(Temurin 25.0.4), Docker(Testcontainers MySQL·Redis):
 - Jira에 기록된 2026-12-01 사전 검증(이번 검토에서 재현하지 않음): BE `34025cf` `prod` 프로필, localhost HTTPS·자체 CA·Node 클라이언트에서 preflight 허용/거부, 로그인·재발급 쿠키 속성, 로그아웃 삭제 쿠키·세션 폐기 확인.
 - 같은 기록의 미검증: 브라우저의 `Secure` 쿠키 저장·전송·삭제, FE UI·브라우저 CORS, 공인 인증서·실제 도메인·Vercel·Preview, OAuth 콜백.
 
-남은 확인(D26 보류 해제 후). 선행 조건: 도메인, 스테이징 FE·API HTTPS URL, 테스트 계정, env 파일을 확인할 권한자. OAuth는 구현과 제공자 앱·콜백 URL 등록이 추가로 필요하다.
+남은 확인(D26·D28 호스트·정책 확정 후). 선행 조건: 도메인(`agrimate.site` 구매는 확인됐으나 DNS 관리·인증서·FE/API 호스트 배정 미확인), 스테이징 FE·API HTTPS URL, 테스트 계정, env 파일을 확인할 권한자. OAuth는 구현과 제공자 앱·콜백 URL 등록이 추가로 필요하다.
 
 - [ ] 활성 프로필이 `prod`이고 `APP_AUTH_COOKIE_SECURE` override가 없음
 - [ ] `CORS_ALLOWED_ORIGINS`가 실제 FE origin과 정확히 일치, 다른 origin의 preflight·재발급은 403
