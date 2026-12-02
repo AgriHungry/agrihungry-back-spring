@@ -180,13 +180,15 @@ git 제외·접근 제한, 배타 생성으로 쓰고 덮어쓰거나 지우지 
 | --- | --- |
 | `correction_id` | 적재기가 발급하는 고유 식별자. 파일 이름에도 포함 |
 | `key` | `source_region_code`, `category_code`/`product_code`/`variety_code`/`grade_code`/`unit`, `price_date`, 그리고 적용 시점의 `region_id`·`item_id`·`price_daily_actual.id` |
-| `before` | 적용 직전 DB 값: 비교 값 전체(가격은 정확한 십진 문자열) + 사용 시장 집합(시장마다 `source_market_id`, `market_code_status`, `market_code`, `source_market_name` 원문) |
-| `after` | 적용할 값: `before`와 같은 형식 |
+| `before` | 적용 직전 DB 값: 비교 값 전체(가격은 정확한 십진 문자열) + 사용 시장 집합(시장마다 `source_market_id`, `market_code_status`, `market_code`, `source_market_name` 원문) + 행의 `collection_ref`(감사 항목, 아래 주). 기존 값이 `NULL`이면 `NULL`로 그대로 적는다 |
+| `after` | 적용할 값: `before`와 같은 형식. `collection_ref`도 포함하며, 승인 후 행에 실제로 저장할 값(기존 값 유지·새 식별자·`NULL` 중 무엇인지)은 **미결**(#5·#20)이라 이 계약이 정하지 않는다 |
 | `rule_revision` | `calc_rule_version` 이전 값 → 새 값(같으면 같은 값을 둘 다 적음)과 개정 사유 |
 | `evidence` | 새 값의 근거: `collection_ref`(들)와 근거 원본·manifest의 SHA-256 |
 | `approval` | 승인자 식별, 승인 시각(KST), 사유. 승인자 역할의 세부(누가 승인하는가)는 팀 교차 확인 대상 |
 | `recorded_at` | 기록 시각(KST) |
 | `record_sha256` | 기록 본문의 체크섬(manifest와 같은 방식) |
+
+`before`/`after`의 `collection_ref`는 정정 전후를 감사로 복원하기 위한 항목이다. §5.4가 `collection_ref`를 기존 행의 내용 비교 값에서 제외하는 것과 별개이며, §5.4의 비교 값 정의를 바꾸지 않는다. 비교 값에서 제외했더라도 정정 기록의 `before`/`after`에서 `collection_ref`를 빼지 않는다.
 
 **적용 순서:**
 
