@@ -103,8 +103,10 @@ prepare_secret_ownership() {
   uid=$(docker run --rm --pull never --network none --entrypoint id "$image" -u mysql)
   gid=$(docker run --rm --pull never --network none --entrypoint id "$image" -g mysql)
   [[ $uid =~ ^[0-9]+$ && $gid =~ ^[0-9]+$ ]] || die "mysql 사용자 uid/gid를 확인하지 못했다"
-  sudo chown "$uid:$gid" "$f"
+  # 순서 중요: 모드는 아직 러너 사용자가 소유일 때 먼저 바꾼다. chown 뒤에는 러너가 소유자가 아니라서 chmod가 "Operation not permitted"로 실패한다
+  # (PR #28 CI 실패 원인). 이 파일은 chown 이후 러너가 더 읽지 않는다(내용은 위에서 마스킹 완료, 이후엔 stat·컨테이너 쪽 읽기만 한다).
   chmod 0400 "$f"
+  sudo chown "$uid:$gid" "$f"
   printf '%s:%s\n' "$uid" "$gid" > "$STACK_DIR/mysql-ids"
   log "mysql 사용자 uid:gid = $uid:$gid, root 비밀 파일 = 0400 해당 소유"
 }
