@@ -1,0 +1,139 @@
+package com.agrihungry.price.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.agrihungry.global.exception.BusinessException;
+import com.agrihungry.global.exception.ErrorCode;
+import com.agrihungry.price.domain.PriceStatus;
+import com.agrihungry.price.dto.PriceResponses.LatestPriceOverview;
+import com.agrihungry.price.dto.PriceResponses.PriceSeries;
+import com.agrihungry.price.repository.PriceActualJdbcRepository;
+import com.agrihungry.price.repository.PriceActualJdbcRepository.ActualRow;
+import com.agrihungry.price.repository.PriceActualJdbcRepository.TradedPoint;
+import com.agrihungry.price.repository.PriceCatalogJdbcRepository;
+import com.agrihungry.price.repository.PriceCatalogJdbcRepository.ItemRow;
+import com.agrihungry.price.repository.PriceCatalogJdbcRepository.RegionRow;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/** 저장소를 대역으로 바꾼 서비스 규칙 검증. 실제 SQL은 PriceApiIntegrationTest가 검증한다. 값은 합성이다. */
+class PriceQueryServiceTest {
+
+    private static final RegionRow REGION = new RegionRow(10, "9001", "테스트지역", true);
+    private static final RegionRow INACTIVE_REGION = new RegionRow(11, "9002", "비활성지역", false);
+    private static final ItemRow ITEM = new ItemRow(1, "배추", "가을", "상품", "1포기", true);
+    private static final ItemRow INACTIVE_ITEM = new ItemRow(2, "무", "가을", "상품", "1개", false);
+    private static final LocalDate D20 = LocalDate.of(2026, 11, 20);
+
+    private PriceCatalogJdbcRepository catalog;
+    private PriceActualJdbcRepository actuals;
+    private RegionItemAvailability availability;
+    private PriceQueryService service;
+
+    @BeforeEach
+    void setUp() {
+        catalog = mock(PriceCatalogJdbcRepository.class);
+        actuals = mock(PriceActualJdbcRepository.class);
+        availability = mock(RegionItemAvailability.class);
+        service = new PriceQueryService(catalog, actuals, availability);
+        when(catalog.findRegionByCode("9001")).thenReturn(Optional.of(REGION));
+        when(catalog.findRegionByCode("9002")).thenReturn(Optional.of(INACTIVE_REGION));
+        when(catalog.findRegionByCode("0000")).thenReturn(Optional.empty());
+        when(catalog.findItem(1)).thenReturn(Optional.of(ITEM));
+        when(catalog.findItem(2)).thenReturn(Optional.of(INACTIVE_ITEM));
+        when(catalog.findItem(3)).thenReturn(Optional.empty());
+        when(availability.itemsIn(REGION)).thenReturn(List.of(ITEM));
+        when(availability.isAvailable(REGION, ITEM)).thenReturn(true);
+    }
+
+    @Test
+    @DisplayName("미존재·비활성 지역은 REGION_NOT_FOUND, 지역·품목이 모두 없으면 지역 오류가 먼저다")
+    void region_notFound_precedence() {
+        assertCode(() -> service.items("0000"), ErrorCode.REGION_NOT_FOUND);
+        assertCode(() -> service.latest("9002"), ErrorCode.REGION_NOT_FOUND);
+        assertCode(() -> service.series("0000", 3, D20, D20), ErrorCode.REGION_NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("미존재·비활성 품목은 ITEM_NOT_FOUND")
+    void item_notFound() {
+        assertCode(() -> service.series("9001", 3, D20, D20), ErrorCode.ITEM_NOT_FOUND);
+        assertCode(() -> service.series("9001", 2, D20, D20), ErrorCode.ITEM_NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("제공 규칙이 조합을 거부하면 ITEM_NOT_AVAILABLE_IN_REGION이고 실측을 읽지 않는다")
+    void combination_notAvailable() {
+        when(availability.isAvailable(REGION, ITEM)).thenReturn(false);
+        assertCode(() -> service.series("9001", 1, D20, D20), ErrorCode.ITEM_NOT_AVAILABLE_IN_REGION);
+        verify(actuals, never()).series(anyLong(), anyLong(), any(), any());
+    }
+
+    @Test
+    @DisplayName("I-3 latest가 MISSING이면 직전 유효 거래가를 찾지 않고 비교 3필드가 null")
+    void series_latestMissing_noComparison() {
+        when(actuals.latest(10, 1)).thenReturn(Optional.of(new ActualRow(1, D20, PriceStatus.MISSING, null)));
+        when(actuals.series(10, 1, D20, D20)).thenReturn(List.of());
+
+        PriceSeries s = service.series("9001", 1, D20, D20);
+
+        assertThat(s.latest().price()).isNull();
+        assertThat(s.latest().status()).isEqualTo(PriceStatus.MISSING);
+        assertThat(s.latest().comparisonDate()).isNull();
+        assertThat(s.latest().changeAmount()).isNull();
+        assertThat(s.latest().changeRate()).isNull();
+        assertThat(s.collectedAt()).isNull();
+        verify(actuals, never()).previousTraded(anyLong(), anyLong(), any());
+    }
+
+    @Test
+    @DisplayName("I-3 latest가 TRADED이면 직전 유효 거래가(D33)와 비교한다")
+    void series_latestTraded_compares() {
+        when(actuals.latest(10, 1))
+                .thenReturn(Optional.of(new ActualRow(1, D20, PriceStatus.TRADED, new BigDecimal("3800.5"))));
+        when(actuals.previousTraded(10, 1, D20))
+                .thenReturn(Optional.of(new TradedPoint(LocalDate.of(2026, 11, 15), new BigDecimal("3700"))));
+        when(actuals.series(10, 1, D20, D20)).thenReturn(List.of());
+
+        PriceSeries s = service.series("9001", 1, D20, D20);
+
+        assertThat(s.latest().price()).isEqualTo(3801L);
+        assertThat(s.latest().comparisonDate()).isEqualTo(LocalDate.of(2026, 11, 15));
+        assertThat(s.latest().changeAmount()).isEqualTo(101L);
+    }
+
+    @Test
+    @DisplayName("I-2: 제공 품목이 없거나 행이 없으면 baseDate·collectedAt null, items []")
+    void latest_noHistory() {
+        when(actuals.latestDate(10, java.util.Set.of(1L))).thenReturn(Optional.empty());
+
+        LatestPriceOverview o = service.latest("9001");
+
+        assertThat(o.region()).isEqualTo("9001");
+        assertThat(o.baseDate()).isNull();
+        assertThat(o.collectedAt()).isNull();
+        assertThat(o.items()).isEmpty();
+        assertThat(o.source()).isEqualTo("KAMIS");
+        assertThat(o.priceType()).isEqualTo("RETAIL");
+        assertThat(o.currency()).isEqualTo("KRW");
+    }
+
+    private static void assertCode(Runnable call, ErrorCode code) {
+        assertThatThrownBy(call::run)
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(code);
+    }
+}

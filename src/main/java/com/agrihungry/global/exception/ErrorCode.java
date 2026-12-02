@@ -65,7 +65,16 @@ public enum ErrorCode {
     COMMENT_NOT_FOUND(HttpStatus.NOT_FOUND, "댓글을 찾을 수 없습니다."),
 
     // 알림(W35, N-1~N-4). 미존재·타인 알림을 구분하지 않는다.
-    NOTIFICATION_NOT_FOUND(HttpStatus.NOT_FOUND, "알림을 찾을 수 없습니다.");
+    NOTIFICATION_NOT_FOUND(HttpStatus.NOT_FOUND, "알림을 찾을 수 없습니다."),
+
+    // 가격 조회(W27 SCRUM-41, I-0~I-3). 품목 미존재는 위의 ITEM_NOT_FOUND를 같이 쓴다.
+    REGION_NOT_FOUND(HttpStatus.NOT_FOUND, "지역을 찾을 수 없습니다."),
+    ITEM_NOT_AVAILABLE_IN_REGION(HttpStatus.NOT_FOUND, "해당 지역에서 제공하지 않는 품목입니다."),
+    /**
+     * 가격 조회 API가 꺼져 있다(기본값, {@code app.price.read-api.enabled}). 지역 × 품목 제공 여부 등 계약 공백이 풀리기 전까지 I-0~I-3은 이 코드로만 응답한다. API v2
+     * §7 확정 코드가 아니라 BE 보호용 코드다(docs/price/price-read-api.md 0장).
+     */
+    PRICE_API_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "가격 조회 API는 아직 제공하지 않습니다.");
 
     private final HttpStatus status;
     private final String message;
