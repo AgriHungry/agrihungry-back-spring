@@ -56,7 +56,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
  * <ul>
  *   <li>같은 회원의 좋아요 취소와 재좋아요가 겹치는 HTTP 경합에서 500 없이 201/204/409/404만 나오고 행 수가 결과와 맞는지
  *   <li>서로 다른 회원의 동시 좋아요가 모두 성공하고 P-1·P-2·M-7·M-8 공개 집계가 같은지
- *   <li>같은 비회원 쿠키·같은 회원 토큰의 동시 HTTP 상세 요청이 한 행이며 모든 응답 viewCount에 그 행이 포함되는지
+ *   <li>같은 비회원 쿠키·같은 회원 토큰의 동시 HTTP 상세 요청이 모두 200이고 식별자별 중복 행이 없으며, 순차 조회 뒤 한 행·viewCount로
+ *       수렴하는지(잠금 실패 시 기록을 건너뛰는 계약 때문에 동시 응답마다 포함 여부는 단언하지 않는다)
  *   <li>KST 자정 직전(23:59:59.999999)·자정(00:00:00.000000) 마이크로초 경계
  *   <li>삭제 글이 섞인 상태에서 조회순·좋아요순 정렬과 P-1·M-8·M-7 개수 정의 일치
  * </ul>
@@ -202,8 +203,10 @@ class PostEngagementCrossCheckIntegrationTest {
     // =====================================================================================
 
     @Test
-    @DisplayName("같은 비회원 쿠키·같은 회원 토큰의 동시 상세 요청은 각각 한 행이고 모든 응답 viewCount에 그 행이 포함된다")
-    void detail_concurrentSameViewerOverHttp_oneRowAndEveryResponseCountsIt() throws Exception {
+    @DisplayName("같은 비회원 쿠키·같은 회원 토큰의 동시 상세 요청은 모두 200이고 식별자별 행이 1개를 넘지 않으며, 이어진 순차 조회 뒤 각각 한 행으로 수렴한다")
+    void detail_concurrentSameViewerOverHttp_noDuplicateRowsAndConvergesAfterSequentialRead() throws Exception {
+        // PostViewService는 잠금 실패 시 조회 기록만 건너뛴다(문서화된 계약). 그래서 동시 응답 각각에 이번 조회가
+        // 포함된다고 단언하지 않고, 성공 응답·중복 행 없음·순차 조회 뒤 개수 일치만 확인한다.
         long id = insertPost(author, "조회", base);
         String guestId = UUID.randomUUID().toString();
         String token = login("x-viewer@example.com");
@@ -211,28 +214,37 @@ class PostEngagementCrossCheckIntegrationTest {
 
         List<Callable<MockHttpServletResponse>> guests = new ArrayList<>();
         for (int i = 0; i < threads; i++) {
-            guests.add(() -> mockMvc.perform(get(POSTS + "/" + id).cookie(new Cookie(GuestViewCookie.NAME, guestId)))
-                    .andReturn()
-                    .getResponse());
+            guests.add(() -> guestDetail(id, guestId));
         }
         for (MockHttpServletResponse response : runConcurrently(guests)) {
-            assertThat(response.getStatus()).isEqualTo(200);
+            assertThat(response.getStatus()).as(response.getContentAsString()).isEqualTo(200);
             assertThat(response.getHeader("Set-Cookie")).isNull();
-            assertThat(intAt(response, "$.viewCount")).isEqualTo(1);
+            assertThat(intAt(response, "$.viewCount")).isBetween(0L, 1L);
         }
+        assertThat(guestRows(id)).as("동시 비회원 요청 뒤 중복 행 없음").isBetween(0L, 1L);
+
+        // 경합 없는 순차 조회: 행이 없었다면 여기서 기록되고, 있었다면 새 행을 만들지 않는다.
+        MockHttpServletResponse guestSequential = guestDetail(id, guestId);
+        assertThat(guestSequential.getStatus()).isEqualTo(200);
+        assertThat(guestRows(id)).isEqualTo(1);
+        assertThat(intAt(guestSequential, "$.viewCount")).isEqualTo(1);
 
         List<Callable<MockHttpServletResponse>> members = new ArrayList<>();
         for (int i = 0; i < threads; i++) {
             members.add(() -> send(get(POSTS + "/" + id), token));
         }
         for (MockHttpServletResponse response : runConcurrently(members)) {
-            assertThat(response.getStatus()).isEqualTo(200);
-            assertThat(intAt(response, "$.viewCount")).isEqualTo(2);
+            assertThat(response.getStatus()).as(response.getContentAsString()).isEqualTo(200);
+            assertThat(intAt(response, "$.viewCount")).isBetween(1L, 2L);
         }
+        assertThat(memberRows(id)).as("동시 회원 요청 뒤 중복 행 없음").isBetween(0L, 1L);
 
+        MockHttpServletResponse memberSequential = send(get(POSTS + "/" + id), token);
+        assertThat(memberSequential.getStatus()).isEqualTo(200);
+        assertThat(memberRows(id)).isEqualTo(1);
+        assertThat(guestRows(id)).isEqualTo(1);
         assertThat(count("post_daily_view")).isEqualTo(2);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM post_daily_view WHERE member_id = ?", Long.class, viewer))
-                .isEqualTo(1);
+        assertThat(intAt(memberSequential, "$.viewCount")).isEqualTo(2);
     }
 
     @Test
@@ -361,6 +373,24 @@ class PostEngagementCrossCheckIntegrationTest {
                 .andReturn()
                 .getResponse();
         return response;
+    }
+
+    private MockHttpServletResponse guestDetail(long postId, String guestId) throws Exception {
+        return mockMvc.perform(get(POSTS + "/" + postId).cookie(new Cookie(GuestViewCookie.NAME, guestId)))
+                .andReturn()
+                .getResponse();
+    }
+
+    private long guestRows(long postId) {
+        return jdbc.queryForObject(
+                "SELECT COUNT(*) FROM post_daily_view WHERE post_id = ? AND guest_hash IS NOT NULL",
+                Long.class,
+                postId);
+    }
+
+    private long memberRows(long postId) {
+        return jdbc.queryForObject(
+                "SELECT COUNT(*) FROM post_daily_view WHERE post_id = ? AND member_id = ?", Long.class, postId, viewer);
     }
 
     private static long intAt(MockHttpServletResponse response, String path) throws Exception {
