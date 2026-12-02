@@ -3,7 +3,7 @@
 - 대상: SCRUM-33 인수 조건 "좋아요 중복·취소, KST 일 기준 회원/게스트 조회 중복, 공개 집계와 정렬 일치"
 - 검증 기준 코드: `origin/dev` = `11ebe5c` (2026-12-02 fetch로 확인). SCRUM-63 구현 `9dc2dcc`, PR #14 병합 `3db2797`
 - 근거 문서(공식 Notion MCP로 읽음, 쓰기 없음): 35 API 명세 v2(P-1·P-2·P-7·P-8, §3 카운트), 15 설계 결정 D10·D32, 41-5 Backend 규칙. Jira SCRUM-64·SCRUM-33 읽기만 함
-- 팀 구현 코드는 수정하지 않았다. 추가한 것은 테스트 2개와 이 보고서뿐이다.
+- 1차 커밋 `abac093`은 테스트 2개와 이 보고서만 추가했다. CI가 F1을 관찰한 뒤 2차 작업에서 `PostLikeService`에 교착 재시도를 넣었다(§6).
 
 ## 1. 실행 환경과 결과
 
@@ -54,16 +54,60 @@
 
 | ID | 분류 | 내용 | 상태 |
 | --- | --- | --- | --- |
-| F1 | 결함 가능성 | `PostLikeService`가 `PessimisticLockingFailureException`(교착·잠금 대기 초과)을 처리하지 않는다. 그래서 `GlobalExceptionHandler(Exception)`이 500 `INTERNAL_ERROR`로 응답한다. 같은 회원의 P-8(DELETE가 행 X 잠금) 진행 중에 P-7 INSERT가 여러 건 중복 키 대기(S 잠금)에 들어가면, DELETE 커밋 뒤 대기자들이 동시에 삽입을 시도하면서 InnoDB 교착이 생길 수 있다(알려진 중복 키 삽입 교착 패턴). 명세상 기대 응답은 201/409/404다. | **미검증**. Docker가 없어 재현하지 못했다. 새 테스트 1이 CI에서 실패하면 확인된 것이다. 코드 수정(예: 교착 시 재시도 또는 409/404 변환)은 새 작업으로 결정해야 한다 |
+| F1 | 결함(CI 관찰) | `PostLikeService`가 InnoDB 교착을 처리하지 않아 `GlobalExceptionHandler(Exception)`이 500 `INTERNAL_ERROR`로 응답했다. 관찰 근거와 해석은 §6에 나눠 적었다 | **CI에서 관찰됨, 2차 작업에서 수정**(§6). 수정 후 CI 결과는 아직 없다 |
 | F2 | 테스트 공백 | `MutableClock.withZone()`이 시간대를 무시해 KST 변환 회귀를 통합 테스트가 잡지 못한다 | 단위 테스트로 보완했고 PASS |
 | F3 | 관찰 | P-7 응답 likeCount는 커밋 전 시점의 개수라 동시 요청끼리 중복되거나 순서가 뒤바뀔 수 있다(1~N). 최종 공개 집계는 일치한다. 명세의 "조회 시 계산"과 모순되지 않는다 | 테스트 2가 범위만 확인한다 |
-| F4 | 관찰 | 조회 기록은 잠금 실패를 건너뛰므로 드물게 응답 viewCount에 이번 조회가 빠질 수 있다. 클래스 주석에 기록된 의도된 절충이다. 테스트 3이 이 경우를 드러낼 수 있다 | CI 결과 대기 |
+| F4 | 관찰 | 조회 기록은 잠금 실패를 건너뛰므로 드물게 응답 viewCount에 이번 조회가 빠질 수 있다. 클래스 주석에 기록된 의도된 절충이다. 테스트 3의 "모든 응답에 그 행이 포함" 단언은 문서화된 계약보다 강하다. 불안정성 평가는 §6.4 | CI `46786585749`에서 테스트 3 PASS. 단언은 유지했다 |
 | F5 | 정책 미결(D10) | 작성자 본인 조회도 센다. 같은 날 비회원 조회 뒤 로그인하면 2행이 된다. 쿠키 수명 24h는 KST 날짜와 독립이다(23:59 발급 쿠키는 다음 날에도 유효하고, 쿠키를 지우면 같은 날 추가 집계). 보관 기간도 정하지 않았다 | 새 테스트는 이 동작을 고정하지 않는다 |
 | F6 | 범위 밖 | 탈퇴 회원의 좋아요 행은 W13 탈퇴 처리 전까지 P-1·M-7에 계속 집계된다(팀 문서화) | 해당 없음 |
 
 ## 5. 제약과 미해결 조건
 
-- Testcontainers 테스트(팀 15건과 새 5건)는 로컬에서 실행하지 않았다. CI 결과 전까지 통과로 간주하지 않는다.
-- 새 테스트 1은 교착을 재현하려는 비결정적 경합 테스트다. CI에서 실패하면 F1이 확인된 것이고, 통과해도 결함이 없다는 증명은 아니다.
+- Testcontainers 테스트(팀 15건, 1차의 새 5건, 2차의 새 4건)는 로컬에서 실행하지 않았다. CI 결과 전까지 통과로 간주하지 않는다.
+- 새 테스트 1은 비결정적 경합 테스트다. 실패만으로는 교착의 증명이 아니다(다른 원인의 500, 행 수 불일치도 같은 방식으로 실패한다). 교착이라는 판단은 §6.1의 CI 로그 문구에 근거한다. 통과해도 결함이 없다는 증명은 아니다.
 - 테스트 3(HTTP 동시 요청)은 MockMvc를 여러 스레드에서 쓴다. 요청·응답 객체가 호출마다 새로 만들어지므로 일반적으로 안전하다.
 - push·PR·Jira/Notion 쓰기는 하지 않았다. 기존 DB·서버·KAMIS·OAuth에는 접근하지 않았다.
+
+## 6. F1 후속: 관찰 근거, 원인 해석, 수정 (2차 작업)
+
+### 6.1 관찰된 사실 (CI 실행 `46786585749`, `gh run view --log-failed`로 직접 확인)
+
+- `Tests run: 334, Failures: 1, Errors: 0, Skipped: 0`. 실패는 `PostEngagementCrossCheckIntegrationTest.like_concurrentUnlikeAndRelikeSameMember_noServerErrorAndRowsMatchOutcomes` 1건이다. 같은 클래스의 나머지 4건과 팀 `PostEngagementIntegrationTest`(13건)는 통과했다.
+- 실패 메시지: round 1에서 500 1건, round 2에서 500 2건. 본문은 모두 `INTERNAL_ERROR`다.
+- 같은 시각 로그에 `CannotAcquireLockException: PreparedStatementCallback; SQL [INSERT INTO post_like ...]; Deadlock found when trying to get lock` 3건이 있다. 원인은 `MySQLTransactionRollbackException`이다.
+- 따라서 "같은 회원의 취소·재좋아요 경합에서 `INSERT post_like`가 InnoDB 교착 희생이 되어 500이 났다"는 로그로 관찰된 사실이다. 테스트 실패만으로 교착이라고 판단한 것이 아니다.
+
+### 6.2 해석 (관찰이 아님)
+
+교착 경로는 InnoDB 상태 출력(`SHOW ENGINE INNODB STATUS`)으로 확인하지 않았다. 알려진 패턴으로 추정하면 다음과 같다. P-8 DELETE가 키 레코드를 X 잠금한다. 이때 P-7 INSERT 여러 건은 중복 검사 S 잠금을 기다린다. DELETE가 커밋하면 대기자들이 S 잠금을 함께 얻고 서로의 S(gap 포함) 잠금 때문에 삽입 의도 잠금을 얻지 못해 순환이 생긴다. 회원·게시글 `FOR SHARE`는 서로 호환이라 이 경합을 막지 못한다.
+
+### 6.3 수정과 선택 이유
+
+- `global/transaction/DeadlockRetryTransaction`: 작업을 `TransactionTemplate`의 새 트랜잭션에서 실행한다. 작업 SQL에서 MySQL 오류 **1213**이 날 때만, 그 시도의 롤백이 끝난 뒤 **새 트랜잭션**에서 처음부터 다시 실행한다. 최대 3회이며 5~20ms×시도 지터를 둔다.
+  - 롤백된 트랜잭션 안에서 예외를 잡고 결과를 꾸며 돌려주지 않는다. 재시도는 잠금 순서(회원 → 게시글 → `post_like`)부터 다시 하고, 커밋된 현재 상태로 201/409/204/404를 정한다. 예: 다른 요청이 먼저 좋아요했으면 재시도는 409다.
+  - 재시도 대상이 아닌 것: 잠금 대기 초과 1205(Connector/J가 SQLSTATE 40001로 보고하므로 SQLSTATE가 아니라 벤더 코드로 판별), 비즈니스 예외, 커밋 중 예외(결과를 알 수 없음), 롤백 실패, 바깥 트랜잭션이 이미 있는 호출(참여해 1회만 실행), 대기 중 인터럽트.
+  - 3회 모두 교착이면 마지막 교착 예외를 던진다. 응답은 기존과 같은 500 `INTERNAL_ERROR`이고 커밋된 쓰기는 없다. 201/204를 주장하지 않는다.
+- `PostLikeService.like/unlike`: `@Transactional`을 위 실행기로 바꿨다. 잠금 순서, 401/404/409 판정, UNIQUE, 한 트랜잭션 원자성은 그대로다.
+- 택하지 않은 대안: 회원 행 `FOR UPDATE`로 같은 회원의 P-7·P-8을 직렬화하는 방법. 댓글 작성은 알림 수신자 회원 행을 `FOR SHARE`로 잠그고, 게시글 수정·삭제는 요청 회원 `FOR SHARE` 뒤 게시글 `FOR UPDATE`를 잡는다. 이 경로들과 대기 중인 X 요청이 섞이면 지금은 없는 3자 순환(삭제 → 댓글 → 좋아요 → 삭제)이 생길 수 있다. 그러면 희생자가 댓글·삭제 요청이 될 수 있어 다른 API에 500을 옮긴다. `post_like` 선행 `SELECT … FOR UPDATE`는 행이 없을 때 gap 잠금끼리 호환이라 같은 교착을 다시 만든다.
+- 경합 비용: 정상 경로에서는 추가 잠금이 없다. 교착 시에만 같은 요청이 최대 2회 더 실행된다.
+
+### 6.4 F4(조회 응답 포함 단언) 불안정성 평가
+
+`recordOncePerDay`는 자동 커밋 단일 `INSERT … SELECT … ON DUPLICATE KEY UPDATE`다. 같은 키 동시 요청에서 먼저 넣은 쪽은 다른 대기자를 기다리지 않는다. 그래서 잠금 실패로 건너뛰는 쪽은 대기자이고, 그 시점에는 첫 행이 이미 커밋되어 상세 응답에 포함될 것으로 본다. 다만 이는 분석이지 증명이 아니다. 잠금 대기 초과(50s, 테스트 future 제한 60s)나 테스트 밖 잠금 보유자가 있으면 문서화된 건너뛰기 때문에 응답에서 빠질 수 있다. 위험은 낮다고 판단해 단언을 약화하지 않았다. 실패하면 먼저 로그의 `post view was not recorded` WARN을 확인한다. WARN이 있으면 계약상 허용된 건너뛰기이고 테스트 단언을 재검토해야 한다. WARN이 없으면 결함이다.
+
+### 6.5 추가 테스트
+
+| 테스트 | 종류 | 로컬 |
+| --- | --- | --- |
+| `global/transaction/DeadlockRetryTransactionTest` 9건: 1회 교착 뒤 새 트랜잭션 재시도(시작·롤백·시작·커밋 순서, 상태 객체 2개), 3회 소진 시 원래 예외·커밋 0, 1205·원인 없는 잠금 실패·비즈니스 예외 비재시도, 1213만 교착으로 판별(40001 단독은 아님), 커밋 예외·롤백 실패 비재시도, 바깥 트랜잭션 1회, 인터럽트 중단, 시도 횟수 검증 | 단위 | PASS |
+| `post/service/PostLikeServiceDeadlockRetryTest` 5건: 재시도마다 회원 → 게시글 잠금부터 다시 실행, 교착 뒤 중복이면 409·없음이면 404, 취소 소진 시 커밋 없음, 401/404/409 비재시도 | 단위(Mockito) | PASS |
+| `post/PostLikeDeadlockRetryIntegrationTest` 4건: 실제 INSERT/DELETE 실행 **뒤** 합성 교착 예외(원인 1213)를 주입. 재시도가 201·likeCount 1·1행, 204·0행인지 본다. 같은 트랜잭션을 재사용하거나 롤백이 없었다면 409/404가 된다. 소진 시 500이며 행이 생기지 않거나 그대로 남는다. 주입 예외는 실제 InnoDB 교착이 아니고, 롤백은 Spring이 수행한다 | Testcontainers | **NOT RUN** |
+| 기존 회귀 테스트 1(15라운드 경합) | Testcontainers | 수정 없이 유지. **NOT RUN** |
+
+### 6.6 2차 로컬 검증 (2026-12-02, 같은 환경)
+
+| 검사 | 결과 |
+| --- | --- |
+| `mvnw -B spotless:check test -Dtest=<Docker 불필요 17개 클래스>` | exit 0. 102 run, 0 failures, 0 errors, 0 skipped. 전체 테스트 소스 컴파일 포함 |
+| `python scripts/hooks/test_hooks.py` | exit 0. 15건 OK |
+| Testcontainers 클래스 전부 | **로컬 미검증**(Docker 미사용). 수정 효과는 CI에서만 판단한다. 경합 테스트가 통과해도 교착이 사라졌다는 증명은 아니다. 수정 후에도 교착은 날 수 있고, 재시도로 흡수되면 WARN `deadlock, retrying`으로 남는다 |
