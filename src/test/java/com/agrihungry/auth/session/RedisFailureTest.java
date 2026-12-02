@@ -84,7 +84,7 @@ class RedisFailureTest {
     @Test
     @DisplayName("정리용 삭제는 실패해도 예외를 던지지 않는다")
     void revokeQuietly_swallows() {
-        store.revokeQuietly("sid", 1L);
+        store.revokeQuietly("sid", 1L, 0);
     }
 
     @Test

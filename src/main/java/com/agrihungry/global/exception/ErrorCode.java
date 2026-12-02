@@ -31,6 +31,14 @@ public enum ErrorCode {
     /** 재발급 명령을 Redis에 보낸 뒤 결과를 알 수 없다. 기존 쿠키를 자동으로 다시 보내면 안 된다. */
     AUTH_REFRESH_OUTCOME_UNKNOWN(HttpStatus.SERVICE_UNAVAILABLE, "인증 갱신 결과를 확인할 수 없습니다. 다시 로그인해 주세요."),
 
+    /** M-5: 현재 비밀번호 불일치. 401이 아니므로 재발급·로그아웃 흐름과 섞이지 않는다. */
+    INVALID_CURRENT_PASSWORD(HttpStatus.BAD_REQUEST, "현재 비밀번호가 올바르지 않습니다."),
+    /** M-5: 비밀번호가 없는 계정(소셜 전용). */
+    PASSWORD_NOT_SET(HttpStatus.BAD_REQUEST, "비밀번호가 설정되지 않은 계정입니다."),
+    /** M-5: DB 커밋 호출이 실패해 변경 여부를 알 수 없다. 자동으로 다시 보내면 안 된다. */
+    PASSWORD_CHANGE_OUTCOME_UNKNOWN(
+            HttpStatus.SERVICE_UNAVAILABLE, "비밀번호 변경 결과를 확인할 수 없습니다. 자동으로 다시 시도하지 말고 새 비밀번호로 로그인해 확인해 주세요."),
+
     // 회원
     TERMS_REQUIRED(HttpStatus.BAD_REQUEST, "필수 약관에 동의해야 가입할 수 있습니다."),
     EMAIL_DUPLICATED(HttpStatus.CONFLICT, "이미 사용 중인 이메일입니다."),

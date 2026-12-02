@@ -49,7 +49,10 @@ public class AccessAuthenticator {
             return Outcome.EXPIRED;
         }
         return Outcome.authenticated(new AuthenticatedMember(
-                token.memberId(), token.sessionId(), member.get().getRole()));
+                token.memberId(),
+                token.sessionId(),
+                token.authVersion(),
+                member.get().getRole()));
     }
 
     /** MySQL 회원 조회. 오류는 503으로 바꾼다. */

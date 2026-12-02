@@ -95,12 +95,35 @@ public class AuthSessionStore {
             return 1
             """;
 
+    /**
+     * KEYS: session, used, memberSessions. ARGV: memberId, expectedAuthVersion, newAuthVersion, newHash, nowMillis, expiresAtMillis,
+     * ttlSeconds, sid. 세션이 <b>이미 있고</b> 회원·버전이 맞을 때만 버전과 refresh 해시를 바꾼다. 없는 세션은 만들지 않는다. 이전 해시는 회전처럼 :used에 넣는다.
+     * refresh 해시는 조건이 아니다(검증 뒤 회전해도 같은 세션). 반환 1 승격, 0 거부(변경 없음).
+     */
+    private static final String PROMOTE = """
+            local current = redis.call('HGET', KEYS[1], 'refreshHash')
+            if not current then return 0 end
+            if redis.call('HGET', KEYS[1], 'memberId') ~= ARGV[1] then return 0 end
+            if redis.call('HGET', KEYS[1], 'authVersion') ~= ARGV[2] then return 0 end
+            redis.call('SADD', KEYS[2], current)
+            redis.call('HSET', KEYS[1], 'authVersion', ARGV[3], 'refreshHash', ARGV[4], 'rotatedAt', ARGV[5],
+              'refreshExpiresAt', ARGV[6])
+            redis.call('EXPIRE', KEYS[1], ARGV[7])
+            redis.call('EXPIRE', KEYS[2], ARGV[7])
+            redis.call('SADD', KEYS[3], ARGV[8])
+            local ttl = redis.call('TTL', KEYS[3])
+            if ttl < tonumber(ARGV[7]) then redis.call('EXPIRE', KEYS[3], ARGV[7]) end
+            return 1
+            """;
+
     @SuppressWarnings("rawtypes")
     private static final RedisScript<List> FIND_SCRIPT = new DefaultRedisScript<>(FIND, List.class);
 
     private static final RedisScript<Long> CREATE_SCRIPT = new DefaultRedisScript<>(CREATE, Long.class);
     private static final RedisScript<Long> ROTATE_SCRIPT = new DefaultRedisScript<>(ROTATE, Long.class);
     private static final RedisScript<Long> REVOKE_SCRIPT = new DefaultRedisScript<>(REVOKE, Long.class);
+
+    private static final RedisScript<Long> PROMOTE_SCRIPT = new DefaultRedisScript<>(PROMOTE, Long.class);
 
     private final StringRedisTemplate redis;
 
@@ -213,10 +236,48 @@ public class AuthSessionStore {
         return deleted == 1L;
     }
 
-    /** 정리 목적의 삭제. 실패해도 호출 흐름을 막지 않는다(차단은 MySQL 상태가 이미 보장한다). */
-    public void revokeQuietly(String sessionId, long memberId) {
+    /**
+     * 비밀번호 변경 뒤 현재 세션 승격(M-5). 기존 세션이 {@code expectedAuthVersion} 그대로일 때만 {@code newAuthVersion}과 새 refresh 해시로 바꾼다. 그 사이
+     * 폐기·승격된 세션이면 false이며 아무것도 만들지 않는다. Redis 오류·결과 없음은 503이고 이때 적용 여부는 알 수 없다.
+     */
+    public boolean promote(
+            String sessionId,
+            long memberId,
+            int expectedAuthVersion,
+            int newAuthVersion,
+            String newHash,
+            Instant now,
+            Duration ttl) {
+        Long promoted;
         try {
-            revoke(sessionId, memberId, null, null);
+            promoted = redis.execute(
+                    PROMOTE_SCRIPT,
+                    List.of(sessionKey(sessionId), usedKey(sessionId), memberKey(memberId)),
+                    Long.toString(memberId),
+                    Integer.toString(expectedAuthVersion),
+                    Integer.toString(newAuthVersion),
+                    newHash,
+                    Long.toString(now.toEpochMilli()),
+                    Long.toString(now.plus(ttl).toEpochMilli()),
+                    Long.toString(ttl.toSeconds()),
+                    sessionId);
+        } catch (DataAccessException e) {
+            throw unavailable("promote", e);
+        }
+        if (promoted == null) {
+            log.error("auth session promotion returned no result");
+            throw new BusinessException(ErrorCode.AUTH_STATE_UNAVAILABLE);
+        }
+        return promoted == 1L;
+    }
+
+    /**
+     * 정리 목적의 삭제. 낡았다고 판정한 {@code observedAuthVersion} 그대로인 세션만 지워, 그 사이 승격된 세션은 남긴다. 실패해도 호출 흐름을 막지 않는다(차단은
+     * MySQL 상태가 이미 보장한다).
+     */
+    public void revokeQuietly(String sessionId, long memberId, int observedAuthVersion) {
+        try {
+            revoke(sessionId, memberId, null, observedAuthVersion);
         } catch (BusinessException ignored) {
             // 이미 로그가 남았고, 세션은 TTL로 사라지며 MySQL 확인이 계속 차단한다.
         }
