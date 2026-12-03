@@ -14,6 +14,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.TransactionException;
 
 /**
  * 보호 요청의 access token 판정. JWT 서명·클레임 → Redis 세션 allowlist(sid·회원·authVersion 일치) → MySQL 회원 ACTIVE·authVersion 순서다.
@@ -52,14 +53,16 @@ public class AccessAuthenticator {
                 token.memberId(),
                 token.sessionId(),
                 token.authVersion(),
-                member.get().getRole()));
+                member.get().getRole(),
+                token.expiresAt()));
     }
 
     /** MySQL 회원 조회. 오류는 503으로 바꾼다. */
     public Optional<Member> findMember(long memberId) {
         try {
             return members.findById(memberId);
-        } catch (DataAccessException e) {
+        } catch (DataAccessException | TransactionException e) {
+            // 연결을 얻지 못하면 트랜잭션 시작 단계의 TransactionException이다.
             log.error("member lookup failed. cause={}", e.getClass().getSimpleName());
             throw new BusinessException(ErrorCode.AUTH_STATE_UNAVAILABLE);
         }

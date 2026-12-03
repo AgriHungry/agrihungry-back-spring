@@ -3,12 +3,14 @@ package com.agrihungry.notification.service;
 import com.agrihungry.notification.domain.NotificationType;
 import com.agrihungry.notification.repository.NotificationJdbcRepository;
 import com.agrihungry.notification.repository.NotificationJdbcRepository.NewNotification;
+import com.agrihungry.notification.stream.NotificationsStored;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,13 +25,14 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>같은 수신자·같은 원천은 한 건이다. 댓글에서 게시글 작성자를 언급하면 COMMENT 대신 MENTION 한 건만 저장한다(15 D15 가안).
  * </ul>
  *
- * 실시간 전달(N-5 SSE)은 W37 범위이며 여기서 하지 않는다.
+ * 저장한 수신자는 {@link NotificationsStored}로 알린다. 실시간 신호(N-5 SSE)는 커밋 뒤에만 나가며 전달 실패는 쓰기에 영향이 없다.
  */
 @Component
 @RequiredArgsConstructor
 public class NotificationWriter {
 
     private final NotificationJdbcRepository notifications;
+    private final ApplicationEventPublisher events;
 
     /** M-12 팔로우 성공. 두 회원은 호출자가 이미 활성으로 잠가 확인했다. */
     @Transactional(propagation = Propagation.MANDATORY)
@@ -37,8 +40,7 @@ public class NotificationWriter {
         if (followerId == targetId) {
             return;
         }
-        notifications.insertAll(
-                List.of(new NewNotification(targetId, followerId, NotificationType.FOLLOW, followId, null, null)), now);
+        store(List.of(new NewNotification(targetId, followerId, NotificationType.FOLLOW, followId, null, null)), now);
     }
 
     /** P-4 게시글 작성. 작성자를 팔로우하는 활성 회원 모두에게 한 건씩. */
@@ -51,7 +53,7 @@ public class NotificationWriter {
                         new NewNotification(follower, authorId, NotificationType.FOLLOWING_POST, postId, postId, null));
             }
         }
-        notifications.insertAll(batch, now);
+        store(batch, now);
     }
 
     /**
@@ -75,6 +77,14 @@ public class NotificationWriter {
         List<NewNotification> batch = recipients.entrySet().stream()
                 .map(e -> new NewNotification(e.getKey(), commenterId, e.getValue(), commentId, postId, commentId))
                 .toList();
+        store(batch, now);
+    }
+
+    private void store(List<NewNotification> batch, LocalDateTime now) {
         notifications.insertAll(batch, now);
+        if (!batch.isEmpty()) {
+            events.publishEvent(new NotificationsStored(
+                    batch.stream().map(NewNotification::recipientId).toList()));
+        }
     }
 }

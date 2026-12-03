@@ -46,7 +46,7 @@ import org.springframework.transaction.TransactionSystemException;
 class PasswordChangeServiceTest {
 
     private static final AuthenticatedMember MEMBER =
-            new AuthenticatedMember(7L, "0b0e7d1a-6c5f-4a53-9a9e-2f6a1d3c4b5e", 3, MemberRole.USER);
+            new AuthenticatedMember(7L, "0b0e7d1a-6c5f-4a53-9a9e-2f6a1d3c4b5e", 3, MemberRole.USER, Instant.MAX);
 
     private final MemberPasswordJdbcRepository passwords = mock(MemberPasswordJdbcRepository.class);
     private final PasswordEncoder encoder = mock(PasswordEncoder.class);

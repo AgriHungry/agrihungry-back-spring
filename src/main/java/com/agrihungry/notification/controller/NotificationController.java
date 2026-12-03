@@ -25,7 +25,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 사용자 알림 API(N-1~N-4, 35 API 명세 v2 §6). 모두 본인 인증 필수이며 응답이 회원별이므로 공용 캐시를 금지한다. N-5(SSE)는 W37 범위다.
+ * 사용자 알림 API(N-1~N-4, 35 API 명세 v2 §6). 모두 본인 인증 필수이며 응답이 회원별이므로 공용 캐시를 금지한다. N-5(SSE)는 {@link NotificationStreamController}다.
  */
 @RestController
 @RequestMapping("/api/v1/notifications")
