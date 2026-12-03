@@ -8,7 +8,9 @@
 # 격리: app·MySQL·Redis는 이 실행의 Docker internal 네트워크 하나에만 붙고 호스트 포트를 게시하지 않는다.
 #   러너는 그 브리지의 app 컨테이너 내부 주소로 직접 접속한다. 격리는 실제 구성과 컨테이너의 경로표로 확인하며 외부 주소에 접속해 보지 않는다.
 # 하지 않는 일: 실제 자격 증명·실데이터·운영 서버·R2·OAuth·KAMIS 사용, 레지스트리 게시·배포, 비밀번호·토큰·쿠키·응답 본문 출력이나 업로드.
-# 보여 주지 않는 것: 운영 롤백 절차·중단 시간·이미지 보관, 스키마가 다른 버전 사이의 롤백. 이전 버전에는 M-5(비밀번호 변경) API가 없다.
+# 보여 주지 않는 것: 운영 롤백 절차·중단 시간·이미지 보관, 스키마가 다른 버전 사이의 롤백.
+#   앱 이미지 전달(SCRUM-32)은 꺼진 상태(IMAGE_DELIVERY_BASE_URL 빈 값, 저장소 none)만 다룬다. 켠 상태에서의 롤백은 확인하지 않는다
+#   (이전 버전에는 그 경로가 없다. docs/deployment/SCRUM-32-private-bucket-delivery.md 5절).
 #
 # deploy-stack-check.sh를 source해 스택 준비·준비 대기·정리 함수를 그대로 쓴다. 앱에 닿는 경로만 dc()·fetch_health()를 대신해 바꾼다.
 # SC2016: 작은따옴표 안의 $·백틱은 컨테이너 셸에서 확장하거나 SQL·Lua 문자 그대로 넘기려는 것이다.
@@ -26,13 +28,20 @@ PROJECT="agrihungry-rollback-$RUN_KEY"
 STACK_DIR="$RUNNER_TEMP/$PROJECT"
 WORK_DIR="$RUNNER_TEMP/$PROJECT-work"   # 합성 자격 증명·응답·스냅숏. 700, 업로드하지 않고 cleanup에서 지운다.
 
-PREVIOUS_SHA=f55bc9d2e2ad566ad503b151f4ae2167b9510b9c   # PR #28 병합. M-5(PR #30) 이전.
+# 이전 버전: PR #36의 dev 병합. 동의 버전 마이그레이션(V202612031000)이 들어 있고 SCRUM-32 앱 이미지 전달 이전이다.
+# 마이그레이션이 추가되면 check_sources가 실패한다. 근거와 갱신 조건: docs/verification/SCRUM-79-isolated-app-rollback.md
+PREVIOUS_SHA=58e7d12b5983baa035ab1bc0eb807037462ca057
 CURRENT_IMAGE="agrihungry-be:rollback-$RUN_KEY-current"
 PREVIOUS_IMAGE="agrihungry-be:rollback-$RUN_KEY-previous"
 # shellcheck disable=SC2034  # source한 스크립트의 write_env·cleanup이 쓴다.
 IMAGE=$CURRENT_IMAGE
 PREVIOUS_SRC="$WORK_DIR/previous-src"
-CONTROLLER_DIR=com/agrihungry/auth/controller
+# 두 이미지를 가르는 클래스: 앱 이미지 전달 컨트롤러는 현재에만 있다. 인증·M-5 컨트롤러는 양쪽에 있어야 한다.
+AUTH_CLASS=com/agrihungry/auth/controller/AuthController
+PASSWORD_CLASS=com/agrihungry/auth/controller/PasswordController
+DELIVERY_CLASS=com/agrihungry/member/controller/ProfileImageDeliveryController
+# 앱 이미지 전달 프로필 경로의 형식에 맞는, 존재하지 않는 파일 이름
+PROBE_FILE=00000000-0000-0000-0000-000000000000.png
 ORIGIN=https://rollback-check.example.invalid
 NETWORK="${PROJECT}_backend"   # 이 실행의 internal 네트워크. app·mysql·redis가 붙는 유일한 네트워크다.
 SERVICES=(app mysql redis)
@@ -73,13 +82,15 @@ check_sources() {
       log "  $path: 다름"
     fi
   done
-  git cat-file -e "HEAD:src/main/java/$CONTROLLER_DIR/PasswordController.java" || die "현재 소스에 M-5 컨트롤러가 없다"
-  ! git cat-file -e "$PREVIOUS_SHA:src/main/java/$CONTROLLER_DIR/PasswordController.java" 2>/dev/null \
-    || die "이전 소스에 M-5 컨트롤러가 있다(전제와 다름)"
+  git cat-file -e "HEAD:src/main/java/$PASSWORD_CLASS.java" || die "현재 소스에 M-5 컨트롤러가 없다"
+  git cat-file -e "$PREVIOUS_SHA:src/main/java/$PASSWORD_CLASS.java" || die "이전 소스에 M-5 컨트롤러가 없다(전제와 다름)"
+  git cat-file -e "HEAD:src/main/java/$DELIVERY_CLASS.java" || die "현재 소스에 앱 이미지 전달 컨트롤러가 없다"
+  ! git cat-file -e "$PREVIOUS_SHA:src/main/java/$DELIVERY_CLASS.java" 2>/dev/null \
+    || die "이전 소스에 앱 이미지 전달 컨트롤러가 있다(전제와 다름)"
 }
 
-image_has_class() { # 이미지, 컨트롤러 클래스 이름
-  docker run --rm --pull never --network none --entrypoint test "$1" -f "/app/BOOT-INF/classes/$CONTROLLER_DIR/$2.class"
+image_has_class() { # 이미지, 클래스 경로
+  docker run --rm --pull never --network none --entrypoint test "$1" -f "/app/BOOT-INF/classes/$2.class"
 }
 
 build_both() {
@@ -99,10 +110,12 @@ build_both() {
   docker image inspect -f '{{.Id}}' "$PREVIOUS_IMAGE" > "$WORK_DIR/previous.image-id"
   [[ $(<"$WORK_DIR/current.image-id") != "$(<"$WORK_DIR/previous.image-id")" ]] || die "두 이미지 ID가 같다"
   # AuthController는 대조군: 클래스 경로가 틀려서 "없음"으로 보이는 경우를 거른다.
-  image_has_class "$CURRENT_IMAGE" AuthController || die "현재 이미지에서 대조 클래스(AuthController)를 찾지 못했다"
-  image_has_class "$PREVIOUS_IMAGE" AuthController || die "이전 이미지에서 대조 클래스(AuthController)를 찾지 못했다"
-  image_has_class "$CURRENT_IMAGE" PasswordController || die "현재 이미지에 M-5 클래스가 없다"
-  ! image_has_class "$PREVIOUS_IMAGE" PasswordController || die "이전 이미지에 M-5 클래스가 있다"
+  image_has_class "$CURRENT_IMAGE" "$AUTH_CLASS" || die "현재 이미지에서 대조 클래스(AuthController)를 찾지 못했다"
+  image_has_class "$PREVIOUS_IMAGE" "$AUTH_CLASS" || die "이전 이미지에서 대조 클래스(AuthController)를 찾지 못했다"
+  image_has_class "$CURRENT_IMAGE" "$PASSWORD_CLASS" || die "현재 이미지에 M-5 클래스가 없다"
+  image_has_class "$PREVIOUS_IMAGE" "$PASSWORD_CLASS" || die "이전 이미지에 M-5 클래스가 없다"
+  image_has_class "$CURRENT_IMAGE" "$DELIVERY_CLASS" || die "현재 이미지에 앱 이미지 전달 클래스가 없다"
+  ! image_has_class "$PREVIOUS_IMAGE" "$DELIVERY_CLASS" || die "이전 이미지에 앱 이미지 전달 클래스가 있다"
 
   local row
   for row in "current $CURRENT_SHA $CURRENT_IMAGE" "previous $PREVIOUS_SHA $PREVIOUS_IMAGE"; do
@@ -342,15 +355,14 @@ save_successor() { # 이름
 }
 
 write_accounts() {
-  local old new third
-  old=$(gen_hex); new=$(gen_hex); third=$(gen_hex)
-  mask "$old"; mask "$new"; mask "$third"
+  local old new
+  old=$(gen_hex); new=$(gen_hex)
+  mask "$old"; mask "$new"
   printf '{"email":"%s","password":"%s","nickname":"롤백회원","agreements":{"terms":true,"privacy":true,"marketing":false}}' \
     "$EMAIL" "$old" > "$WORK_DIR/signup.json"
   printf '{"email":"%s","password":"%s"}' "$EMAIL" "$old" > "$WORK_DIR/login-old.json"
   printf '{"email":"%s","password":"%s"}' "$EMAIL" "$new" > "$WORK_DIR/login-new.json"
   printf '{"currentPassword":"%s","newPassword":"%s"}' "$old" "$new" > "$WORK_DIR/change.json"
-  printf '{"currentPassword":"%s","newPassword":"%s"}' "$new" "$third" > "$WORK_DIR/change-again.json"
   printf '{}' > "$WORK_DIR/empty.json"
   printf 'Origin: %s\n' "$ORIGIN" > "$WORK_DIR/origin.header"
 }
@@ -389,9 +401,13 @@ change_password() { # 세션 이름. 200 + 새 자격 증명(재로그인 요구
     && jq -e '.reauthenticationRequired != true' "$WORK_DIR/resp.body" >/dev/null \
     && save_successor "$1"
 }
-password_change_unsupported() { # 세션 이름. 이전 버전에는 M-5 경로가 없다.
-  request PATCH /api/v1/members/me/password "$WORK_DIR/change-again.json" "$WORK_DIR/$1.bearer" \
-    && expect_response 404 RESOURCE_NOT_FOUND
+stale_password_change_rejected() { # 세션 이름. 현재 버전에서 이미 바꾼 옛 비밀번호를 "현재 비밀번호"로 낸다.
+  request PATCH /api/v1/members/me/password "$WORK_DIR/change.json" "$WORK_DIR/$1.bearer" \
+    && expect_response 400 INVALID_CURRENT_PASSWORD
+}
+profile_image_route() { # 기대 오류 코드. IMAGE_NOT_FOUND=경로는 있고 내줄 이미지가 없음, RESOURCE_NOT_FOUND=경로 자체가 없음
+  request GET "/api/v1/profile-images/$(<"$WORK_DIR/member-id")/$PROBE_FILE" - \
+    && expect_response 404 "$1"
 }
 
 # ---------------------------------------------------------------- stored state
@@ -498,6 +514,7 @@ deploy_current() {
   run_check "Flyway: 저장소의 마이그레이션 버전이 전부·정확히 성공 기록됨" check_flyway_applied
   run_check "actuator 구성요소 db 가 UP" component_health db
   run_check "actuator 구성요소 redis 가 UP" component_health redis
+  run_check "현재: 앱 이미지 전달 꺼짐(IMAGE_DELIVERY_BASE_URL 빈 값)" check_image_delivery_disabled
   finish_checks "현재 버전 배포"
 }
 
@@ -505,6 +522,7 @@ deploy_current() {
 exercise_current() {
   write_accounts
   run_check "현재: 합성 계정 가입 201" signup
+  run_check "현재: 전달이 꺼진 프로필 이미지 경로는 404 IMAGE_NOT_FOUND" profile_image_route IMAGE_NOT_FOUND
   run_check "현재: 로그인 세션 A(비밀번호를 바꿀 기기)" login_ok A login-old.json
   run_check "현재: 로그인 세션 B(변경 뒤 현재 버전에서 재발급 시도)" login_ok B login-old.json
   run_check "현재: 로그인 세션 C(변경 뒤 건드리지 않고 이전 버전에서 재발급 시도)" login_ok C login-old.json
@@ -591,7 +609,8 @@ verify_previous() {
   run_check "이전: 새 비밀번호 로그인 성공(세션 E)" login_ok E login-new.json
   run_check "이전: E access 200" me_ok E
   run_check "이전: 옛 비밀번호 로그인 거부" login_rejected login-old.json
-  run_check "이전: M-5 미지원(PATCH /members/me/password 404)" password_change_unsupported E
+  run_check "이전: M-5가 이미 바꾼 옛 비밀번호를 현재 비밀번호로 받지 않음(400)" stale_password_change_rejected E
+  run_check "이전: 앱 이미지 전달 경로 없음(404 RESOURCE_NOT_FOUND)" profile_image_route RESOURCE_NOT_FOUND
 
   # M-5 승격이 :used에 넣은 변경 전 refresh를 이전 버전이 재사용으로 판정하는지(A 세션이 닫히므로 마지막에 한다).
   run_check "이전: 변경 전 A refresh는 재사용으로 거부" refresh_rejected A-before AUTH_REFRESH_REUSED

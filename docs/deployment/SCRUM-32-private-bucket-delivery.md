@@ -79,6 +79,15 @@ SELECT id, post_id, object_key FROM post_image WHERE storage = 'LEGACY_PUBLIC';
 
 ## 6. 남은 실제 검증과 한계
 
+자동 검증의 범위는 전달 설정에 따라 다르다.
+
+| 상태 | 확인하는 것 | 확인하지 않는 것 |
+| --- | --- | --- |
+| 켬(`IMAGE_DELIVERY_BASE_URL` 지정) | Java 테스트: URL 생성·공개 판정·설정 거부(단위), SQL·HTTP 경로(`ImageDeliveryIntegrationTest`, Docker가 있는 환경의 `ci`, 메모리 저장소·임시 MySQL) | 컨테이너 이미지·compose·Caddy로 켠 상태의 기동과 전달, 실제 R2, 켠 상태에서의 롤백 |
+| 끔(빈 값, 예시 기본값) | Java 테스트(`application-test.yml`의 기본값이 꺼짐), 격리 컨테이너 점검 `deploy-stack`·`https-stack`·`restore`·`app-rollback`(저장소 none). 빈 값 전달은 `deploy-stack`·`app-rollback`이, 전달 경로의 404는 `app-rollback`만 본다 | 이미지 업로드·전달 |
+
+격리 컨테이너 점검의 통과는 켠 상태가 동작한다는 근거가 아니다.
+
 실제 R2에서 확인할 것(미실행):
 
 - 토큰으로 `agrimate-asset`의 PUT·GET·DELETE, GET 응답의 `Content-Length`, 없는 키의 `NoSuchKey` 처리.
