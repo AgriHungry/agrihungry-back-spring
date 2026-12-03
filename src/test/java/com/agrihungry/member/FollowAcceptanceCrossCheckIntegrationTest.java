@@ -48,8 +48,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
  *   <li>M-12 {@code followerCount}·M-7 {@code followerCount}·M-11 목록 개수가 탈퇴 회원 잔존 관계가 있어도 같은 값인지(D32)
  * </ul>
  *
- * 탈퇴 서비스(W13)가 아직 없으므로 탈퇴는 {@code docs/db/follow.md} §7.4 규칙대로 독립 트랜잭션으로 재현한다. D14(팔로잉 탭 방식)는 고정하지 않으며, 팔로잉
- * 목록은 현재 구현(API v2 가안 커서)의 동작만 확인한다.
+ * 탈퇴 서비스(W13)가 아직 없으므로 탈퇴는 {@code docs/db/follow.md} §7.4 규칙대로 독립 트랜잭션으로 재현한다. 팔로잉 목록(M-10)은 15 D14의 커서 방식이다.
  */
 @Testcontainers(disabledWithoutDocker = true)
 @Import({TestcontainersConfiguration.class, MutableClockConfig.class})

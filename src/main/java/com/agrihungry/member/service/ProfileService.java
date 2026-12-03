@@ -35,11 +35,11 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>각 조회는 읽기 전용 트랜잭션 하나에서 실행한다. MySQL 기본 격리(REPEATABLE READ)에서 건수와 페이지 ID를 같은 스냅샷으로 읽는다.
  * </ul>
  *
- * <h2>M-2 수정(가안 포함)</h2>
+ * <h2>M-2 수정</h2>
  *
  * 회원 행을 {@code FOR UPDATE}로 잠근 뒤 활성 상태를 확인하고 쓴다. 탈퇴 트랜잭션도 회원 행을 배타 잠금하므로 한쪽이 먼저 끝나며, 탈퇴가 먼저 커밋하면 수정은 401이다.
- * 닉네임은 가입(A-2/A-3)과 같은 규칙이다. 자기소개는 허용 문자·최대 길이가 15 D13에서 미정이라 현재는 저장 컬럼 상한(255자)과 저장할 수 없는 문자만 거부하고,
- * {@code null}은 소개 지우기로 처리한다(API v2의 가안).
+ * 닉네임은 가입(A-2/A-3)과 같은 규칙이다. 자기소개는 15 D13대로 최대 255 코드포인트이고 NUL·짝 없는 서로게이트를 거부하며, 명시적 {@code null}은 지우기,
+ * 생략은 유지다(본문 해석은 {@code ProfileRequestParser}).
  */
 @Service
 @RequiredArgsConstructor

@@ -13,8 +13,8 @@ import org.junit.jupiter.api.Test;
 /**
  * SCRUM-36 인수 검토: M-2 본문 해석의 Docker 없는 단위 검증. 생략과 {@code null}의 구분(API v2 "생략한 값 유지")을 고정한다.
  *
- * <p>{@code bio}의 허용 문자·최대 길이는 15 D13 <b>세부 조건 미정</b>이다. 아래 255 코드포인트·NUL·짝 없는 서로게이트 판정은 현재 구현(저장 컬럼 상한 가안)을
- * 기록할 뿐 확정 정책이 아니며, D13이 정해지면 이 테스트를 함께 바꾼다.
+ * <p>{@code bio}는 15 D13 결정(2026-12-02, 결정완료·변경 가능)을 고정한다: 최대 255 유니코드 코드포인트, NUL·짝 없는 서로게이트 거부, 명시적 {@code null} 삭제,
+ * 필드 생략 유지. 결정이 바뀌면 이 테스트를 함께 바꾼다.
  */
 class ProfileRequestParserTest {
 
@@ -27,7 +27,7 @@ class ProfileRequestParserTest {
     }
 
     @Test
-    @DisplayName("bio 생략과 bio:null을 구분한다. null은 지우기(가안)")
+    @DisplayName("D13: bio 생략과 bio:null을 구분한다. null은 지우기")
     void bioOmittedVersusNull() {
         Map<String, Object> clear = new HashMap<>();
         clear.put("bio", null);
@@ -58,8 +58,8 @@ class ProfileRequestParserTest {
     }
 
     @Test
-    @DisplayName("bio 가안 상한: 255 코드포인트(4바이트 문자 포함)는 허용, 256은 400")
-    void bioStorageLimit_provisional() {
+    @DisplayName("D13: bio는 255 코드포인트(4바이트 문자 포함)까지 허용, 256은 400")
+    void bioLength_countsCodePoints() {
         assertThat(ProfileRequestParser.patch(Map.of("bio", "🌱".repeat(255))).bio())
                 .hasSize(510);
         assertThatThrownBy(() -> ProfileRequestParser.patch(Map.of("bio", "a".repeat(256))))
@@ -67,10 +67,12 @@ class ProfileRequestParserTest {
     }
 
     @Test
-    @DisplayName("bio 가안: 짝 없는 서로게이트·NUL은 400, 빈 문자열·줄바꿈은 정규화 없이 그대로 둔다(D13 미정)")
-    void bioUnstorableCharacters_provisional() {
-        assertThatThrownBy(() -> ProfileRequestParser.patch(Map.of("bio", "a\uD800b")))
-                .isInstanceOf(InvalidRequestException.class);
+    @DisplayName("D13: 짝 없는 서로게이트(상위·하위·뒤집힌 순서)와 NUL은 400, 빈 문자열·줄바꿈은 정규화 없이 그대로 둔다")
+    void bioRejectsNulAndUnpairedSurrogates() {
+        for (String unpaired : new String[] {"a\uD800b", "a\uDC00b", "\uDC00\uD800", "ab\uD83C"}) {
+            assertThatThrownBy(() -> ProfileRequestParser.patch(Map.of("bio", unpaired)))
+                    .isInstanceOf(InvalidRequestException.class);
+        }
         assertThatThrownBy(() -> ProfileRequestParser.patch(Map.of("bio", "a\u0000b")))
                 .isInstanceOf(InvalidRequestException.class);
         assertThat(ProfileRequestParser.patch(Map.of("bio", "")).bio()).isEmpty();

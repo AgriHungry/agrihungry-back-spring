@@ -50,7 +50,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
  *   <li>M-9 소유권: 타인의 좋아요 목록 경로는 없고(404), 쿼리 파라미터로 소유자를 바꿀 수 없다
  * </ul>
  *
- * 탈퇴(M-6, W13 미구현)와의 실제 연결은 검증하지 않는다. 미결 정책(D13 자기소개, 자기 글 좋아요, D14)은 고정하지 않는다.
+ * 탈퇴(M-6, W13 미구현)와의 실제 연결은 검증하지 않는다. 자기소개(D13)·목록 방식(D14)·자기 글 좋아요(미결)는 이 교차 검증에서 고정하지 않는다.
  */
 @Testcontainers(disabledWithoutDocker = true)
 @Import({TestcontainersConfiguration.class, MutableClockConfig.class})

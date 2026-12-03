@@ -51,7 +51,7 @@ import org.springframework.transaction.support.SimpleTransactionStatus;
  *   <li>잘못된 커서는 대상 회원 조회 전에 400이고, 발급한 {@code nextCursor}는 마이크로초까지 같은 위치로 되돌아온다
  * </ul>
  *
- * 실제 SQL·잠금·인덱스는 검증하지 않는다(통합 테스트 소관). 미결 정책(D14 팔로잉 탭 방식)은 고정하지 않는다.
+ * 실제 SQL·잠금·인덱스는 검증하지 않는다(통합 테스트 소관). 목록 방식(D14)은 이 단위 테스트의 대상이 아니다.
  */
 class FollowServiceAcceptanceTest {
 

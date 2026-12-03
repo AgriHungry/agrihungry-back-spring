@@ -57,8 +57,7 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <h2>목록</h2>
  *
- * 팔로워(M-11)·팔로잉(M-10) 모두 관계 생성 순서 {@code createdAt DESC, id DESC}의 커서 방식이다. 팔로잉 커서는 API v2의 가안(15 D14 세부 조건 미정)을 따른
- * 것이며 확정이 아니다.
+ * 팔로워(M-11)·팔로잉(M-10) 모두 관계 생성 순서 {@code createdAt DESC, id DESC}의 커서 방식이다(15 D14, 2026-12-02 결정완료·변경 가능).
  */
 @Service
 @RequiredArgsConstructor
