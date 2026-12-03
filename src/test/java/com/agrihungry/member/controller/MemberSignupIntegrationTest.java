@@ -111,6 +111,7 @@ class MemberSignupIntegrationTest {
         assertThat(((Number) consent.get("privacy_accepted")).intValue()).isEqualTo(1);
         assertThat(((Number) consent.get("marketing_accepted")).intValue()).isZero(); // 요청에 없으면 false
         assertThat(consent.get("accepted_at")).isNotNull();
+        assertThat(consent).containsEntry("document_version", null); // 버전을 보내지 않은 가입은 확인 불가
     }
 
     @Test
@@ -226,6 +227,17 @@ class MemberSignupIntegrationTest {
 
         assertThat(count("member")).isEqualTo(1);
         assertThat(count("member_signup_consent")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("승인 버전이 설정되지 않은 기본 상태에서는 v1을 보내도 400 TERMS_VERSION_MISMATCH이고 저장하지 않는다")
+    void signUp_unconfiguredVersion_rejected() throws Exception {
+        signUp("a@example.com", PASSWORD, "농부", "{\"terms\":true,\"privacy\":true,\"documentVersion\":\"v1\"}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("TERMS_VERSION_MISMATCH"));
+
+        assertThat(count("member")).isZero();
+        assertThat(count("member_signup_consent")).isZero();
     }
 
     // ---- 중복·재가입 ----

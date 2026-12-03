@@ -8,6 +8,10 @@ spring:
 app:
   cors:
     allowed-origins: http://localhost:5173,https://app.example.test
+  signup-consent:
+    # 개발자 셸의 SIGNUP_DOCUMENT_VERSION* 값과 무관하게 기본 테스트는 승인 버전이 없는 상태다. 필요한 테스트만 값을 직접 준다.
+    document-version: ""
+    document-version-required: false
   auth:
     jwt:
       # 테스트 전용 값(Base64 형식, 디코딩 45바이트). 운영 설정에는 존재하지 않는다.

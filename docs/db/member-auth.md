@@ -82,15 +82,15 @@ erDiagram
 
 | 항목 | 담당 작업 |
 | --- | --- |
-| 약관 동의 정책 버전·최종 약관 문구 | 팀 확인 후 별도 마이그레이션(아래 W07 참고) |
+| 최종 약관 문구·시행일 승인과 문서 버전 기록 활성화 | D02 승인 후(아래 W07 ‘가입 문서 버전’) |
 | 세션 폐기 재시도 기록(탈퇴·비밀번호 재설정과 같은 트랜잭션) | W13 탈퇴, W12 비밀번호 재설정 |
 | 탈퇴 회원 개인정보 분리 보관·파기(백업·로그 포함) | 보관 기간 팀 확인 후 |
 | 자기소개 허용 문자·최대 길이 | 팀 확인 후 `bio` 길이 조정 마이그레이션 |
 
 ### 이메일 가입 (W07, SCRUM-21)
 
-- 마이그레이션: `V202612010900__create_member_signup_consent.sql` (W15는 별도 번호 대역을 쓴다)
-- 검증: `MemberSignupIntegrationTest`(HTTP 계약·저장·중복·재가입·동시 가입), `MemberInputPolicyTest`
+- 마이그레이션: `V202612010900__create_member_signup_consent.sql` (W15는 별도 번호 대역을 쓴다), `V202612031000__add_signup_consent_document_version.sql`
+- 검증: `MemberSignupIntegrationTest`(HTTP 계약·저장·중복·재가입·동시 가입), `MemberInputPolicyTest`. 문서 버전은 아래 ‘가입 문서 버전’
 
 ```mermaid
 erDiagram
@@ -100,6 +100,7 @@ erDiagram
         TINYINT terms_accepted "필수, CHECK = 1"
         TINYINT privacy_accepted "필수, CHECK = 1"
         TINYINT marketing_accepted "선택, 없으면 0"
+        VARCHAR(32) document_version "NULL: 버전 확인 불가"
         DATETIME(6) accepted_at "KST"
         DATETIME(6) created_at
         DATETIME(6) updated_at
@@ -112,7 +113,7 @@ erDiagram
 | 이메일 | `trim` + `toLowerCase(Locale.ROOT)` 후 비어 있지 않고 이메일 형태이며 255자 이하. 중복 비교는 DB 콜레이션을 따른다 |
 | 닉네임 | 한글 완성형·영문·숫자 2~12자, 공백 제거하지 않음 |
 | 비밀번호 | 유니코드 코드포인트 10자 이상, UTF-8 72바이트 이하, 문자 종류 강제·공백 제거 없음. 인코딩 전에 거부. `DelegatingPasswordEncoder`(`{bcrypt}`), 의존성은 `spring-security-crypto`만 |
-| 약관 | `terms`·`privacy`가 `true`가 아니거나 `agreements`가 없으면 400 `TERMS_REQUIRED`. `marketing`은 선택(없으면 `false`) |
+| 약관 | `terms`·`privacy`가 `true`가 아니거나 `agreements`가 없으면 400 `TERMS_REQUIRED`. `marketing`은 선택(없으면 `false`). 문서 버전 `agreements.documentVersion`은 아래 ‘가입 문서 버전’ |
 | 원자성 | 회원과 `member_signup_consent`를 한 트랜잭션에 저장한다. 약관 동의 기록 실패 시 회원도 롤백 |
 | 오류 | 입력 오류 400 `INVALID_INPUT`(+`errors`), 409 `EMAIL_DUPLICATED`/`NICKNAME_DUPLICATED`. 동시 요청은 MySQL 오류 1062와 제약 이름(`uk_member_active_email`, `uk_member_active_nickname`)이 모두 일치할 때만 409로 변환하고, 그 외 DB 오류는 500으로 남긴다 |
 | 가입 후 | 로그인·토큰·세션·쿠키를 만들지 않는다. `email_verified_at`은 `NULL` |
@@ -123,12 +124,64 @@ erDiagram
 | 항목 | 상태 |
 | --- | --- |
 | 최종 약관·개인정보 처리방침 문구 | 미확정. 화면·법무 확인 필요 |
-| 운영 정책 버전 | 미확정. 값을 임의로 정하지 않았고 `member_signup_consent`에 버전 컬럼이 없다. 확정 후 컬럼 추가 마이그레이션 + 기존 행 처리 방안 필요 |
+| 운영 문서 버전 | 저장 컬럼과 검증은 구현했고 **기본은 꺼져 있다**(승인 버전 없음). `v1` 원문 승인·게시·시행일은 미확정이다 |
 | 가입·가용성 조회 요청 제한(D04) | W08(SCRUM-22)에서 가용성 조회(A-1·A-2)만 IP 30회/분으로 구현했다(아래 ‘W08 구현 계약’). 가입(`POST /members`) 제한은 D04에 포함되지 않아 구현하지 않았다 |
 | 이메일 소유 확인(인증 메일) | 이 작업 범위 밖. 가입 직후 `email_verified_at`은 `NULL`. API v2 §1은 이메일 가입(A-3)의 형식·중복 검사만 유지하고 **가입 단계의 메일 인증은 생략**한다고 적었으므로 현재 구현과 일치한다. 소셜 가입(A-9)은 제공자 메일이 없거나 검증을 확인할 수 없을 때 A-13/A-14의 메일 인증(`EMAIL_VERIFICATION_REQUIRED`)이 있어 흐름이 다르다(§3.3 흐름별 표). 코드·증명 규칙은 §3.3이고, `email_verified_at`을 언제 설정하는지는 미결(§3.8-13) |
 | 소문자 정규화와 콜레이션 | 실제 운영 DB 콜레이션이 `utf8mb4_0900_ai_ci`인지 배포 전 확인 필요 |
 
 `member_signup_consent`는 `member`를 참조하는 FK가 있으므로 회원 행을 직접 `DELETE`하는 테스트는 동의 기록을 먼저 지워야 한다. (W06 `MemberSchemaTest`는 동의 기록을 만들지 않아 영향 없음)
+
+#### 가입 문서 버전 (SCRUM-21, Notion D02)
+
+D02의 방향: 승인한 가입 문서 묶음은 `v1`과 시행일로 관리하고, 가입 시 실제 노출 버전과 동의 여부·시각을 저장하며, 확인할 수 없는 기존 가입에는 버전을 소급하지 않는다. **`v1` 원문 승인·게시·시행일은 아직 확정되지 않았다.** 코드·마이그레이션·기본 설정은 어떤 버전도 승인된 것으로 두지 않으며, 테스트의 `v1`은 테스트 전용 값이다.
+
+**저장.** `member_signup_consent.document_version VARCHAR(32) NULL`. `NULL`은 ‘확인 불가’다. `DEFAULT`와 백필이 없으므로 기존 행과 버전을 보내지 않은 가입은 `NULL`이다. 필수 동의와 시각은 기존 `terms_accepted`·`privacy_accepted`·`accepted_at`이다.
+
+**요청.** `POST /api/v1/members`의 `agreements.documentVersion`(선택 필드, JSON 문자열). 응답 형식은 바뀌지 않는다. 필드 이름과 오류 코드는 API v2 A-3에 아직 없는 **BE 제안(잠정)**이다.
+
+| 설정(`SIGNUP_DOCUMENT_VERSION` / `…_REQUIRED`) | 필드 없음·`null` | 설정한 버전과 정확히 같음 | 그 밖의 문자열(빈 값·공백·대소문자 차이 포함) |
+| --- | --- | --- | --- |
+| 비어 있음 / `false` (**기본**) | 201, `NULL` | (설정한 버전이 없다) | 400 `TERMS_VERSION_MISMATCH` (`v1` 포함) |
+| `v1` / `false` (전환) | 201, `NULL` | 201, `v1` | 400 `TERMS_VERSION_MISMATCH` |
+| `v1` / `true` (필수) | 400 `TERMS_VERSION_MISMATCH` | 201, `v1` | 400 `TERMS_VERSION_MISMATCH` |
+| 비어 있음 / `true` | 기동 거부 | | |
+
+- 문자열이 아닌 값(숫자·boolean·객체·배열)은 400 `INVALID_INPUT`이다. 필수 동의가 없으면 버전보다 `TERMS_REQUIRED`가 먼저다. 거부한 요청은 회원·동의를 만들지 않는다.
+- 설정 값 형식은 영문·숫자로 시작하는 32자 이하의 `[A-Za-z0-9._-]`이다. 어긋나면(앞뒤 공백·줄 끝 주석 포함) 기동을 거부한다.
+- **보장 범위.** 서버는 보낸 문자열이 승인 설정과 같은지만 확인한다. 사용자가 그 원문을 실제로 봤는지는 증명하지 못한다. FE가 화면에 보여 주는 원문과 버전 값을 함께 묶어 배포해야 한다.
+- 문서 원문·시행일은 DB에 없다. 버전 → 원문·시행일 대응은 D02와 문서 보관본에 남기고, 한 번 기록에 쓴 버전 문자열은 다른 원문에 다시 쓰지 않는다.
+- 소셜 가입(A-9)은 아직 없다. 구현할 때 같은 검증을 적용해야 한다.
+
+**배포·이행 순서** (운영 배포는 이 작업에서 하지 않았다)
+
+| 단계 | 할 일 | 상태 |
+| --- | --- | --- |
+| 1 | BE 배포(설정은 비움). Flyway가 NULL 컬럼을 추가한다. 배포 전 DB 백업은 기존 운영 절차를 따른다. 기존 FE 요청은 그대로 201이다 | FE 변경 없이 가능 |
+| 2 | 문서 원문 승인, 버전·시행일·게시 URL 확정, FE·BE 계약(필드·오류 코드) 합의, API v2 A-3 갱신 | **미확정(선행 조건)** |
+| 3 | 시행일 이후 BE에 `SIGNUP_DOCUMENT_VERSION=<승인 버전>`, `…_REQUIRED=false`를 넣고 재기동. **FE가 버전을 보내기 전에** 해야 한다(순서가 바뀌면 새 FE의 가입이 모두 400) | 2 이후 |
+| 4 | FE 배포: 승인 원문을 표시하고 그 버전을 `agreements.documentVersion`으로 보낸다. `TERMS_VERSION_MISMATCH`는 새로고침 안내로 처리하고 버전을 바꿔 자동 재전송하지 않는다 | 3 이후 |
+| 5 | 합성 가입으로 저장된 버전·동의·시각을 승인본과 대조하고, FE 배포 뒤에도 `NULL` 가입이 생기는지 확인한다 | 4 이후 |
+| 6 | `…_REQUIRED=true`. 같은 때에 버전 없이 가입하는 `deploy/smoke.sh`, `scripts/ci/app-rollback-check.sh`, SCRUM-77 리허설 명령에 버전을 넣는다(넣지 않으면 가입 단계가 400) | 5 이후 |
+
+3단계 전과 3~6단계의 버전 없는 가입은 `NULL`로 남으며 나중에 채우지 않는다.
+
+**되돌리기**
+
+- FE를 버전 없는 이전 판으로 되돌리려면 먼저 `…_REQUIRED=false`로 바꾼다. FE가 버전을 보내는 동안에는 `SIGNUP_DOCUMENT_VERSION`을 비우지 않는다.
+- BE 앱만 이전 이미지로 되돌려도 컬럼은 남기며 지우지 않는다. 이전 앱의 INSERT는 `NULL`이 된다. 이전 앱은 모르는 필드인 `documentVersion`을 오류 없이 무시할 것으로 예상한다(이전 이미지로 확인하지 않았다). 그 기간의 노출 버전은 복구할 수 없으므로, FE가 이미 버전을 보낸다면 되돌리기 전에 가입을 계속 받을지 결정한다.
+- `scripts/ci/app-rollback-check.sh`는 고정한 이전 커밋과 마이그레이션이 같아야 한다. 이 마이그레이션 병합 뒤에는 `PREVIOUS_SHA`를 이 마이그레이션이 들어 있는 커밋으로 올리기 전까지 해당 점검(필수 체크 아님, `deploy/**` 등을 바꾼 PR에서 실행)이 build 단계에서 실패한다.
+
+**결정이 필요한 항목** (현재 구현은 되돌리기 쉬운 쪽을 택했다)
+
+| 항목 | 선택지 | 현재 |
+| --- | --- | --- |
+| `v1` 원문·시행일·게시 | D02 승인 | 미확정. 설정 비움 |
+| 요청 필드·오류 | `agreements.documentVersion` + 400 `TERMS_VERSION_MISMATCH` / 다른 이름·상태 | 앞의 안(잠정) |
+| 버전 없는 가입 | FE 확인 뒤 필수화(권장) / 계속 허용(`NULL` 가입이 계속 생긴다) | 설정으로 선택, 기본 허용 |
+| 다음 버전(`v2`) 전환 | 승인 버전 하나만, FE·BE 동시 전환(열려 있던 이전 화면의 가입은 400) / 유예 기간 동안 이전 버전도 허용 | 하나만 |
+| 시행일 관리 | D02·문서 보관본에서 대응, 시행일에 설정 투입 / 설정에 시행 시각 추가 / 문서 버전 테이블 | 첫째 안 |
+| 버전 `NULL` 기존 회원 | 그대로 둔다 / 재동의를 받는다(회원당 1건인 현재 표와 별도의 동의 이력 설계 필요) | 그대로 둔다 |
+| 동의 기록 보유·파기 | D02·D25 | 이 작업에서 정하지 않았다 |
 
 ## 2. Redis 인증 세션 (W08, SCRUM-22 구현 — 계약은 아래 ‘W08 구현 계약’)
 

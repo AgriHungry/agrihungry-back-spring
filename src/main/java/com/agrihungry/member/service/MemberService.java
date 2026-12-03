@@ -2,6 +2,7 @@ package com.agrihungry.member.service;
 
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
+import com.agrihungry.member.config.SignupConsentProperties;
 import com.agrihungry.member.domain.Member;
 import com.agrihungry.member.domain.MemberInputPolicy;
 import com.agrihungry.member.domain.MemberSignupConsent;
@@ -32,6 +33,7 @@ public class MemberService {
 
     private final MemberRepository memberRepository;
     private final MemberSignupConsentRepository consentRepository;
+    private final SignupConsentProperties consentProperties;
     private final PasswordEncoder passwordEncoder;
     private final Clock clock;
 
@@ -52,6 +54,7 @@ public class MemberService {
         if (request.agreements() == null || !request.agreements().requiredAccepted()) {
             throw new BusinessException(ErrorCode.TERMS_REQUIRED);
         }
+        String documentVersion = consentProperties.verify(request.agreements().documentVersion());
         String email = MemberInputPolicy.normalizeEmail(request.email());
         // 먼저 확인해 흔한 중복은 DB 오류 없이 처리한다. 동시 요청은 아래 UNIQUE 위반 변환이 최종 방어선이다.
         if (memberRepository.countActiveByEmail(email) > 0) {
@@ -72,7 +75,7 @@ public class MemberService {
             throw translateDuplicate(e);
         }
         consentRepository.save(MemberSignupConsent.accepted(
-                member, request.agreements().marketingAccepted(), LocalDateTime.now(clock)));
+                member, request.agreements().marketingAccepted(), documentVersion, LocalDateTime.now(clock)));
         return member;
     }
 
