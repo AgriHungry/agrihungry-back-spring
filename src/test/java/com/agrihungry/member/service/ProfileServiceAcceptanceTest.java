@@ -49,7 +49,7 @@ import tools.jackson.databind.json.JsonMapper;
  *   <li>탈퇴(비활성) 회원: 공개 경로 404, 본인 경로 401
  * </ul>
  *
- * 실제 SQL·집계·잠금은 검증하지 않는다(통합 테스트 소관). 미결 정책(D13 자기소개 문자·길이)은 고정하지 않는다.
+ * 실제 SQL·집계·잠금은 검증하지 않는다(통합 테스트 소관). 자기소개 문자·길이(D13)는 {@code ProfileRequestParserTest}가 고정한다.
  */
 class ProfileServiceAcceptanceTest {
 

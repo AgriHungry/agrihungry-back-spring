@@ -155,7 +155,7 @@ public class ProfileJdbcRepository {
                         .addValue("active", ACTIVE));
     }
 
-    /** {@code null}이면 자기소개를 지운다(API v2의 가안). */
+    /** {@code null}이면 자기소개를 지운다(15 D13). */
     public void updateBio(long memberId, String bio, LocalDateTime now) {
         jdbc.update(
                 "UPDATE member SET bio = :bio, updated_at = :now WHERE id = :id AND status = :active",

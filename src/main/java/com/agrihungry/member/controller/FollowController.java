@@ -43,7 +43,7 @@ public class FollowController {
 
     private final FollowService follows;
 
-    /** M-10. 팔로잉 커서는 API v2의 팔로잉 탭 적용 가안(15 D14 세부 조건 미정)이다. */
+    /** M-10. M-11과 같은 커서 방식이다(15 D14). */
     @GetMapping("/followings")
     public ResponseEntity<CursorResponse<MemberListItem>> followings(
             @PathVariable long memberId,

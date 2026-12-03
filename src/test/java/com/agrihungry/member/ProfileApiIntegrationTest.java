@@ -509,7 +509,7 @@ class ProfileApiIntegrationTest {
     }
 
     @Test
-    @DisplayName("M-2: 보낸 값만 바꾸고 MyProfile을 반환한다. 생략은 유지, bio:null은 지우기(가안)")
+    @DisplayName("M-2: 보낸 값만 바꾸고 MyProfile을 반환한다. 생략은 유지, bio:null은 지우기(D13)")
     void update_partial() throws Exception {
         sendPatch(aliceToken, "{\"bio\":\"배추 농사\"}")
                 .andExpect(status().isOk())
@@ -568,7 +568,7 @@ class ProfileApiIntegrationTest {
         }
         assertThat(jdbc.queryForObject("SELECT nickname FROM member WHERE id = ?", String.class, alice))
                 .isEqualTo("alice1");
-        // 저장 컬럼 상한(255 코드포인트, 가안)은 4바이트 문자로 채워도 허용된다.
+        // D13 상한(255 코드포인트)은 4바이트 문자로 채워도 저장된다.
         sendPatch(aliceToken, "{\"bio\":\"" + "🌱".repeat(255) + "\"}").andExpect(status().isOk());
     }
 
