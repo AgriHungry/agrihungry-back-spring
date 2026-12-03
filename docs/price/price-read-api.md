@@ -1,18 +1,20 @@
 # 실측 가격 조회 API (SCRUM-41 / W27, I-0~I-3)
 
-> **상태: 검토용 부분 구현.** Jira 완료·팀 합의·교차 승인을 뜻하지 않는다. SCRUM-65(BE·ML 데이터 계약 하위 작업)는 Jira `완료`지만 상위 SCRUM-40과
-> SCRUM-41은 `해야 할 일`이다(2026-12-02 확인). 가격 스키마(`V202612011700__create_price.sql`)는 BE 제안이며 확정 계약이 아니고, SCRUM-65 완료가 아래 공백
-> (지역 × 품목 제공 여부·I-1 합집합·`collectedAt`)을 풀지 않았다. 이 문서는 구현이 따른 근거, 근거가 없어 고른 **임시 선택(BE 제안)**, 그리고 **막힌 동작**을 나눠 적는다.
-> I-4 예측 API는 범위 밖이다. 기존 가격 마이그레이션은 바꾸지 않았고 새 마이그레이션도 만들지 않았다.
+> **상태: 검토용 부분 구현.** 이 문서는 Jira 완료·구현 전체의 교차 승인을 뜻하지 않는다. SCRUM-65(BE·ML 데이터 계약 하위 작업)는 Jira `완료`, 상위 SCRUM-40과
+> SCRUM-41은 `해야 할 일`이었다(2026-12-02 확인 시점, 이후 다시 확인하지 않음). 공통 `price_item` ID, 제공 조합과 I-1 지역 미지정 합집합, BE가 버전 관리하는
+> 초기 제공 목록 등 **일부 방향은 결정됐고**(0.2), **운영 목록·카탈로그 정합·적재·`collectedAt` 근거 저장·운영 프로필 활성화는 미완료**다. 가격 스키마
+> (`V202612011700__create_price.sql`)의 이름·세부와 3.1장의 선택에는 BE 제안이 남아 있다. 이 문서는 구현이 따른 근거, 근거가 없어 고른 **임시 선택(BE 제안)**,
+> 그리고 **막힌 동작**을 나눠 적는다. I-4 예측 API는 범위 밖이다. 이 읽기 API 작업은 기존 가격 마이그레이션을 바꾸지 않았고 새 마이그레이션도 만들지 않았다.
 
 - 근거(2026-12-02 읽음): Notion 35 API 명세 v2 §0·§5·§7, 가격 데이터·아키텍처 팀 검토 DB(D17·D18·D19·D33 관련 행, 모두 `결정완료(변경 가능)`), Jira SCRUM-41,
   `docs/db/price.md`(SCRUM-65), ML `docs/price-contract-reconciliation.md`(agrihungry-ml PR #14, merge `ad03d6f`), 이전 준비 문서(`cumulus308/scrum41-price-readiness` `72b0024`).
+  2026-12-03 갱신: 0.2의 Notion 최신 결정은 작업 지시로 전달받은 내용이며 이 갱신에서 Notion·Jira를 직접 읽지 않았다. 코드·테스트 대조는 `401592f` 기준이다.
 - 코드: `src/main/java/com/agrihungry/price/**`, 오류 코드 `REGION_NOT_FOUND`·`ITEM_NOT_AVAILABLE_IN_REGION`·`PRICE_API_UNAVAILABLE`(`ErrorCode`).
 
 ## 0. 기본 꺼짐 (개발·테스트 전용 opt-in)
 
-I-0~I-3은 **기본으로 꺼져 있다**. 팀이 운영 조합 목록(위치·세부 매핑)을 아직 확정하지 않았고, 이를 일반 공개 API로 내보내면 검증용 허용 목록이나 임시 선택을 계약처럼
-주장하게 된다. 이 브랜치(SCRUM-41 승인 방향 반영)는 이전의 "활성 지역 = 모든 활성 품목" 가정(`ActiveCatalogAvailability`)을 **없애고**, 설정으로 주입하는
+I-0~I-3은 **기본으로 꺼져 있다**. 운영 조합 목록의 실제 매핑·선정과 그 목록을 읽는 운영 구현이 아직 없고, 이를 일반 공개 API로 내보내면 검증용 허용 목록이나 임시 선택을 계약처럼
+주장하게 된다. 이 구현(SCRUM-41 승인 방향 반영)은 이전의 "활성 지역 = 모든 활성 품목" 가정(`ActiveCatalogAvailability`)을 **없애고**, 설정으로 주입하는
 개발·테스트 전용 허용 목록 `ConfiguredRegionItemAvailability`로 바꿨다(6장).
 
 | 상태 | 설정 | 동작 |
@@ -27,13 +29,31 @@ I-0~I-3은 **기본으로 꺼져 있다**. 팀이 운영 조합 목록(위치·�
 - **켜도 계약은 풀리지 않는다.** 켜진 상태의 응답은 1~3장의 임시 선택(P1~P12)과 막힌 동작(B1~B5)을 그대로 가진다. 개발·테스트에서 부분 구현을 검토하기 위한
   것이지 지원 범위나 공개 계약을 주장하지 않는다. 지역·품목 데이터는 만들지 않았다(테스트는 합성 값).
 
-### 0.1 운영 활성화 전제 조건 (모두 필요, 현재 하나도 충족되지 않음)
+### 0.1 운영 활성화 전제 조건 (모두 필요, 2026-12-03 현재 끝까지 충족된 항목 없음)
 
-1. 운영 지역 × 품목 목록의 위치(DB·설정 관리 위치)와 세부 매핑 팀 확정(ML R8, W30) → `ConfiguredRegionItemAvailability`를 그 표현으로 **교체**(6장). 이 구현의 허용 목록은 운영 목록이 아니다.
-2. 게시글 카탈로그(`app.community.items`)와 `price_item.id`의 공통 숫자 itemId 정합·이전(B2). 방향은 승인됐지만 이전 작업은 이 변경 범위 밖이다.
-3. `collectedAt` 저장 위치 계약(B1)과 3.1장 임시 선택(P1~P12)의 팀 확인 또는 수정.
-4. Docker(Testcontainers MySQL·Redis)로 `PriceApiIntegrationTest`·`PriceApiDefaultOffIntegrationTest` 실행 통과, 실제 적재 데이터로 검증(B5).
-5. 그 뒤 `PriceReadApiGate`의 프로필 제한을 풀거나 스위치를 제거하는 **별도 변경**과 리뷰. 이 작업에서는 하지 않는다.
+1. BE가 버전 관리하는 초기 제공 목록(ML은 읽기)의 실제 매핑·목록 선정(SCRUM-44/69, ML R8) → `ConfiguredRegionItemAvailability`를 그 목록을 읽는 구현으로 **교체**(6장). 이 구현의 허용 목록은 운영 목록이 아니다.
+2. 공통 `price_item.id` 기준의 실제 카탈로그 정합·적재와 게시글 카탈로그(`app.community.items`) 이전(B2). ID 방향은 결정됐지만 정합·이전은 끝나지 않았다.
+3. `collectedAt` 근거의 저장(B1)과 3.1장 선택(P1~P12)의 팀 확인 또는 수정.
+4. 활성화 대상 커밋에서 Docker(Testcontainers MySQL·Redis)로 `PriceApiIntegrationTest`·`PriceApiDefaultOffIntegrationTest` 실행 통과(커밋별 상태는 4장), 실제 적재 데이터로 검증(B5).
+5. 그 뒤 `PriceReadApiGate`의 프로필 제한을 풀거나 스위치를 제거하는 **별도 변경**과 리뷰. 운영 프로필 활성화는 하지 않았다.
+
+### 0.2 최신 결정과 미완료 (2026-12-03 전달)
+
+| 주제 | 결정 | 이 저장소의 상태 |
+| --- | --- | --- |
+| itemId | 공통 `price_item` ID | 가격 읽기 API는 `price_item.id`를 쓴다. 실제 카탈로그 정합·적재와 게시글 태그 이전은 **미완료**(B2·B5) |
+| 제공 조합 목록 | BE가 버전 관리하는 초기 제공 목록을 두고 ML이 읽는다 | 운영 목록과 그것을 읽는 구현은 **없음**. 있는 것은 개발·테스트용 설정 허용 목록(6장) |
+| 실제 매핑·목록 선정 | SCRUM-44/69에서 한다 | **미완료** |
+| 수집 manifest | ML이 발급한다 | 수집 실행 기록·`collectedAt` 근거를 BE가 읽을 저장은 **미완료**(B1). manifest 발급 결정만으로 `collection_ref` 형식·저장이 정해진 것으로 읽지 않는다 |
+| 실측 정정 | 근거 검토 이영후(SCRUM-71), 승인 고경민(SCRUM-45) | 적재기·정정 경로 구현 **없음**(`docs/db/price.md` §5.5) |
+| 운영 활성화 | — | 운영 프로필 활성화 **미완료**. 기본 꺼짐, `prod` 기동 금지 |
+
+### 0.3 시연 주의 범위
+
+- 응답의 `source=KAMIS`·`priceType=RETAIL`(·`currency=KRW`)은 `PriceResponses`의 **고정 상수**다. 행의 출처를 읽은 값이 아니어서 **합성 데이터로 만든 응답에도 똑같이 붙는다.**
+  따라서 이 필드나 합성 데이터 테스트의 통과는 **실제 KAMIS 가격을 수집했다는 증거가 아니다.**
+- 이 저장소의 BE에는 KAMIS 호출 코드·적재기가 없고 마이그레이션은 데이터를 넣지 않는다. `collectedAt`은 항상 `null`이다.
+- 개발·테스트 opt-in으로 합성 값을 보여 줄 때는 화면·발표에서 **합성(mock) 값**이라고 표시하고 실측·실시간 KAMIS 가격이라고 설명하지 않는다. 기본 설정에서는 네 경로가 503이다.
 
 ## 1. 경로
 
@@ -69,7 +89,7 @@ I-0~I-3은 **기본으로 꺼져 있다**. 팀이 운영 조합 목록(위치·�
 
 | # | 공백 | 이 구현의 선택 | 바꿀 곳 |
 | --- | --- | --- | --- |
-| P1 | 지역 × 품목 제공 여부(ML 대조 R8): 스키마에 조합 테이블이 없고 `active` 플래그만 있음 | **설정으로 주입한 허용 목록만 제공**(`ConfiguredRegionItemAvailability`, 6장). 기본은 빈 목록이라 아무 조합도 제공하지 않는다. 활성 지역 × 활성 품목을 암묵 승인하지 않는다 | `RegionItemAvailability` 구현 교체 |
+| P1 | 지역 × 품목 제공 여부(ML 대조 R8): 스키마에 조합 테이블이 없고 `active` 플래그만 있음. 운영 표현은 BE 버전 관리 초기 제공 목록으로 결정됐으나 미구현(0.2) | 그 전까지 **설정으로 주입한 허용 목록만 제공**(`ConfiguredRegionItemAvailability`, 개발·테스트 전용, 6장). 기본은 빈 목록이라 아무 조합도 제공하지 않는다. 활성 지역 × 활성 품목을 암묵 승인하지 않는다 | `RegionItemAvailability` 구현 교체 |
 | P2 | 비활성 지역·품목 | 비활성 지역 = `REGION_NOT_FOUND`, 비활성 품목 = `ITEM_NOT_FOUND`(서비스 미지원과 같게 취급) | `PriceQueryService` |
 | P3 | I-2 `baseDate` 정의(준비 문서 #4) | 그 지역 **제공 품목 행 중 가장 최근 `price_date`**(상태 무관, 수집 실패 행 포함). `items`는 **그날 행이 있는 품목만**. 그날 행이 없는 품목은 빼고 `MISSING`으로 채우지 않는다(D19). I-2 항목에는 날짜 필드가 없어 다른 날짜 행을 섞지 않는다 | `PriceQueryService.latest` |
 | P4 | `changeAmount` 기준(#5) | **표시된 두 정수의 차이**(화면 숫자와 맞도록). 소수 차이를 반올림하는 방식과 x.5 경계에서 1원 다를 수 있다 | `PriceDisplay.compare` |
@@ -86,15 +106,16 @@ I-0~I-3은 **기본으로 꺼져 있다**. 팀이 운영 조합 목록(위치·�
 
 | # | 명세 동작 | 막힌 이유 | 현재 응답 | 풀리려면 |
 | --- | --- | --- | --- | --- |
-| B1 | I-2·I-3 `collectedAt` = 최신 수집 시각 | 수집 시각을 보장하는 저장 위치가 없다. 수집 실행 기록 테이블이 없고(price.md §8 #5, ML R3), 실측 행의 `created_at`·`updated_at`은 정정(W3) 때 바뀌는 행 시각이라 수집 시각이 아니다 | 항상 `collectedAt:null`(명세의 "최신 수집 시각이 없으면 null") | 수집 실행 기록 또는 행 단위 수집 시각의 계약 |
-| B2 | 합집합 itemId와 게시글 태그 정합 | 공통 숫자 itemId 방향은 승인됐지만 게시글 태그(P-1·P-4)는 아직 `app.community.items`의 itemId를 쓴다. 두 ID 체계를 맞추는 이전은 이 변경 범위 밖 | I-1 합집합은 `price_item.id`로 내려간다(구현됨). 게시글 태그와의 일치는 보장되지 않음 | 게시글 카탈로그를 `price_item`(또는 승인된 매핑)으로 옮기는 작업 |
-| B3 | 운영 조합 목록 | 목록의 위치(DB·설정)와 세부 매핑이 팀 확정 전. 스키마에는 조합 저장소가 없다 | 기본 빈 목록 → 모든 지정 조합이 `ITEM_NOT_AVAILABLE_IN_REGION`, I-1 `[]`. 검증은 합성 허용 목록으로만 | 팀 결정 후 `RegionItemAvailability` 교체(스키마·쓰기 정책이 필요하면 6.3) |
+| B1 | I-2·I-3 `collectedAt` = 최신 수집 시각 | 수집 시각 근거를 저장하는 곳이 없다. 수집 manifest는 ML 발급으로 결정됐지만(0.2) 수집 실행 기록 테이블이 없고(price.md §8 #5, ML R3), 실측 행의 `created_at`·`updated_at`은 정정(W3) 때 바뀌는 행 시각이라 수집 시각이 아니다 | 항상 `collectedAt:null`(명세의 "최신 수집 시각이 없으면 null") | `collectedAt` 근거(수집 실행 기록 또는 행 단위 수집 시각)의 정의·저장·적재 |
+| B2 | 합집합 itemId와 게시글 태그 정합 | 공통 `price_item` ID는 결정됐지만 게시글 태그(P-1·P-4)는 아직 `app.community.items`의 itemId를 쓴다. 두 ID 체계를 맞추는 이전은 이 변경 범위 밖 | I-1 합집합은 `price_item.id`로 내려간다(구현됨). 게시글 태그와의 일치는 보장되지 않음 | 게시글 카탈로그를 `price_item`(또는 승인된 매핑)으로 옮기는 작업 |
+| B3 | 운영 조합 목록 | BE 버전 관리 초기 제공 목록(ML 읽기)으로 결정됐지만 실제 매핑·목록 선정(SCRUM-44/69)과 목록·읽기 구현이 없다. 스키마에는 조합 저장소가 없다 | 기본 빈 목록 → 활성 지역·활성 품목의 지정 조합은 I-3에서 `ITEM_NOT_AVAILABLE_IN_REGION`, I-1 `[]`. 검증은 합성 허용 목록으로만 | 목록 선정 후 `RegionItemAvailability` 교체(6.3) |
 | B4 | `CLOSED`·`NO_TRADE` 상태 | D19: 근거 없이 만들지 않음. 저장소 CHECK도 거부 | 나오지 않음 | 휴장·미거래 판정 근거가 생기고 스키마가 바뀌어야 함 |
-| B5 | 실제 데이터로 검증 | 카탈로그·실측 데이터가 없다(마이그레이션은 데이터를 넣지 않음, 지원 범위 W30 미정) | 합성 데이터 테스트만 | 적재기·카탈로그 등록 |
+| B5 | 실제 데이터로 검증 | 카탈로그·실측 데이터가 없다(마이그레이션은 데이터를 넣지 않음, 실제 목록 선정 SCRUM-44/69 미완료) | 합성 데이터 테스트만 | 목록 선정·카탈로그 등록·적재기와 실제 적재 |
 
 ### 3.3 FE mock과의 알려진 차이 (준비 문서 #8·#9 그대로, 이 작업에서 FE를 고치지 않음)
 
-FE mock은 미지원 지역·품목을 400으로 응답하고 `region` 생략을 400으로 처리한다. 이 구현은 API v2대로 404 도메인 코드를 쓰며, `region` 생략은 B2 때문에 400이다.
+준비 문서(`72b0024`, 당시 FE dev `4364db6` 대조)의 FE mock은 미지원 지역·품목을 400으로 응답하고 I-1의 `region` 생략도 400으로 처리한다. 이 구현은 API v2대로 404 도메인 코드를 쓰며,
+**I-1의 `region` 생략은 200 합집합**이다(6.1장. 목록이 없으면 200 `[]`). I-1의 `region`이 빈 값·공백이면 400이고, I-2·I-3은 `region` 생략도 400이다(`PriceControllerWebMvcTest`).
 
 ## 4. 테스트
 
@@ -110,12 +131,21 @@ FE mock은 미지원 지역·품목을 400으로 응답하고 `region` 생략을
 | `price/PriceApiDefaultOffIntegrationTest` | **필요** | 스위치 없는 전체 앱·보안 체인에서 네 경로 503, 지역 행이 있어도 노출 없음 |
 | `price/PriceApiIntegrationTest` | **필요**(Testcontainers MySQL 8.4·Redis 7.4) | (명시적 `true`) 합성 카탈로그·실측·합성 허용 목록으로 I-0~I-3 끝까지: 활성 필터, 합집합·지역별 목록, 미지원 조합 404, D19 행 없음, D33 건너뛰기, 단위가 다른 item 비교 안 함, 양끝 포함, latest 기간 무관, 빈 조합, 오류 코드, 공개 경로 잘못된 Bearer |
 
-Docker가 없으면 통합 테스트는 실패가 아니라 **skipped**다(`disabledWithoutDocker`). 실행 결과는 PR·작업 보고에 적는다.
+Docker가 없으면 통합 테스트는 실패가 아니라 **skipped**다(`disabledWithoutDocker`).
 
-**미검증:** 이 변경(기본 꺼짐 보호)을 만든 환경에는 Docker가 없어 두 통합 테스트와 가격 SQL(`PriceActualJdbcRepository`·`PriceCatalogJdbcRepository`)은
-실제 MySQL에서 **실행되지 않았다**(skipped). 비-Docker 테스트(단위·WebMvc·컨텍스트 러너)만 통과를 확인했다. DB 연동은 0.1장 4번이 끝나기 전까지 검증되지 않은 것으로 본다.
+### 4.1 커밋별 CI 상태 (2026-12-03, GitHub Actions `ci` 결과·로그 읽기)
 
-## 5. dev 병합 기록 (origin/dev `497c52e`, 2026-12-02)
+| 커밋 | CI | 가격 통합 테스트 |
+| --- | --- | --- |
+| `b204710`(PR #16 head) | run `46828874964`(`pull_request`, 2026-12-02) **success**. 실제 checkout은 `b204710`을 base `424d449`에 합친 임시 merge `d964237`. 563건, 실패 0·skipped 0 | `PriceApiIntegrationTest` 16건·`PriceApiDefaultOffIntegrationTest` 1건·`PriceSchemaTest` 8건 실행 통과(Testcontainers, 합성 데이터) |
+| `5db08f9`(dev, PR #33 병합) | run `47002003930`(`push`) **success**. 507건, 실패 0·skipped 0 | 이 커밋에는 가격 읽기 API가 없다. `PriceSchemaTest` 8건만 해당 |
+| `401592f`(`5db08f9` + `b204710` 병합)와 그 뒤의 이 문서 갱신 | **CI 실행 없음**(`401592f`는 2026-12-03 조회 때 GitHub에 없는 커밋) | 병합 결과에서의 통합 테스트는 **아직 실행하지 않았다** |
+
+위 두 success는 각 부모 쪽 코드의 결과이며 `401592f`의 통과를 뜻하지 않는다. 이 문서 갱신에서는 build·test를 실행하지 않았다. 실제 적재 데이터 검증은 어느 커밋에서도 하지 않았다(B5).
+
+## 5. dev 병합 기록 (origin/dev `497c52e`, 2026-12-02) — 이력
+
+> 이 절은 2026-12-02 그 병합 시점의 기록이다. 최신 결정은 0.2, 커밋별 검증 상태는 4.1을 본다. 이후의 `401592f` 병합(dev `5db08f9` + `b204710`)은 이 절의 범위가 아니다.
 
 PR #16 브랜치(기준 `11ebe5c`)에 origin/dev `497c52e`(SCRUM-64·SCRUM-37 수정, PR #19 SCRUM-32 이미지 수명주기, SCRUM-36 검증)를 병합했다.
 
@@ -126,14 +156,15 @@ PR #16 브랜치(기준 `11ebe5c`)에 origin/dev `497c52e`(SCRUM-64·SCRUM-37 �
 - 확인한 통합 지점: `application-prod.yml`·`application-test.yml`(dev가 이미지 설정만 추가, 가격 스위치는 켜지 않음), `SecurityConfig`(dev는 CORS 노출 헤더에
   `Location`만 추가, 전체 `permitAll` 유지라 가격 경로 영향 없음), `GlobalExceptionHandler`(multipart 처리 추가, 가격 경로는 multipart를 받지 않음), 경로 충돌 없음
   (`/api/v1/price-regions`·`/items`·`/prices*`는 가격 컨트롤러에만 있음). 운영 활성화는 하지 않았다.
-- 병합 후에도 0.1장의 전제 조건은 하나도 충족되지 않았다. D17 공통 itemId는 Notion에서 여전히 `논의 중`(2026-12-02 확인)이고 지역 × 품목 제공 여부(B3·P1),
-  I-1 합집합(B2), `collectedAt`(B1)은 미해결이다.
-- 병합 후 검증 결과는 이 문서가 아니라 커밋·작업 보고에 적는다. Docker가 필요한 통합 테스트는 이 환경에서 skipped이며 CI 실행이 필요하다.
+- 그 시점에는 병합 후에도 0.1장의 전제 조건이 하나도 충족되지 않았다. D17 공통 itemId는 Notion에서 `논의 중`이었고(2026-12-02 확인) 지역 × 품목 제공 여부(B3·P1),
+  I-1 합집합(B2), `collectedAt`(B1)은 미해결이었다.
+- 그 병합의 검증 결과는 이 문서가 아니라 커밋·작업 보고에 적었다. Docker가 필요한 통합 테스트는 그 작업 환경에서 skipped였고 CI 실행이 필요했다(이후 CI 결과는 4.1).
 
 ## 6. 지역 × 품목 제공 규칙 검증용 구현 (SCRUM-41, 개발·테스트 전용)
 
 경민님이 Notion에서 승인한 방향: 공통 숫자 itemId/ML 매핑, 승인된 지역·품목 조합과 지역 미지정 합집합, 수집 시각 근거가 없으면 `null`, `collection_ref` 변경만으로 실측을 정정하지 않음.
-**운영 목록·그 위치(DB 또는 설정 관리)·세부 매핑은 팀이 아직 확정하지 않았다.** 아래는 그 사이 `RegionItemAvailability` 계약을 검증하는 좁은 구현이다.
+이후 최신 결정(0.2)으로 운영 목록은 **BE가 버전 관리하는 초기 제공 목록을 ML이 읽는** 방식이 됐다. **실제 매핑·목록 선정(SCRUM-44/69)과 그 목록의 구현은 미완료다.**
+아래는 그 전까지 `RegionItemAvailability` 계약을 검증하는 좁은 구현이다.
 
 ### 6.1 규칙 (`ConfiguredRegionItemAvailability`)
 
@@ -162,10 +193,10 @@ app.price.read-api.availability.regions:
 
 DB 스키마·마이그레이션, 쓰기 정책, 실측 정정 경로, 적재기, 게시글 카탈로그 이전, 운영 목록·ML 매핑 값, KAMIS 호출은 건드리지 않았다.
 
-### 6.3 팀 결정 필요 (미결)
+### 6.3 남은 결정·작업 (2026-12-03 기준, 결정된 것은 0.2)
 
-1. 운영 지역 × 품목 목록의 저장 위치(DB 테이블 vs 설정 관리)와 세부 매핑. DB라면 조합 테이블 마이그레이션과 쓰기·승인 정책(누가·어떻게 바꾸는지, 이력), 설정이라면 배포·검토 절차가 필요하다 → 결정 전 구현하지 않았다.
-2. 공통 숫자 itemId와 ML 품목 매핑의 구체 값, 게시글 `app.community.items`의 이전 시점(B2).
-3. 수집 시각(`collectedAt`)의 저장 위치·정의(B1). 근거가 생기기 전에는 `null`.
-4. `collection_ref` 변경만으로 실측을 정정하지 않는다는 방향의 쓰기 정책 구체화(적재기·ML 쪽 계약).
+1. BE 버전 관리 초기 제공 목록의 실제 매핑·선정(SCRUM-44/69). 목록의 구체 표현과 BE·ML이 읽는 구현, 변경 절차는 이 저장소에 없다.
+2. 공통 `price_item` ID와 ML 품목 매핑의 구체 값, 실제 카탈로그 정합·적재, 게시글 `app.community.items`의 이전 시점(B2·B5).
+3. 수집 시각(`collectedAt`) 근거의 정의·저장(B1). 근거가 생기기 전에는 `null`.
+4. `collection_ref` 변경만으로 실측을 정정하지 않는다는 방향과 정정 검토·승인 담당(SCRUM-71·45)을 적재기 쓰기 정책·구현으로 옮기는 일(ML 쪽 계약).
 5. 지원 범위(W30)와 `ITEM_NOT_AVAILABLE_IN_REGION`을 FE가 어떻게 처리할지.
