@@ -85,6 +85,18 @@ class PaginationTest {
     }
 
     @Test
+    @DisplayName("시각 덧셈이 넘치는 커서도 INVALID_CURSOR이다")
+    void cursorCodec_instantOverflow_invalidCursor() {
+        String raw = "v1|followers|12|" + Long.MAX_VALUE + "|1000000000|1";
+        String token = Base64.getUrlEncoder().encodeToString(raw.getBytes(StandardCharsets.UTF_8));
+
+        assertThatThrownBy(() -> CursorCodec.decode(token, "followers", "12"))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_CURSOR);
+    }
+
+    @Test
     @DisplayName("CursorResponse는 size+1개 조회 결과에서 초과분이 있을 때만 nextCursor를 만든다")
     void cursorResponse_of_detectsNextPage() {
         List<Long> fetched = List.of(10L, 9L, 8L);

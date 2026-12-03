@@ -13,7 +13,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.agrihungry.global.response.Cursor;
 import com.agrihungry.global.response.CursorCodec;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Base64;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -149,6 +151,16 @@ class CommonContractWebMvcTest {
         @DisplayName("형식이 잘못된 커서는 400 INVALID_CURSOR로 거부한다")
         void cursors_malformed_rejected() throws Exception {
             mockMvc.perform(get(BASE + "/cursors").param("cursor", "not-a-cursor!!"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("INVALID_CURSOR"));
+        }
+
+        @Test
+        @DisplayName("시각 덧셈이 넘치는 커서는 400 INVALID_CURSOR로 거부한다")
+        void cursors_instantOverflow_rejected() throws Exception {
+            String raw = "v1|test-items||" + Long.MAX_VALUE + "|1000000000|1";
+            String token = Base64.getUrlEncoder().encodeToString(raw.getBytes(StandardCharsets.UTF_8));
+            mockMvc.perform(get(BASE + "/cursors").param("cursor", token))
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.code").value("INVALID_CURSOR"));
         }
