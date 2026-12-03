@@ -35,7 +35,7 @@ class NotificationUnitTest {
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 1, 15, 0);
 
     private final NotificationJdbcRepository repository = mock(NotificationJdbcRepository.class);
-    private final NotificationWriter writer = new NotificationWriter(repository);
+    private final NotificationWriter writer = new NotificationWriter(repository, event -> {});
     private final JsonMapper json = JsonMapper.builder().build();
 
     @Test
@@ -59,12 +59,12 @@ class NotificationUnitTest {
 
         NotificationJdbcRepository own = mock(NotificationJdbcRepository.class);
         when(own.activePostAuthorId(10L)).thenReturn(Optional.of(1L));
-        new NotificationWriter(own).commentCreated(1L, 10L, 101L, List.of(1L), NOW);
+        new NotificationWriter(own, event -> {}).commentCreated(1L, 10L, 101L, List.of(1L), NOW);
         assertThat(captured(own)).isEmpty();
 
         NotificationJdbcRepository gone = mock(NotificationJdbcRepository.class);
         when(gone.activePostAuthorId(10L)).thenReturn(Optional.empty());
-        new NotificationWriter(gone).commentCreated(2L, 10L, 102L, List.of(), NOW);
+        new NotificationWriter(gone, event -> {}).commentCreated(2L, 10L, 102L, List.of(), NOW);
         assertThat(captured(gone)).isEmpty();
     }
 
@@ -79,12 +79,12 @@ class NotificationUnitTest {
                         new NewNotification(3L, 1L, NotificationType.FOLLOWING_POST, 50L, 50L, null));
 
         NotificationJdbcRepository follow = mock(NotificationJdbcRepository.class);
-        new NotificationWriter(follow).followed(1L, 2L, 7L, NOW);
+        new NotificationWriter(follow, event -> {}).followed(1L, 2L, 7L, NOW);
         assertThat(captured(follow))
                 .containsExactly(new NewNotification(2L, 1L, NotificationType.FOLLOW, 7L, null, null));
 
         NotificationJdbcRepository self = mock(NotificationJdbcRepository.class);
-        new NotificationWriter(self).followed(1L, 1L, 7L, NOW);
+        new NotificationWriter(self, event -> {}).followed(1L, 1L, 7L, NOW);
         verifyNoInteractions(self);
     }
 

@@ -1,6 +1,6 @@
 # 알림 저장·조회·읽음 (W35, SCRUM-49)
 
-> **상태**: N-1~N-4와 이벤트 저장의 BE 구현 초안. **실서비스 완료가 아니다.** 15 D15(중복 병합·읽음 경계·삭제된 대상·탈퇴 actor·보관 기간)는 "세부 조건 미정"이며, 아래 표의 **가안**은 팀 결정 전 임시 동작이다. 실제 완료 선행 W20(SCRUM-34)·W23(SCRUM-37)도 Jira상 진행 중이다. N-5 SSE는 W37(SCRUM-51) 범위로 구현하지 않았다.
+> **상태**: N-1~N-4와 이벤트 저장의 BE 구현 초안. **실서비스 완료가 아니다.** 15 D15(중복 병합·읽음 경계·삭제된 대상·탈퇴 actor·보관 기간)는 "세부 조건 미정"이며, 아래 표의 **가안**은 팀 결정 전 임시 동작이다. 실제 완료 선행 W20(SCRUM-34)·W23(SCRUM-37)도 Jira상 진행 중이다. N-5 SSE의 BE 신호·연결 수명 주기는 SCRUM-73에서 구현한 초안이다(§8, 값은 되돌릴 수 있는 가안). FE 수신·재연결(SCRUM-51)과 배포 환경 검증은 남아 있다.
 
 - 근거: 35 API 명세 v2 §0(커서·오류·권한)·§6(N-1~N-5, 이벤트 표), 15 D15/D16, 16 서비스·설계 정책(알림), 42 WBS W35
 - 코드: `notification/` 패키지, `V202612011500__create_notification.sql`, 원천 쓰기 연결은 `FollowService#follow`·`PostCommandService#create`·`CommentService#create`
@@ -37,7 +37,7 @@
 - `NotificationWriter`는 `Propagation.MANDATORY`다. 원천 서비스의 쓰기 트랜잭션 안에서만 실행되고, 밖에서 부르면 예외다.
 - 원천(팔로우·게시글·댓글)이 이후 단계에서 실패·롤백되면 알림도 함께 롤백된다. 반대로 알림 저장이 실패하면 원천도 커밋되지 않고 500이다. 테스트: `sourceRollback_leavesNoNotification`, `notificationFailure_rollsBackSource`.
 - 중복 팔로우(409 `ALREADY_FOLLOWING`)·없는 언급 대상(404)처럼 원천이 실패한 요청은 알림을 남기지 않는다.
-- 트레이드오프: 알림 저장 실패가 원천 쓰기 실패로 이어진다. 비동기·커밋 후 저장(아웃박스 등)은 SSE(W37) 연동과 함께 재검토한다. SSE 신호는 커밋 후(`AFTER_COMMIT`)에 보내야 롤백된 알림을 알리지 않는다.
+- 트레이드오프: 알림 저장 실패가 원천 쓰기 실패로 이어진다. 비동기·커밋 후 저장(아웃박스 등)은 SSE(W37) 연동과 함께 재검토한다. SSE 신호(§8)는 커밋 후(`AFTER_COMMIT`)에만 보내 롤백된 알림을 알리지 않는다.
 
 ## 4. 잠금·동시성
 
@@ -63,10 +63,57 @@
 | N-3 반복 | 200, 첫 읽음 시각 유지 | D15 확인 |
 | N-4 경계 | 요청 처리 시각까지 생성된 미읽음 | D15(클라이언트가 본 마지막 알림 기준이 필요한지) |
 | message 문구 | 서버 생성, 조회 시점 닉네임 | 문구·FE 조립 여부 |
-| N-5 SSE·실시간 | 미구현 | W37 |
+| N-5 SSE 계약 값 | §8 | 팀 확인(SCRUM-73 가안), FE 수신·재연결은 SCRUM-51 |
 
 ## 7. 검증
 
 - `NotificationUnitTest`(DB 없음): 수신자 결정·MENTION 우선·자기 제외, 응답 JSON 형태, N-3 본문.
 - `NotificationApiIntegrationTest`(Testcontainers MySQL 8.4·Redis 7.4, 실제 W08 로그인): 이벤트 4종, 롤백 양방향, MANDATORY, 스키마 제약, 동시성 4종, 커서 경계(동일 시각·크기별 전체 순회·새 항목 삽입 중 안정성·오류 커서·size), 실행 계획, 탈퇴 actor/삭제 대상, N-2~N-4와 본인 권한·401.
 - Docker가 없는 환경에서는 통합 테스트가 건너뛰어진다(`disabledWithoutDocker`). 결과 보고 시 원래 설정(Testcontainers)과 대체 격리 DB 결과를 구분한다.
+
+## 8. N-5 실시간 신호 `GET /api/v1/notifications/stream` (SCRUM-73, 가안)
+
+코드: `notification/stream/NotificationStreams`, `notification/controller/NotificationStreamController`.
+
+### FE가 알아야 할 계약
+
+| 항목 | 내용 |
+| --- | --- |
+| 요청 | `Authorization: Bearer <access token>`, `Accept: text/event-stream`. 쿼리 파라미터 자격 증명은 없다. 브라우저 기본 `EventSource`는 헤더를 못 넣으므로 `fetch` 스트리밍을 쓴다 |
+| 열기 실패 | 공통 ProblemDetail. 401 `AUTH_TOKEN_EXPIRED`(재발급 후 재연결)·`AUTH_UNAUTHORIZED`, 503 `AUTH_STATE_UNAVAILABLE`, 429 `TOO_MANY_REQUESTS` + `Retry-After` |
+| 이벤트 | `event: notification-change` / `data: {}` 한 종류. `id` 없음. 받으면 N-2를 다시 조회한다(목록을 보고 있으면 N-1도) |
+| 보내는 때 | 연결 직후 1번, 본인 알림 INSERT가 커밋된 뒤. 여러 건이 하나로 합쳐질 수 있고, 반대로 N-2 값이 그대로일 수도 있다. 읽음 처리(N-3·N-4)는 신호를 내지 않는다 |
+| 유실 | 재전송 보장 없음(`Last-Event-ID` 무시). 연결 직후 신호를 받아 N-1·N-2(DB)로 복구한다 |
+| heartbeat | 약 15초 동안 쓴 것이 없으면 comment `:hb` |
+| 종료 | 별도 이벤트 없이 스트림이 끝난다. 늘어나는 대기(backoff)를 두고 다시 연결하고, 그 응답 상태로 재발급·로그아웃을 정한다. heartbeat가 45초 넘게 없으면 끊고 다시 연결하기를 권장한다 |
+
+### 서버가 닫는 조건과 상한
+
+| 조건 | 닫기까지 |
+| --- | --- |
+| access token 만료(현재 시계와 `exp` 비교) | 약 1초(tick) |
+| 같은 기기 로그아웃·세션 소멸, 회원 비활성, `auth_version` 변경(비밀번호 변경·재설정) | 확인 간격 5초 + tick 1초 이내. 모든 쓰기 직전에도 확인한다 |
+| Redis·MySQL 확인 오류 | 그 확인 즉시 |
+| 저장소가 오류 없이 멈춰 확인이 끝나지 않음 | 마지막 성공 확인부터 15초 + tick |
+| 애플리케이션 종료 | 웹 서버 graceful shutdown보다 먼저 |
+
+- 위 시간은 **서버의 논리적 종료**(목록에서 제거, 이후 쓰기 없음) 기준이다. 그 연결에 이미 시작한 전송이 소켓에서 막혀 있으면 실제 EOF는 그 전송이 끝나거나 서블릿 컨테이너의 쓰기 타임아웃이 날 때까지 늦어질 수 있다. 그동안 연결 상한 계산에서는 이미 빠져 있다.
+- 확인과 전송 사이에 상태가 바뀌면 그 한 번의 쓰기는 나갈 수 있다. 신호에는 데이터가 없고 N-1·N-2는 요청마다 다시 인증한다.
+- 클라이언트가 말없이 끊으면 다음 쓰기(길어도 heartbeat 두 번)에서 정리한다.
+- 상한: 회원당 5, 인스턴스당 200, 확인·전송 스레드 4(대기열 400, 연결당 작업 하나) + 타이머 1. 설정은 `app.notification.stream.*`(`NotificationStreamProperties`).
+- 4개 스레드를 모두 막는 느린 저장소·소켓이 있으면 다른 스트림은 확인 지연으로 닫힌다(열어 두지 않는다). 신호 예약은 알림을 만든 쓰기 요청을 기다리게 하거나 실패시키지 않는다.
+- 새 연결의 503은 기존 인증과 같은 경로라 저장소가 멈추면 각 클라이언트 타임아웃(Redis 명령·DB 연결 획득)만큼 늦게 온다. 이를 위해 DB 연결 획득 실패(`TransactionException`)도 500이 아닌 503이 되도록 `AccessAuthenticator#findMember`를 고쳤다(보호 API 전체에 적용).
+
+### 프록시·배포
+
+- 응답 헤더: `Content-Type: text/event-stream`, `Cache-Control: private, no-store`, `Vary: Authorization`, `X-Accel-Buffering: no`.
+- 프록시는 응답을 버퍼링·캐시·압축하지 않고, 유휴 읽기 타임아웃을 heartbeat(15초)보다 길게(60초 이상 권장) 둔다. 현재 `deploy/Caddyfile`은 바꾸지 않았다.
+- **단일 BE 인스턴스 전제**: 신호는 쓰기를 처리한 인스턴스의 연결에만 간다. 인스턴스를 늘리면 인스턴스 간 전달 수단이 필요하다.
+
+### 검증 범위
+
+- `NotificationStreamsTest`(가짜 인증·emitter, 조작 시계): 5초 확인·만료 경계, 포화·합치기·막힌 전송, 상한·동시성·종료.
+- `NotificationStream{Http,Outage,Shutdown}IntegrationTest`(로컬 Testcontainers MySQL·Redis, 실제 Tomcat HTTP): 인증 오류, 커밋·롤백, 로그아웃·비밀번호 변경·회원 상태·만료, 저장소 pause, 끊김 정리, graceful shutdown.
+- `NotificationStreamProxyIntegrationTest`: 로컬 컨테이너의 Caddy 2.11.9 + 저장소의 `Caddyfile`, 평문 HTTP/1.1만.
+- **미검증**: 배포 환경, TLS·HTTP/2, 인터넷·모바일 네트워크, 부하, FE(SCRUM-51) 연동.
+- **미구현 선행**: 회원 탈퇴 API(W13)가 없어 "탈퇴 시 종료"는 DB의 회원 상태 변경으로만 확인했다. 탈퇴 서비스는 `member.status` 변경을 커밋하면 되고 스트림 쪽 별도 호출은 필요 없다. `ACTIVE`·`WITHDRAWN` 외의 정지 상태는 아직 없다.
