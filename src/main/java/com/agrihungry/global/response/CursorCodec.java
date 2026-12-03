@@ -65,7 +65,7 @@ public final class CursorCodec {
                 throw invalid();
             }
             return new Cursor(createdAt, id);
-        } catch (NumberFormatException | DateTimeException e) {
+        } catch (NumberFormatException | ArithmeticException | DateTimeException e) {
             throw invalid();
         }
     }
