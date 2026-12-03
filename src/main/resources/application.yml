@@ -78,9 +78,14 @@ app:
       socket-timeout: 30s
       api-call-attempt-timeout: 60s
       api-call-timeout: 120s
+  image-delivery:
+    # 비공개 버킷의 공개 이미지(활성 회원의 현재 프로필, 살아 있는 글의 첨부)를 앱 경로로 전달한다. 값 = API 서버 공개 origin(경로 없음). 비어 있으면 꺼짐.
+    # 켜면 app.community.image-base-url은 비워야 한다(함께 주면 기동 거부). 프로필과 게시글이 같은 R2 버킷이면 반드시 켠다.
+    # 전환 순서: docs/deployment/SCRUM-32-private-bucket-delivery.md
+    base-url: ${IMAGE_DELIVERY_BASE_URL:}
   post-image:
     # 게시글 이미지(P-3·P-9·P-4·P-5 첨부, D11). 기본 none = 꺼짐(P-3은 503, 새 첨부 불가). 명시적으로 켠다.
-    # local: local 프로필 전용 디렉터리(프로필 디렉터리와 달라야 함). r2: 비공개 버킷(공개 프로필 버킷과 달라야 함, 공개 접근 끔).
+    # local: local 프로필 전용 디렉터리(프로필 디렉터리와 달라야 함). r2: 비공개 버킷(공개 접근 끔). 프로필과 같은 버킷이면 app.image-delivery.base-url 필수.
     storage: ${POST_IMAGE_STORAGE:none}
     local-directory: ${POST_IMAGE_LOCAL_DIRECTORY:}
     # 이미지 URL 접두어 = API 서버 공개 origin(경로 없음). 저장소를 켜면 필수. 요청 Host 헤더로 URL을 만들지 않는다.

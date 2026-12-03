@@ -1,5 +1,6 @@
 package com.agrihungry.comment.repository;
 
+import com.agrihungry.image.ProfileImageUrls;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
@@ -25,6 +26,7 @@ import org.springframework.stereotype.Repository;
 public class CommentJdbcRepository {
 
     private final NamedParameterJdbcTemplate jdbc;
+    private final ProfileImageUrls profileImages;
 
     public record MemberLock(String role, String status) {
         public boolean active() {
@@ -157,14 +159,12 @@ public class CommentJdbcRepository {
                         .addValue("postId", postId)
                         .addValue("limit", limit)
                         .addValue("offset", offset),
-                CommentJdbcRepository::commentRow);
+                this::commentRow);
     }
 
     public Optional<CommentRow> find(long commentId) {
         return first(jdbc.query(
-                COMMENT_SELECT + " WHERE c.id = :id",
-                new MapSqlParameterSource("id", commentId),
-                CommentJdbcRepository::commentRow));
+                COMMENT_SELECT + " WHERE c.id = :id", new MapSqlParameterSource("id", commentId), this::commentRow));
     }
 
     /** 여러 댓글의 언급을 한 번에 읽는다(N+1 없음). 댓글별로 저장 순서({@code comment_mention.id})를 유지한다. */
@@ -185,17 +185,19 @@ public class CommentJdbcRepository {
     }
 
     private static final String COMMENT_SELECT =
-            "SELECT c.id, c.member_id, m.status, m.nickname, m.profile_image_url, c.content,"
+            "SELECT c.id, c.member_id, m.status, m.nickname, m.profile_image_url, m.profile_image_key,"
+                    + " c.content,"
                     + " c.deleted_at IS NOT NULL AS deleted, c.created_at"
                     + " FROM comment c JOIN member m ON m.id = c.member_id";
 
-    private static CommentRow commentRow(ResultSet rs, int rowNum) throws SQLException {
+    private CommentRow commentRow(ResultSet rs, int rowNum) throws SQLException {
         return new CommentRow(
                 rs.getLong("id"),
                 rs.getLong("member_id"),
                 rs.getString("status"),
                 rs.getString("nickname"),
-                rs.getString("profile_image_url"),
+                profileImages.read(
+                        rs.getLong("member_id"), rs.getString("profile_image_key"), rs.getString("profile_image_url")),
                 rs.getString("content"),
                 rs.getBoolean("deleted"),
                 rs.getObject("created_at", LocalDateTime.class));

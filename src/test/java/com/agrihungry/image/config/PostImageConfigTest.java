@@ -25,6 +25,7 @@ class PostImageConfigTest {
 
     private final PostImageConfig config = new PostImageConfig();
     private final ImageProperties profileNone = new ImageProperties(20_000_000L, null, null, null);
+    private final ImageDeliveryProperties noDelivery = new ImageDeliveryProperties(null);
 
     @TempDir
     Path dir;
@@ -33,7 +34,7 @@ class PostImageConfigTest {
     @DisplayName("기본은 꺼짐(none): 저장소는 configured=false이고 public-base-url이 없어도 된다")
     void offByDefault() {
         PostImageProperties props = new PostImageProperties(null, null, null, null, null);
-        PostImageStorage storage = config.postImageStorage(props, profileNone, new MockEnvironment());
+        PostImageStorage storage = config.postImageStorage(props, profileNone, noDelivery, new MockEnvironment());
         assertThat(storage).isInstanceOf(UnconfiguredPostImageStorage.class);
         assertThat(storage.configured()).isFalse();
         assertThat(props.maintenance().enabled()).isTrue();
@@ -63,37 +64,43 @@ class PostImageConfigTest {
         PostImageProperties local = new PostImageProperties(StorageType.LOCAL, dir.resolve("posts"), null, API, null);
         MockEnvironment localProfile = new MockEnvironment();
         localProfile.setActiveProfiles("local");
-        assertThat(config.postImageStorage(local, profileNone, localProfile))
+        assertThat(config.postImageStorage(local, profileNone, noDelivery, localProfile))
                 .isInstanceOf(LocalDirectoryPostImageStorage.class);
 
         MockEnvironment prod = new MockEnvironment();
         prod.setActiveProfiles("prod");
-        assertThatThrownBy(() -> config.postImageStorage(local, profileNone, prod))
+        assertThatThrownBy(() -> config.postImageStorage(local, profileNone, noDelivery, prod))
                 .isInstanceOf(IllegalStateException.class);
 
         ImageProperties profileSameDir =
                 new ImageProperties(20_000_000L, StorageType.LOCAL, dir.resolve("posts"), null);
-        assertThatThrownBy(() -> config.postImageStorage(local, profileSameDir, localProfile))
+        assertThatThrownBy(() -> config.postImageStorage(local, profileSameDir, noDelivery, localProfile))
                 .isInstanceOf(IllegalStateException.class);
     }
 
     @Test
-    @DisplayName("r2는 공개 프로필 버킷과 같은 버킷이면 기동을 거부하고, 다른 버킷이면 비공개 저장소를 만든다(네트워크 없음)")
-    void r2MustBeDistinctFromProfileBucket() throws Exception {
+    @DisplayName("r2: 앱 전달이 꺼진 채 프로필과 같은 버킷이면 기동을 거부하고, 다른 버킷이면 비공개 저장소를 만든다(네트워크 없음)")
+    void sharedBucketNeedsAppDelivery() throws Exception {
         R2 profileBucket = r2("agrihungry-public");
         ImageProperties profileR2 = new ImageProperties(20_000_000L, StorageType.R2, null, profileBucket);
 
         PostImageProperties same = new PostImageProperties(StorageType.R2, null, r2("agrihungry-public"), API, null);
-        assertThatThrownBy(() -> config.postImageStorage(same, profileR2, new MockEnvironment()))
+        assertThatThrownBy(() -> config.postImageStorage(same, profileR2, noDelivery, new MockEnvironment()))
                 .isInstanceOf(IllegalStateException.class)
                 .satisfies(e -> assertThat(e.getMessage()).doesNotContain(SECRET));
 
         PostImageProperties distinct =
                 new PostImageProperties(StorageType.R2, null, r2("agrihungry-private"), API, null);
-        PostImageStorage storage = config.postImageStorage(distinct, profileR2, new MockEnvironment());
+        PostImageStorage storage = config.postImageStorage(distinct, profileR2, noDelivery, new MockEnvironment());
         assertThat(storage).isInstanceOf(R2PostImageStorage.class);
         assertThat(storage.configured()).isTrue();
         ((AutoCloseable) storage).close();
+
+        // 단일 비공개 버킷: 앱 전달이 켜져 있으면 같은 버킷을 허용한다.
+        PostImageStorage shared =
+                config.postImageStorage(same, profileR2, new ImageDeliveryProperties(API), new MockEnvironment());
+        assertThat(shared).isInstanceOf(R2PostImageStorage.class);
+        ((AutoCloseable) shared).close();
     }
 
     @Test
@@ -101,7 +108,7 @@ class PostImageConfigTest {
     void r2Validated() {
         R2 missingKey = new R2(ACCOUNT, null, "agrihungry-private", null, SECRET, null, null, null, null);
         PostImageProperties props = new PostImageProperties(StorageType.R2, null, missingKey, API, null);
-        assertThatThrownBy(() -> config.postImageStorage(props, profileNone, new MockEnvironment()))
+        assertThatThrownBy(() -> config.postImageStorage(props, profileNone, noDelivery, new MockEnvironment()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .satisfies(e -> assertThat(e.getMessage()).doesNotContain(SECRET));
         assertThat(props.toString()).doesNotContain(SECRET);

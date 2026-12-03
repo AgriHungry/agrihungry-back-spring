@@ -10,7 +10,7 @@
 | 형식·크기 | JPEG·PNG·WebP(시그니처 판정), 장당 20,000,000바이트(`app.image.max-bytes`, 프로필과 공용) |
 | 게시글당 | 최대 5장(P-4·P-5 파서) |
 | 임시 보관 | 업로드 후 24시간(`expires_at`). 만료 = 없음(404) |
-| 저장소 | 비공개 R2 버킷. 공개 프로필 버킷과 같은 엔드포인트·버킷이면 기동 거부. 객체를 공개 URL로 노출하지 않는다 |
+| 저장소 | 비공개 R2 버킷. 객체를 공개 URL로 노출하지 않는다. 프로필과 같은 엔드포인트·버킷은 앱 전달(`app.image-delivery.base-url`)일 때만 허용, 아니면 기동 거부 |
 | 소유자 | `post_image.member_id`(MySQL). HttpSession·쿠키 없음, Bearer만 |
 
 ## 2. 데이터
@@ -22,7 +22,7 @@
 | 임시 | NULL | NULL | 업로드+24h | `PRIVATE` |
 | 첨부 | 글 id | 1~5 | NULL | `PRIVATE` 또는 `LEGACY_PUBLIC` |
 
-- `LEGACY_PUBLIC`: 이 마이그레이션 이전 행(기본값). URL은 기존대로 `app.community.image-base-url` + `object_key`. 삭제 대기열 대상이 아니다.
+- `LEGACY_PUBLIC`: 이 마이그레이션 이전 행(기본값). URL은 `app.community.image-base-url` + `object_key`, 앱 전달을 켜면 content 경로(§3). 삭제 대기열 대상이 아니다.
 - `PRIVATE`: `member_id`·`content_type`·`byte_size` 필수(CHECK). URL은 API 경로(§3).
 - `post_image_cleanup`: 비공개 버킷 객체 삭제 대기열. `object_key` 유일, `reason`(`UPLOAD_PENDING`·`CANCELLED`·`DETACHED`·`EXPIRED`), `attempts`, `next_attempt_at`, `last_error`(예외 클래스명만).
 
@@ -33,7 +33,7 @@
 | P-3 | POST `/post-images` multipart `file` | 본인 | 201 `{imageId,url,expiresAt}` + `Location`(= `url` = 미리보기 경로). 400 `INVALID_IMAGE`, 413 `IMAGE_TOO_LARGE`, 503 `IMAGE_STORAGE_UNAVAILABLE`(꺼짐·저장 실패) |
 | P-9 | DELETE `/post-images/{imageId}` | 업로더 | 204. 남의 것·없음·만료 404 `IMAGE_NOT_FOUND`, 첨부됨 409 `IMAGE_ALREADY_ATTACHED` |
 | 미리보기 | GET `/post-images/{imageId}/preview` | 업로더 | 만료 전 임시만 200 바이트, `private, no-store`. 그 외 404 |
-| 공개 읽기 | GET `/post-images/{imageId}/content` | 없음 | 살아 있는 글에 첨부된 `PRIVATE`만 200. `public, no-cache` + `ETag "pi-{id}"`(304도 DB 확인 후). 임시·삭제된 글·레거시 404 |
+| 공개 읽기 | GET `/post-images/{imageId}/content` | 없음 | 살아 있는 글에 첨부된 `PRIVATE`만 200(앱 전달이 켜지면 `LEGACY_PUBLIC` 첨부도, 프로필 저장소에서 시그니처 판정 후). `public, no-cache` + `ETag "pi-{id}"`(304도 DB 확인 후). 임시·삭제된 글 404 |
 | P-4/P-5 | `imageIds` | 작성자 | 현재 첨부(유지·재배치) 또는 본인 만료 전 임시(새 첨부). 그 외 404, 글 변경 전체 롤백 |
 
 - 바이트 응답: DB의 `content_type`, `Content-Length`=`byte_size`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Content-Disposition: inline`, `Cross-Origin-Resource-Policy: cross-origin`.
@@ -65,4 +65,4 @@
 - 회원당 동시 임시 업로드 수·업로드 빈도 제한 없음(남용 방지 정책 필요).
 - 이미지 디코딩·EXIF(GPS) 제거 없음.
 - 실패가 계속되는 삭제 항목의 알림·사망 처리 없음(`last_error`·`attempts`로 조회).
-- 실제 R2 버킷(비공개, 공개 접근 끔)·토큰·스테이징 확인은 범위 밖.
+- 실제 R2 버킷(비공개, 공개 접근 끔)·토큰·스테이징 확인은 범위 밖. 단일 버킷 전환 순서·공개 경계: `../deployment/SCRUM-32-private-bucket-delivery.md`.

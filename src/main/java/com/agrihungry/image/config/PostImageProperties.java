@@ -2,17 +2,15 @@ package com.agrihungry.image.config;
 
 import com.agrihungry.image.config.ImageProperties.R2;
 import com.agrihungry.image.config.ImageProperties.StorageType;
-import java.net.URI;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.Locale;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
  * 게시글 이미지(비공개 버킷) 설정(W18, SCRUM-32, D11). 기본은 꺼짐({@link StorageType#NONE})이며 명시적으로 켠다. 이미지 한 장 최대 바이트는
  * {@code app.image.max-bytes}(20,000,000)를 함께 쓴다.
  *
- * @param storage 비공개 게시글 이미지 저장소. {@code local}은 local 프로필 전용, {@code r2}는 프로필 공개 버킷과 다른 버킷이어야 한다
+ * @param storage 비공개 게시글 이미지 저장소. {@code local}은 local 프로필 전용, {@code r2}의 버킷 조건은 {@link PostImageConfig}
  * @param localDirectory local 전용 루트(프로필 디렉터리와 분리 권장)
  * @param r2 r2 전용. 형식·검증은 프로필 버킷과 같다({@link #requireR2()}, 빈 생성 시 검증)
  * @param publicBaseUrl API 서버의 공개 origin(예: {@code https://api.example.com}). 이미지 URL({@code /api/v1/post-images/{id}/content}·
@@ -47,7 +45,7 @@ public record PostImageProperties(
         if (storage == StorageType.LOCAL && localDirectory == null) {
             throw new IllegalArgumentException("app.post-image.storage=local이면 app.post-image.local-directory가 필요합니다.");
         }
-        publicBaseUrl = normalizeBaseUrl(publicBaseUrl);
+        publicBaseUrl = ApiOrigin.normalize(publicBaseUrl, "app.post-image.public-base-url");
         if (storage != StorageType.NONE && publicBaseUrl == null) {
             throw new IllegalArgumentException("app.post-image.storage를 켜면 app.post-image.public-base-url이 필요합니다.");
         }
@@ -61,34 +59,5 @@ public record PostImageProperties(
         }
         r2.validate();
         return r2;
-    }
-
-    private static String normalizeBaseUrl(String value) {
-        if (value == null || value.isBlank()) {
-            return null;
-        }
-        String trimmed = value.strip();
-        while (trimmed.endsWith("/")) {
-            trimmed = trimmed.substring(0, trimmed.length() - 1);
-        }
-        String message =
-                "app.post-image.public-base-url은 호스트가 있는 http(s) origin이어야 하며 경로·userinfo·query·fragment를 둘 수 없습니다.";
-        URI uri;
-        try {
-            uri = URI.create(trimmed);
-        } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException(message);
-        }
-        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
-        String path = uri.getRawPath();
-        if (!(scheme.equals("https") || scheme.equals("http"))
-                || uri.getHost() == null
-                || uri.getRawUserInfo() != null
-                || uri.getRawQuery() != null
-                || uri.getRawFragment() != null
-                || !(path == null || path.isEmpty())) {
-            throw new IllegalArgumentException(message);
-        }
-        return trimmed;
     }
 }

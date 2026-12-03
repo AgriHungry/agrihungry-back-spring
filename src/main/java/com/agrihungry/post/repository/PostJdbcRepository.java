@@ -1,5 +1,6 @@
 package com.agrihungry.post.repository;
 
+import com.agrihungry.image.ProfileImageUrls;
 import com.agrihungry.post.domain.PostFilter;
 import com.agrihungry.post.domain.PostSort;
 import java.sql.ResultSet;
@@ -30,6 +31,7 @@ public class PostJdbcRepository {
     private static final String LIKE_ESCAPE = "!";
 
     private final NamedParameterJdbcTemplate jdbc;
+    private final ProfileImageUrls profileImages;
 
     public record MemberLock(String role, String status) {
         public boolean active() {
@@ -274,7 +276,7 @@ public class PostJdbcRepository {
                 "SELECT p.id, p.category, p.item_id, p.title, p.content,"
                         + " p.edited_at IS NOT NULL AS edited, p.created_at,"
                         + " m.id AS author_id, m.status AS author_status, m.nickname AS author_nickname,"
-                        + " m.profile_image_url AS author_image,"
+                        + " m.profile_image_url AS author_image, m.profile_image_key AS author_image_key,"
                         + " (SELECT COUNT(*) FROM post_daily_view v WHERE v.post_id = p.id) AS view_count,"
                         + " (SELECT COUNT(*) FROM post_like l WHERE l.post_id = p.id) AS like_count,"
                         + " (SELECT COUNT(*) FROM comment c WHERE c.post_id = p.id AND c.deleted_at IS NULL)"
@@ -312,7 +314,7 @@ public class PostJdbcRepository {
                 "SELECT p.id, p.category, p.item_id, p.title, p.content, p.edited_at IS NOT NULL AS edited,"
                         + " p.created_at, p.updated_at,"
                         + " m.id AS author_id, m.status AS author_status, m.nickname AS author_nickname,"
-                        + " m.profile_image_url AS author_image,"
+                        + " m.profile_image_url AS author_image, m.profile_image_key AS author_image_key,"
                         + " (SELECT COUNT(*) FROM post_daily_view v WHERE v.post_id = p.id) AS view_count,"
                         + " (SELECT COUNT(*) FROM post_like l WHERE l.post_id = p.id) AS like_count,"
                         + " (SELECT COUNT(*) FROM comment c WHERE c.post_id = p.id AND c.deleted_at IS NULL)"
@@ -392,12 +394,13 @@ public class PostJdbcRepository {
             rs.getObject("expires_at", LocalDateTime.class),
             rs.getObject("created_at", LocalDateTime.class));
 
-    private static AuthorRow author(ResultSet rs) throws SQLException {
+    private AuthorRow author(ResultSet rs) throws SQLException {
         return new AuthorRow(
                 rs.getLong("author_id"),
                 rs.getString("author_status"),
                 rs.getString("author_nickname"),
-                rs.getString("author_image"));
+                profileImages.read(
+                        rs.getLong("author_id"), rs.getString("author_image_key"), rs.getString("author_image")));
     }
 
     private static String where(PostFilter filter, MapSqlParameterSource params) {

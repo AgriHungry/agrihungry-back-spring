@@ -10,11 +10,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.image.storage.ImageStorage;
 import com.jayway.jsonpath.JsonPath;
+import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -106,6 +108,12 @@ class ProfileImageExposureCrossCheckIntegrationTest {
         @Override
         public void put(String key, byte[] bytes, String contentType) {
             objects.put(key, bytes.clone());
+        }
+
+        @Override
+        public Optional<StoredObject> open(String key) {
+            return Optional.ofNullable(objects.get(key))
+                    .map(bytes -> new StoredObject(new ByteArrayInputStream(bytes), bytes.length));
         }
 
         @Override

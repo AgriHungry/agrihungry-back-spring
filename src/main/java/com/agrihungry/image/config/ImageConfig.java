@@ -20,7 +20,7 @@ import org.springframework.core.env.Profiles;
  * </ul>
  */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(ImageProperties.class)
+@EnableConfigurationProperties({ImageProperties.class, ImageDeliveryProperties.class})
 public class ImageConfig {
 
     @Bean

@@ -1,5 +1,6 @@
 package com.agrihungry.notification.repository;
 
+import com.agrihungry.image.ProfileImageUrls;
 import com.agrihungry.notification.domain.NotificationType;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -27,6 +28,7 @@ public class NotificationJdbcRepository {
     private static final String ACTIVE = "ACTIVE";
 
     private final NamedParameterJdbcTemplate jdbc;
+    private final ProfileImageUrls profileImages;
 
     /** 저장할 알림 한 건. {@code postId}·{@code commentId}는 종류에 따라 null이다. */
     public record NewNotification(
@@ -132,7 +134,7 @@ public class NotificationJdbcRepository {
         List<NotificationRow> rows = jdbc.query(
                 SELECT + " WHERE n.id = :id AND n.recipient_id = :recipient",
                 new MapSqlParameterSource().addValue("id", notificationId).addValue("recipient", recipientId),
-                NotificationJdbcRepository::row);
+                this::row);
         return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
     }
 
@@ -147,7 +149,7 @@ public class NotificationJdbcRepository {
         if (afterCreatedAt != null) {
             params.addValue("afterCreatedAt", afterCreatedAt).addValue("afterId", afterId);
         }
-        return jdbc.query(pageSql(afterCreatedAt != null), params, NotificationJdbcRepository::row);
+        return jdbc.query(pageSql(afterCreatedAt != null), params, this::row);
     }
 
     /** 목록 SQL. 실행 계획 회귀 테스트가 같은 문장을 {@code EXPLAIN}하도록 공개한다. */
@@ -164,18 +166,19 @@ public class NotificationJdbcRepository {
     // notification 인덱스를 역순으로 읽다가 LIMIT에서 멈추도록 조인 순서를 고정하고 actor는 PK로만 찾는다. 회원 수가 적으면 옵티마이저가
     // member 해시 조인을 골라 임시 테이블·filesort가 생기는 것을 실제 MySQL 8.4 EXPLAIN에서 확인했다.
     private static final String SELECT =
-            "SELECT n.id, n.type, n.actor_id, m.status, m.nickname, m.profile_image_url, n.post_id, n.comment_id,"
-                    + " n.read_at, n.created_at"
+            "SELECT n.id, n.type, n.actor_id, m.status, m.nickname, m.profile_image_url, m.profile_image_key,"
+                    + " n.post_id, n.comment_id, n.read_at, n.created_at"
                     + " FROM notification n STRAIGHT_JOIN member m FORCE INDEX (PRIMARY) ON m.id = n.actor_id";
 
-    private static NotificationRow row(ResultSet rs, int rowNum) throws SQLException {
+    private NotificationRow row(ResultSet rs, int rowNum) throws SQLException {
         return new NotificationRow(
                 rs.getLong("id"),
                 NotificationType.valueOf(rs.getString("type")),
                 rs.getLong("actor_id"),
                 rs.getString("status"),
                 rs.getString("nickname"),
-                rs.getString("profile_image_url"),
+                profileImages.read(
+                        rs.getLong("actor_id"), rs.getString("profile_image_key"), rs.getString("profile_image_url")),
                 rs.getObject("post_id", Long.class),
                 rs.getObject("comment_id", Long.class),
                 rs.getObject("read_at", LocalDateTime.class),

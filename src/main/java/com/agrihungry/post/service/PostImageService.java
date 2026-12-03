@@ -4,6 +4,9 @@ import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.image.ImageUploadValidator;
 import com.agrihungry.image.ImageUploadValidator.ValidatedImage;
+import com.agrihungry.image.PublicImageReader;
+import com.agrihungry.image.PublicImageReader.Opened;
+import com.agrihungry.image.config.ImageDeliveryProperties;
 import com.agrihungry.image.storage.ImageStorageException;
 import com.agrihungry.image.storage.PostImageStorage;
 import com.agrihungry.post.config.PostImageUrls;
@@ -44,7 +47,8 @@ import org.springframework.web.multipart.MultipartFile;
  *
  * <h2>읽기</h2>
  *
- * 미리보기는 업로더 본인의 만료 전 임시 업로드만, 공개 읽기는 살아 있는 게시글에 첨부된 비공개 이미지만 매 요청 DB로 확인한 뒤 저장소에서 읽는다. HttpSession은 쓰지 않는다.
+ * 미리보기는 업로더 본인의 만료 전 임시 업로드만, 공개 읽기는 살아 있는 게시글에 첨부된 이미지만 매 요청 DB로 확인한 뒤 저장소에서 읽는다. 레거시 공개 행은 앱 전달
+ * ({@code app.image-delivery.base-url})이 켜졌을 때만 프로필 저장소(과거 공개 버킷)에서 {@link PublicImageReader}로 읽는다. HttpSession은 쓰지 않는다.
  */
 @Slf4j
 @Service
@@ -64,12 +68,14 @@ public class PostImageService {
     private final ImageUploadValidator validator;
     private final PostImageStorage storage;
     private final PostImageUrls urls;
+    private final PublicImageReader publicReader;
+    private final ImageDeliveryProperties delivery;
     private final TransactionTemplate tx;
     private final Clock clock;
 
     public record Uploaded(long imageId, String url, LocalDateTime expiresAt) {}
 
-    /** 저장소 본문과 DB에 기록한 형식·길이. 호출자가 {@code body}를 닫는다. */
+    /** 저장소 본문과 DB에 기록한(레거시는 서버가 판정한) 형식·길이. 호출자가 {@code body}를 닫는다. */
     public record ImageContent(long imageId, InputStream body, String contentType, long length) {}
 
     // ---------------------------------------------------------------- P-3
@@ -151,15 +157,22 @@ public class PostImageService {
         return open(row);
     }
 
-    /** 공개 읽기 판정: 살아 있는(soft delete 안 된) 게시글에 첨부된 비공개 이미지만. 레거시 공개 행은 기존 공개 URL로 제공되므로 여기서는 404. */
+    /** 공개 읽기 판정: 살아 있는(soft delete 안 된) 게시글에 첨부된 이미지만. 레거시 공개 행은 앱 전달이 꺼져 있으면 기존 공개 URL로 제공되므로 여기서는 404. */
     public ImageRow publicImage(long imageId) {
         return images.readable(imageId)
-                .filter(r -> !r.image().temporary() && r.image().privateStorage() && r.postLive())
+                .filter(r ->
+                        !r.image().temporary() && r.postLive() && (r.image().privateStorage() || delivery.enabled()))
                 .map(ReadableImage::image)
                 .orElseThrow(() -> new BusinessException(ErrorCode.IMAGE_NOT_FOUND));
     }
 
+    /** {@link #preview}·{@link #publicImage}가 허용한 행만 연다. */
     public ImageContent open(ImageRow row) {
+        if (!row.privateStorage()) {
+            // 레거시 키는 공개 접두어 뒤에 붙던 값이라 앞 슬래시를 같은 방식으로 버린다(ImageUrlResolver).
+            Opened legacy = publicReader.open(row.objectKey().replaceFirst("^/+", ""));
+            return new ImageContent(row.id(), legacy.body(), legacy.format().contentType(), legacy.length());
+        }
         InputStream body;
         try {
             body = storage.open(row.objectKey()).orElseThrow(() -> {

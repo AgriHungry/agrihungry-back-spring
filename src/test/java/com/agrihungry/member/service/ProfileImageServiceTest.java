@@ -15,12 +15,13 @@ import static org.mockito.Mockito.when;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.image.ImageUploadValidator;
+import com.agrihungry.image.ProfileImageUrls;
+import com.agrihungry.image.config.ImageDeliveryProperties;
 import com.agrihungry.image.config.ImageProperties;
 import com.agrihungry.image.storage.ImageStorage;
 import com.agrihungry.image.storage.ImageStorageException;
 import com.agrihungry.member.repository.ProfileJdbcRepository;
 import com.agrihungry.post.config.CommunityProperties;
-import com.agrihungry.post.config.ImageUrlResolver;
 import java.time.Clock;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
@@ -83,7 +84,8 @@ class ProfileImageServiceTest {
     }
 
     private ProfileImageService service(String baseUrl) {
-        ImageUrlResolver urls = new ImageUrlResolver(new CommunityProperties(List.of(), baseUrl));
+        ProfileImageUrls urls =
+                new ProfileImageUrls(new ImageDeliveryProperties(null), new CommunityProperties(List.of(), baseUrl));
         return new ProfileImageService(profiles, validator, storage, urls, tx, Clock.systemUTC());
     }
 

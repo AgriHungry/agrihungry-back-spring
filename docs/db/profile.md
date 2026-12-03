@@ -35,7 +35,7 @@
 - W19(SCRUM-33, 좋아요·조회 집계): P-7·P-8과 일별 조회 기준선은 SCRUM-63에서 구현됐다(`community.md` §7). 프로필 테스트는 여전히 좋아요 행을 직접 넣는다. 자기 글 좋아요는 현재 허용(가안)이며 `receivedLikeCount`는 그 관계 행을 그대로 센다. `viewCount`는 P-1과 같은 `post_daily_view` 행 수다.
 - W13/M-6 탈퇴 서비스 미구현: 탈퇴 시 좋아요·팔로우 관계 삭제가 아직 없다. 그 전까지 탈퇴 회원이 남긴 좋아요는 P-1 `likeCount`와 똑같이 `receivedLikeCount`에 포함되고, 팔로우 통계는 비활성 상대를 쿼리에서 제외한다. 탈퇴와의 경합은 회원 행 잠금(M-2 `FOR UPDATE`)으로 직렬화하며, 테스트는 `docs/db/follow.md`의 잠금 규칙을 따르는 독립 트랜잭션으로 재현했다.
 - W23(SCRUM-37) 진행 중: 팔로우 통계는 현재 dev의 M-10~M-13 기준과 맞췄다.
-- 프로필 이미지 URL은 저장값(`profile_image_url`)을 그대로 내린다. M-3·M-4는 아래 §6.
+- 프로필 이미지 URL은 저장값(`profile_image_url`)을 그대로 내린다(비공개 버킷 앱 전달이면 §6 규칙). M-3·M-4는 아래 §6.
 
 ## 6. 프로필 이미지 M-3·M-4 (W18, SCRUM-32)
 
@@ -47,7 +47,8 @@
 - 마이그레이션 `V202612011800`: `member.profile_image_key`(서비스가 올린 객체 키, `utf8mb4_bin`). `profile_image_url`은 기존 읽기 경로용으로 같은 트랜잭션에서 함께 채운다. 키가 없는 기존 URL은 서비스 소유가 아니므로 저장소에서 지우지 않는다.
 - 누락·빈 파일과 허용되지 않은 시그니처는 400 `INVALID_IMAGE`로 응답한다. 파일 또는 multipart 한도 초과는 413 `IMAGE_TOO_LARGE`다. 현재 파일 상한은 D11 확정 전까지 20,000,000바이트다. 저장 Content-Type은 JPEG·PNG·WebP 시그니처로 판단한다.
 - 순서: 검증 → 활성 확인(401) → 트랜잭션 밖 업로드(새 키 `profile-images/{memberId}/{UUID}.{ext}`) → 회원 행 `FOR UPDATE`·활성 재확인·갱신 → 커밋 뒤 이전 객체 삭제. 본문 실패(롤백 확정)면 새 객체를 지우고, 커밋 단계 실패(결과 불명)면 지우지 않고 로그만 남긴다. 이전 객체 삭제 실패는 응답에 영향 없이 고아로 기록한다.
-- 저장소 포트 `ImageStorage`(`app.image.storage`, env `IMAGE_STORAGE`). 업로드에는 `COMMUNITY_IMAGE_BASE_URL`도 필요하다. 공개 URL을 만들 수 없거나 저장소가 미설정 또는 쓰기 실패 상태면 503 `IMAGE_STORAGE_UNAVAILABLE`로 응답한다.
+- 비공개 버킷 앱 전달(`app.image-delivery.base-url`): URL은 `{base}/api/v1/profile-images/{memberId}/{UUID}.{ext}`이며 활성 회원의 현재 이미지만 200이다. `profile_image_key`가 있는 기존 행은 모든 읽기 경로에서 이 URL로 내려가고(DB 변경 없음), 키가 없는 URL은 그대로다. 상세: `../deployment/SCRUM-32-private-bucket-delivery.md`.
+- 저장소 포트 `ImageStorage`(`app.image.storage`, env `IMAGE_STORAGE`). 업로드에는 `COMMUNITY_IMAGE_BASE_URL` 또는 `IMAGE_DELIVERY_BASE_URL`도 필요하다. URL을 만들 수 없거나 저장소가 미설정 또는 쓰기 실패 상태면 503 `IMAGE_STORAGE_UNAVAILABLE`로 응답한다.
   - `none`(모든 프로필 기본): 아무 데도 쓰지 않는다.
   - `local`: `local` 프로필 전용(`IMAGE_LOCAL_DIRECTORY`). 다른 프로필에서 선택하면 기동 거부.
   - `r2`: 명시적으로 선택했을 때만. `R2_ACCOUNT_ID`·`R2_BUCKET`·`R2_ACCESS_KEY_ID`·`R2_SECRET_ACCESS_KEY`(선택 `R2_ENDPOINT`)가 모두 유효해야 기동한다. 검증은 바인딩이 아니라 빈 생성 시 하므로 기동 실패 로그에 비밀 값이 찍히지 않고, 설정 `toString`도 키를 가린다.

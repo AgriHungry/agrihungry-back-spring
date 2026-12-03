@@ -2,6 +2,7 @@ package com.agrihungry.post.controller;
 
 import com.agrihungry.auth.security.AuthenticatedMember;
 import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.image.ImageResponses;
 import com.agrihungry.post.dto.PostResponses.UploadedImage;
 import com.agrihungry.post.repository.PostJdbcRepository.ImageRow;
 import com.agrihungry.post.service.PostImageService;
@@ -11,7 +12,6 @@ import java.net.URI;
 import java.time.format.DateTimeFormatter;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.io.InputStreamResource;
-import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -35,10 +35,11 @@ import org.springframework.web.multipart.MultipartFile;
  *   <li>P-3 {@code POST /post-images} multipart {@code file} → 201 {@code {imageId,url,expiresAt}} + {@code Location}(= {@code url}).
  *   <li>P-9 {@code DELETE /post-images/{imageId}} → 204. 업로더 본인의 첨부 전 이미지만. 404 {@code IMAGE_NOT_FOUND}, 409 {@code IMAGE_ALREADY_ATTACHED}.
  *   <li>{@code GET /post-images/{imageId}/preview}: 업로더 본인의 만료 전 임시 업로드 바이트. Bearer 필요, {@code private, no-store}.
- *   <li>{@code GET /post-images/{imageId}/content}: 살아 있는 게시글에 첨부된 이미지 바이트. 공개, 매 요청 DB 확인({@code no-cache} + ETag 재검증).
+ *   <li>{@code GET /post-images/{imageId}/content}: 살아 있는 게시글에 첨부된 이미지 바이트. 공개, 매 요청 DB 확인({@code no-cache} + ETag 재검증). 레거시 공개 행은 앱
+ *       전달({@code app.image-delivery.base-url})일 때만.
  * </ul>
  *
- * 바이트 응답은 DB에 기록한 형식(JPEG·PNG·WebP)만 Content-Type으로 쓰고 {@code nosniff}·{@code sandbox} CSP·inline 파일명을 붙인다.
+ * 바이트 응답은 DB에 기록했거나 서버가 시그니처로 판정한 형식(JPEG·PNG·WebP)만 Content-Type으로 쓰고 {@code nosniff}·{@code sandbox} CSP·inline 파일명을 붙인다.
  */
 @RestController
 @RequestMapping("/api/v1/post-images")
@@ -46,7 +47,6 @@ import org.springframework.web.multipart.MultipartFile;
 public class PostImageController {
 
     private static final String PRIVATE_NO_STORE = "private, no-store";
-    private static final String PUBLIC_REVALIDATE = "public, no-cache";
 
     private final PostImageService images;
 
@@ -96,29 +96,17 @@ public class PostImageController {
         if (request.checkNotModified(etag)) {
             return ResponseEntity.status(HttpStatus.NOT_MODIFIED)
                     .eTag(etag)
-                    .header(HttpHeaders.CACHE_CONTROL, PUBLIC_REVALIDATE)
+                    .header(HttpHeaders.CACHE_CONTROL, ImageResponses.PUBLIC_REVALIDATE)
                     .build();
         }
         ImageContent content = images.open(row);
         return bytes(content)
                 .eTag(etag)
-                .header(HttpHeaders.CACHE_CONTROL, PUBLIC_REVALIDATE)
+                .header(HttpHeaders.CACHE_CONTROL, ImageResponses.PUBLIC_REVALIDATE)
                 .body(new InputStreamResource(content.body()));
     }
 
     private static ResponseEntity.BodyBuilder bytes(ImageContent content) {
-        MediaType type = MediaType.parseMediaType(content.contentType());
-        return ResponseEntity.ok()
-                .contentType(type)
-                .contentLength(content.length())
-                .header("X-Content-Type-Options", "nosniff")
-                .header("Content-Security-Policy", "default-src 'none'; sandbox")
-                .header("Cross-Origin-Resource-Policy", "cross-origin")
-                .header(
-                        HttpHeaders.CONTENT_DISPOSITION,
-                        ContentDisposition.inline()
-                                .filename("image-" + content.imageId() + "." + type.getSubtype())
-                                .build()
-                                .toString());
+        return ImageResponses.ok(content.contentType(), content.length(), "image-" + content.imageId());
     }
 }
