@@ -17,7 +17,7 @@
 #   docker compose --env-file prod.env -f compose.prod.yaml up -d
 #
 # 호스트에 공개하는 포트는 app의 127.0.0.1:8080 하나뿐이다. MySQL(3306)·Redis(6379)는 호스트 포트를 열지 않는다.
-# TLS 종단(80/443)은 별도 리버스 프록시가 맡는다(가이드 참고). 앱을 0.0.0.0에 직접 열지 않는다.
+# TLS 종단(80/443)은 compose.https.yaml의 Caddy가 맡는다(SCRUM-76, 실행은 `bash dc.sh`). 앱을 0.0.0.0에 직접 열지 않는다.
 
 # 로그 파일이 디스크를 채우지 않게 한다(Docker 기본 json-file은 회전하지 않는다). 크기는 보수적 시작값이며 호스트 디스크가 정해지면 조정한다.
 x-logging: &default-logging

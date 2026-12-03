@@ -46,7 +46,7 @@ gen_hex() { openssl rand -hex 24; }
 # 예시 파일에 없는 키를 덮어쓰려 하거나, 채우지 않은 빈 필수 값이 남으면 실패한다(예시와 점검의 어긋남을 드러낸다).
 write_env() {
   local example=deploy/prod.env.example out="$STACK_DIR/prod.env"
-  local allowed_blank=" AUTH_TRUSTED_PROXIES KAMIS_API_KEY "   # 의도적으로 비어 있는 값(예시 파일 주석 참고)
+  local allowed_blank=" AUTH_TRUSTED_PROXIES KAMIS_API_KEY ACME_CA "   # 의도적으로 비어 있는 값(예시 파일 주석 참고)
   local -A ovr=() seen=()
   local db_password redis_password jwt_secret line key k
   local -a unhandled=()
@@ -59,6 +59,7 @@ write_env() {
   ovr[APP_MEM_LIMIT]=768m
   ovr[MYSQL_MEM_LIMIT]=1g
   ovr[REDIS_MEM_LIMIT]=256m
+  ovr[CADDY_MEM_LIMIT]=128m
   ovr[MYSQL_INNODB_BUFFER_POOL_SIZE]=256M
   ovr[REDIS_MAXMEMORY]=128mb
   ovr[DB_PASSWORD]=$db_password

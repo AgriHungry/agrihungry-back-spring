@@ -52,6 +52,19 @@ class ClientIpResolverTest {
     }
 
     @Test
+    @DisplayName("배포 구성(deploy/compose.https.yaml)의 /32 신뢰: Caddy 주소만 믿고 같은 서브넷의 게이트웨이·다른 주소는 믿지 않는다")
+    void httpsDeploymentTrust_onlyProxyAddress() {
+        ClientIpResolver resolver = resolver("10.213.80.2/32");
+
+        assertThat(resolver.resolve(request("10.213.80.2", "198.51.100.7"))).isEqualTo("198.51.100.7");
+        for (String peer : new String[] {"10.213.80.1", "10.213.80.3", "10.213.80.4", "172.18.0.1"}) {
+            assertThat(resolver.resolve(request(peer, "198.51.100.7")))
+                    .as("peer %s", peer)
+                    .isEqualTo(peer);
+        }
+    }
+
+    @Test
     @DisplayName("잘못된 형식(호스트 이름·범위 초과·스코프·괄호·빈 값)은 IP로 보지 않고 직접 연결 주소로 되돌린다(DNS 조회 없음)")
     void malformedForwardedValues_fallBackToSocket() {
         ClientIpResolver resolver = resolver("10.0.0.0/8");

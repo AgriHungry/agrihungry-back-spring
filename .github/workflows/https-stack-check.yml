@@ -1,0 +1,54 @@
+# SCRUM-76: 깨끗한 GitHub-hosted 러너에서 compose.prod.yaml + compose.https.yaml(Caddy)을 가짜 값으로 띄워 프록시 신뢰 경계와 smoke.sh를 점검한다.
+# 사이트 주소는 localhost(Caddy 내부 CA)라 실제 도메인·공개 CA를 쓰지 않는다. 필수 체크가 아니다(paths 필터).
+# 저장소·조직 Secrets는 쓰지 않는다. 단계 구현: scripts/ci/https-stack-check.sh
+name: https-stack-check
+
+on:
+  pull_request:
+    branches: [main, dev]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - deploy/**
+      - scripts/ci/deploy-stack-check.sh
+      - scripts/ci/https-stack-check.sh
+      - .github/workflows/https-stack-check.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: https-stack-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  https-stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build image (Dockerfile)
+        run: bash scripts/ci/https-stack-check.sh build
+
+      - name: Prepare synthetic stack (generated credentials, Caddy overlay)
+        run: bash scripts/ci/https-stack-check.sh prepare
+
+      - name: Start compose stack (MySQL, Redis, app, Caddy with internal CA)
+        run: bash scripts/ci/https-stack-check.sh start
+
+      - name: Verify HTTPS layer and proxy trust boundary
+        run: bash scripts/ci/https-stack-check.sh verify
+
+      - name: Diagnose (service state and masked log tail)
+        if: failure()
+        run: bash scripts/ci/https-stack-check.sh diagnose
+
+      # 이 실행의 compose 프로젝트(agrihungry-https-<run id>-<attempt>)에만 한정한다.
+      - name: Cleanup (this compose project only)
+        if: always()
+        run: |
+          [ -f scripts/ci/https-stack-check.sh ] || exit 0
+          bash scripts/ci/https-stack-check.sh cleanup

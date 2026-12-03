@@ -1,2 +1,5 @@
 /mvnw text eol=lf
 *.cmd text eol=crlf
+# 배포 호스트(Linux)에서 실행·마운트되는 파일
+deploy/** text eol=lf
+scripts/ci/*.sh text eol=lf
