@@ -16,7 +16,8 @@ FAILED=0
 
 step() { printf '\n== %s\n' "$*"; }
 pass() { echo "PASS  $1"; }
-fail() { echo "FAIL  $1"; FAILED=1; }
+# 실패한 시점의 app 로그를 남긴다(뒤 단계가 app 컨테이너를 다시 만들면 사라진다).
+fail() { echo "FAIL  $1"; FAILED=1; bash "$STACK/tools/diagnose.sh" app 40 || true; }
 must() { local name=$1; shift; if "$@"; then pass "$name"; else fail "$name"; echo "중단"; exit 1; fi; }
 check() { local name=$1; shift; if "$@"; then pass "$name"; else fail "$name"; fi; }
 dc() { bash dc.sh "$@"; }
@@ -25,12 +26,16 @@ root_sql() { dc exec -T mysql sh -c 'MYSQL_PWD="$(cat /run/secrets/mysql_root_pa
 flyway_versions() { root_sql "SELECT version FROM flyway_schema_history WHERE success = 1 ORDER BY installed_rank" | tr '\n' ' '; }
 
 app_health() { [[ $(curl -fsS --max-time 3 http://10.213.80.3:8080/actuator/health 2>/dev/null) == *'"status":"UP"'* ]]; }
+# 새로 만든 app이 헬스 UP이 될 때까지. 한 번이라도 재시작·OOM이 있으면 기동 실패이므로 기다리지 않는다(restart: unless-stopped의 충돌 반복).
 wait_app() {
-  for _ in $(seq 1 600); do
+  local deadline=$((SECONDS + 420)) state
+  while ((SECONDS < deadline)); do
     app_health && return 0
+    state=$(docker inspect -f 'oom={{.State.OOMKilled}} restarts={{.RestartCount}}' "$(dc ps -a -q app)") || return 1
+    [[ $state == "oom=false restarts=0" ]] || { echo "      app 기동 실패: $state"; return 1; }
     sleep 1
   done
-  dc logs --no-color --tail 60 app
+  echo "      app이 420초 안에 헬스 UP이 되지 않았다."
   return 1
 }
 
@@ -49,15 +54,16 @@ make_account() { # 이름
 login() { # 이름
   local token cookie
   request POST /api/v1/auth/login -H 'Content-Type: application/json' --data-binary "@$WORK/$1.login"; expect 200 || return 1
-  token=$(jq -r .accessToken "$WORK/body")
-  cookie=$(tr -d '\r' < "$WORK/headers" | grep -i '^set-cookie: refresh_token=' | sed 's/^[^:]*: //; s/;.*//')
+  token=$(jq -r '.accessToken // empty' "$WORK/body") || return 1
+  cookie=$(tr -d '\r' < "$WORK/headers" | grep -i '^set-cookie: refresh_token=' | sed 's/^[^:]*: //; s/;.*//') || return 1
+  [[ -n $token && -n $cookie ]] || return 1
   printf 'Authorization: Bearer %s\n' "$token" > "$WORK/$1.bearer"
   printf 'Cookie: %s\n' "$cookie" > "$WORK/$1.cookie"
 }
 refresh() { printf '{}' > "$WORK/empty"; request POST /api/v1/auth/refresh -H 'Content-Type: application/json' -H "Origin: $ORIGIN" -H "@$WORK/$1.cookie" --data-binary "@$WORK/empty"; expect 200; }
 member_id() { request GET /api/v1/members/me -H "@$WORK/$1.bearer"; expect 200 >&2 && jq -r .memberId "$WORK/body"; }
 upload() { request PUT /api/v1/members/me/profile-image -H "@$WORK/$1.bearer" -F "file=@$WORK/red.png;type=image/png"; }
-upload_ok() { upload "$1"; expect 200 && jq -r .profileImageUrl "$WORK/body" > "$WORK/$1.url"; }
+upload_ok() { upload "$1"; expect 200 && jq -r '.profileImageUrl // empty' "$WORK/body" > "$WORK/$1.url" && grep -q "^$BASE/api/v1/profile-images/" "$WORK/$1.url"; }
 upload_fails_503() { upload "$1"; expect 503 IMAGE_STORAGE_UNAVAILABLE; }
 image_get() { request GET "$1"; }
 url_path() { local url; url=$(<"$WORK/$1.url"); printf '%s' "${url#"$BASE"}"; }
@@ -66,15 +72,40 @@ absent_route() { image_get /api/v1/profile-images/1/00000000-0000-0000-0000-0000
 
 fingerprint() { # 컨테이너 ID·시작 시각(caddy·mysql·redis)과 인증서 일련번호
   local svc
-  for svc in caddy mysql redis; do docker inspect -f "$svc {{.Id}} {{.State.StartedAt}}" "$(dc ps -q "$svc")"; done
-  openssl s_client -connect api.preflight.internal:443 -servername api.preflight.internal </dev/null 2>/dev/null | openssl x509 -noout -serial -fingerprint -sha256
+  for svc in caddy mysql redis; do docker inspect -f "$svc {{.Id}} {{.State.StartedAt}}" "$(dc ps -q "$svc")" || return 1; done
+  # 파이프로 잇지 않는다: x509가 먼저 끝나면 s_client가 SIGPIPE로 실패할 수 있다.
+  openssl s_client -connect api.preflight.internal:443 -servername api.preflight.internal </dev/null > "$WORK/tls.txt" 2>/dev/null || return 1
+  openssl x509 -in "$WORK/tls.txt" -noout -serial -fingerprint -sha256
+}
+
+# 격리 확인. 기동 전에는 해석된 compose 정의를(출력하지 않고 jq 판정만), 기동 뒤에는 실제 컨테이너·네트워크를 본다.
+isolated_definition() {
+  docker compose --env-file prod.env -f compose.prod.yaml -f compose.https.yaml -f compose.test.yaml config --format json \
+    | jq -e '([.networks[] | .internal == true] | length > 0 and all) and ([.services[] | (.ports // []) | length] | add == 0)' >/dev/null
+}
+isolated_runtime() {
+  local label="label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" id ids containers=0 networks=0
+  ids=$(docker ps -aq --filter "$label") || return 1
+  for id in $ids; do
+    [[ $(docker inspect -f '{{len .HostConfig.PortBindings}}' "$id") == 0 ]] || return 1
+    containers=$((containers + 1))
+  done
+  ids=$(docker network ls -q --filter "$label") || return 1
+  for id in $ids; do
+    [[ $(docker network inspect -f '{{.Internal}}' "$id") == true ]] || return 1
+    networks=$((networks + 1))
+  done
+  echo "      컨테이너 $containers개, 네트워크 $networks개"
+  ((containers == 5 && networks == 2))
 }
 
 printf 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mM4oaGBFTEMLQkAgl1GARdiiXUAAAAASUVORK5CYII=' | base64 -d > "$WORK/red.png"
 
 # ---------------------------------------------------------------- 1
 step "1. 이전 커밋의 deploy/로 운영과 같은 상태 기동(APP_IMAGE=이전, 이미지 저장소 none)"
-dc up -d --quiet-pull 2>&1 | tail -n 8 || { dc logs --no-color --tail 40 mysql; exit 1; }
+must "스택 정의: 네트워크 모두 internal, 호스트 게시 포트 없음" isolated_definition
+dc up -d --quiet-pull 2>&1 | tail -n 8
+must "실행 중인 스택: 게시 포트 없음, 네트워크 internal" isolated_runtime
 docker network connect "${COMPOSE_PROJECT_NAME}_edge" "$TOOL_CONTAINER"
 must "이전 앱 헬스 UP" wait_app
 for _ in $(seq 1 30); do
@@ -118,8 +149,9 @@ restore_rehearsal() { # 덤프
   pw=$(openssl rand -hex 24)
   printf 'MYSQL_ROOT_PASSWORD=%s\nMYSQL_DATABASE=agrihungry\n' "$pw" > "$WORK/restore.env"
   docker run -d --name "$name" --network none --memory 700m --env-file "$WORK/restore.env" mysql:8.4 --skip-log-bin >/dev/null || return 1
-  for _ in $(seq 1 300); do
+  for _ in $(seq 1 150); do
     docker exec "$name" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -h127.0.0.1 -uroot -e "SELECT 1"' >/dev/null 2>&1 && break
+    [[ $(docker inspect -f '{{.State.Running}}' "$name") == true ]] || break
     sleep 2
   done
   if gunzip -c "$1" | docker exec -i "$name" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -h127.0.0.1 -uroot agrihungry'; then
@@ -127,7 +159,11 @@ restore_rehearsal() { # 덤프
     [[ $(<"$WORK/restored") == "9 $(root_sql 'SELECT COUNT(*) FROM member') " ]] && rc=0
     echo "      복원본: flyway·회원 수 = $(<"$WORK/restored")"
   fi
-  docker rm -f -v "$name" >/dev/null
+  if ((rc != 0)); then
+    docker inspect -f '      복원 컨테이너: status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' "$name"
+    docker logs --tail 30 "$name" 2>&1 | sed "s/$pw/[REDACTED]/g" | cut -c1-300
+  fi
+  docker rm -f -v "$name" >/dev/null || return 1
   return $rc
 }
 check "일회용 MySQL(네트워크 없음)에 복원, Flyway 9·회원 수 일치" restore_rehearsal "$dump"
@@ -154,15 +190,21 @@ sha_env() { sha256sum prod.env | cut -d' ' -f1; }
 
 original=$(sha_env)
 chmod 644 "$cred"
-rejected() { if image_env "$@" > "$WORK/out" 2>&1; then return 1; fi; no_secret_in "$WORK/out"; }
-check "자격 파일 권한 644는 거부, 값 미출력" rejected apply "$cred"
+# 거부는 기대한 사유여야 한다(스크립트가 다른 이유로 죽은 것을 통과로 세지 않는다).
+rejected() { # 기대하는 사유, image-env 인자...
+  local reason=$1; shift
+  if image_env "$@" > "$WORK/out" 2>&1; then return 1; fi
+  grep -qF -- "$reason" "$WORK/out" || { echo "      기대한 사유가 아니다: $reason"; return 1; }
+  no_secret_in "$WORK/out"
+}
+check "자격 파일 권한 644는 거부, 값 미출력" rejected "권한이 600 또는 400" apply "$cred"
 printf 'R2_ACCOUNT_ID=%s\nR2_ACCESS_KEY_ID=%s\n' "$account" "$access" > "$WORK/partial.cred"
-check "Secret 누락 자격 파일 거부" rejected apply "$WORK/partial.cred"
+check "Secret 누락 자격 파일 거부" rejected "R2_SECRET_ACCESS_KEY 가 없거나" apply "$WORK/partial.cred"
 printf '%s\n' "$secret" > "$WORK/pasted.cred"
-check "키 이름 없이 비밀만 붙여 넣은 파일 거부(내용 미출력)" rejected apply "$WORK/pasted.cred"
+check "키 이름 없이 비밀만 붙여 넣은 파일 거부(내용 미출력)" rejected "허용하지 않는 형식 또는 키" apply "$WORK/pasted.cred"
 printf 'R2_ACCOUNT_ID=%s\nR2_ACCESS_KEY_ID=%s\nR2_SECRET_ACCESS_KEY="%s"\n' "$account" "$access" "$secret" > "$WORK/quoted.cred"
-check "따옴표 붙은 값 거부" rejected apply "$WORK/quoted.cred"
-check "적용 전 prod.env(저장소 none)는 check 실패" rejected check
+check "따옴표 붙은 값 거부" rejected "R2_SECRET_ACCESS_KEY 가 없거나" apply "$WORK/quoted.cred"
+check "적용 전 prod.env(저장소 none)는 check 실패" rejected "FAIL  IMAGE_STORAGE" check
 check "거부된 시도 뒤 prod.env 불변" test "$(sha_env)" = "$original"
 
 chmod 600 "$cred"
@@ -183,10 +225,10 @@ sleep 1
 check "다시 apply해도 같은 결과(중복 줄 없음)" apply_ok
 check "재적용 결과 동일" cmp -s prod.env "$WORK/prod.env.applied"
 printf 'COMMUNITY_IMAGE_BASE_URL=https://old.example.invalid\n' >> prod.env
-check "공개 접두어가 있으면 check 실패" rejected check
+check "공개 접두어가 있으면 check 실패" rejected "FAIL  COMMUNITY_IMAGE_BASE_URL" check
 cp "$WORK/prod.env.applied" prod.env
 printf 'APP_IMAGE_STORAGE=none\n' >> prod.env
-check "relaxed binding override 키가 있으면 check 실패" rejected check
+check "relaxed binding override 키가 있으면 check 실패" rejected "지워야 하는 키: APP_IMAGE_STORAGE" check
 cp "$WORK/prod.env.applied" prod.env
 
 # ---------------------------------------------------------------- 5
@@ -226,9 +268,11 @@ dc up -d --no-deps --pull never app 2>&1 | tail -n 1
 must "틀린 key여도 앱은 기동·헬스 UP(기동 때 R2를 호출하지 않음)" wait_app
 smoke_fails_at_upload() { if bash "$STACK/tools/smoke-profile-image.sh" "$BASE" "$ORIGIN" > "$WORK/bad.log" 2>&1; then return 1; fi; grep -F 'FAIL' "$WORK/bad.log" | sed 's/^/      /'; grep -q 'FAIL  업로드 200.*503 IMAGE_STORAGE_UNAVAILABLE' "$WORK/bad.log"; }
 check "점검이 업로드 503에서 실패" smoke_fails_at_upload
-log_has_failure() { dc logs --no-color app 2>&1 | grep -q 'profile image upload failed'; }
+# 로그는 파일로 받은 뒤 찾는다(grep -q가 먼저 끝나면 pipefail에서 실패로 보이고, 수집 실패는 "없음"으로 보인다).
+app_log() { dc logs --no-color app > "$WORK/app.log" 2>&1 && [[ -s $WORK/app.log ]]; }
+log_has_failure() { app_log && grep -q 'profile image upload failed' "$WORK/app.log"; }
 check "앱 로그에 'profile image upload failed'" log_has_failure
-app_log_clean() { dc logs --no-color app > "$WORK/app.log" 2>&1; ! grep -qF "$secret" "$WORK/app.log"; }
+app_log_clean() { app_log && ! grep -qF "$secret" "$WORK/app.log"; }
 check "앱 로그에 secret access key 없음" app_log_clean
 cp "$WORK/prod.env.applied" prod.env
 sed -i "s|^APP_IMAGE=.*|APP_IMAGE=$NEW_IMAGE|" prod.env
@@ -254,7 +298,14 @@ check "이전 앱: 새 앱에서 만든 세션 재발급 200" refresh later
 check "이전 앱: keep·later 로그인" login keep
 check "이전 앱: later 로그인" login later
 check "이전 앱: 새 가입 201(document_version 컬럼을 모르는 INSERT)" make_account rolled
-check "그 가입의 document_version은 NULL" test "$(root_sql 'SELECT COUNT(*) FROM member_signup_consent WHERE document_version IS NULL')" = "$(root_sql 'SELECT COUNT(*) FROM member_signup_consent')"
+consents_unversioned() {
+  local total unversioned
+  total=$(root_sql 'SELECT COUNT(*) FROM member_signup_consent') || return 1
+  unversioned=$(root_sql 'SELECT COUNT(*) FROM member_signup_consent WHERE document_version IS NULL') || return 1
+  echo "      동의 기록 $total건 중 document_version NULL $unversioned건"
+  [[ $total =~ ^[1-9][0-9]*$ && $unversioned == "$total" ]]
+}
+check "그 가입을 포함해 document_version은 모두 NULL" consents_unversioned
 ignored_unknown() { make_account probe >/dev/null && sed 's/"marketing":false/"marketing":false,"documentVersion":"v1"/; s/probe-/probe2-/; s/"nickname":"probe/"nickname":"prob2/' "$WORK/probe.signup" > "$WORK/probe2.signup" && { request POST /api/v1/members -H 'Content-Type: application/json' --data-binary "@$WORK/probe2.signup"; expect 201; }; }
 check "이전 앱은 documentVersion 필드를 무시하고 201" ignored_unknown
 stored_url_kept() { request GET /api/v1/members/me -H "@$WORK/keep.bearer"; expect 200 && [[ $(jq -r .profileImageUrl "$WORK/body") == "$(<"$WORK/keep.url")" ]]; }

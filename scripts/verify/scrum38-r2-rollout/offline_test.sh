@@ -3,6 +3,7 @@
 #   - image-env.sh: 가짜 비밀로 거부·적용·재적용·점검. 컨테이너 점검은 dc.sh 대역.
 #   - compose 해석: 적용한 prod.env의 이미지 설정이 app 서비스 환경에 들어가는지(`docker compose config`, 데몬 불필요. docker가 없으면 건너뜀).
 #   - smoke-profile-image.sh: 가짜 HTTPS API(fake_api.py)에 대해 통과 1건과 결함 3건.
+#   - run.sh의 인자 거부·정리 실패 보고와 diagnose.sh의 비밀 가림: docker 대역.
 # 실제 앱·compose 기동·R2는 확인하지 않는다(그 범위는 run.sh).
 set -euo pipefail
 umask 077
@@ -166,6 +167,51 @@ check "결함 검출: 교체 뒤 이전 URL이 계속 200" catches stale "교체
 detached_after_failure() { grep -q '정리: 남아 있던 합성 프로필 이미지를 해제했다' "$work/smoke.log" && grep -q DETACHED "$work/api.log"; }
 check "  실패해도 남은 이미지를 해제" detached_after_failure
 check "결함 검출: 다른 바이트" catches corrupt "표시: 인증 없이 200"
+
+# ---------------------------------------------------------------- run.sh 보호 장치·diagnose.sh (docker 대역)
+mkdir "$work/stub"
+cat > "$work/stub/docker" <<'STUB'
+#!/usr/bin/env bash
+# 시험 대역: FAKE_LOG가 없으면 모든 호출이 실패(데몬 접속 불가)한다. 있으면 컨테이너 하나와 그 로그를 흉내 낸다.
+[[ -n ${FAKE_LOG:-} ]] || exit 1
+case $1 in
+  ps) echo s38pf-offline-app-1 ;;
+  logs) cat "$FAKE_LOG" ;;
+esac
+STUB
+chmod +x "$work/stub/docker"
+runner() { PATH="$work/stub:$PATH" bash "$here/run.sh" "$@" > "$work/out" 2>&1; }
+refuses() { # 기대하는 문구, 접두어(빈 값이면 미지정), run.sh 인자...
+  local reason=$1 prefix=$2; shift 2
+  if REHEARSAL_PREFIX=$prefix runner "$@"; then return 1; fi
+  grep -qF -- "$reason" "$work/out" || { cat "$work/out"; return 1; }
+}
+check "run.sh cleanup은 접두어 없이는 거부" refuses "REHEARSAL_PREFIX가 필요" "" cleanup
+check "run.sh는 s38pf- 밖의 접두어 거부" refuses "s38pf-로 시작" "agrihungry" cleanup
+check "docker에 접속할 수 없으면 정리를 성공으로 보고하지 않음" refuses "정리를 확인하지 못했다" "s38pf-offline" cleanup
+
+stack="$work/stack"
+mkdir -p "$stack/deploy/secrets"
+db=$(openssl rand -hex 24); root=$(openssl rand -hex 24)
+printf 'DB_PASSWORD=%s
+' "$db" > "$stack/deploy/prod.env"
+printf '%s
+' "$root" > "$stack/deploy/secrets/mysql_root_password"
+cp "$cred" "$stack/r2.cred"
+printf 'a %s b %s
+c %s %s %s
+Authorization: Bearer eyJhbGciOi.eyJzdWIiOi.c2lnbmF0dXJl
+Cookie: refresh_token=abc.def; Path=/
+kept-line
+'   "$db" "$root" "$secret" "$access" "$account" > "$work/fake.log"
+diagnose() { PATH="$work/stub:$PATH" FAKE_LOG="$work/fake.log" STACK="$1" COMPOSE_PROJECT_NAME=s38pf-offline bash "$here/diagnose.sh" > "$work/out" 2>&1; }
+redacts() {
+  diagnose "$stack" || { cat "$work/out"; return 1; }
+  grep -qx 'kept-line' "$work/out" && ! grep -qF -e "$db" -e "$root" -e "$secret" -e "$access" -e "$account" -e eyJhbGciOi -e 'abc.def' "$work/out"
+}
+check "diagnose.sh: 가짜 비밀·토큰·refresh 쿠키를 가리고 나머지 로그는 출력" redacts
+silent_without_secrets() { if diagnose "$work/no-stack"; then return 1; fi; ! grep -qF -e kept-line -e "$db" "$work/out"; }
+check "diagnose.sh: 가릴 값을 모르면 로그를 출력하지 않음" silent_without_secrets
 
 ((failed == 0)) || { echo "offline_test: 실패 항목이 있다." >&2; exit 1; }
 echo "offline_test: 모든 항목 통과."
