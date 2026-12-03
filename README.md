@@ -4,6 +4,7 @@ AgriHungry 백엔드. 농산물 가격 조회·예측과 커뮤니티 기능을 
 
 - 기술 스택: Java 25 (Temurin) · Spring Boot 4.2 · Maven Wrapper · MySQL 8.4 · Redis 7.4 · Flyway
 - 설계·규칙 문서: Notion `AgriHungry 관통 프로젝트` (35 API 명세 v2, 41 팀 컨벤션)
+- DB 스키마: [통합 ERD](docs/db/erd.md) (원본은 Flyway 마이그레이션)
 - 작업 관리: Jira `SCRUM` 프로젝트
 
 ## 사전 준비
