@@ -136,7 +136,10 @@ $env:AGRIHUNGRY_DEV_API_PROXY_TARGET='http://127.0.0.1:18080'; npm.cmd run dev
 | 중지 전에 끝난 12개 클래스 | 97건: 96건 통과, 실패·오류 0, skipped 1(`RealSamplePriceAcceptanceIntegrationTest`, 표본 경로 미지정) |
 | 그중 Docker 통합 | `PriceApiIntegrationTest` 16, `PriceApiDefaultOffIntegrationTest` 1, `SyntheticPriceAcceptanceIntegrationTest` 1, `PriceDemoServerIntegrationTest` 1 통과 |
 | 그중 비Docker | `PriceReadApiGateTest` 25, `PriceRequestParserTest` 19, `PriceDisplayTest` 14, `PriceControllerWebMvcTest` 7, `PriceReadApiDisabledWebMvcTest` 2, `FrozenRetailSampleTest` 5, `PriceDemoServerDataTest` 5 통과 |
-| **실행되지 않음·미완료** | `PriceQueryServiceTest`(**이 브랜치가 수정**, 컴파일만 확인), `ConfiguredRegionItemAvailabilityTest`, `PriceSchemaTest`(중지 시점에 컨테이너 기동 중) |
+| 중지 뒤 따로 실행한 비Docker 2개 클래스(조정자 지시, 한 클래스씩 `-DargLine=-Xmx384m`) | `PriceQueryServiceTest`(이 브랜치가 수정) 11건, `ConfiguredRegionItemAvailabilityTest` 5건 통과. 두 실행 모두 `BUILD SUCCESS` |
+| **미완료** | `PriceSchemaTest`(중지 시점에 컨테이너 기동 중, 다시 실행하지 않음. 이 브랜치는 스키마를 바꾸지 않았다) |
 | **실행하지 않음** | 전체 `./mvnw verify`, 실제 고정 표본(인수 테스트·시연 서버 모두), `spring-boot:test-run` 명령, FE 계약·화면 연동, GitHub CI(푸시하지 않음) |
+
+합치면 가격 테스트 14개 클래스에서 112건 통과, skipped 1이다. 하나의 `BUILD SUCCESS`로 확인한 결과는 아니다.
 
 중지 뒤 남아 있던 이 실행의 Maven·surefire 프로세스를 종료했고 Testcontainers 컨테이너가 정리되는 것을 확인했다. 실행 전에 있던 컨테이너는 건드리지 않았다.
