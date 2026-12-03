@@ -101,6 +101,11 @@ app:
       enabled: ${POST_IMAGE_MAINTENANCE_ENABLED:true}
       interval: PT1M
       batch-size: 100
+  signup-consent:
+    # 승인·게시·시행이 확인된 가입 문서 묶음 버전(Notion D02). 기본은 비어 있다 = 승인 버전 없음: 버전을 보낸 가입은 400, 안 보낸 가입은 버전 NULL로 저장.
+    document-version: ${SIGNUP_DOCUMENT_VERSION:}
+    # true면 버전 없는 가입을 400으로 거부한다. FE가 버전을 보내는 것을 확인한 뒤에 켠다. 승인 버전 없이 켜면 기동 거부.
+    document-version-required: ${SIGNUP_DOCUMENT_VERSION_REQUIRED:false}
   auth:
     jwt:
       # 폴백 없음: 환경 변수가 없으면 기동하지 않는다. Base64, 디코딩 후 32바이트 이상.

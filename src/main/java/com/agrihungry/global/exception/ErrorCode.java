@@ -52,6 +52,8 @@ public enum ErrorCode {
 
     // 회원
     TERMS_REQUIRED(HttpStatus.BAD_REQUEST, "필수 약관에 동의해야 가입할 수 있습니다."),
+    /** A-3: 가입 문서 버전이 없거나(필수일 때) 승인 버전과 다르다. 코드 이름·상태는 FE 합의 전 잠정이다. */
+    TERMS_VERSION_MISMATCH(HttpStatus.BAD_REQUEST, "가입 문서 버전을 확인할 수 없습니다. 가입 화면을 새로고침해 문서를 다시 확인해 주세요."),
     EMAIL_DUPLICATED(HttpStatus.CONFLICT, "이미 사용 중인 이메일입니다."),
     NICKNAME_DUPLICATED(HttpStatus.CONFLICT, "이미 사용 중인 닉네임입니다."),
     MEMBER_NOT_FOUND(HttpStatus.NOT_FOUND, "회원을 찾을 수 없습니다."),
