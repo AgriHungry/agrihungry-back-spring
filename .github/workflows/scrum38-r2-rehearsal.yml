@@ -1,0 +1,104 @@
+# SCRUM-38: R2 프로필 이미지 배포 전 격리 리허설. 깨끗한 GitHub-hosted runner에서 b03d965(이전)·632a69d(대상) 두 커밋의 앱 이미지를 만들고,
+# 적용·업그레이드 → 가짜 R2 수명주기 → 이전 앱 롤백(새 Flyway 이력) → 재전진 → DB 복원을 실행한다. 운영 배포·롤백의 증거가 아니다.
+# 부하가 커서 필수 체크가 아니고, 리허설 파일을 바꾸는 dev 대상 PR과 수동 실행에서만 돈다(수동 실행은 이 파일이 기본 브랜치에 있어야 보인다).
+# 저장소·조직 Secrets는 쓰지 않는다. 모든 자격 증명·R2는 실행마다 만드는 가짜이고, 스택은 internal 네트워크에만 붙으며 호스트 포트를 게시하지 않는다.
+# 러너의 설치 서비스(MySQL 등)는 쓰지 않는다. 외부 접속은 checkout, 이미지 pull·빌드(apt·Maven), 아티팩트 업로드뿐이다.
+# 단계 구현: scripts/verify/scrum38-r2-rollout/ (run.sh)
+name: scrum38-r2-rehearsal
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [dev]
+    paths:
+      - .github/workflows/scrum38-r2-rehearsal.yml
+      - scripts/verify/scrum38-r2-rollout/**
+      - deploy/image-env.sh
+      - deploy/smoke-profile-image.sh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scrum38-r2-rehearsal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    env:
+      OLD_SHA: b03d9658b52e58ad1f9c24ab424a38ab65929af4
+      NEW_SHA: 632a69d6e0d51181b3e5df06d0bcb9bc0a4b780d
+      REHEARSAL_PREFIX: s38pf-gh-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      # 점검 스크립트는 PR head(수동 실행은 선택한 ref)의 것이다. 두 대상 커밋을 꺼내려면 전체 이력이 필요하다.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Offline checks (no containers)
+        timeout-minutes: 5
+        shell: bash # pipefail: 없으면 tee가 실패를 가린다
+        run: |
+          mkdir -p "$RUNNER_TEMP/evidence"
+          bash scripts/verify/scrum38-r2-rollout/offline_test.sh 2>&1 | tee "$RUNNER_TEMP/evidence/offline.log"
+
+      # run.sh 안의 제한(빌드 각 15분, 시나리오 25분)이 먼저 걸려 증거 수집과 정리가 돌게 한다.
+      - name: Rehearsal (build two commits, upgrade, fake R2, rollback, roll forward, restore)
+        timeout-minutes: 65
+        shell: bash
+        run: bash scripts/verify/scrum38-r2-rollout/run.sh 2>&1 | tee "$RUNNER_TEMP/evidence/rehearsal.log"
+
+      - name: Runner evidence (memory, disk, kernel OOM)
+        if: failure() || cancelled()
+        shell: bash
+        run: |
+          {
+            free -m
+            df -h /
+            docker system df
+            echo "--- kernel OOM"
+            sudo dmesg | grep -iE 'out of memory|oom-kill|killed process' | tail -n 20 || echo "OOM 기록 없음"
+          } 2>&1 | tee "$RUNNER_TEMP/evidence/runner.log"
+
+      # run.sh가 중간에 강제 종료돼도 이 실행의 접두어 자원만 지우고, 남으면 실패한다.
+      - name: Cleanup (this run's prefix only)
+        if: always()
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          [ -f scripts/verify/scrum38-r2-rollout/run.sh ] || exit 0
+          mkdir -p "$RUNNER_TEMP/evidence"
+          bash scripts/verify/scrum38-r2-rollout/run.sh cleanup 2>&1 | tee "$RUNNER_TEMP/evidence/cleanup.log"
+
+      - name: Summary
+        if: always()
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/evidence/rehearsal.log"
+          {
+            echo "### SCRUM-38 R2 rehearsal"
+            echo "- old: \`$OLD_SHA\`"
+            echo "- new: \`$NEW_SHA\`"
+            echo '```'
+            if [ -f "$log" ]; then
+              grep -E '^(== |PASS|FAIL|중단|scenario:|점검 결과|남은 )' "$log" || true
+              grep -q '^점검 결과' "$log" || echo "점검 결과 줄 없음: 중간에 끊긴 실행이다(통과 아님)."
+            else
+              echo "리허설이 실행되지 않았다."
+            fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # 로그의 자격 증명은 모두 이 실행에서 만든 가짜 값이며, 컨테이너 로그는 diagnose.sh가 가린 것이다.
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: scrum38-r2-rehearsal-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/evidence/
+          if-no-files-found: warn
+          retention-days: 14
