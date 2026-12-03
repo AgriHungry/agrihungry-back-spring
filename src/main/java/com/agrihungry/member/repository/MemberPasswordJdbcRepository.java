@@ -8,7 +8,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 /**
- * 비밀번호 변경(M-5) SQL. 엔티티 변경 감지 대신 필요한 컬럼만 즉시 갱신해, 함께 커밋된 프로필 수정·탈퇴를 낡은 값으로 덮어쓰지 않는다. {@code password_hash}를 쓰는
+ * 비밀번호 변경(M-5)·재설정(A-12) SQL. 엔티티 변경 감지 대신 필요한 컬럼만 즉시 갱신해, 함께 커밋된 프로필 수정·탈퇴를 낡은 값으로 덮어쓰지 않는다. {@code password_hash}를 쓰는
  * 문장은 반드시 같은 문장에서 {@code auth_version}을 올린다.
  */
 @Repository
@@ -37,11 +37,38 @@ public class MemberPasswordJdbcRepository {
                 .findFirst();
     }
 
+    public record ResetTarget(long memberId, int authVersion) {}
+
+    /** A-10 대상: 정규화한 이메일의 활성 회원 중 비밀번호가 있는 계정. 비밀번호 없는(소셜 전용) 계정 제외는 잠정 결정이다. */
+    public Optional<ResetTarget> findResetTarget(String normalizedEmail) {
+        return jdbc
+                .query(
+                        "SELECT id, auth_version FROM member"
+                                + " WHERE active_email = ? AND status = ? AND password_hash IS NOT NULL",
+                        (rs, i) -> new ResetTarget(rs.getLong("id"), rs.getInt("auth_version")),
+                        normalizedEmail,
+                        MemberStatus.ACTIVE.name())
+                .stream()
+                .findFirst();
+    }
+
     /** 활성 회원의 버전이 {@code expectedAuthVersion}일 때만 해시를 바꾸고 버전을 1 올린다. 반환은 갱신한 행 수(0 또는 1). */
     public int replacePassword(long memberId, int expectedAuthVersion, String newHash, LocalDateTime now) {
         return jdbc.update(
                 "UPDATE member SET password_hash = ?, auth_version = auth_version + 1, updated_at = ?"
                         + " WHERE id = ? AND status = ? AND auth_version = ?",
+                newHash,
+                now,
+                memberId,
+                MemberStatus.ACTIVE.name(),
+                expectedAuthVersion);
+    }
+
+    /** A-12. {@link #replacePassword}와 같은 조건에 더해, 비밀번호가 있는 계정만 바꾼다(재설정으로 최초 비밀번호를 만들지 않는다). */
+    public int resetPassword(long memberId, int expectedAuthVersion, String newHash, LocalDateTime now) {
+        return jdbc.update(
+                "UPDATE member SET password_hash = ?, auth_version = auth_version + 1, updated_at = ?"
+                        + " WHERE id = ? AND status = ? AND auth_version = ? AND password_hash IS NOT NULL",
                 newHash,
                 now,
                 memberId,

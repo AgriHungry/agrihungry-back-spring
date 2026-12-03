@@ -24,6 +24,7 @@ import org.springframework.stereotype.Component;
  *   <li>A-4 로그인: 실패 횟수를 정규화한 이메일 5회/15분, IP 30회/15분으로 센다. 하나라도 넘으면 제한한다(ANY). 이메일이 없는 계정도 같은 규칙이다.
  *   <li>A-1·A-2 가용성 조회: IP 30회/분을 함께 쓴다.
  *   <li>M-5 현재 비밀번호 확인(잠정 값, D04 범위 밖): 로그인과 같은 한도를 회원 5회/15분·IP 30회/15분으로 쓰되 키를 분리해 로그인 카운터에 영향을 주지 않는다.
+ *   <li>A-10 재설정 코드 발급: 이메일 3회/15분·IP 20회/시간, 이메일당 재발급 간격 60초. 대상 여부와 관계없이 센다.
  * </ul>
  *
  * <p>로그인은 비밀번호 검증 <b>전에</b> 두 카운터를 한 스크립트로 원자적으로 확인·예약하고, 성공하면 되돌린다. 그래서 동시 요청이 검증 전에 한꺼번에 통과해 한도를
@@ -66,6 +67,28 @@ public class AuthRateLimiter {
             return c
             """;
 
+    public static final int RESET_EMAIL_LIMIT = 3;
+    public static final Duration RESET_EMAIL_WINDOW = Duration.ofMinutes(15);
+    public static final int RESET_IP_LIMIT = 20;
+    public static final Duration RESET_IP_WINDOW = Duration.ofHours(1);
+    public static final Duration RESET_RESEND_INTERVAL = Duration.ofSeconds(60);
+
+    /**
+     * KEYS: email, ip, resend. ARGV: emailLimit, ipLimit, emailTtl, ipTtl, now(ms), resendMillis, resendTtl(초). 0 통과(셋 다 기록), -1 이메일 초과, -2
+     * IP 초과, 양수는 재발급 간격의 남은 ms. 거부하면 아무것도 바꾸지 않는다.
+     */
+    private static final String RESERVE_RESET = """
+            if tonumber(redis.call('GET', KEYS[1]) or '0') >= tonumber(ARGV[1]) then return -1 end
+            if tonumber(redis.call('GET', KEYS[2]) or '0') >= tonumber(ARGV[2]) then return -2 end
+            local wait = tonumber(redis.call('GET', KEYS[3]) or '0') - tonumber(ARGV[5])
+            if wait > 0 then return wait end
+            if redis.call('INCR', KEYS[1]) == 1 then redis.call('EXPIRE', KEYS[1], ARGV[3]) end
+            if redis.call('INCR', KEYS[2]) == 1 then redis.call('EXPIRE', KEYS[2], ARGV[4]) end
+            redis.call('SET', KEYS[3], tonumber(ARGV[5]) + tonumber(ARGV[6]), 'EX', ARGV[7])
+            return 0
+            """;
+
+    private static final RedisScript<Long> RESERVE_RESET_SCRIPT = new DefaultRedisScript<>(RESERVE_RESET, Long.class);
     private static final RedisScript<Long> RESERVE_SCRIPT = new DefaultRedisScript<>(RESERVE, Long.class);
     private static final RedisScript<Long> REFUND_SCRIPT = new DefaultRedisScript<>(REFUND, Long.class);
     private static final RedisScript<Long> COUNT_SCRIPT = new DefaultRedisScript<>(COUNT, Long.class);
@@ -140,6 +163,45 @@ public class AuthRateLimiter {
         }
         if (count > AVAILABILITY_IP_LIMIT) {
             throw new RateLimitExceededException(secondsLeft(window, bucket));
+        }
+    }
+
+    /** A-10 발급을 예약한다(되돌리지 않는다). 한도·간격에 걸리면 429(Retry-After), 저장소 오류면 503. */
+    public void reservePasswordResetCode(String normalizedEmail, String clientIp) {
+        long emailWindow = RESET_EMAIL_WINDOW.toSeconds();
+        long ipWindow = RESET_IP_WINDOW.toSeconds();
+        long emailBucket = bucket(emailWindow);
+        long ipBucket = bucket(ipWindow);
+        String email = digest(normalizedEmail);
+        Long result;
+        try {
+            result = redis.execute(
+                    RESERVE_RESET_SCRIPT,
+                    List.of(
+                            "auth:rl:reset:email:" + emailBucket + ":" + email,
+                            "auth:rl:reset:ip:" + ipBucket + ":" + digest(clientIp),
+                            "auth:rl:reset:resend:" + email),
+                    Integer.toString(RESET_EMAIL_LIMIT),
+                    Integer.toString(RESET_IP_LIMIT),
+                    Long.toString(secondsLeft(emailWindow, emailBucket) + 1),
+                    Long.toString(secondsLeft(ipWindow, ipBucket) + 1),
+                    Long.toString(clock.millis()),
+                    Long.toString(RESET_RESEND_INTERVAL.toMillis()),
+                    Long.toString(RESET_RESEND_INTERVAL.toSeconds() + 1));
+        } catch (DataAccessException e) {
+            throw unavailable("password-reset", e);
+        }
+        if (result == null) {
+            throw new BusinessException(ErrorCode.AUTH_STATE_UNAVAILABLE);
+        }
+        if (result == -1L) {
+            throw new RateLimitExceededException(secondsLeft(emailWindow, emailBucket));
+        }
+        if (result == -2L) {
+            throw new RateLimitExceededException(secondsLeft(ipWindow, ipBucket));
+        }
+        if (result > 0L) {
+            throw new RateLimitExceededException(Math.ceilDiv(result.longValue(), 1000L));
         }
     }
 

@@ -3,7 +3,7 @@
 - 근거: 35 API 명세 v2 §1·§2(A-1~A-14, M-5, M-6, M-15~M-18)와 말미 ‘인증 계약 결정과 후속 확인 (2026-12-02)’(D03·D07·D08)와 15 설계 착수 전 결정 사항의 D03·D07·D08 행(SCRUM-26에서 2026-12-02T12:23Z(UTC)에 두 페이지 모두 재조회), 16 서비스·설계 정책(회원·인증, ERD·DB), 41-5 인증, 41-6 DB 규칙, API·인증 설계 논의(2026-11-24) 결정란
 - 스키마: `src/main/resources/db/migration/V202611301000__create_member.sql`, `V202611301010__create_social_account.sql`
 - 검증: `src/test/java/com/agrihungry/member/domain/MemberSchemaTest.java` (Testcontainers MySQL 8.4 + Flyway)
-- 승인된 인증 계약(비밀번호 규칙·이메일 인증 코드·비밀번호 변경·전체 로그아웃, SCRUM-26): **§3**. §3의 비밀번호 변경(M-5)은 **구현되었다**(§3.4.1, 응답 형태와 시도 제한은 개발용 잠정 기본값). 재설정(A-10~A-12)·전체 로그아웃·이메일 인증 코드는 **승인된 계약일 뿐 구현되지 않았다**. 구현 여부는 §3.1의 ‘현재 코드’ 열로 구분하고, §3 안에서 ‘승인’·‘추론’·‘제안’·‘현재 코드’를 구분해 표시한다(승인되지 않은 세부 의미·이름·상태 코드는 확립된 계약이 아니다).
+- 승인된 인증 계약(비밀번호 규칙·이메일 인증 코드·비밀번호 변경·전체 로그아웃, SCRUM-26): **§3**. §3의 비밀번호 변경(M-5)은 **구현되었다**(§3.4.1, 응답 형태와 시도 제한은 개발용 잠정 기본값). 비밀번호 재설정(A-10~A-12)은 **서버 흐름이 구현되었으나 운영 메일 어댑터가 없어 A-10이 503으로 닫혀 있다**(§3.11. 그 앞 절의 재설정 ‘미구현’ 서술은 §3.11이 대신한다). 전체 로그아웃과 그 밖의 이메일 인증 코드 흐름(A-13·A-14·M-17·M-18)은 **구현되지 않았다**. 구현 여부는 §3.1의 ‘현재 코드’ 열로 구분하고, §3 안에서 ‘승인’·‘추론’·‘제안’·‘현재 코드’를 구분해 표시한다(승인되지 않은 세부 의미·이름·상태 코드는 확립된 계약이 아니다).
 
 ## 1. MySQL ERD
 
@@ -589,3 +589,51 @@ Allowlist 방식이다. 세션이 Redis에 없으면 인증을 거부한다. 서
 
 회귀
 - 기존 `AuthIntegrationTest`·`RedisFailureTest`·`MemberSignupIntegrationTest`·`MemberInputPolicyTest`가 계속 통과
+
+### 3.11 비밀번호 재설정 구현 (A-10~A-12, SCRUM-26)
+
+> **차단 항목: 운영에서 사용할 수 없다.** 저장소의 배포 계약(`application*.yml`, `.env.example`, `deploy/`)에 메일 발송 설정이 없어 운영 메일 어댑터를 만들지 않았다. 기본 구현 `UnconfiguredPasswordResetMailer`는 A-10을 이메일과 무관하게 503 `PASSWORD_RESET_UNAVAILABLE`로 닫고, 요청 제한·코드를 포함해 어떤 상태도 만들지 않는다. 로그로 코드를 내보내는 대체 수단은 없다. 해제하려면 발송 서비스·자격 증명·발신 주소를 정하고 `PasswordResetMailer`를 구현해 그 빈이 기본 빈을 대신하게 해야 한다. 외부 메일은 보낸 적이 없다.
+
+**API** (`/api/v1/auth/password-reset`, 공개, `application/json`, 성공 응답 `Cache-Control: no-store`, 쿠키를 읽거나 바꾸지 않음)
+
+| API | 요청 | 성공 | 오류 |
+| --- | --- | --- | --- |
+| A-10 `POST /codes` | `{email}` | 202 `{expiresIn:300}` | 400 `INVALID_INPUT`, 429 `TOO_MANY_REQUESTS`+`Retry-After`, 503 `PASSWORD_RESET_UNAVAILABLE`(발송 수단 없음, 전역), 503 `AUTH_STATE_UNAVAILABLE` |
+| A-11 `POST /verifications` | `{email, code}`(숫자 6자리) | 200 `{resetToken, expiresIn:600}` | 400 `INVALID_INPUT`(형식, 실패 횟수에 넣지 않음), 400 `RESET_CODE_INVALID`, 400 `RESET_CODE_EXPIRED`, 503 `AUTH_STATE_UNAVAILABLE` |
+| A-12 `PATCH` | `{resetToken, newPassword}` | 204. 새 자격 증명 없음, 다시 로그인 | 400 `INVALID_INPUT`(**토큰 소비 전**), 400 `RESET_TOKEN_INVALID`, 503 `AUTH_STATE_UNAVAILABLE`, 503 `PASSWORD_RESET_OUTCOME_UNKNOWN` |
+
+**A-10 계정 존재 비노출**
+- 대상은 활성이고 `password_hash`가 있는 회원이다. 없는 이메일·탈퇴·비밀번호 없는(소셜 전용) 계정도 같은 제한, 같은 조회, 같은 Redis 저장, 같은 202를 거친다. 이들의 코드는 어떤 입력과도 일치하지 않고 발송하지 않는다.
+- 발송은 요청 스레드 밖(스레드 2, 대기열 100, 재시도·영속화 없음)에서 한다. 수신자별 발송 실패는 항상 같은 202다. 전역 503(발송 수단 없음)과는 다른 경우다.
+- 대기열 거절과 `NotDeliveredException`(전달되지 않은 것이 확실)은 **그 발급의 코드만** 무효화한다. 더 새로운 코드는 건드리지 않는다. 키·만료·실패 횟수는 남겨 대상이 아닌 이메일과 A-11 응답이 같다. 재발급 간격·발급 횟수는 되돌리지 않는다. 그 밖의 발송 예외는 전달 여부를 모르므로 코드를 유지한다. 무효화 저장이 실패하거나 프로세스가 종료되면 코드는 만료까지 남는다.
+
+**상태와 제한** (시간은 주입한 `Clock`, Redis 오류·결과 없음은 503)
+
+| 항목 | 값·동작 |
+| --- | --- |
+| 발급 제한(D04) | 이메일 3회/15분, IP 20회/시간(고정 창, 대상 여부 무관, 되돌리지 않음). 이메일당 재발급 간격 60초. 거부한 요청은 세지 않음 |
+| 코드 | `SecureRandom` 6자리, 5분. Redis에는 `HMAC-SHA256(하위 키, 이메일 해시:코드)`만 저장. 하위 키는 `JWT_SECRET`에서 용도 라벨로 파생(새 환경 변수 없음, 서명 키를 바꾸면 진행 중 코드는 무효) |
+| 실패 한도(D07) | 발급 코드 1건당 5회, 5번째 실패에 폐기. 새 코드는 0회부터이며 이전 코드를 덮어씀 |
+| `RESET_CODE_EXPIRED` | 발급 5분 뒤부터 10분까지(키 보존 기간). 입력한 코드의 맞고 틀림과 무관. 그 뒤 키가 사라지면 `RESET_CODE_INVALID` |
+| 증명(`resetToken`) | 256비트 난수, 저장은 SHA-256 키. 10분, 1회용(Lua 읽고 삭제). **회원 id와 코드 발급 시점의 `auth_version`에 묶음** |
+| Redis 키 | `auth:pwreset:code:<이메일 SHA-256>`, `auth:pwreset:proof:<토큰 SHA-256>`, `auth:rl:reset:email:…`·`auth:rl:reset:ip:…`·`auth:rl:reset:resend:…`. 원문 이메일·코드·토큰은 저장·기록하지 않음 |
+
+**A-12 처리와 실패 경계**
+1. 입력 검증(§3.2 규칙) → 증명 원자 소비 → bcrypt(트랜잭션 밖) → `UPDATE … SET password_hash, auth_version+1 WHERE id AND status='ACTIVE' AND auth_version=<증명의 값> AND password_hash IS NOT NULL` → 커밋.
+2. 커밋 시점에 이전 버전의 모든 access·refresh가 거부된다. Redis 세션 일괄 삭제는 하지 않는다(M-5와 같이 버전 비교 + TTL).
+3. 증명 발급 뒤 M-5 변경·다른 재설정·탈퇴가 있었으면 0행이라 `RESET_TOKEN_INVALID`이고 새 비밀번호를 덮어쓰지 않는다. 같은 이메일로 다시 가입한 계정에도 쓸 수 없다.
+4. 소비한 증명은 커밋 전 실패에도 되살리지 않는다. 커밋 호출 실패는 `PASSWORD_RESET_OUTCOME_UNKNOWN`이며 재실행하지 않는다. 커밋이 적용됐다면 먼저 발급해 둔 다른 증명도 버전 조건 때문에 무효다. **적용되지 않았다면** 아직 소비하지 않은 다른 증명은 만료까지 유효하다(정상 동작).
+
+**잠정 결정·확인 대기**
+- 소셜 전용 계정 제외(§3.8-5)는 잠정이다.
+- 증명의 `auth_version` 조건은 §3.5의 ‘조건 없는 UPDATE’ 제안 대신 택했다(§3.8-22).
+- `RESET_CODE_INVALID`·`RESET_CODE_EXPIRED` 이름은 SCRUM-26 검토에서 전달받은 API v2 명칭이다. 이 작업에서 API v2 원문은 다시 조회하지 않았다. HTTP 400, 시도 소진·무효를 `INVALID`로 합치는 것, 10분 보존, `PASSWORD_RESET_UNAVAILABLE`·`PASSWORD_RESET_OUTCOME_UNKNOWN`·`AUTH_STATE_UNAVAILABLE`의 이름·상태는 잠정이다.
+- ‘실패 5회’의 범위, 5분·60초·10분 기준 시각(§3.8-18), 재발급 간격 거부의 429, 발송 실패 처리(§3.8-14: 간격 표식 유지)는 공동 확인 대상이다.
+
+**한계**
+- 일 단위 발급 상한과 고정 시간창 경계의 제한 정책은 운영 검토 대상이다.
+- A-11에는 별도 IP 제한이 없다. 운영 전에 추가 요청 제한과 모니터링을 검토한다.
+- 프록시 신뢰 설정이 없으면 IP 한도는 프록시 하나로 합산된다.
+- 응답 시간의 동일성은 코드 구조로만 맞췄고 측정하지 않았다.
+- 재설정은 `email_verified_at`을 설정하지 않고(§3.8-13) 로그인 실패 카운터를 초기화하지 않는다.
+- 검증: `PasswordResetIntegrationTest`, `PasswordResetUnavailableIntegrationTest`, `PasswordResetDispatcherTest`(Testcontainers MySQL 8.4 + Redis 7.4, 발송은 테스트 전용 메모리 대역).
