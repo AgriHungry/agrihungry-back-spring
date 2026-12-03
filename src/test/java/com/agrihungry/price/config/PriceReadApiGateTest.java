@@ -1,0 +1,127 @@
+package com.agrihungry.price.config;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+
+import com.agrihungry.price.controller.PriceController;
+import com.agrihungry.price.controller.PriceReadApiDisabledController;
+import com.agrihungry.price.repository.PriceActualJdbcRepository;
+import com.agrihungry.price.repository.PriceCatalogJdbcRepository;
+import com.agrihungry.price.service.ConfiguredRegionItemAvailability;
+import com.agrihungry.price.service.PriceQueryService;
+import com.agrihungry.price.service.RegionItemAvailability;
+import java.io.IOException;
+import java.util.List;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.env.YamlPropertySourceLoader;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.core.env.PropertySource;
+import org.springframework.core.io.ClassPathResource;
+
+/**
+ * 가격 조회 API 스위치의 빈 구성과 기동 거부를 실제 조건 평가로 본다(DB 없음, 저장소는 대역). 꺼짐이면 임시 조합 규칙({@link ConfiguredRegionItemAvailability})을 포함한
+ * 조회 빈이 아예 없어야 한다.
+ */
+class PriceReadApiGateTest {
+
+    private final ApplicationContextRunner runner = new ApplicationContextRunner()
+            .withBean(PriceCatalogJdbcRepository.class, () -> mock(PriceCatalogJdbcRepository.class))
+            .withBean(PriceActualJdbcRepository.class, () -> mock(PriceActualJdbcRepository.class))
+            .withUserConfiguration(
+                    PriceReadApiGate.class,
+                    ConfiguredRegionItemAvailability.class,
+                    PriceQueryService.class,
+                    PriceController.class,
+                    PriceReadApiDisabledController.class);
+
+    @Test
+    @DisplayName("기본(값 없음): 조회 빈·임시 조합 규칙 없음, 꺼짐 컨트롤러만")
+    void defaultOff() {
+        runner.withPropertyValues("spring.profiles.active=test").run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).doesNotHaveBean(PriceController.class);
+            assertThat(context).doesNotHaveBean(PriceQueryService.class);
+            assertThat(context).doesNotHaveBean(RegionItemAvailability.class);
+            assertThat(context).hasSingleBean(PriceReadApiDisabledController.class);
+        });
+    }
+
+    @Test
+    @DisplayName("명시적 false도 꺼짐. prod 프로필에서도 기동한다")
+    void explicitFalse() {
+        runner.withPropertyValues("spring.profiles.active=prod", PriceReadApiGate.ENABLED_PROPERTY + "=false")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).doesNotHaveBean(PriceQueryService.class);
+                    assertThat(context).doesNotHaveBean(RegionItemAvailability.class);
+                    assertThat(context).hasSingleBean(PriceReadApiDisabledController.class);
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"test", "local", "local,test", "TRUE"})
+    @DisplayName("local·test 프로필에서 명시적 true: 조회 빈 등록, 꺼짐 컨트롤러 없음")
+    void enabledInDevOrTest(String profilesOrValue) {
+        String profiles = profilesOrValue.equals("TRUE") ? "test" : profilesOrValue;
+        String value = profilesOrValue.equals("TRUE") ? "TRUE" : "true";
+        runner.withPropertyValues("spring.profiles.active=" + profiles, PriceReadApiGate.ENABLED_PROPERTY + "=" + value)
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(PriceController.class);
+                    assertThat(context).hasSingleBean(PriceQueryService.class);
+                    assertThat(context).hasSingleBean(RegionItemAvailability.class);
+                    assertThat(context).doesNotHaveBean(PriceReadApiDisabledController.class);
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"prod", "prod,local", "test,prod", "staging", "default"})
+    @DisplayName("prod가 있거나 local·test가 없으면 true는 기동 실패")
+    void enabledOutsideDevOrTest_fails(String profiles) {
+        runner.withPropertyValues("spring.profiles.active=" + profiles, PriceReadApiGate.ENABLED_PROPERTY + "=true")
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .rootCause()
+                            .isInstanceOf(IllegalStateException.class)
+                            .hasMessageContaining(PriceReadApiGate.ENABLED_PROPERTY);
+                });
+    }
+
+    @Test
+    @DisplayName("프로필이 하나도 없으면 true는 기동 실패")
+    void enabledWithoutProfile_fails() {
+        runner.withPropertyValues(PriceReadApiGate.ENABLED_PROPERTY + "=true")
+                .run(context -> assertThat(context).hasFailed());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"yes", "on", "1", "enabled"})
+    @DisplayName("true/false 외 값은 조건 판정과 어긋날 수 있어 기동 실패")
+    void ambiguousValue_fails(String value) {
+        runner.withPropertyValues("spring.profiles.active=test", PriceReadApiGate.ENABLED_PROPERTY + "=" + value)
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure()).rootCause().hasMessageContaining("true 또는 false");
+                });
+    }
+
+    @Test
+    @DisplayName("저장소의 공통·prod·local 예시 설정은 스위치를 켜지 않는다")
+    void shippedConfigDoesNotEnable() throws IOException {
+        YamlPropertySourceLoader loader = new YamlPropertySourceLoader();
+        for (String file : List.of("application.yml", "application-prod.yml", "application-local.example.yml")) {
+            List<PropertySource<?>> sources = loader.load(file, new ClassPathResource(file));
+            assertThat(sources).as(file).isNotEmpty();
+            for (PropertySource<?> source : sources) {
+                Object value = source.getProperty(PriceReadApiGate.ENABLED_PROPERTY);
+                assertThat(value == null || "false".equalsIgnoreCase(value.toString()))
+                        .as("%s: %s=%s", file, PriceReadApiGate.ENABLED_PROPERTY, value)
+                        .isTrue();
+            }
+        }
+    }
+}
