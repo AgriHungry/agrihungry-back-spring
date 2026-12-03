@@ -39,6 +39,17 @@ public enum ErrorCode {
     PASSWORD_CHANGE_OUTCOME_UNKNOWN(
             HttpStatus.SERVICE_UNAVAILABLE, "비밀번호 변경 결과를 확인할 수 없습니다. 자동으로 다시 시도하지 말고 새 비밀번호로 로그인해 확인해 주세요."),
 
+    /** A-10: 메일 발송 수단이 구성되지 않았다. 이메일과 무관하게 같다. */
+    PASSWORD_RESET_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "비밀번호 재설정을 지금은 사용할 수 없습니다."),
+    /** A-11: 틀림·시도 소진·무효·요청 없음. 코드 이름은 API v2, 400은 잠정이다. */
+    RESET_CODE_INVALID(HttpStatus.BAD_REQUEST, "인증 코드가 올바르지 않습니다."),
+    /** A-11: 5분이 지난 코드. 대상이 아닌 이메일의 요청도 같게 만료된다. */
+    RESET_CODE_EXPIRED(HttpStatus.BAD_REQUEST, "인증 코드가 만료되었습니다. 새 코드를 요청해 주세요."),
+    /** A-12: 없음·만료·사용됨·무효가 된 재설정 토큰. */
+    RESET_TOKEN_INVALID(HttpStatus.BAD_REQUEST, "재설정 정보가 올바르지 않거나 만료되었습니다. 이메일 인증부터 다시 해 주세요."),
+    /** A-12: DB 커밋 호출이 실패해 변경 여부를 알 수 없다. 재설정 토큰은 이미 소비됐다. */
+    PASSWORD_RESET_OUTCOME_UNKNOWN(HttpStatus.SERVICE_UNAVAILABLE, "비밀번호 재설정 결과를 확인할 수 없습니다. 새 비밀번호로 로그인해 확인해 주세요."),
+
     // 회원
     TERMS_REQUIRED(HttpStatus.BAD_REQUEST, "필수 약관에 동의해야 가입할 수 있습니다."),
     EMAIL_DUPLICATED(HttpStatus.CONFLICT, "이미 사용 중인 이메일입니다."),

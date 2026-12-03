@@ -1,0 +1,49 @@
+package com.agrihungry.auth.support;
+
+import com.agrihungry.auth.mail.PasswordResetMailer;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+
+/** 테스트 전용 발송 대역. 아무것도 밖으로 보내지 않고 메모리에만 담는다. */
+public class CapturingPasswordResetMailer implements PasswordResetMailer {
+
+    public record Mail(String email, String code) {}
+
+    private final BlockingQueue<Mail> sent = new LinkedBlockingQueue<>();
+    private final AtomicReference<Consumer<Mail>> behavior = new AtomicReference<>(mail -> {});
+
+    @Override
+    public boolean isAvailable() {
+        return true;
+    }
+
+    @Override
+    public void send(String email, String code) {
+        Mail mail = new Mail(email, code);
+        sent.add(mail);
+        behavior.get().accept(mail);
+    }
+
+    public void reset() {
+        sent.clear();
+        behavior.set(mail -> {});
+    }
+
+    /** 이후 발송에서 실행할 동작(예외 던지기·대기). */
+    public void onSend(Consumer<Mail> next) {
+        behavior.set(next);
+    }
+
+    /** 발송을 기다린다. 시간 안에 없으면 {@code null}. */
+    public Mail await(long millis) {
+        try {
+            return sent.poll(millis, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+}
