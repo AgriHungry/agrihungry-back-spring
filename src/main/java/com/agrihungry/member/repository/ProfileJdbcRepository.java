@@ -1,5 +1,6 @@
 package com.agrihungry.member.repository;
 
+import com.agrihungry.image.ProfileImageUrls;
 import java.sql.Types;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -31,6 +32,7 @@ public class ProfileJdbcRepository {
     private static final String ACTIVE = "ACTIVE";
 
     private final NamedParameterJdbcTemplate jdbc;
+    private final ProfileImageUrls profileImages;
 
     /** 회원 기본 정보와 D32 통계, 조회자의 팔로우 여부. 비활성 회원도 행을 돌려주므로 노출 여부는 서비스가 정한다. */
     public record ProfileRow(
@@ -67,7 +69,8 @@ public class ProfileJdbcRepository {
      */
     public Optional<ProfileRow> profile(long memberId, Long viewerId) {
         List<ProfileRow> rows = jdbc.query(
-                "SELECT m.id, m.email, m.nickname, m.bio, m.profile_image_url, m.role, m.status,"
+                "SELECT m.id, m.email, m.nickname, m.bio, m.profile_image_url, m.profile_image_key, m.role,"
+                        + " m.status,"
                         + " m.password_hash IS NOT NULL AS has_password, m.created_at,"
                         + " (SELECT COUNT(*) FROM post p WHERE p.member_id = m.id AND p.deleted_at IS NULL)"
                         + " AS post_count,"
@@ -89,7 +92,8 @@ public class ProfileJdbcRepository {
                         rs.getString("email"),
                         rs.getString("nickname"),
                         rs.getString("bio"),
-                        rs.getString("profile_image_url"),
+                        profileImages.read(
+                                rs.getLong("id"), rs.getString("profile_image_key"), rs.getString("profile_image_url")),
                         rs.getString("role"),
                         rs.getString("status"),
                         rs.getBoolean("has_password"),
@@ -167,6 +171,18 @@ public class ProfileJdbcRepository {
     }
 
     // ---------------------------------------------------------------- 프로필 이미지(M-3·M-4)
+
+    /** 앱 전달 판정용: 활성 회원의 현재 객체 키. 비활성·없는 회원, 서비스 소유 이미지가 없는 회원은 빈 값이다. */
+    public Optional<String> activeProfileImageKey(long memberId) {
+        return jdbc
+                .queryForList(
+                        "SELECT profile_image_key FROM member"
+                                + " WHERE id = :id AND status = :active AND profile_image_key IS NOT NULL",
+                        new MapSqlParameterSource().addValue("id", memberId).addValue("active", ACTIVE),
+                        String.class)
+                .stream()
+                .findFirst();
+    }
 
     /** @param imageKey 서비스가 업로드한 객체 키. {@code null}이면 소유 객체가 없다(외부·이전 URL만 있을 수 있음) */
     public record ProfileImageLock(String status, String imageKey, String imageUrl) {

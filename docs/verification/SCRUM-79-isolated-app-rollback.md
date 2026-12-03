@@ -3,19 +3,23 @@
 - 기준: 원격 `dev` `8f76b21`(PR #31), 브랜치 `ci/SCRUM-79-isolated-app-rollback`, 작성 2026-12-03
 - 근거: [격리 복원 점검](SCRUM-79-isolated-restore.md) §4의 검증안. 그 문서, `restore-check`의 스크립트, 기존 두 워크플로는 바꾸지 않았다. `deploy-stack-check.sh`는 헬스 조회를 `fetch_health()` 함수로 뺀 것만 바꿨다(기본 주소·`curl` 인자는 같다).
 - 2026-12-03 독립 검토 반영: 앱이 붙던 게시용 브리지(IP masquerade 끔)와 공용 IP에 접속해 보던 확인을 없애고, §4의 구성으로 바꿨다.
-- **상태: 작성과 로컬 정적 검사까지다. GitHub Actions에서 아직 한 번도 실행하지 않았으므로 이전 버전 재배포가 된다는 증거는 없다.**
+- 2026-12-03 SCRUM-32 반영: 마이그레이션 추가(V202612031000)로 기존 이전 SHA `f55bc9d`가 build 단계의 Flyway 가드에서 실패해 기준 SHA를 `58e7d12`로 올리고, M-5 전제에 기대던 확인을 바꿨다(§1·§3·§8).
+- **상태: 바꾼 기준 SHA·확인 항목은 작성과 로컬 정적·오프라인 검사까지다. 이 구성은 GitHub Actions에서 아직 실행하지 않았으므로 이전 버전 재배포가 된다는 증거는 없다.**
 
 ## 1. 대상 버전
 
 | 구분 | 소스 | 이미지 태그(실행마다) |
 | --- | --- | --- |
 | 현재 | PR head SHA(병합 커밋이 아니라 head를 체크아웃) | `agrihungry-be:rollback-<run>-<attempt>-current` |
-| 이전 | `f55bc9d2e2ad566ad503b151f4ae2167b9510b9c`(PR #28 병합, 고정) | `agrihungry-be:rollback-<run>-<attempt>-previous` |
+| 이전 | `58e7d12b5983baa035ab1bc0eb807037462ca057`(PR #36의 `dev` 병합, 고정) | `agrihungry-be:rollback-<run>-<attempt>-previous` |
 
 - 두 이미지에 `org.opencontainers.image.revision=<소스 SHA>` 라벨을 붙이고, SHA·태그·이미지 ID를 로그와 job summary에 남긴다. 이전 소스는 `git archive`로 러너 임시 디렉터리에 꺼낸다.
 - 이전 이미지는 보관본이 아니라 **이번 실행에서 다시 빌드한 것**이다. 베이스 이미지·Maven 의존성은 실행 시점의 것이다.
-- 정적 비교(`f55bc9d` ↔ `8f76b21`): `src/main/resources`(마이그레이션 9개 포함, 마이그레이션 tree `5155bf7`), `pom.xml`, `Dockerfile`, `.dockerignore`, `deploy/`, `mvnw`, `.mvn`의 git 객체 ID가 같다. 다른 것은 `src/main/java`(M-5)이며 그 밖의 차이는 테스트·문서·점검 파일이다.
-- 점검은 두 커밋의 마이그레이션 tree가 다르면 빌드 단계에서 실패한다. 현재 이미지에 `PasswordController` 클래스가 있고 이전 이미지에 없는지도 확인한다(대조: 양쪽의 `AuthController`).
+- 기준 SHA 선택 근거(로컬 `origin/dev` 이력의 정적 비교, `58e7d12` ↔ SCRUM-32 `c0e13c0`):
+  - `dev` first-parent 이력에서 동의 버전 마이그레이션 `V202612031000`을 처음 포함한 병합이다. 바로 앞 병합 `f7988d4`(PR #37)의 마이그레이션 tree는 `5155bf7`로 현재와 다르다.
+  - 마이그레이션 10개의 tree가 `b757b72`로 같다. `c0e13c0`의 직접 부모다.
+  - `pom.xml`, `Dockerfile`, `.dockerignore`, `mvnw`, `.mvn`의 git 객체 ID가 같다. 다른 것은 `src/main/java`, `application.yml`의 `app.image-delivery.base-url`, `deploy/prod.env.example`의 `IMAGE_DELIVERY_BASE_URL`(2줄)이고, 그 밖의 차이는 테스트·문서·예시 파일이다.
+- 점검은 두 커밋의 마이그레이션 tree가 다르면 빌드 단계에서 실패한다(가드는 그대로다). 두 이미지는 `ProfileImageDeliveryController`가 현재에만 있는지로 구분하고, `AuthController`(대조)와 `PasswordController`(M-5)는 양쪽에 있어야 한다.
 
 ## 2. 추가한 파일
 
@@ -34,11 +38,11 @@ FAIL이 하나라도 있으면 실패하고, UNKNOWN(확인하지 못함)도 성
 
 | 단계 | 확인 |
 | --- | --- |
-| build | PR head 체크아웃, 이전 커밋이 조상, 마이그레이션 동일, 두 이미지 빌드·식별 |
-| deploy (11) | 기동 전: compose 해석의 네트워크·게시 포트, Docker Engine 26 이상(실패하면 스택을 띄우지 않음). 기동 후: §4의 격리 확인 5개, 실행 이미지 = 현재, Flyway = 저장소 마이그레이션, db·redis UP |
-| exercise (21) | 합성 계정 가입, 세션 A·B·C 로그인. A에서 M-5 변경 → DB `auth_version` 1, A 세션 승격·새 자격 증명. 변경 전 access 거부, B 재발급 거부·삭제, C는 옛 버전으로 남김. 옛 비밀번호 거부, 새 비밀번호로 세션 D |
+| build | PR head 체크아웃, 이전 커밋이 조상, 마이그레이션 동일, 두 이미지 빌드·식별(앱 이미지 전달 클래스는 현재에만) |
+| deploy (12) | 기동 전: compose 해석의 네트워크·게시 포트, Docker Engine 26 이상(실패하면 스택을 띄우지 않음). 기동 후: §4의 격리 확인 5개, 실행 이미지 = 현재, Flyway = 저장소 마이그레이션, db·redis UP, `IMAGE_DELIVERY_BASE_URL`이 빈 값(전달 꺼짐) |
+| exercise (22) | 합성 계정 가입, 앱 전달 프로필 경로 404 `IMAGE_NOT_FOUND`, 세션 A·B·C 로그인. A에서 M-5 변경 → DB `auth_version` 1, A 세션 승격·새 자격 증명. 변경 전 access 거부, B 재발급 거부·삭제, C는 옛 버전으로 남김. 옛 비밀번호 거부, 새 비밀번호로 세션 D |
 | rollback (9) | app 정지 → 상태 기록 → `APP_IMAGE`만 바꿔 `up --no-deps app`. 헬스 UP, 새 app 컨테이너·이전 이미지. MySQL·Redis의 컨테이너 ID·시작 시각·볼륨·`server_uuid`·`run_id` 동일, Flyway 이력 전체 열·테이블 정의·회원/동의 행·Redis 인증 키/값 불변 |
-| verify (33) | 새 app 컨테이너에 §4의 격리 확인 5개 반복. 현재 버전이 승격한 A와 로그인한 D의 재발급 성공, 옛 access 거부, 옛 버전 C 재발급 거부·삭제, 새 비밀번호 로그인 성공·옛 비밀번호 거부, M-5 경로 404, 변경 전 A refresh는 `AUTH_REFRESH_REUSED`로 거부되고 A 세션만 닫힘. 끝에서 같은 MySQL·Redis·Flyway 이력·테이블 정의·회원 행 재확인 |
+| verify (34) | 새 app 컨테이너에 §4의 격리 확인 5개 반복. 현재 버전이 승격한 A와 로그인한 D의 재발급 성공, 옛 access 거부, 옛 버전 C 재발급 거부·삭제, 새 비밀번호 로그인 성공·옛 비밀번호 거부, 옛 비밀번호를 현재 비밀번호로 낸 M-5 변경은 400 `INVALID_CURRENT_PASSWORD`, 앱 전달 프로필 경로 404 `RESOURCE_NOT_FOUND`(경로 없음), 변경 전 A refresh는 `AUTH_REFRESH_REUSED`로 거부되고 A 세션만 닫힘. 끝에서 같은 MySQL·Redis·Flyway 이력·테이블 정의·회원 행 재확인 |
 | cleanup | 이 실행의 compose 프로젝트, 두 앱 이미지 태그, 작업 디렉터리만 삭제하고 잔여 0개 확인 |
 
 ## 4. 격리와 비밀 취급
@@ -64,9 +68,9 @@ FAIL이 하나라도 있으면 실패하고, UNKNOWN(확인하지 못함)도 성
 
 ## 5. 이전 버전의 한계와 실제 운영 복구 범위
 
-- **이전 버전은 M-5(비밀번호 변경)를 지원하지 않는다.** 되돌린 동안 사용자는 비밀번호를 바꿀 수 없다. 이전 버전에 비밀번호 재설정 API도 없다.
+- **이전 버전에는 앱 이미지 전달(SCRUM-32)이 없다.** 이 점검은 두 버전 모두 전달이 꺼진 상태(`IMAGE_DELIVERY_BASE_URL` 빈 값, 이미지 저장소 none)만 다룬다. 전달을 켜고 쓴 뒤의 롤백은 확인하지 않으며, 절차와 깨지는 항목은 [단일 비공개 버킷 문서](../deployment/SCRUM-32-private-bucket-delivery.md) §5에 있다.
+- 기준 SHA가 동의 버전 마이그레이션 이후이므로, 그 컬럼을 모르는 더 이전 앱으로의 롤백은 이 점검이 보여 주지 않는다.
 - 현재 버전에서 바꾼 비밀번호와 올라간 `auth_version`은 DB에 남고, 앱을 되돌려도 옛 비밀번호는 돌아오지 않는다(점검이 확인하려는 것).
-- 이전 버전은 M-5 시도 제한 키(`auth:rl:password:*`)를 읽지 않는다. 키는 TTL로 만료된다.
 - 통과해도 **이 두 커밋 사이, 합성 계정의 인증 상태, 한 번의 앱 교체**에 대한 결과다. 다음은 보여 주지 않는다.
   - 운영 환경·EC2(보류 상태)의 롤백 절차, 담당자, 중단 시간, 무중단·혼합 버전 동시 실행, 처리 중이던 요청
   - 레지스트리에 보관한 이전 이미지의 존재·무결성(아직 레지스트리가 없다)
@@ -97,9 +101,26 @@ Docker 데몬·MySQL·Redis·서버·운영 서비스에 접속하지 않았고 
 - 실제 세 컨테이너의 네트워크 소속·포트 상태·`/proc/net/route`, 러너의 `ip route get` 출력이 §4의 기대와 같은지
 - 외부 경로가 전혀 없는 상태에서 현재·이전 앱이 `prod` 프로필로 기동하는지
 - `fetch_health()`를 뺀 뒤에도 `deploy-stack-check`·`restore-check`가 이전처럼 통과하는지
-- 이전 앱이 현재 버전이 쓴 DB·Redis 상태로 기동(`validate`)하고 §3의 응답이 나오는지. 특히 M-5 경로의 404 `RESOURCE_NOT_FOUND`는 정적 추론이다
+- 이전 앱이 현재 버전이 쓴 DB·Redis 상태로 기동(`validate`)하고 §3의 응답이 나오는지. 특히 앱 전달 프로필 경로의 404 두 코드와 M-5의 400은 소스를 읽은 정적 추론이다
 - Redis 상태 해시용 Lua, 컨테이너 식별·스냅숏 명령이 실제 이미지에서 동작하는지
 
 실패가 저장 상태 비호환(승격 세션 재발급, 옛 버전 세션 거부, 자격 증명 판정, Flyway·`validate`)에서 나오면 점검 기대값을 낮추지 말고 비호환으로 기록한다.
 
-`f55bc9d`는 고정값이다. 이후 마이그레이션이 추가된 head에서 이 점검이 돌면 의도적으로 실패하며, 그때는 롤백 대상과 범위를 다시 정해야 한다.
+`58e7d12`는 고정값이다. 이후 마이그레이션이 추가된 head에서 이 점검이 돌면 의도적으로 실패하며, 그때는 롤백 대상과 범위를 다시 정해야 한다.
+
+## 8. 2026-12-03 SCRUM-32 변경의 로컬 검증
+
+PR #38(`c0e13c0`)의 격리 점검 실패 원인은 두 가지였다. `deploy-stack`·`https-stack`·`restore`는 예시에 추가된 빈 `IMAGE_DELIVERY_BASE_URL`을 `write_env`가 의도한 빈 값으로 알지 못했고, `app-rollback`은 이전 SHA `f55bc9d`의 마이그레이션이 현재와 달라 가드에서 멈췄다. 빈 값은 "전달 꺼짐"이므로 허용 목록에 넣고 가짜 origin을 채우지 않았다.
+
+Docker 데몬·MySQL·Redis·서버·외부 서비스(R2·OAuth·KAMIS)에 접속하지 않았고 점검 단계(build~verify)는 실행하지 않았다.
+
+| 검사 | 결과 |
+| --- | --- |
+| `write_env`만 오프라인 실행 | `c0e13c0`에서는 위 오류를 재현, 변경 후 통과하고 `IMAGE_DELIVERY_BASE_URL=` 빈 값 유지 |
+| `check_sources`만 오프라인 실행(읽기 전용 git) | `c0e13c0`의 스크립트는 Flyway 가드에서 실패, 새 기준 SHA로 통과(마이그레이션 tree `b757b72`) |
+| 새 확인 함수의 대체 함수 시험 10건(`docker`·HTTP·`jq` 대체) | 통과. 빈 값만 허용(값 있음·미정의 거부), 경로 있음/없음 코드 구분, 옛 비밀번호 변경의 400만 허용 |
+| `bash -n`, ShellCheck 0.11.0 `-x`(`app-rollback`·`https-stack`·`restore`·`deploy/*.sh`) | 통과. `deploy-stack-check.sh` 단독 검사의 SC2016 안내 3건은 변경 전과 같음 |
+| actionlint 1.7.12(ShellCheck 연동, 전체 워크플로) | 통과 |
+| Docker가 필요 없는 Java 테스트 11개 클래스(이미지 설정·전달 판정·저장소·`CommonContractWebMvcTest`) | 72건 통과. Testcontainers를 쓰는 통합 테스트는 실행하지 않음 |
+
+이미지 클래스 확인, 두 이미지 빌드, 컨테이너에서의 응답 코드는 CI에서만 확인된다.

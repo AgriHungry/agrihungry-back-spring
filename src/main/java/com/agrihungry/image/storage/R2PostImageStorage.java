@@ -13,8 +13,8 @@ import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 
 /**
- * 비공개 게시글 이미지 R2 버킷({@code app.post-image.storage=r2}). 클라이언트 설정은 {@link R2Clients}(프로필 버킷과 동일한 Cloudflare 안내)이며 버킷은
- * 프로필 공개 버킷과 달라야 한다({@code PostImageConfig}가 기동 시 확인).
+ * 비공개 게시글 이미지 R2 버킷({@code app.post-image.storage=r2}). 클라이언트 설정은 {@link R2Clients}(프로필 버킷과 동일한 Cloudflare 안내)이며 프로필과
+ * 같은 버킷을 쓰는 조건은 {@code PostImageConfig}가 기동 시 확인한다.
  *
  * <p>읽기는 스트림으로 넘긴다(20 MB 이미지를 통째로 메모리에 올리지 않는다). 연결·소켓·호출 시간 제한은 프로필 버킷과 같은 설정 형식을 쓴다.
  */

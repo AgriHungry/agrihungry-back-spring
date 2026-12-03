@@ -16,11 +16,13 @@ import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.image.storage.ImageStorage;
 import com.agrihungry.image.storage.ImageStorageException;
 import com.jayway.jsonpath.JsonPath;
+import java.io.ByteArrayInputStream;
 import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.AfterEach;
@@ -91,6 +93,12 @@ class ProfileImageApiIntegrationTest {
             objects.put(key, bytes.clone());
             contentTypes.put(key, contentType);
             afterPut.run();
+        }
+
+        @Override
+        public Optional<StoredObject> open(String key) {
+            return Optional.ofNullable(objects.get(key))
+                    .map(bytes -> new StoredObject(new ByteArrayInputStream(bytes), bytes.length));
         }
 
         @Override

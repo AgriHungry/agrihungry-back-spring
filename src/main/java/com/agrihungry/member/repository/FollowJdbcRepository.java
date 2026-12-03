@@ -1,5 +1,6 @@
 package com.agrihungry.member.repository;
 
+import com.agrihungry.image.ProfileImageUrls;
 import java.sql.Types;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -25,6 +26,7 @@ public class FollowJdbcRepository {
     private static final String ACTIVE = "ACTIVE";
 
     private final NamedParameterJdbcTemplate jdbc;
+    private final ProfileImageUrls profileImages;
 
     /** 목록 한 줄. {@code followId}·{@code followedAt}은 커서 위치(관계 행)이고 나머지는 상대 회원이다. */
     public record MemberRow(
@@ -146,7 +148,10 @@ public class FollowJdbcRepository {
                         rs.getLong("member_id"),
                         rs.getString("nickname"),
                         rs.getString("bio"),
-                        rs.getString("profile_image_url"),
+                        profileImages.read(
+                                rs.getLong("member_id"),
+                                rs.getString("profile_image_key"),
+                                rs.getString("profile_image_url")),
                         rs.getBoolean("viewer_follows")));
     }
 
@@ -157,7 +162,7 @@ public class FollowJdbcRepository {
     public static String pageSql(Direction direction, boolean hasCursor) {
         StringBuilder sql = new StringBuilder()
                 .append("SELECT f.id AS follow_id, f.created_at AS followed_at,")
-                .append(" m.id AS member_id, m.nickname, m.bio, m.profile_image_url,")
+                .append(" m.id AS member_id, m.nickname, m.bio, m.profile_image_url, m.profile_image_key,")
                 .append(" EXISTS (SELECT 1 FROM follow v WHERE v.follower_id = :viewer AND v.following_id = m.id)")
                 .append(" AS viewer_follows")
                 // 관계 인덱스를 역순으로 읽다가 LIMIT에서 멈추도록 follow를 먼저 읽게 고정한다. 작은 표본에서 옵티마이저가 member 전체 스캔을 고르는 것을 막는다.

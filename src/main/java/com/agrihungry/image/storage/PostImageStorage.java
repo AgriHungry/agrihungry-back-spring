@@ -4,7 +4,7 @@ import java.io.InputStream;
 import java.util.Optional;
 
 /**
- * 비공개 게시글 이미지 버킷 포트(P-3·P-9·P-4·P-5). 프로필 공개 버킷({@link ImageStorage})과 별개의 빈·버킷이다. 객체는 공개 URL로 노출하지 않고 API 경로가 DB
+ * 비공개 게시글 이미지 버킷 포트(P-3·P-9·P-4·P-5). 프로필 저장소({@link ImageStorage})와 별개의 빈이며 버킷은 앱 전달 구성에서만 같을 수 있다. 객체는 공개 URL로 노출하지 않고 API 경로가 DB
  * 확인 뒤에만 읽어 전달한다.
  *
  * <p>DB 트랜잭션 안에서 호출하지 않는다. 실패는 {@link ImageStorageException}이다.

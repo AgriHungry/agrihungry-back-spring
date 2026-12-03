@@ -1,11 +1,16 @@
 package com.agrihungry.image.storage;
 
 import com.agrihungry.image.config.ImageProperties.R2;
+import java.util.Optional;
+import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.http.SdkHttpClient;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectResponse;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 
 /**
@@ -57,6 +62,25 @@ public class R2ImageStorage implements ImageStorage, AutoCloseable {
             client.putObject(request, RequestBody.fromBytes(bytes));
         } catch (SdkException e) {
             throw new ImageStorageException("r2 put failed. bucket=" + bucket + " key=" + key, e);
+        }
+    }
+
+    @Override
+    public Optional<StoredObject> open(String key) {
+        GetObjectRequest request =
+                GetObjectRequest.builder().bucket(bucket).key(key).build();
+        try {
+            ResponseInputStream<GetObjectResponse> body = client.getObject(request);
+            Long length = body.response().contentLength();
+            if (length == null) {
+                body.abort();
+                throw new ImageStorageException("r2 get without content length. bucket=" + bucket + " key=" + key);
+            }
+            return Optional.of(new StoredObject(body, length));
+        } catch (NoSuchKeyException e) {
+            return Optional.empty();
+        } catch (SdkException e) {
+            throw new ImageStorageException("r2 get failed. bucket=" + bucket + " key=" + key, e);
         }
     }
 

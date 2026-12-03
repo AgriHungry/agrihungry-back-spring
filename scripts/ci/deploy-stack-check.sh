@@ -6,6 +6,7 @@
 #   MySQL 파일 시크릿 초기화(소유자·모드 포함), Redis 인증, 앱 준비 완료(actuator), Flyway 적용(버전 목록 일치), DB·Redis 구성요소 상태를 확인하고
 #   이 compose 프로젝트만 정리한다. 앱 의존 점검(Flyway·구성요소)은 앱이 실제로 준비된 뒤에만 실행한다(아래 wait_app_ready).
 # 하지 않는 일: 실제 자격 증명·OAuth·KAMIS·외부 DB 사용, 러너 밖 서비스 접속(이미지·Maven 의존성 내려받기 제외), 비밀 값 출력.
+# 이미지 전달(SCRUM-32)은 예시 파일의 기본값인 꺼짐(IMAGE_DELIVERY_BASE_URL 빈 값, 저장소 none)으로만 띄운다. 켠 상태의 기동·전달은 확인하지 않는다.
 #
 # 비밀 취급: 모든 값은 이 스크립트가 즉석에서 만든 가짜 값이다. 생성 즉시 ::add-mask::로 로그에서 가리고, 파일(권한 700/600)로만 두며
 # 값·환경 변수·`docker compose config` 결과를 출력하지 않는다(config는 jq로 걸러 불리언만 쓴다).
@@ -46,7 +47,8 @@ gen_hex() { openssl rand -hex 24; }
 # 예시 파일에 없는 키를 덮어쓰려 하거나, 채우지 않은 빈 필수 값이 남으면 실패한다(예시와 점검의 어긋남을 드러낸다).
 write_env() {
   local example=deploy/prod.env.example out="$STACK_DIR/prod.env"
-  local allowed_blank=" AUTH_TRUSTED_PROXIES KAMIS_API_KEY ACME_CA "   # 의도적으로 비어 있는 값(예시 파일 주석 참고)
+  # 의도적으로 비어 있는 값(예시 파일 주석 참고). IMAGE_DELIVERY_BASE_URL은 빈 값이 "앱 이미지 전달 꺼짐"이므로 가짜 origin을 넣지 않는다.
+  local allowed_blank=" AUTH_TRUSTED_PROXIES KAMIS_API_KEY ACME_CA IMAGE_DELIVERY_BASE_URL "
   local -A ovr=() seen=()
   local db_password redis_password jwt_secret line key k
   local -a unhandled=()
@@ -294,6 +296,9 @@ check_app_nonroot() { [[ $(dc exec -T app id -u) == 10001 ]]; }
 check_app_pid1_java() {
   dc exec -T app sh -c 'case "$(tr "\0" "\n" </proc/1/cmdline | head -n1)" in java|*/java) exit 0 ;; *) exit 1 ;; esac'
 }
+# 예시의 빈 값이 컨테이너에 "정의됐고 비어 있음"으로 전달됐는지. 변수가 없거나 값이 있으면 실패한다.
+# shellcheck disable=SC2016
+check_image_delivery_disabled() { dc exec -T app sh -c 'test -z "${IMAGE_DELIVERY_BASE_URL-undefined}"' </dev/null; }
 check_app_prod_profile() { dc logs --no-color --no-log-prefix app 2>&1 | grep -F 'profile is active: "prod"' >/dev/null; }
 check_app_without_root_secret() {
   local names
@@ -331,6 +336,7 @@ verify_stack() {
     run_check "app 컨테이너가 비루트(uid 10001)" check_app_nonroot
     run_check "app의 PID 1이 java" check_app_pid1_java
     run_check "app 로그에 prod 프로필 활성화" check_app_prod_profile
+    run_check "앱 이미지 전달 꺼짐: IMAGE_DELIVERY_BASE_URL이 빈 값(켠 상태는 이 점검 범위 밖)" check_image_delivery_disabled
     run_check "app 컨테이너에 MySQL root·백업 비밀이 없음(환경 변수 이름·마운트)" check_app_without_root_secret
   else
     skip "app 실제 바인딩"

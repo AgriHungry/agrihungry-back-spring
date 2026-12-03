@@ -131,6 +131,35 @@ class R2ImageStorageTest {
     }
 
     @Test
+    @DisplayName("open: path-style GET의 본문과 길이를 넘기고, NoSuchKey는 빈 값, 그 밖의 오류는 비밀 키 없는 ImageStorageException이다")
+    void openForAppDelivery() throws Exception {
+        storage = R2ImageStorage.create(config(null), http);
+        http.responseBody = "image-bytes";
+
+        ImageStorage.StoredObject object =
+                storage.open("profile-images/7/abc.png").orElseThrow();
+        try (InputStream body = object.body()) {
+            assertThat(new String(body.readAllBytes(), StandardCharsets.UTF_8)).isEqualTo("image-bytes");
+        }
+        assertThat(object.length()).isEqualTo("image-bytes".length());
+        Recorded request = http.requests.getFirst();
+        assertThat(request.request.method()).isEqualTo(SdkHttpMethod.GET);
+        assertThat(request.request.getUri().getPath()).isEqualTo("/agrihungry-images/profile-images/7/abc.png");
+
+        http.status = 404;
+        http.responseBody = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                + "<Error><Code>NoSuchKey</Code><Message>missing</Message></Error>";
+        assertThat(storage.open("profile-images/7/missing.png")).isEmpty();
+
+        http.status = 403;
+        http.responseBody = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                + "<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>";
+        assertThatThrownBy(() -> storage.open("k.png"))
+                .isInstanceOf(ImageStorageException.class)
+                .satisfies(e -> assertThat(stackTrace(e)).doesNotContain(SECRET));
+    }
+
+    @Test
     @DisplayName("close는 SDK 클라이언트와 함께 넘겨받은 HTTP 클라이언트도 닫는다")
     void closeReleasesHttpClient() {
         storage = R2ImageStorage.create(config(null), http);

@@ -172,7 +172,7 @@ erDiagram
 
 | 후속 작업 | W16 적용 범위 | 후속 구현 범위 |
 | --- | --- | --- |
-| W18 (이미지 업로드, D11) | 최종 `post_image` 행을 읽어 `imageId`·공개 URL(`app.community.image-base-url`/`COMMUNITY_IMAGE_BASE_URL` + 인코딩한 `object_key`)로 내린다. 접두어는 호스트가 있는 공개 http(s) URL이어야 하며 userinfo·query·fragment는 기동 시 거부한다. 접두어가 비어 있거나 객체 키에 `.`·`..` 경로 조각(브라우저가 정규화)이 있으면 `url`·`thumbnailUrl`은 null이고 저장소 위치를 추측하지 않는다. 이 규칙은 `LEGACY_PUBLIC` 행에 그대로 유지된다 | **구현됨(SCRUM-32)**: 임시 업로드(P-3)·취소(P-9)·P-4/P-5 새 첨부·비공개 버킷·읽기 경로·만료·삭제 대기열. `PRIVATE` 행 URL은 API 경로다. 계약은 `post-image.md` |
+| W18 (이미지 업로드, D11, 비공개 버킷 전달은 `../deployment/SCRUM-32-private-bucket-delivery.md`) | 최종 `post_image` 행을 읽어 `imageId`·공개 URL(`app.community.image-base-url`/`COMMUNITY_IMAGE_BASE_URL` + 인코딩한 `object_key`)로 내린다. 접두어는 호스트가 있는 공개 http(s) URL이어야 하며 userinfo·query·fragment는 기동 시 거부한다. 접두어가 비어 있거나 객체 키에 `.`·`..` 경로 조각(브라우저가 정규화)이 있으면 `url`·`thumbnailUrl`은 null이고 저장소 위치를 추측하지 않는다. 이 규칙은 `LEGACY_PUBLIC` 행에 그대로 유지된다 | **구현됨(SCRUM-32)**: 임시 업로드(P-3)·취소(P-9)·P-4/P-5 새 첨부·비공개 버킷·읽기 경로·만료·삭제 대기열. `PRIVATE` 행 URL은 API 경로다. 계약은 `post-image.md` |
 | W19 (조회수, D10) | `viewCount`를 `post_daily_view` 행 수로 읽기만 한다 | `post_daily_view` 쓰기, 비회원 쿠키 발급·해시, 집계 대상 정책, 상세 조회 시 기록 (기준선은 §7.2에서 구현, 정책은 미결) |
 
 ## 6. W20 댓글·언급 API (SCRUM-34)
