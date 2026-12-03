@@ -1,0 +1,60 @@
+# SCRUM-76: compose.prod.yaml 위에 덮는 공개 HTTPS 계층(Caddy). 항상 `bash dc.sh ...`로 두 파일을 함께 쓴다.
+# compose.prod.yaml만으로 up 하면 app이 edge 네트워크 없이 다시 만들어져 Caddy가 닿지 못한다(502).
+#
+# 신뢰 프록시 경계
+#   - edge 네트워크에는 caddy와 app 둘만 붙고, 두 주소를 고정한다. MySQL·Redis는 default 네트워크에만 있다.
+#   - app은 caddy의 고정 주소 /32에서 온 요청의 X-Forwarded-For만 읽고, caddy는 그 헤더를 항상 덮어쓴다(Caddyfile).
+#   - 호스트의 127.0.0.1:8080(헬스·점검용)이나 컨테이너 주소로 직접 붙으면 app이 보는 상대는 브리지 게이트웨이라 신뢰 대상이 아니다.
+#   - 이 네트워크에 다른 컨테이너를 붙이지 않는다. 호스트 root·docker 그룹 권한자는 신뢰 경계 안에 있다고 전제한다.
+#   - 서브넷이 호스트·VPC 대역과 겹치면(preflight.sh가 점검) 서브넷·두 주소·AUTH_TRUSTED_PROXIES를 함께 바꾼다.
+name: agrihungry
+
+services:
+  app:
+    environment:
+      # env_file(prod.env)보다 우선한다. 네트워크 구성과 한 몸이라 호스트에서 손으로 정하지 않는다.
+      AUTH_TRUSTED_PROXIES: 10.213.80.2/32
+      SERVER_FORWARD_HEADERS_STRATEGY: "none"
+    networks:
+      default: {}
+      edge:
+        ipv4_address: 10.213.80.3
+
+  caddy:
+    image: caddy:2.11.9
+    restart: unless-stopped
+    environment:
+      API_SITE_ADDRESS: ${API_SITE_ADDRESS:-api.agrimate.site}
+      ACME_CA: ${ACME_CA:-https://acme-v02.api.letsencrypt.org/directory}
+    # IPv4에만 게시한다. IPv6를 열면 Docker의 userland proxy를 거쳐 클라이언트 주소가 게이트웨이로 합쳐질 수 있다(AAAA 레코드를 두지 않는다).
+    ports:
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # 인증서·ACME 계정. 지우면 다시 발급해야 하며 CA 발급 한도에 걸릴 수 있다.
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      edge:
+        ipv4_address: 10.213.80.2
+    depends_on:
+      - app
+    mem_limit: "${CADDY_MEM_LIMIT:?CADDY_MEM_LIMIT(예: 형식 128m)를 호스트 사양에 맞춰 prod.env에 정한다}"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  edge:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.213.80.0/29
+          gateway: 10.213.80.1
+
+volumes:
+  caddy-data:
+  caddy-config:
