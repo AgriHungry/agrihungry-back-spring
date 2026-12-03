@@ -3,6 +3,7 @@ package com.agrihungry.price.acceptance;
 import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.price.acceptance.FrozenRetailSample.Pins;
 import com.agrihungry.price.config.PriceReadApiGate;
+import com.agrihungry.price.domain.PriceDataOrigin;
 import java.nio.file.Path;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -27,6 +28,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @SpringBootTest(
         properties = {
             PriceReadApiGate.ENABLED_PROPERTY + "=true",
+            PriceReadApiGate.DATA_ORIGIN_PROPERTY + "=kamis",
             // 일회용 DB 전용 허용 목록: 표본의 5개 지역 × 4개 품목. 운영·팀 승인 목록이 아니다.
             "app.price.read-api.availability.regions.3211=1,2,3,4",
             "app.price.read-api.availability.regions.3214=1,2,3,4",
@@ -38,6 +40,11 @@ class RealSamplePriceAcceptanceIntegrationTest extends AbstractFrozenRetailPrice
 
     static final String SNAPSHOT_DIR = "PRICE_ACCEPTANCE_SNAPSHOT_DIR";
     static final String RUN_DIR = "PRICE_ACCEPTANCE_RUN_DIR";
+
+    @Override
+    protected PriceDataOrigin declaredOrigin() {
+        return PriceDataOrigin.KAMIS;
+    }
 
     @Test
     @DisplayName("실제 소매 고정 표본: 적재한 대표값과 I-0~I-3 응답이 ML 집계로 따로 계산한 기대값과 같다")

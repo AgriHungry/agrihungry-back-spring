@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.price.config.PriceReadApiGate;
+import com.agrihungry.price.domain.PriceDataOrigin;
 import java.nio.file.Path;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -28,6 +29,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @SpringBootTest(
         properties = {
             PriceReadApiGate.ENABLED_PROPERTY + "=true",
+            PriceReadApiGate.DATA_ORIGIN_PROPERTY + "=synthetic",
             // 합성 허용 목록(운영 목록 아님). 지역 9102는 품목 1만 제공한다.
             "app.price.read-api.availability.regions.9101=1,2",
             "app.price.read-api.availability.regions.9102=1"
@@ -36,6 +38,11 @@ class SyntheticPriceAcceptanceIntegrationTest extends AbstractFrozenRetailPriceA
 
     @TempDir
     Path dir;
+
+    @Override
+    protected PriceDataOrigin declaredOrigin() {
+        return PriceDataOrigin.SYNTHETIC;
+    }
 
     @Test
     @DisplayName("합성 표본: 적재한 대표값과 I-0~I-3 응답이 손으로 계산한 기대값과 같다")

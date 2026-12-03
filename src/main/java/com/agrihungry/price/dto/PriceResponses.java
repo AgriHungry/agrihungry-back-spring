@@ -10,12 +10,13 @@ import java.util.List;
 /**
  * I-0~I-3 응답(35 API 명세 v2 §5). 필드 이름·순서는 명세 예시를 따른다. nullable 필드는 생략하지 않고 {@code null}로 내린다(§0 응답 기본값).
  *
- * <p>{@code source}·{@code priceType}·{@code currency}는 고정값이다. 스키마에 원천·가격 유형 컬럼이 없고 카탈로그가 KAMIS 소매(정보조사 단위)만 전제하므로
- * (docs/db/price.md §3.2) 그 전제를 그대로 적는다.
+ * <p>{@code priceType}·{@code currency}는 고정값이다. 스키마에 원천·가격 유형 컬럼이 없고 카탈로그가 KAMIS 소매(정보조사 단위)만 전제하므로
+ * (docs/db/price.md §3.2) 그 전제를 그대로 적는다. {@code source}는 고정값이 아니라 API를 켠 쪽의 자료 출처 선언
+ * ({@link com.agrihungry.price.domain.PriceDataOrigin})이다. 합성 자료는 {@code SYNTHETIC}이며 이때의 {@code priceType=RETAIL}은 응답 모양일 뿐 실제 소매가가
+ * 아니다.
  */
 public final class PriceResponses {
 
-    public static final String SOURCE = "KAMIS";
     public static final String PRICE_TYPE = "RETAIL";
     public static final String CURRENCY = "KRW";
 

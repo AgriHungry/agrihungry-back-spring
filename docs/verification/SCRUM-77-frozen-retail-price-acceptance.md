@@ -3,6 +3,7 @@
 - 작성 2026-12-03. 기준: BE `dev` `58e7d12` + PR #16 head `28d7df6`의 로컬 병합. 표본 문서·코드 대조는 agrihungry-ml `dev` `b247450`.
 - **범위: 격리된 일회용 DB에서 과거 고정 표본이 I-0~I-3을 통과하는지의 재현.** 운영 배포·실서버 시연·실시간 가격·공동 인수가 아니며 SCRUM-77·SCRUM-41 완료 근거가 아니다.
 - KAMIS 호출 0, 표본 수정·복사 커밋·외부 업로드 0. 이 저장소에는 표본의 가격 값이 없다(파일 해시·행 수·대조 해시만 있다).
+- **2026-12-04 갱신:** 이 검증(커밋 `6b58665`, `dev`에 병합되지 않았던 것)을 `dev` `58fdcb9`에서 분기한 브랜치로 `cherry-pick -x`했다. 1·2·5장은 당시 내용이며, 바뀐 점은 3장 4단계, 6·7장이다. 4장은 당시 실행 기록이다.
 
 ## 1. 표본 위치와 이용 조건
 
@@ -34,8 +35,8 @@
 
 1. `FrozenRetailSample`: 2장의 해시·원천 선언·행·코드 대조를 다시 하고(하나라도 다르면 거부) ML `REGION_MEDIAN_V1_PROVISIONAL`과 같은 대표값을 만든다. 요청 manifest 120개의 확인(`action`·HTTP 상태·결과 코드·요청 시각)은 이 작업에서 한 번 한 것이며 이 클래스는 다시 보지 않는다(그 파일들은 표본 manifest의 해시 대상이 아니다).
 2. 빈 일회용 MySQL(Flyway)에 지역·품목·원천 시장·실측·사용 시장을 넣는다. 가격 테이블이 비어 있지 않으면 중단한다.
-3. DB를 다시 읽어 대표값 대조 해시를 확인한다.
-4. test 프로필에서 가격 API를 켜고 일회용 허용 목록(5×4)으로 I-0·I-1을 대조한 뒤, I-2·I-3 응답 전체(일별 상태·표시가, 최신값의 직전 거래가 비교)의 대조 해시를 확인한다. `collectedAt`은 `null`이어야 한다.
+3. DB를 다시 읽어 대표값 대조 해시를 확인한다. 적재 코드는 `FrozenRetailSeeder`이며 6장의 시연 서버와 같이 쓴다.
+4. test 프로필에서 가격 API를 켜고(`data-origin`: 실제 표본 `kamis`, 합성 `synthetic` — 응답 `source`도 대조) 일회용 허용 목록(5×4)으로 I-0·I-1을 대조한 뒤, I-2·I-3 응답 전체(일별 상태·표시가, 최신값의 직전 거래가 비교)의 대조 해시를 확인한다. `collectedAt`은 `null`이어야 한다.
 
 두 대조 해시(`Pins.SCRUM39`)는 BE 코드가 아니라 ML `region_daily.py`로 집계하고 HALF_UP 표시·D33 비교를 별도 Python 스크립트로 계산한 기대값이다(스크립트는 커밋하지 않음). 같은 계산의 부수 확인: 중앙값이 x.5인 날 20, UNKNOWN 시장이 유효 값에 포함된 날 169로 ML 문서 수치와 같다.
 
@@ -71,7 +72,7 @@ Remove-Item Env:PRICE_ACCEPTANCE_SNAPSHOT_DIR, Env:PRICE_ACCEPTANCE_RUN_DIR
 | 막힌 것 | 필요한 입력·작업 |
 | --- | --- |
 | 표본·가격 값의 공유, 외부에 보이는 시연 | KAMIS 이용·재배포·출처 표시 조건을 공식 약관에서 확인한 기록과 팀 결정(시연 화면 공개 포함) |
-| 실행 중인 서버에서의 시연 | 이 절차는 테스트 안에서만 DB를 만든다. 가격 API는 `prod`에서 기동 거부이고, 통합 환경에는 승인된 적재기(ML 몫)와 활성화 변경이 필요 (`docs/price/price-read-api.md` 0.1) |
+| 실행 중인 서버에서의 시연 | 로컬 PC의 일회용 서버는 6장. 공개·통합 환경의 시연은 7장의 입력이 필요하다 (`docs/price/price-read-api.md` 0.1) |
 | 서비스 `itemId`·운영 지역×품목 목록 | 여기의 id 1~4와 허용 목록은 일회용. 공통 `price_item` 값, BE 버전 관리 목록(SCRUM-44/69), 게시글 카탈로그 정합 |
 | 서비스 산출 규칙 | `REGION_MEDIAN_V1_PROVISIONAL`은 실험용 이름. 서비스 `calc_rule_version` 결정 |
 | `collectedAt` | 수집 실행 식별자·시각의 저장 위치와 발급 규칙(BE B1, ML A10). 근거는 원본 manifest에 있으나 정의 전에는 넣지 않음 |
@@ -80,4 +81,62 @@ Remove-Item Env:PRICE_ACCEPTANCE_SNAPSHOT_DIR, Env:PRICE_ACCEPTANCE_RUN_DIR
 | 품목 범위 | 4개 품목의 한 품종·등급. 배추·무 `가을`, 사과 `후지`는 계절 구간이 비어 있음 |
 | 다루지 않음 | I-4 예측, `MISSING`(표본의 지역 대표값에는 0건, 합성으로만 확인)·`COLLECTION_FAILED`, FE 연동, 인증이 필요한 흐름 |
 
-응답의 `source=KAMIS`·`priceType=RETAIL`은 코드 상수다. 소매가라는 근거는 이 필드가 아니라 2장의 검증 사슬이다.
+응답의 `source`는 켠 쪽의 자료 출처 선언(`docs/price/price-read-api.md` 0.3)이고 `priceType=RETAIL`은 코드 상수다. 소매가라는 근거는 이 필드가 아니라 2장의 검증 사슬이다.
+
+## 6. 로컬 시연 서버 (2026-12-04, `PriceDemoServer`)
+
+3장의 절차는 테스트 안에서만 DB를 만들고 끝난다. FE를 붙여 보려면 떠 있는 BE가 필요해서 **테스트 코드**에 실행 진입점을 더했다. 서비스 적재기·배포 수단이 아니다.
+
+- 새 MySQL 8.4·Redis 7.4 컨테이너를 만들고(라벨 `com.agrihungry.price-demo.run=<실행 id>`, 호스트 포트는 `127.0.0.1`에만, MySQL 비밀번호는 실행마다 생성) Flyway 적용 → 표본 검증·적재 → 저장 행 대조 뒤 BE를 `127.0.0.1:18080`(`PRICE_DEMO_PORT`)에 연다. 접속 정보는 `@ServiceConnection`이라 셸의 `DB_URL` 등 기존 설정이 쓰이지 않는다.
+- 자료와 `source` 선언은 묶여 있다. 표본 경로 환경 변수가 없으면 합성 자료·`SYNTHETIC`, 둘 다 있으면 `Pins.SCRUM39`와 바이트가 같은 표본만·`KAMIS`. 하나만 있거나 해시가 다르면 기동하지 않는다.
+- 허용 목록과 `itemId`는 이 실행에서만 뜻이 있다. 게시글 품목(`app.community.items`)은 설정하지 않는다(B2). I-4 예측 경로는 없다.
+
+```powershell
+# BE 저장소 루트. 합성 자료(source=SYNTHETIC):
+.\mvnw.cmd -B spring-boot:test-run "-Dspring-boot.run.main-class=com.agrihungry.price.acceptance.PriceDemoServer"
+
+# 표본을 가진 사람의 PC에서만, 실제 고정 표본(source=KAMIS):
+$ml = '<agrihungry-ml 경로>'
+$env:PRICE_ACCEPTANCE_SNAPSHOT_DIR = "$ml\data\processed\frozen\scrum39_20261130_market_v1"
+$env:PRICE_ACCEPTANCE_RUN_DIR      = "$ml\data\raw\kamis_runs\history_20221130_20261129"
+.\mvnw.cmd -B spring-boot:test-run "-Dspring-boot.run.main-class=com.agrihungry.price.acceptance.PriceDemoServer"
+# 끝낸 뒤
+Remove-Item Env:PRICE_ACCEPTANCE_SNAPSHOT_DIR, Env:PRICE_ACCEPTANCE_RUN_DIR
+
+# FE 저장소(다른 창). 개발 서버를 --host로 외부에 열지 않는다.
+$env:VITE_USE_MOCK='false'; $env:VITE_PRICE_API='live'
+$env:AGRIHUNGRY_DEV_API_PROXY_TARGET='http://127.0.0.1:18080'; npm.cmd run dev
+```
+
+- 종료는 `Ctrl+C`. 컨테이너는 Spring 종료 때 없어지고, 강제 종료해도 Testcontainers Ryuk가 정리한다. 남았는지 확인: `docker ps -a --filter label=com.agrihungry.price-demo.run`.
+- FE `dev` `eb5ded5` 코드를 읽은 기준으로, 합성 서버의 I-2·I-3은 FE live 모드에서 오류가 되고(`source=KAMIS`만 수용) `KAMIS` 선언 응답은 최소 계약의 값 조건을 만족한다. **FE를 실제로 붙여 확인하지는 않았다.** 또 FE live 안내 문구는 수집 시각이 함께 표시된다고 말하지만 `collectedAt`은 `null`이다.
+- 위 PowerShell 명령(`spring-boot:test-run`)과 실제 표본으로 띄우는 것은 **아직 실행해 보지 않았다**(8장). 합성 자료의 `start`·HTTP·정리는 `PriceDemoServerIntegrationTest`가 실행했다.
+- 실제 표본은 **현재 가격이 아니다**(마지막 조사일 2026-11-27). 이용·재배포 조건 확인 전에는 화면 공유·녹화·발표·배포에 쓰지 않는다.
+
+## 7. 실제 소매가 통합 시연에 아직 필요한 것 (2026-12-04)
+
+| 필요한 것 | 현재 | 담당·근거 |
+| --- | --- | --- |
+| KAMIS 이용·재배포·출처 표시 조건 확인 | **미확인**. 이것 없이는 외부에 보이는 시연·공개 적재 불가 | 1장 |
+| 공통 `price_item` ID 값, BE 버전 관리 초기 제공 목록(지역 × 품목) | 방향만 결정. 값·목록·읽기 구현 없음. ML `scrum44-selection-policy.md`는 잠정이며 숫자 ID를 정하지 않는다 | SCRUM-44/69 |
+| 서비스 적재 경로(ML → BE 가격 테이블)와 쓰기 계정, 대표값 규칙 버전 | 없음. ML `price-db-adapter-mapping.md`는 매핑 문서뿐. 여기 적재 코드는 테스트 전용 | ML, `docs/db/price.md` |
+| `collectedAt` 근거 저장 | 저장 위치 없음 → `null` | B1 |
+| 운영 활성화 변경 | `prod`에서 켜면 기동 거부(그대로 둠) | `price-read-api.md` 0.1 |
+| API 서버·HTTPS 환경과 FE `VITE_PRICE_API=live` 배포 | 이 작업에서 환경에 접속·확인하지 않음 | SCRUM-76/77 |
+| 게시글 품목과 가격 품목 ID 정합 | 미이전(B2). FE 가격 화면의 관련 글은 품목이 맞는다는 보장이 없다 | SCRUM-41 |
+| 최신 가격 | 고정 표본 이후는 새 수집 승인 필요(이 작업은 KAMIS 호출 0) | 팀 |
+
+## 8. 2026-12-04 이 브랜치에서 실행한 것 (Windows, 로컬 Docker, 합성 데이터)
+
+명령: `./mvnw -B test "-Dtest=com.agrihungry.price.**.*Test" "-DargLine=-Xmx700m -Dspring.test.context.cache.maxSize=1"`.
+**실행은 끝나지 않았다.** 호스트 메모리 부족으로 작업 도구가 중지했고 Maven의 `BUILD` 결과가 없다.
+
+| 구분 | 결과 |
+| --- | --- |
+| 중지 전에 끝난 12개 클래스 | 97건: 96건 통과, 실패·오류 0, skipped 1(`RealSamplePriceAcceptanceIntegrationTest`, 표본 경로 미지정) |
+| 그중 Docker 통합 | `PriceApiIntegrationTest` 16, `PriceApiDefaultOffIntegrationTest` 1, `SyntheticPriceAcceptanceIntegrationTest` 1, `PriceDemoServerIntegrationTest` 1 통과 |
+| 그중 비Docker | `PriceReadApiGateTest` 25, `PriceRequestParserTest` 19, `PriceDisplayTest` 14, `PriceControllerWebMvcTest` 7, `PriceReadApiDisabledWebMvcTest` 2, `FrozenRetailSampleTest` 5, `PriceDemoServerDataTest` 5 통과 |
+| **실행되지 않음·미완료** | `PriceQueryServiceTest`(**이 브랜치가 수정**, 컴파일만 확인), `ConfiguredRegionItemAvailabilityTest`, `PriceSchemaTest`(중지 시점에 컨테이너 기동 중) |
+| **실행하지 않음** | 전체 `./mvnw verify`, 실제 고정 표본(인수 테스트·시연 서버 모두), `spring-boot:test-run` 명령, FE 계약·화면 연동, GitHub CI(푸시하지 않음) |
+
+중지 뒤 남아 있던 이 실행의 Maven·surefire 프로세스를 종료했고 Testcontainers 컨테이너가 정리되는 것을 확인했다. 실행 전에 있던 컨테이너는 건드리지 않았다.

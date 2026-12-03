@@ -12,6 +12,7 @@ import com.agrihungry.price.service.PriceQueryService;
 import com.agrihungry.price.service.RegionItemAvailability;
 import java.io.IOException;
 import java.util.List;
+import java.util.Locale;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -67,7 +68,10 @@ class PriceReadApiGateTest {
     void enabledInDevOrTest(String profilesOrValue) {
         String profiles = profilesOrValue.equals("TRUE") ? "test" : profilesOrValue;
         String value = profilesOrValue.equals("TRUE") ? "TRUE" : "true";
-        runner.withPropertyValues("spring.profiles.active=" + profiles, PriceReadApiGate.ENABLED_PROPERTY + "=" + value)
+        runner.withPropertyValues(
+                        "spring.profiles.active=" + profiles,
+                        PriceReadApiGate.ENABLED_PROPERTY + "=" + value,
+                        PriceReadApiGate.DATA_ORIGIN_PROPERTY + "=synthetic")
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     assertThat(context).hasSingleBean(PriceController.class);
@@ -81,7 +85,10 @@ class PriceReadApiGateTest {
     @ValueSource(strings = {"prod", "prod,local", "test,prod", "staging", "default"})
     @DisplayName("prod가 있거나 local·test가 없으면 true는 기동 실패")
     void enabledOutsideDevOrTest_fails(String profiles) {
-        runner.withPropertyValues("spring.profiles.active=" + profiles, PriceReadApiGate.ENABLED_PROPERTY + "=true")
+        runner.withPropertyValues(
+                        "spring.profiles.active=" + profiles,
+                        PriceReadApiGate.ENABLED_PROPERTY + "=true",
+                        PriceReadApiGate.DATA_ORIGIN_PROPERTY + "=synthetic")
                 .run(context -> {
                     assertThat(context).hasFailed();
                     assertThat(context.getStartupFailure())
@@ -109,8 +116,51 @@ class PriceReadApiGateTest {
                 });
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"kamis", "synthetic", "KAMIS"})
+    @DisplayName("켤 때 선언한 자료 출처가 그대로 응답 source가 된다")
+    void declaredDataOrigin(String value) {
+        runner.withPropertyValues(
+                        "spring.profiles.active=test",
+                        PriceReadApiGate.ENABLED_PROPERTY + "=true",
+                        PriceReadApiGate.DATA_ORIGIN_PROPERTY + "=" + value)
+                .run(context -> assertThat(context.getBean(PriceReadApiGate.class)
+                                .dataOrigin()
+                                .source())
+                        .isEqualTo(value.toUpperCase(Locale.ROOT)));
+    }
+
     @Test
-    @DisplayName("저장소의 공통·prod·local 예시 설정은 스위치를 켜지 않는다")
+    @DisplayName("켜면서 자료 출처를 선언하지 않으면 KAMIS로 간주하지 않고 기동 실패")
+    void enabledWithoutDataOrigin_fails() {
+        runner.withPropertyValues("spring.profiles.active=test", PriceReadApiGate.ENABLED_PROPERTY + "=true")
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .rootCause()
+                            .isInstanceOf(IllegalStateException.class)
+                            .hasMessageContaining(PriceReadApiGate.DATA_ORIGIN_PROPERTY);
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "mock", "real", "kamis-retail"})
+    @DisplayName("kamis·synthetic 외의 자료 출처 값은 기동 실패")
+    void unknownDataOrigin_fails(String value) {
+        runner.withPropertyValues(
+                        "spring.profiles.active=test",
+                        PriceReadApiGate.ENABLED_PROPERTY + "=true",
+                        PriceReadApiGate.DATA_ORIGIN_PROPERTY + "=" + value)
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .rootCause()
+                            .hasMessageContaining(PriceReadApiGate.DATA_ORIGIN_PROPERTY);
+                });
+    }
+
+    @Test
+    @DisplayName("저장소의 공통·prod·local 예시 설정은 스위치를 켜지 않고 자료 출처도 선언하지 않는다")
     void shippedConfigDoesNotEnable() throws IOException {
         YamlPropertySourceLoader loader = new YamlPropertySourceLoader();
         for (String file : List.of("application.yml", "application-prod.yml", "application-local.example.yml")) {
@@ -121,6 +171,9 @@ class PriceReadApiGateTest {
                 assertThat(value == null || "false".equalsIgnoreCase(value.toString()))
                         .as("%s: %s=%s", file, PriceReadApiGate.ENABLED_PROPERTY, value)
                         .isTrue();
+                assertThat(source.getProperty(PriceReadApiGate.DATA_ORIGIN_PROPERTY))
+                        .as(file)
+                        .isNull();
             }
         }
     }

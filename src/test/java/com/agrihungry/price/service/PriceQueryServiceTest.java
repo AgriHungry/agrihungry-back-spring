@@ -11,6 +11,8 @@ import static org.mockito.Mockito.when;
 
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
+import com.agrihungry.price.config.PriceReadApiGate;
+import com.agrihungry.price.domain.PriceDataOrigin;
 import com.agrihungry.price.domain.PriceStatus;
 import com.agrihungry.price.dto.PriceResponses.LatestPriceOverview;
 import com.agrihungry.price.dto.PriceResponses.PriceSeries;
@@ -27,6 +29,9 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.springframework.mock.env.MockEnvironment;
 
 /** 저장소를 대역으로 바꾼 서비스 규칙 검증. 실제 SQL은 PriceApiIntegrationTest가 검증한다. 값은 합성이다. */
 class PriceQueryServiceTest {
@@ -47,7 +52,7 @@ class PriceQueryServiceTest {
         catalog = mock(PriceCatalogJdbcRepository.class);
         actuals = mock(PriceActualJdbcRepository.class);
         availability = mock(RegionItemAvailability.class);
-        service = new PriceQueryService(catalog, actuals, availability);
+        service = service(PriceDataOrigin.KAMIS);
         when(catalog.findRegionByCode("9001")).thenReturn(Optional.of(REGION));
         when(catalog.findRegionByCode("9002")).thenReturn(Optional.of(INACTIVE_REGION));
         when(catalog.findRegionByCode("0000")).thenReturn(Optional.empty());
@@ -56,6 +61,24 @@ class PriceQueryServiceTest {
         when(catalog.findItem(3)).thenReturn(Optional.empty());
         when(availability.itemsIn(REGION)).thenReturn(List.of(ITEM));
         when(availability.isAvailable(REGION, ITEM)).thenReturn(true);
+    }
+
+    private PriceQueryService service(PriceDataOrigin origin) {
+        MockEnvironment environment = new MockEnvironment()
+                .withProperty(PriceReadApiGate.ENABLED_PROPERTY, "true")
+                .withProperty(PriceReadApiGate.DATA_ORIGIN_PROPERTY, origin.configValue());
+        environment.setActiveProfiles("test");
+        return new PriceQueryService(catalog, actuals, availability, new PriceReadApiGate(environment));
+    }
+
+    @ParameterizedTest
+    @EnumSource(PriceDataOrigin.class)
+    @DisplayName("I-2·I-3의 source는 자료 출처 선언을 따른다(이력이 없는 빈 응답도 같다)")
+    void source_followsDeclaredOrigin(PriceDataOrigin origin) {
+        PriceQueryService declared = service(origin);
+
+        assertThat(declared.latest("9001").source()).isEqualTo(origin.source());
+        assertThat(declared.series("9001", 1, D20, D20).source()).isEqualTo(origin.source());
     }
 
     @Test
