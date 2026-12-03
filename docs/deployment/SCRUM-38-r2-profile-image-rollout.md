@@ -69,7 +69,7 @@ scp -i <개인키> deploy/image-env.sh deploy/smoke-profile-image.sh ubuntu@<EC2
 
 ### 2-4. 배포 전에 통과시킬 격리 점검
 
-- [ ] 운영 EC2가 아닌, **여유 메모리 4GiB 이상**인 Docker 호스트(Git Bash 또는 Linux)에서 `bash scripts/verify/scrum38-r2-rollout/run.sh`가 끝까지 통과한다. 이 점검의 3~10단계(적용, 가짜 R2 수명주기, 이전 앱 롤백, DB 복원)는 **한 번도 실행되지 않았으므로** 점검 스크립트 자체의 결함이 처음 드러날 수 있다.
+- [ ] GitHub Actions `scrum38-r2-rehearsal`(또는 운영 EC2가 아닌 **여유 메모리 4GiB 이상**의 Docker 호스트에서 `bash scripts/verify/scrum38-r2-rollout/run.sh`)이 **`점검 결과: 통과`**로 끝난다. 이 점검의 3~10단계(적용, 가짜 R2 수명주기, 이전 앱 롤백, DB 복원)는 **한 번도 실행되지 않았으므로** 점검 스크립트 자체의 결함이 처음 드러날 수 있다. 실행 방법과 판정은 §10의 "격리 리허설 workflow".
 
 통과 없이 배포하면, `632a69d`에 문제가 생겼을 때 `b03d965` 이미지로 돌아갈 수 있는지 모르는 상태다. 그 경우 남는 수단은 새 이미지에서 이미지 저장만 끄기(§9-1)와, 백업 뒤 데이터를 잃는 DB 복원(§9-3)이다.
 
@@ -291,16 +291,31 @@ Redis 세션은 되돌아가지 않는다. R2 객체도 DB와 함께 되돌아�
 
 `SignupConsentVersionMigrationTest`(`ci`)는 새 컬럼이 있는 DB에 이전 형태의 INSERT가 성공함을 SQL 수준에서 본다. 이전 앱의 기동은 아니다.
 
-### 로컬: 컨테이너 없는 시험 (32항목 통과)
+### 격리 리허설 workflow (추가했으나 아직 실행되지 않음)
 
-`bash scripts/verify/scrum38-r2-rollout/offline_test.sh`, 2026-12-04, Windows Git Bash.
+`.github/workflows/scrum38-r2-rehearsal.yml`: GitHub-hosted `ubuntu-24.04` 러너에서 `run.sh`를 실행한다. 이전 `b03d9658b52e58ad1f9c24ab424a38ab65929af4`, 대상 `632a69d6e0d51181b3e5df06d0bcb9bc0a4b780d`를 workflow에 고정했다.
+
+- 실행: 리허설 파일(`scripts/verify/scrum38-r2-rollout/**`, `deploy/image-env.sh`, `deploy/smoke-profile-image.sh`, workflow)을 바꾸는 `dev` 대상 PR에서 자동. 그 밖의 PR에는 걸리지 않는다. `workflow_dispatch`는 이 파일이 기본 브랜치(`main`)에 들어간 뒤에야 수동 실행할 수 있다. 필수 체크로 지정하지 않는다.
+- 격리: 저장소 Secrets 없음, 가짜 자격 증명·가짜 R2, compose 네트워크는 모두 internal이고 호스트 포트 게시 없음(기동 전 정의와 기동 뒤 컨테이너로 확인). 러너의 설치 서비스는 쓰지 않는다.
+- 제한: 여유 메모리 4096MiB 미만이면 "미실행"(종료 코드 3, job 실패). 앱 이미지 빌드 각 15분, 시나리오 25분, 앱 기동 대기 420초(재시작·OOM이 보이면 즉시 실패).
+- 증거: 아티팩트 `scrum38-r2-rehearsal-<run>-<attempt>`(14일)와 job 요약. 실패하면 컨테이너 상태(종료 코드·OOM·재시작), 가짜 비밀을 가린 로그, 러너 메모리·디스크·커널 OOM 기록이 남는다.
+- 정리: 이 실행의 접두어(`s38pf-gh-<run>-<attempt>`) 자원만 지우고, 남으면 실패한다.
+- 판정: **마지막 줄이 `점검 결과: 통과`이고 job이 성공**이어야 §2-4를 채운다. 요약에 `점검 결과` 줄이 없거나 "미실행"이면 통과가 아니다. 통과해도 아래 "확인하지 않은 것"의 실제 EC2·실제 R2 항목은 남는다.
+
+### 로컬: 컨테이너 없는 시험
+
+`bash scripts/verify/scrum38-r2-rollout/offline_test.sh`, 2026-12-04. Windows Git Bash에서 37항목 통과. 일회용 `python:3.13-slim` 컨테이너(Linux, 실제 권한 비트)에서 36항목 통과(compose 해석 1항목은 docker가 없어 건너뜀).
 
 - `image-env.sh`: 잘못된 자격 파일(권한, 누락, 따옴표, 허용 밖 문자) 거부와 `prod.env` 불변, 백업, 대상 키만 변경, CRLF·BOM 입력, 재실행 동일, `check` 실패 조건, 출력에 비밀 없음.
 - `docker compose config`: 적용한 이미지 설정이 app 서비스 환경에 그대로 들어간다.
 - `smoke-profile-image.sh`: **가짜 API**에 대해 정상 흐름 통과, 업로드 503·이전 URL 잔존·다른 바이트를 검출, 실패 뒤 이미지 해제, 토큰 미출력.
+- `run.sh`가 접두어 없는 정리·다른 접두어를 거부하고 docker에 접속하지 못하면 정리를 성공으로 보고하지 않는다. `diagnose.sh`가 가짜 비밀·토큰·refresh 쿠키를 가린다(docker 대역).
+- 그 밖에 같은 날 확인: `shellcheck` 0.9.0(`run.sh`가 쓰는 범위), `actionlint`, 격리 판정 `jq` 식을 `b03d965` compose 해석 결과에 적용(점검 덮어쓰기 있으면 참, 없으면 거짓), `run.sh cleanup`을 실제 Docker의 시험용 접두어 자원(기동하지 않은 컨테이너·네트워크·볼륨)에 실행해 그것만 삭제, 여유 메모리 1005MiB인 이 PC에서 `run.sh`가 "미실행"(3)으로 거부.
 - 한계: 이 PC는 `chmod`가 반영되지 않아 권한 판정은 `stat` 대역이고, `jq`는 대역, `curl`은 시험 인증서를 넘기는 대역이다. `check-container`는 `dc.sh` 대역이다. 실제 앱의 동작은 증명하지 않는다.
 
 ### 로컬: compose 시나리오 (미완료)
+
+아래는 커밋 `5d50315`의 점검 스크립트를 개발 PC에서 실행한 기록이다. 그 뒤의 스크립트 수정(시간 제한·증거·정리, 오탐·미탐 가능 지점)을 반영한 `run.sh` 전체 실행은 없다.
 
 `bash scripts/verify/scrum38-r2-rollout/run.sh`: `b03d965`·`632a69d` 이미지를 빌드하고 `deploy/` compose를 internal 네트워크에서 가짜 R2·가짜 비밀로 실행한다.
 
