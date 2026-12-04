@@ -4,9 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
 import com.agrihungry.price.controller.PriceController;
+import com.agrihungry.price.controller.PricePredictionController;
 import com.agrihungry.price.controller.PriceReadApiDisabledController;
 import com.agrihungry.price.repository.PriceActualJdbcRepository;
 import com.agrihungry.price.repository.PriceCatalogJdbcRepository;
+import com.agrihungry.price.repository.PricePredictionJdbcRepository;
 import com.agrihungry.price.service.ConfiguredRegionItemAvailability;
 import com.agrihungry.price.service.PriceQueryService;
 import com.agrihungry.price.service.RegionItemAvailability;
@@ -31,11 +33,13 @@ class PriceReadApiGateTest {
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withBean(PriceCatalogJdbcRepository.class, () -> mock(PriceCatalogJdbcRepository.class))
             .withBean(PriceActualJdbcRepository.class, () -> mock(PriceActualJdbcRepository.class))
+            .withBean(PricePredictionJdbcRepository.class, () -> mock(PricePredictionJdbcRepository.class))
             .withUserConfiguration(
                     PriceReadApiGate.class,
                     ConfiguredRegionItemAvailability.class,
                     PriceQueryService.class,
                     PriceController.class,
+                    PricePredictionController.class,
                     PriceReadApiDisabledController.class);
 
     @Test
@@ -160,6 +164,51 @@ class PriceReadApiGateTest {
     }
 
     @Test
+    @DisplayName("I-4는 조회 API와 간격 라벨이 모두 있어야 등록되고, 라벨은 설정한 그대로다")
+    void predictionNeedsSwitchAndInterval() {
+        String on = PriceReadApiGate.ENABLED_PROPERTY + "=true";
+        String origin = PriceReadApiGate.DATA_ORIGIN_PROPERTY + "=synthetic";
+        String interval = PriceReadApiGate.PREDICTION_INTERVAL_PROPERTY + "=TEST_DAY";
+
+        runner.withPropertyValues("spring.profiles.active=test", on, origin, interval)
+                .run(context -> {
+                    assertThat(context).hasSingleBean(PricePredictionController.class);
+                    assertThat(context.getBean(PriceReadApiGate.class).predictionInterval())
+                            .isEqualTo("TEST_DAY");
+                });
+        for (String[] properties : new String[][] {
+            {"spring.profiles.active=test", on, origin},
+            {"spring.profiles.active=test", on, origin, PriceReadApiGate.PREDICTION_INTERVAL_PROPERTY + "=false"},
+            {"spring.profiles.active=test", interval},
+            {"spring.profiles.active=prod", PriceReadApiGate.ENABLED_PROPERTY + "=false", interval}
+        }) {
+            runner.withPropertyValues(properties).run(context -> {
+                assertThat(context).hasNotFailed();
+                assertThat(context).doesNotHaveBean(PricePredictionController.class);
+            });
+        }
+        runner.withPropertyValues("spring.profiles.active=prod", on, origin, interval)
+                .run(context -> assertThat(context).hasFailed());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "ABCDEFGHIJKLMNOPQRSTU", "A\tB"})
+    @DisplayName("저장할 수 없는 모양의 간격 라벨은 기동 실패")
+    void invalidPredictionInterval_fails(String value) {
+        runner.withPropertyValues(
+                        "spring.profiles.active=test",
+                        PriceReadApiGate.ENABLED_PROPERTY + "=true",
+                        PriceReadApiGate.DATA_ORIGIN_PROPERTY + "=synthetic",
+                        PriceReadApiGate.PREDICTION_INTERVAL_PROPERTY + "=" + value)
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .rootCause()
+                            .hasMessageContaining(PriceReadApiGate.PREDICTION_INTERVAL_PROPERTY);
+                });
+    }
+
+    @Test
     @DisplayName("저장소의 공통·prod·local 예시 설정은 스위치를 켜지 않고 자료 출처도 선언하지 않는다")
     void shippedConfigDoesNotEnable() throws IOException {
         YamlPropertySourceLoader loader = new YamlPropertySourceLoader();
@@ -172,6 +221,9 @@ class PriceReadApiGateTest {
                         .as("%s: %s=%s", file, PriceReadApiGate.ENABLED_PROPERTY, value)
                         .isTrue();
                 assertThat(source.getProperty(PriceReadApiGate.DATA_ORIGIN_PROPERTY))
+                        .as(file)
+                        .isNull();
+                assertThat(source.getProperty(PriceReadApiGate.PREDICTION_INTERVAL_PROPERTY))
                         .as(file)
                         .isNull();
             }

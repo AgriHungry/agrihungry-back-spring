@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
 import com.agrihungry.global.exception.FieldErrorDetail;
 import com.agrihungry.global.exception.InvalidRequestException;
+import com.agrihungry.price.controller.PriceRequestParser.PredictionQuery;
 import com.agrihungry.price.controller.PriceRequestParser.SeriesQuery;
 import java.time.LocalDate;
 import java.util.List;
@@ -14,6 +15,36 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class PriceRequestParserTest {
+
+    @Test
+    @DisplayName("I-4: 기간은 둘 다 생략(빈 값 포함)하거나 둘 다 지정한다")
+    void predictions_optionalRange() {
+        PredictionQuery omitted = new PredictionQuery("3211", 1L, null, null);
+        assertThat(PriceRequestParser.predictions("1", "3211", null, null)).isEqualTo(omitted);
+        assertThat(PriceRequestParser.predictions("1", "3211", "", " ")).isEqualTo(omitted);
+        assertThat(PriceRequestParser.predictions("1", "3211", "2026-11-21", "2026-11-21"))
+                .isEqualTo(new PredictionQuery("3211", 1L, LocalDate.of(2026, 11, 21), LocalDate.of(2026, 11, 21)));
+    }
+
+    @Test
+    @DisplayName("I-4: 한쪽만 지정·역전·형식 오류·4년 초과·필수 누락은 필드별 400")
+    void predictions_errors() {
+        assertThat(fields(() -> PriceRequestParser.predictions("1", "3211", "2026-11-21", null)))
+                .containsExactly("to");
+        assertThat(fields(() -> PriceRequestParser.predictions("1", "3211", "", "2026-11-21")))
+                .containsExactly("from");
+        assertThat(fields(() -> PriceRequestParser.predictions("1", "3211", "2026-11-22", "2026-11-21")))
+                .containsExactly("from");
+        assertThat(fields(() -> PriceRequestParser.predictions("1", "3211", "2026-02-30", "2026-11-21")))
+                .containsExactly("from");
+        assertThat(fields(() -> PriceRequestParser.predictions("1", "3211", "2026-11-21", "2030-11-22")))
+                .containsExactly("to");
+        assertThat(PriceRequestParser.predictions("1", "3211", "2026-11-21", "2030-11-21")
+                        .to())
+                .isEqualTo(LocalDate.of(2030, 11, 21));
+        assertThat(fields(() -> PriceRequestParser.predictions(null, null, null, null)))
+                .containsExactly("itemId", "region");
+    }
 
     @Test
     @DisplayName("정상 값은 그대로 파싱하고 region은 다듬지 않는다")

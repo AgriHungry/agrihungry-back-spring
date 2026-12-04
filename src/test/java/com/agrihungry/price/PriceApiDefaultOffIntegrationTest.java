@@ -58,6 +58,13 @@ class PriceApiDefaultOffIntegrationTest {
     }
 
     @Test
+    @DisplayName("기본 꺼짐: I-4 경로는 없다(404)")
+    void predictionsAbsent() throws Exception {
+        mockMvc.perform(get("/api/v1/price-predictions").param("itemId", "1").param("region", "9001"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
     @DisplayName("기본 꺼짐: 모든 경로가 503 PRICE_API_UNAVAILABLE, 지역 행이 있어도 노출 없음")
     void defaultOff() throws Exception {
         for (var request : List.of(

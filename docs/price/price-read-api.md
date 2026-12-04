@@ -1,10 +1,10 @@
-# 실측 가격 조회 API (SCRUM-41 / W27, I-0~I-3)
+# 가격 조회 API (SCRUM-41 / W27 실측 I-0~I-3, SCRUM-46 / W32 예측 I-4)
 
 > **상태: 검토용 부분 구현.** 이 문서는 Jira 완료·구현 전체의 교차 승인을 뜻하지 않는다. SCRUM-65(BE·ML 데이터 계약 하위 작업)는 Jira `완료`, 상위 SCRUM-40과
 > SCRUM-41은 `해야 할 일`이었다(2026-12-02 확인 시점, 이후 다시 확인하지 않음). 공통 `price_item` ID, 제공 조합과 I-1 지역 미지정 합집합, BE가 버전 관리하는
 > 초기 제공 목록 등 **일부 방향은 결정됐고**(0.2), **운영 목록·카탈로그 정합·적재·`collectedAt` 근거 저장·운영 프로필 활성화는 미완료**다. 가격 스키마
 > (`V202612011700__create_price.sql`)의 이름·세부와 3.1장의 선택에는 BE 제안이 남아 있다. 이 문서는 구현이 따른 근거, 근거가 없어 고른 **임시 선택(BE 제안)**,
-> 그리고 **막힌 동작**을 나눠 적는다. I-4 예측 API는 범위 밖이다. 이 읽기 API 작업은 기존 가격 마이그레이션을 바꾸지 않았고 새 마이그레이션도 만들지 않았다.
+> 그리고 **막힌 동작**을 나눠 적는다. I-4 예측 조회는 SCRUM-46에서 추가했고 **8장**에 따로 적는다(0~7장의 "네 경로"는 I-0~I-3이다). 이 읽기 API 작업은 기존 가격 마이그레이션을 바꾸지 않았고 새 마이그레이션도 만들지 않았다.
 
 - 근거(2026-12-02 읽음): Notion 35 API 명세 v2 §0·§5·§7, 가격 데이터·아키텍처 팀 검토 DB(D17·D18·D19·D33 관련 행, 모두 `결정완료(변경 가능)`), Jira SCRUM-41,
   `docs/db/price.md`(SCRUM-65), ML `docs/price-contract-reconciliation.md`(agrihungry-ml PR #14, merge `ad03d6f`), 이전 준비 문서(`cumulus308/scrum41-price-readiness` `72b0024`).
@@ -229,3 +229,99 @@ DB 스키마·마이그레이션, 쓰기 정책, 실측 정정 경로, 적재기
 - **켜는 조건:** `app.price.read-api.enabled=true`가 필요해 0장 게이트를 그대로 따른다(`local`·`test` 전용, `prod` 불가). 환경 변수는 `APP_COMMUNITY_ITEMSOURCE`.
 - **기동 실패:** 알 수 없는 값(빈 값·대소문자 다름 포함), `price-catalog`와 `app.community.items`를 함께 지정, 가격 조회 API가 꺼진 `price-catalog`.
 - **테스트(합성 값):** `post/catalog/ItemSourceSelectionTest`·`PriceItemCatalogTest`(Docker 불필요), `post/PostPriceCatalogIntegrationTest`(Testcontainers).
+
+## 8. I-4 예측 시계열 조회 (SCRUM-46 / W32, **검토용 부분 구현, 잠정**)
+
+`GET /api/v1/price-predictions?itemId=&region=&from=&to=` → 200 `PredictionSeries`. 공개(게스트 허용).
+
+- 근거: Notion API v2의 I-4 사본(작업 지시로 전달받음. 이 작업에서 Notion·Jira를 직접 읽지 않음. 사본의 "가안"은 여기서도 가안이다), `docs/db/price.md` §6(W5·W6·W7),
+  `V202612011700__create_price.sql`, `docs/verification/SCRUM-72-be-batch-load.md`. 새 마이그레이션은 없다.
+- 코드: `PricePredictionController`, `PriceQueryService.predictions`, `PricePredictionJdbcRepository`.
+
+### 8.1 켜는 조건
+
+| 설정 | I-4 | I-0~I-3 |
+| --- | --- | --- |
+| `app.price.read-api.enabled` 없음·`false`(기본) | **경로 없음(404)**. I-0~I-3처럼 503을 내지 않는다(Q1) | 503 `PRICE_API_UNAVAILABLE` |
+| `enabled=true`(0장 조건), `app.price.read-api.prediction-interval` 없음·`false` | **경로 없음(404)** | 동작 |
+| `enabled=true` + `prediction-interval=<라벨>` | 동작 | 동작 |
+| `enabled=true` + 라벨이 빈 값·앞뒤 공백·20자 초과·제어 문자 | 기동 실패 | 기동 실패 |
+| `prod` 프로필에서 `enabled=true` | 기동 실패(0장 그대로) | 기동 실패 |
+
+- 환경 변수는 `APP_PRICE_READAPI_PREDICTIONINTERVAL`. 기본값은 없고 저장소의 설정 파일은 지정하지 않는다.
+- 라벨 미지정을 기동 실패로 하지 않은 이유: 이미 `enabled=true`로 I-0~I-3만 쓰는 개발·테스트·시연 구성이 있고, 라벨 값은 ML에서 정해지지 않았다. `available:false`로 답하지 않는 이유: 설정 누락이 "예측 미생성"으로 보이면 안 된다.
+
+### 8.2 구현된 동작
+
+| 항목 | 동작 | 근거 |
+| --- | --- | --- |
+| 파라미터 | `itemId`·`region` 필수(규칙은 I-3과 같음). `from`·`to`는 함께 지정하거나 함께 생략(빈 값은 생략과 같음). 한쪽만 있으면 없는 쪽 필드의 400 `INVALID_INPUT`. 형식 오류·`from > to`·4년 초과도 400 | I-4 사본, I-3 관례(P7) |
+| 지역·품목 | I-3과 같은 순서·코드: `REGION_NOT_FOUND`(없음·비활성) → `ITEM_NOT_FOUND`(없음·비활성) → `ITEM_NOT_AVAILABLE_IN_REGION`. 같은 제공 목록(6장). I-3과 다른 점 없음 | P2·P10 |
+| 배치 선택 | `status='SUCCEEDED'`이고 요청 item·지역·설정 라벨의 결과가 있는 배치 중 `base_date DESC, generated_at DESC, id DESC` 첫 건. `RUNNING`·`FAILED` 배치와 그 결과는 읽지 않는다 | price.md §6.3(W7, 작업 결정·팀 교차 확인 전) |
+| 예측점 | 선택한 배치 **하나**의 그 item·지역·라벨 점. 대상일 오름차순(가안). 다른 배치·라벨과 병합하지 않는다. 유일 키상 같은 날짜가 두 번 나오지 않는다 | I-4 사본, 유일 키 |
+| 기간 | 지정하면 대상일 양끝 포함. 생략하면 선택한 배치의 점 **전부**(기준일 기준으로 자르거나 1년으로 제한하지 않음). 기간은 배치 선택에 쓰지 않는다 | Q3·Q4 |
+| `available` | 반환하는 점이 하나라도 있으면 `true` | I-4 사본 |
+| 선택할 배치 없음 | 200 `available:false, predictions:[]`, `baseDate·generatedAt·modelVersion·interval`은 `null` | I-4 사본 |
+| 배치는 있으나 기간에 점 없음 | 200 `available:false, predictions:[]`, 배치 필드 네 개는 **채움** | Q4 |
+| `price` | I-2·I-3과 같은 정수 원 HALF_UP(`PriceDisplay`). 저장값 0.5원 미만은 `0`으로 표시될 수 있다 | D18 |
+| `lowerBound`·`upperBound` | **항상 `null`**. 저장 열에 값이 있어도 읽지 않는다. 검증된 예측구간 산출 근거가 없다 | price.md §6.2, I-4 사본 |
+| `generatedAt` | 배치의 KST 벽시계 시각에 `+09:00`. 소수 초는 저장값이 있으면 마이크로초까지 나온다 | price.md §2, 기존 시각 응답 |
+| `source`·`priceType`·`currency`·`unit` | I-3과 같음(`source`는 0.3의 선언. 예측 배치에도 원천 열이 없다) | 0.3 |
+| 일관성 | 배치 선택과 점 조회는 한 읽기 트랜잭션 | — |
+
+응답 예(**합성 값**. `source`는 선언에 따라 `SYNTHETIC`, `DAY`·`v1`은 확정된 라벨·버전이 아니다):
+
+```json
+{
+  "item": { "itemId": 1, "name": "합성배추" },
+  "region": "9001",
+  "unit": "1포기",
+  "source": "SYNTHETIC",
+  "priceType": "RETAIL",
+  "currency": "KRW",
+  "available": true,
+  "baseDate": "2026-11-20",
+  "generatedAt": "2026-11-20T09:30:00+09:00",
+  "modelVersion": "v1",
+  "interval": "DAY",
+  "predictions": [
+    { "date": "2026-11-21", "price": 3900, "lowerBound": null, "upperBound": null }
+  ]
+}
+```
+
+### 8.3 잠정 결정 (BE 제안, 바뀔 수 있음)
+
+| # | 공백 | 이 구현의 선택 | FE·ML이 알아야 할 것 |
+| --- | --- | --- | --- |
+| Q1 | 꺼진 상태의 I-4 | 작업 지시에 따라 404(I-4 컨트롤러 미등록). I-0~I-3의 503과 다르다 | FE는 I-4의 404 중 ProblemDetail `code`가 지역·품목 코드가 아닌 것을 "기능 없음"으로 다뤄야 한다 |
+| Q2 | `interval` 허용 값(price.md §8 #3), 라벨 여러 개의 대응 | 설정한 라벨 하나만 노출. 저장값과 대소문자까지 정확 일치. 응답 `interval`은 그 라벨 그대로. **ML 확정 대기** | ML이 적재할 때 쓰는 라벨(`app.price.load.predictions.intervals`)과 조회 설정이 같아야 보인다. horizon마다 다른 라벨을 쓰면 한 라벨의 점만 나온다. 계약 예시의 `DAY`는 확정값이 아니다 |
+| Q3 | "일별·향후 1년"(가안)과 생략 시 범위 | 배치가 가진 점을 그대로. 날짜를 채우거나 보간하지 않고 1년으로 자르지 않는다 | 현재 ML 오프라인 산출물은 horizon 1·7·14·28일뿐이고 1년 예측은 `UNMET`이다. 점은 연속 일자가 아니다 |
+| Q4 | 요청 기간과 배치 선택 | 기간과 무관하게 W7로 고른 뒤 자른다. 이전 배치에만 있는 날짜를 찾아가지 않는다 | `available:false`여도 `baseDate`가 있으면 "그 배치에 해당 기간 점이 없음"이다 |
+| Q5 | 최신 배치에 이 조합의 결과가 없을 때 | W7대로 **결과가 있는 이전 `SUCCEEDED` 배치**를 낸다. price.md §6.1의 "정상 배치에 결과가 없으면 미생성"은 어떤 배치에도 결과가 없는 경우로 읽었다. ML 산출물의 `empty_result_meaning`도 이 점을 미결로 적는다 | 오래된 `baseDate`가 나올 수 있다. 신선도 한도는 없다. FE는 `baseDate`를 표시해야 한다. 최신 실행의 "예측 없음"을 그대로 보여야 한다면 선택 규칙을 바꿔야 한다 |
+| Q6 | 지난 대상일 | 오늘 기준으로 거르지 않는다. `target_date`와 `base_date`의 관계도 검사하지 않는다(price.md §8 #10) | 오래된 배치는 과거 날짜의 점을 낸다 |
+
+### 8.4 막힌 동작
+
+| 명세 동작 | 막힌 이유 | 현재 |
+| --- | --- | --- |
+| 예측구간 `lowerBound`·`upperBound` | 검증된 구간 산출 없음 | `null` |
+| 검증된 `interval` 값·주별 제공 | D21·D22 미정 | 설정 라벨(8.1) |
+| 일별 향후 1년 | ML 검증 horizon 최대 28일 | 적재된 점만 |
+| 운영 제공 | 0.1의 전제 조건, 서비스 적재기 없음(SCRUM-72는 local·test 검증용) | `prod`에서 켤 수 없음 |
+
+### 8.5 인덱스
+
+새 인덱스는 추가하지 않았다. 배치 선택은 `idx_price_prediction_batch_status_base_date_generated_at`과 결과 테이블의 기존 키로, 점 조회는 결과 테이블의 기존 키(유일 키 `(batch_id, item_id, region_id, target_date, prediction_interval)` 또는 `idx_price_prediction_result_item_region_interval_batch`)로 처리된다.
+`PricePredictionApiIntegrationTest`가 합성 행(배치 60, 결과 3,600)에서 `EXPLAIN` 결과에 전체 스캔(`type=ALL`)·인덱스 없음이 없는지 확인한다. 실제 규모의 성능은 측정하지 않았다.
+
+### 8.6 테스트
+
+| 테스트 | Docker | 다루는 것 |
+| --- | --- | --- |
+| `price/controller/PriceRequestParserTest` | 불필요 | I-4 선택 기간(생략·빈 값·한쪽만·역전·형식·4년) |
+| `price/service/PricePredictionQueryServiceTest` | 불필요 | 오류 순서, 배치 없음, 기간에 점 없음, 정수 표시·null 구간·KST 오프셋 |
+| `price/controller/PricePredictionControllerWebMvcTest` | 불필요 | JSON 모양·null 키, 400, 스위치·라벨이 없을 때 404 |
+| `price/config/PriceReadApiGateTest` | 불필요 | I-4 등록 조건, 잘못된 라벨 기동 실패, 배포 설정이 라벨을 지정하지 않음 |
+| `price/PricePredictionApiIntegrationTest` | **필요** | 정상·기간·배치 없음·`RUNNING`/`FAILED` 비노출·W7 전환·오류 코드·`PredictionLoadService` 적재분 조회·`EXPLAIN` (합성 데이터) |
+| `price/PriceApiDefaultOffIntegrationTest` | **필요** | 기본 구성의 전체 앱에서 I-4 404 |

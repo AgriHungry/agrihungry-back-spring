@@ -16,7 +16,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 지역·품목·최신·기간 실측 가격 조회(W27 SCRUM-41, 35 API 명세 v2 §5 I-0~I-3). 모두 공개(게스트 허용)이며 응답에 개인 정보가 없다. I-4 예측은 범위 밖이다.
+ * 지역·품목·최신·기간 실측 가격 조회(W27 SCRUM-41, 35 API 명세 v2 §5 I-0~I-3). 모두 공개(게스트 허용)이며 응답에 개인 정보가 없다. I-4 예측은 {@link PricePredictionController}.
  *
  * <p><b>기본 꺼짐.</b> {@value PriceReadApiGate#ENABLED_PROPERTY}{@code =true}(local·test 프로필 전용)일 때만 등록된다. 꺼져 있으면 같은 경로는
  * {@link PriceReadApiDisabledController}가 503으로 응답한다. 켜도 계약 공백(운영 조합 목록·세부 매핑, collectedAt)은 그대로다.

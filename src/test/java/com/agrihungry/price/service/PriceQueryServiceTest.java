@@ -22,6 +22,7 @@ import com.agrihungry.price.repository.PriceActualJdbcRepository.TradedPoint;
 import com.agrihungry.price.repository.PriceCatalogJdbcRepository;
 import com.agrihungry.price.repository.PriceCatalogJdbcRepository.ItemRow;
 import com.agrihungry.price.repository.PriceCatalogJdbcRepository.RegionRow;
+import com.agrihungry.price.repository.PricePredictionJdbcRepository;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
@@ -68,7 +69,12 @@ class PriceQueryServiceTest {
                 .withProperty(PriceReadApiGate.ENABLED_PROPERTY, "true")
                 .withProperty(PriceReadApiGate.DATA_ORIGIN_PROPERTY, origin.configValue());
         environment.setActiveProfiles("test");
-        return new PriceQueryService(catalog, actuals, availability, new PriceReadApiGate(environment));
+        return new PriceQueryService(
+                catalog,
+                actuals,
+                mock(PricePredictionJdbcRepository.class),
+                availability,
+                new PriceReadApiGate(environment));
     }
 
     @ParameterizedTest
