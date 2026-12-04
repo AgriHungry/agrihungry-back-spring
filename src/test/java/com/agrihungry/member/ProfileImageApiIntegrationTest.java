@@ -15,6 +15,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.image.storage.ImageStorage;
 import com.agrihungry.image.storage.ImageStorageException;
+import com.agrihungry.member.service.ProfileImageCleanup;
 import com.jayway.jsonpath.JsonPath;
 import java.io.ByteArrayInputStream;
 import java.time.LocalDateTime;
@@ -25,6 +26,11 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -47,6 +53,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
@@ -136,6 +143,12 @@ class ProfileImageApiIntegrationTest {
     @Autowired
     private RecordingImageStorage storage;
 
+    @Autowired
+    private ProfileImageCleanup cleanup;
+
+    @Autowired
+    private TransactionTemplate tx;
+
     private final LocalDateTime base = LocalDateTime.of(2026, 11, 20, 9, 0);
 
     private long alice;
@@ -167,6 +180,7 @@ class ProfileImageApiIntegrationTest {
                 "follow",
                 "member_signup_consent",
                 "social_account",
+                "profile_image_cleanup",
                 "member")) {
             jdbc.update("DELETE FROM " + table);
         }
@@ -211,10 +225,11 @@ class ProfileImageApiIntegrationTest {
         assertThat(second).isNotEqualTo(first).endsWith(".jpg");
         assertThat(storage.deleted).containsExactly(first);
         assertThat(storage.objects).containsOnlyKeys(second);
+        assertThat(pendingKeys()).isEmpty();
     }
 
     @Test
-    @DisplayName("M-3: 이전 객체 삭제가 실패해도 200이며 DB는 새 이미지를 가리킨다(고아 객체는 D11 정리 대상)")
+    @DisplayName("M-3: 이전 객체 삭제가 실패해도 200이며 삭제 기록이 남고, 백오프 뒤 재시도가 지우고 기록을 없앤다")
     void previousDeleteFailureStillSucceeds() throws Exception {
         upload(aliceToken, file(PNG, "image/png", "a.png")).andExpect(status().isOk());
         String first = storedKey(alice);
@@ -225,6 +240,85 @@ class ProfileImageApiIntegrationTest {
         String second = storedKey(alice);
         assertThat(second).isNotEqualTo(first);
         assertThat(storage.objects).containsOnlyKeys(first, second);
+        assertPendingAfterOneFailure(first);
+
+        storage.failDelete = false;
+        assertThat(cleanup.processDue(10)).as("백오프 전에는 가져가지 않는다").isZero();
+        makeDue();
+        assertThat(cleanup.processDue(10)).isEqualTo(1);
+
+        assertThat(storage.objects).containsOnlyKeys(second);
+        assertThat(storedKey(alice)).isEqualTo(second);
+        assertThat(pendingKeys()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("M-3: 이전 이미지가 있는 회원이 업로드 중 탈퇴하면 롤백이다: 새 객체만 지우고 삭제 기록을 남기지 않는다")
+    void rollbackLeavesNoCleanupRecord() throws Exception {
+        upload(aliceToken, file(PNG, "image/png", "a.png")).andExpect(status().isOk());
+        String first = storedKey(alice);
+        storage.afterPut = () -> jdbc.update(
+                "UPDATE member SET status = 'WITHDRAWN', withdrawn_at = ? WHERE id = ?", base.plusDays(1), alice);
+
+        upload(aliceToken, file(JPEG, "image/jpeg", "b.jpg")).andExpect(status().isUnauthorized());
+
+        assertThat(storedKey(alice)).isEqualTo(first);
+        assertThat(storage.objects).containsOnlyKeys(first);
+        assertThat(pendingKeys()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("동시 교체: 두 업로드가 모두 성공하면 DB가 가리키는 객체 하나만 남고 나머지는 지워진다")
+    void concurrentReplacementsKeepOnlyCurrentObject() throws Exception {
+        upload(aliceToken, file(PNG, "image/png", "a.png")).andExpect(status().isOk());
+        CyclicBarrier bothUploaded = new CyclicBarrier(2);
+        storage.afterPut = () -> {
+            try {
+                bothUploaded.await(10, TimeUnit.SECONDS);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        };
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> one = pool.submit(() -> {
+                upload(aliceToken, file(PNG, "image/png", "b.png")).andExpect(status().isOk());
+                return null;
+            });
+            Future<?> two = pool.submit(() -> {
+                upload(aliceToken, file(JPEG, "image/jpeg", "c.jpg")).andExpect(status().isOk());
+                return null;
+            });
+            one.get(30, TimeUnit.SECONDS);
+            two.get(30, TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(storage.objects).containsOnlyKeys(storedKey(alice));
+        assertThat(storage.deleted).hasSize(2).doesNotContain(storedKey(alice));
+        assertThat(pendingKeys()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("정리: 삭제 기록은 호출자의 트랜잭션과 함께 롤백되고, 현재 참조 중인 키의 기록은 객체를 지우지 않고 버린다")
+    void cleanupRespectsTransactionAndReference() throws Exception {
+        upload(aliceToken, file(PNG, "image/png", "a.png")).andExpect(status().isOk());
+        String current = storedKey(alice);
+
+        tx.executeWithoutResult(status -> {
+            cleanup.record(alice, current);
+            status.setRollbackOnly();
+        });
+        assertThat(pendingKeys()).isEmpty();
+
+        tx.executeWithoutResult(status -> cleanup.record(alice, current));
+        assertThat(cleanup.processDue(10)).isZero();
+
+        assertThat(storage.deleted).isEmpty();
+        assertThat(storage.objects).containsOnlyKeys(current);
+        assertThat(pendingKeys()).isEmpty();
     }
 
     @Test
@@ -335,7 +429,7 @@ class ProfileImageApiIntegrationTest {
     }
 
     @Test
-    @DisplayName("M-4: 커밋 뒤 저장소 삭제가 실패해도 204이고 DB는 해제된다(고아 객체는 D11 정리 대상)")
+    @DisplayName("M-4: 커밋 뒤 저장소 삭제가 실패해도 204이고 DB는 해제되며, 남은 삭제 기록을 재시도가 처리한다")
     void detachStorageFailureStillNoContent() throws Exception {
         upload(aliceToken, file(PNG, "image/png", "a.png")).andExpect(status().isOk());
         String key = storedKey(alice);
@@ -347,6 +441,17 @@ class ProfileImageApiIntegrationTest {
         assertThat(storedKey(alice)).isNull();
         assertThat(storedUrl(alice)).isNull();
         assertThat(storage.objects).containsOnlyKeys(key);
+        assertPendingAfterOneFailure(key);
+
+        makeDue();
+        assertThat(cleanup.processDue(10)).as("저장소가 계속 실패하면 기록을 남긴다").isZero();
+        assertThat(pendingKeys()).containsExactly(key);
+
+        storage.failDelete = false;
+        makeDue();
+        assertThat(cleanup.processDue(10)).isEqualTo(1);
+        assertThat(storage.objects).isEmpty();
+        assertThat(pendingKeys()).isEmpty();
     }
 
     @Test
@@ -363,6 +468,27 @@ class ProfileImageApiIntegrationTest {
     }
 
     // ------------------------------------------------------------------ helpers
+
+    private List<String> pendingKeys() {
+        return jdbc.queryForList("SELECT object_key FROM profile_image_cleanup ORDER BY id", String.class);
+    }
+
+    private void assertPendingAfterOneFailure(String key) {
+        Map<String, Object> row = jdbc.queryForMap(
+                "SELECT member_id, object_key, attempts, last_error, next_attempt_at > created_at AS delayed"
+                        + " FROM profile_image_cleanup");
+        assertThat(row)
+                .containsEntry("member_id", alice)
+                .containsEntry("object_key", key)
+                .containsEntry("attempts", 1)
+                .containsEntry("last_error", "ImageStorageException");
+        assertThat(((Number) row.get("delayed")).intValue()).isEqualTo(1);
+    }
+
+    /** 백오프를 기다리지 않고 처리 시각을 과거로 옮긴다. */
+    private void makeDue() {
+        jdbc.update("UPDATE profile_image_cleanup SET next_attempt_at = ?", base);
+    }
 
     private void expectInvalidImage(ResultActions actions) throws Exception {
         actions.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_IMAGE"));
