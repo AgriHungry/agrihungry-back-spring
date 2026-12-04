@@ -9,8 +9,8 @@
 #   러너는 그 브리지의 app 컨테이너 내부 주소로 직접 접속한다. 격리는 실제 구성과 컨테이너의 경로표로 확인하며 외부 주소에 접속해 보지 않는다.
 # 하지 않는 일: 실제 자격 증명·실데이터·운영 서버·R2·OAuth·KAMIS 사용, 레지스트리 게시·배포, 비밀번호·토큰·쿠키·응답 본문 출력이나 업로드.
 # 보여 주지 않는 것: 운영 롤백 절차·중단 시간·이미지 보관, 스키마가 다른 버전 사이의 롤백.
-#   앱 이미지 전달(SCRUM-32)은 꺼진 상태(IMAGE_DELIVERY_BASE_URL 빈 값, 저장소 none)만 다룬다. 켠 상태에서의 롤백은 확인하지 않는다
-#   (이전 버전에는 그 경로가 없다. docs/deployment/SCRUM-32-private-bucket-delivery.md 5절).
+#   앱 이미지 전달(SCRUM-32)·재설정 메일(SCRUM-26)은 꺼진 상태(IMAGE_DELIVERY_BASE_URL 빈 값, 저장소 none,
+#   PASSWORD_RESET_MAIL_ENABLED=false)만 다룬다. 켠 상태에서의 롤백은 확인하지 않는다(이전 버전에는 SMTP 어댑터가 없다).
 #
 # deploy-stack-check.sh를 source해 스택 준비·준비 대기·정리 함수를 그대로 쓴다. 앱에 닿는 경로만 dc()·fetch_health()를 대신해 바꾼다.
 # SC2016: 작은따옴표 안의 $·백틱은 컨테이너 셸에서 확장하거나 SQL·Lua 문자 그대로 넘기려는 것이다.
@@ -28,18 +28,20 @@ PROJECT="agrihungry-rollback-$RUN_KEY"
 STACK_DIR="$RUNNER_TEMP/$PROJECT"
 WORK_DIR="$RUNNER_TEMP/$PROJECT-work"   # 합성 자격 증명·응답·스냅숏. 700, 업로드하지 않고 cleanup에서 지운다.
 
-# 이전 버전: PR #36의 dev 병합. 동의 버전 마이그레이션(V202612031000)이 들어 있고 SCRUM-32 앱 이미지 전달 이전이다.
-# 마이그레이션이 추가되면 check_sources가 실패한다. 근거와 갱신 조건: docs/verification/SCRUM-79-isolated-app-rollback.md
-PREVIOUS_SHA=58e7d12b5983baa035ab1bc0eb807037462ca057
+# 이전 버전: PR #46의 dev 커밋. 프로필 이미지 정리 마이그레이션(V202612041000)을 처음 포함한 dev first-parent 커밋이고
+# SCRUM-26 SMTP 어댑터(PR #50) 이전이다. 마이그레이션이 추가되면 check_sources가 실패한다.
+# 근거와 갱신 조건: docs/verification/SCRUM-79-isolated-app-rollback.md
+PREVIOUS_SHA=81e80d89848e26644dcc3c1fb3cf7b0ee5bf66d9
 CURRENT_IMAGE="agrihungry-be:rollback-$RUN_KEY-current"
 PREVIOUS_IMAGE="agrihungry-be:rollback-$RUN_KEY-previous"
 # shellcheck disable=SC2034  # source한 스크립트의 write_env·cleanup이 쓴다.
 IMAGE=$CURRENT_IMAGE
 PREVIOUS_SRC="$WORK_DIR/previous-src"
-# 두 이미지를 가르는 클래스: 앱 이미지 전달 컨트롤러는 현재에만 있다. 인증·M-5 컨트롤러는 양쪽에 있어야 한다.
+# 두 이미지를 가르는 클래스: SMTP 재설정 메일 어댑터는 현재에만 있다. 인증·M-5·앱 이미지 전달 컨트롤러는 양쪽에 있어야 한다.
 AUTH_CLASS=com/agrihungry/auth/controller/AuthController
 PASSWORD_CLASS=com/agrihungry/auth/controller/PasswordController
 DELIVERY_CLASS=com/agrihungry/member/controller/ProfileImageDeliveryController
+MARKER_CLASS=com/agrihungry/auth/mail/SmtpPasswordResetMailer
 # 앱 이미지 전달 프로필 경로의 형식에 맞는, 존재하지 않는 파일 이름
 PROBE_FILE=00000000-0000-0000-0000-000000000000.png
 ORIGIN=https://rollback-check.example.invalid
@@ -85,8 +87,10 @@ check_sources() {
   git cat-file -e "HEAD:src/main/java/$PASSWORD_CLASS.java" || die "현재 소스에 M-5 컨트롤러가 없다"
   git cat-file -e "$PREVIOUS_SHA:src/main/java/$PASSWORD_CLASS.java" || die "이전 소스에 M-5 컨트롤러가 없다(전제와 다름)"
   git cat-file -e "HEAD:src/main/java/$DELIVERY_CLASS.java" || die "현재 소스에 앱 이미지 전달 컨트롤러가 없다"
-  ! git cat-file -e "$PREVIOUS_SHA:src/main/java/$DELIVERY_CLASS.java" 2>/dev/null \
-    || die "이전 소스에 앱 이미지 전달 컨트롤러가 있다(전제와 다름)"
+  git cat-file -e "$PREVIOUS_SHA:src/main/java/$DELIVERY_CLASS.java" || die "이전 소스에 앱 이미지 전달 컨트롤러가 없다(전제와 다름)"
+  git cat-file -e "HEAD:src/main/java/$MARKER_CLASS.java" || die "현재 소스에 SMTP 재설정 메일 어댑터가 없다"
+  ! git cat-file -e "$PREVIOUS_SHA:src/main/java/$MARKER_CLASS.java" 2>/dev/null \
+    || die "이전 소스에 SMTP 재설정 메일 어댑터가 있다(전제와 다름)"
 }
 
 image_has_class() { # 이미지, 클래스 경로
@@ -115,7 +119,9 @@ build_both() {
   image_has_class "$CURRENT_IMAGE" "$PASSWORD_CLASS" || die "현재 이미지에 M-5 클래스가 없다"
   image_has_class "$PREVIOUS_IMAGE" "$PASSWORD_CLASS" || die "이전 이미지에 M-5 클래스가 없다"
   image_has_class "$CURRENT_IMAGE" "$DELIVERY_CLASS" || die "현재 이미지에 앱 이미지 전달 클래스가 없다"
-  ! image_has_class "$PREVIOUS_IMAGE" "$DELIVERY_CLASS" || die "이전 이미지에 앱 이미지 전달 클래스가 있다"
+  image_has_class "$PREVIOUS_IMAGE" "$DELIVERY_CLASS" || die "이전 이미지에 앱 이미지 전달 클래스가 없다"
+  image_has_class "$CURRENT_IMAGE" "$MARKER_CLASS" || die "현재 이미지에 SMTP 재설정 메일 어댑터 클래스가 없다"
+  ! image_has_class "$PREVIOUS_IMAGE" "$MARKER_CLASS" || die "이전 이미지에 SMTP 재설정 메일 어댑터 클래스가 있다"
 
   local row
   for row in "current $CURRENT_SHA $CURRENT_IMAGE" "previous $PREVIOUS_SHA $PREVIOUS_IMAGE"; do
@@ -610,7 +616,7 @@ verify_previous() {
   run_check "이전: E access 200" me_ok E
   run_check "이전: 옛 비밀번호 로그인 거부" login_rejected login-old.json
   run_check "이전: M-5가 이미 바꾼 옛 비밀번호를 현재 비밀번호로 받지 않음(400)" stale_password_change_rejected E
-  run_check "이전: 앱 이미지 전달 경로 없음(404 RESOURCE_NOT_FOUND)" profile_image_route RESOURCE_NOT_FOUND
+  run_check "이전: 전달이 꺼진 프로필 이미지 경로는 404 IMAGE_NOT_FOUND(이전 버전에도 경로가 있음)" profile_image_route IMAGE_NOT_FOUND
 
   # M-5 승격이 :used에 넣은 변경 전 refresh를 이전 버전이 재사용으로 판정하는지(A 세션이 닫히므로 마지막에 한다).
   run_check "이전: 변경 전 A refresh는 재사용으로 거부" refresh_rejected A-before AUTH_REFRESH_REUSED
