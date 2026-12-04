@@ -21,7 +21,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
- * 스위치를 건드리지 않은 전체 앱(보안 체인·실제 MySQL)에서 I-0~I-3이 503 {@code PRICE_API_UNAVAILABLE}만 내고, 카탈로그에 합성 행이 있어도 어떤 지역·품목·가격도
+ * 스위치를 건드리지 않은 전체 앱(보안 체인·실제 MySQL)에서 I-0~I-4가 503 {@code PRICE_API_UNAVAILABLE}만 내고, 카탈로그에 합성 행이 있어도 어떤 지역·품목·가격도
  * 노출하지 않는지 본다.
  */
 @Testcontainers(disabledWithoutDocker = true)
@@ -58,14 +58,7 @@ class PriceApiDefaultOffIntegrationTest {
     }
 
     @Test
-    @DisplayName("기본 꺼짐: I-4 경로는 없다(404)")
-    void predictionsAbsent() throws Exception {
-        mockMvc.perform(get("/api/v1/price-predictions").param("itemId", "1").param("region", "9001"))
-                .andExpect(status().isNotFound());
-    }
-
-    @Test
-    @DisplayName("기본 꺼짐: 모든 경로가 503 PRICE_API_UNAVAILABLE, 지역 행이 있어도 노출 없음")
+    @DisplayName("기본 꺼짐: 다섯 경로 모두 503 PRICE_API_UNAVAILABLE, 지역 행이 있어도 노출 없음")
     void defaultOff() throws Exception {
         for (var request : List.of(
                 get("/api/v1/price-regions"),
@@ -77,7 +70,11 @@ class PriceApiDefaultOffIntegrationTest {
                         .param("region", "9001")
                         .param("from", "2026-11-01")
                         .param("to", "2026-11-02"),
-                get("/api/v1/price-regions").header(HttpHeaders.AUTHORIZATION, "Bearer not-a-jwt"))) {
+                get("/api/v1/price-predictions").param("itemId", "1").param("region", "9001"),
+                get("/api/v1/price-predictions"),
+                get("/api/v1/price-predictions").param("itemId", "abc"),
+                get("/api/v1/price-regions").header(HttpHeaders.AUTHORIZATION, "Bearer not-a-jwt"),
+                get("/api/v1/price-predictions").header(HttpHeaders.AUTHORIZATION, "Bearer not-a-jwt"))) {
             mockMvc.perform(request)
                     .andExpect(status().isServiceUnavailable())
                     .andExpect(jsonPath("$.code").value("PRICE_API_UNAVAILABLE"));

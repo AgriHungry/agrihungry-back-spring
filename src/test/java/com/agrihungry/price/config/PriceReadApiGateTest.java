@@ -5,6 +5,7 @@ import static org.mockito.Mockito.mock;
 
 import com.agrihungry.price.controller.PriceController;
 import com.agrihungry.price.controller.PricePredictionController;
+import com.agrihungry.price.controller.PricePredictionDisabledController;
 import com.agrihungry.price.controller.PriceReadApiDisabledController;
 import com.agrihungry.price.repository.PriceActualJdbcRepository;
 import com.agrihungry.price.repository.PriceCatalogJdbcRepository;
@@ -40,7 +41,8 @@ class PriceReadApiGateTest {
                     PriceQueryService.class,
                     PriceController.class,
                     PricePredictionController.class,
-                    PriceReadApiDisabledController.class);
+                    PriceReadApiDisabledController.class,
+                    PricePredictionDisabledController.class);
 
     @Test
     @DisplayName("기본(값 없음): 조회 빈·임시 조합 규칙 없음, 꺼짐 컨트롤러만")
@@ -164,7 +166,7 @@ class PriceReadApiGateTest {
     }
 
     @Test
-    @DisplayName("I-4는 조회 API와 간격 라벨이 모두 있어야 등록되고, 라벨은 설정한 그대로다")
+    @DisplayName("I-4는 조회 API와 간격 라벨이 모두 있어야 동작하고(아니면 503 컨트롤러 하나), 라벨은 설정한 그대로다")
     void predictionNeedsSwitchAndInterval() {
         String on = PriceReadApiGate.ENABLED_PROPERTY + "=true";
         String origin = PriceReadApiGate.DATA_ORIGIN_PROPERTY + "=synthetic";
@@ -173,18 +175,34 @@ class PriceReadApiGateTest {
         runner.withPropertyValues("spring.profiles.active=test", on, origin, interval)
                 .run(context -> {
                     assertThat(context).hasSingleBean(PricePredictionController.class);
+                    assertThat(context).doesNotHaveBean(PricePredictionDisabledController.class);
+                    assertThat(context).doesNotHaveBean(PriceReadApiDisabledController.class);
                     assertThat(context.getBean(PriceReadApiGate.class).predictionInterval())
                             .isEqualTo("TEST_DAY");
                 });
+        // 라벨 미지정·false: I-4 전용 503 컨트롤러만
         for (String[] properties : new String[][] {
             {"spring.profiles.active=test", on, origin},
-            {"spring.profiles.active=test", on, origin, PriceReadApiGate.PREDICTION_INTERVAL_PROPERTY + "=false"},
+            {"spring.profiles.active=test", on, origin, PriceReadApiGate.PREDICTION_INTERVAL_PROPERTY + "=FALSE"}
+        }) {
+            runner.withPropertyValues(properties).run(context -> {
+                assertThat(context).hasNotFailed();
+                assertThat(context).doesNotHaveBean(PricePredictionController.class);
+                assertThat(context).hasSingleBean(PricePredictionDisabledController.class);
+                assertThat(context).doesNotHaveBean(PriceReadApiDisabledController.class);
+            });
+        }
+        // 게이트 꺼짐: 라벨 유무와 무관하게 공통 503 컨트롤러만
+        for (String[] properties : new String[][] {
+            {"spring.profiles.active=test"},
             {"spring.profiles.active=test", interval},
             {"spring.profiles.active=prod", PriceReadApiGate.ENABLED_PROPERTY + "=false", interval}
         }) {
             runner.withPropertyValues(properties).run(context -> {
                 assertThat(context).hasNotFailed();
                 assertThat(context).doesNotHaveBean(PricePredictionController.class);
+                assertThat(context).doesNotHaveBean(PricePredictionDisabledController.class);
+                assertThat(context).hasSingleBean(PriceReadApiDisabledController.class);
             });
         }
         runner.withPropertyValues("spring.profiles.active=prod", on, origin, interval)

@@ -22,7 +22,7 @@ import org.springframework.core.env.Profiles;
  *   <li>{@code true}면 {@value #DATA_ORIGIN_PROPERTY}({@code kamis}·{@code synthetic})가 필수다. 응답 {@code source}가 이 선언을 따르며 기본값은 없다.
  *       꺼져 있으면 읽지 않는다.
  *   <li>{@value #PREDICTION_INTERVAL_PROPERTY}는 선택이며 I-4가 노출할 {@code prediction_interval} 라벨 하나다(<b>잠정, ML 확정 대기</b>). 켜진 상태에서
- *       값이 없거나 {@code false}면 I-4 컨트롤러를 만들지 않고(404) I-0~I-3은 그대로다. 저장할 수 없는 모양(빈 값·앞뒤 공백·20자 초과·제어 문자)은 기동 실패.
+ *       값이 없거나 {@code false}면 I-4 조회 컨트롤러를 만들지 않고 {@code PricePredictionDisabledController}가 503 {@code PRICE_API_UNAVAILABLE}로 응답하며(잠정) I-0~I-3은 그대로다. 저장할 수 없는 모양(빈 값·앞뒤 공백·20자 초과·제어 문자)은 기동 실패.
  *       기본값은 없다. 꺼져 있으면 읽지 않는다.
  * </ul>
  */
@@ -63,7 +63,7 @@ public class PriceReadApiGate {
         this.predictionInterval = interval;
     }
 
-    /** I-4가 노출할 간격 라벨. 저장값과 정확히(대소문자 구분) 비교한다. 지정하지 않았으면 I-4 컨트롤러가 없으므로 부를 곳이 없다. */
+    /** I-4가 노출할 간격 라벨. 저장값과 정확히(대소문자 구분) 비교한다. 지정하지 않았으면 I-4 조회 컨트롤러가 없으므로 부를 곳이 없다. */
     public String predictionInterval() {
         if (predictionInterval == null) {
             throw new IllegalStateException(PREDICTION_INTERVAL_PROPERTY + " 선언이 없습니다.");

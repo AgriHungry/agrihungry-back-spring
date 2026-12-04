@@ -15,8 +15,8 @@ import org.springframework.web.bind.annotation.RestController;
  * 예측 시계열 조회(W32 SCRUM-46, API v2 I-4). 공개(게스트 허용).
  *
  * <p>I-0~I-3과 같은 게이트({@value PriceReadApiGate#ENABLED_PROPERTY}{@code =true}, local·test 전용) <b>그리고</b> 노출할 간격 라벨
- * ({@value PriceReadApiGate#PREDICTION_INTERVAL_PROPERTY}, 잠정) 지정이 모두 있어야 등록된다. 하나라도 없으면 이 경로는 없다(404). 상세는
- * {@code docs/price/price-read-api.md} 8장.
+ * ({@value PriceReadApiGate#PREDICTION_INTERVAL_PROPERTY}, 잠정) 지정이 모두 있어야 등록된다. 하나라도 없으면 같은 경로가 503 {@code PRICE_API_UNAVAILABLE}로
+ * 응답한다(게이트 꺼짐은 {@link PriceReadApiDisabledController}, 라벨 미지정은 {@link PricePredictionDisabledController}). 상세는 {@code docs/price/price-read-api.md} 8장.
  */
 @RestController
 @RequestMapping("/api/v1")
