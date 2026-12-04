@@ -65,7 +65,7 @@ abstract class AbstractFrozenRetailPriceAcceptance {
     }
 
     /** I-0·I-1은 바로 대조하고, I-2·I-3의 값은 {@code S|L|O|OI} 줄로 모은다. */
-    private List<String> apiLines(FrozenRetailSample sample, Pins pins) throws Exception {
+    protected List<String> apiLines(FrozenRetailSample sample, Pins pins) throws Exception {
         Map<Item, Long> itemIds = FrozenRetailSeeder.itemIds(sample);
         Map<Long, Item> byId = new HashMap<>();
         itemIds.forEach((item, id) -> byId.put(id, item));

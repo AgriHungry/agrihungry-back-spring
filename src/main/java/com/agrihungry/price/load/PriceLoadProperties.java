@@ -1,0 +1,29 @@
+package com.agrihungry.price.load;
+
+import java.util.Map;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+/**
+ * 일회성 적재 실행의 입력({@code app.price.load.*}). <b>어떤 값에도 기본값이 없다.</b> 배치 키·모델 버전·생성 시각·간격 이름·산출 규칙 버전은 팀 규칙이 정해지지 않았고
+ * 서비스에 쓸 값이 ML 산출물에 없어 실행하는 쪽이 명시한다.
+ *
+ * @param reportDir 적재 기록(성공·거부·실패)을 남길 폴더
+ */
+@ConfigurationProperties("app.price.load")
+public record PriceLoadProperties(String reportDir, Actuals actuals, Predictions predictions) {
+
+    /** @param snapshotDir ML {@code kamis-freeze-market} 출력 폴더 */
+    public record Actuals(String snapshotDir, String calcRuleVersion) {}
+
+    /**
+     * @param artifact ML {@code forecast-artifact}·{@code forecast-batch} 산출물 JSON
+     * @param generatedAt KST 벽시계 시각(ISO-8601, offset 없음)
+     * @param intervals ML {@code horizon_days} → {@code prediction_interval}에 쓸 문자열
+     */
+    public record Predictions(
+            String artifact,
+            String batchKey,
+            String modelVersion,
+            String generatedAt,
+            Map<Integer, String> intervals) {}
+}
