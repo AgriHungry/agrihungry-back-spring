@@ -137,6 +137,10 @@ app:
       # true를 허용한다(local·test 프로필, prod 제외 — 아니면 기동 실패). 켜도 계약 공백은 풀리지 않는다. docs/price/price-read-api.md 0장.
       # 켜려면 data-origin(kamis|synthetic, 적재한 자료의 출처 선언 = 응답 source)도 함께 줘야 한다. 기본값은 두지 않는다.
       enabled: false
+    load:
+      # SCRUM-72 ML 배치 산출물의 검증용 일회성 적재(HTTP 경로 없음). 기본 꺼짐 = 적재 빈이 없다. true는 local·test 프로필에서만 허용하고 prod에서 켜면
+      # 기동을 거부한다. 켜려면 data-origin(kamis|synthetic)과 report-dir가 필요하다. 입력 설정은 docs/verification/SCRUM-72-be-batch-load.md.
+      enabled: false
   auth:
     jwt:
       # 폴백 없음: 환경 변수가 없으면 기동하지 않는다. Base64, 디코딩 후 32바이트 이상.

@@ -45,7 +45,7 @@ I-0~I-3은 **기본으로 꺼져 있다**. 운영 조합 목록의 실제 매핑
 | 제공 조합 목록 | BE가 버전 관리하는 초기 제공 목록을 두고 ML이 읽는다 | 운영 목록과 그것을 읽는 구현은 **없음**. 있는 것은 개발·테스트용 설정 허용 목록(6장) |
 | 실제 매핑·목록 선정 | SCRUM-44/69에서 한다 | **미완료** |
 | 수집 manifest | ML이 발급한다 | 수집 실행 기록·`collectedAt` 근거를 BE가 읽을 저장은 **미완료**(B1). manifest 발급 결정만으로 `collection_ref` 형식·저장이 정해진 것으로 읽지 않는다 |
-| 실측 정정 | 근거 검토 이영후(SCRUM-71), 승인 고경민(SCRUM-45) | 적재기·정정 경로 구현 **없음**(`docs/db/price.md` §5.5) |
+| 실측 정정 | 근거 검토 이영후(SCRUM-71), 승인 고경민(SCRUM-45) | 서비스 적재기·정정 경로 구현 **없음**(SCRUM-72 검증용 적재기는 정정 입력을 거부)(`docs/db/price.md` §5.5) |
 | 운영 활성화 | — | 운영 프로필 활성화 **미완료**. 기본 꺼짐, `prod` 기동 금지 |
 
 ### 0.3 자료 출처 선언(`source`)과 시연 주의
@@ -60,7 +60,7 @@ I-0~I-3은 **기본으로 꺼져 있다**. 운영 조합 목록의 실제 매핑
 - **선언일 뿐 검증이 아니다.** 서버는 행의 내용을 확인하지 않으므로 합성 자료에 `kamis`를 선언하면 거짓 표시가 된다. `source`는 수집 증거가 아니다. 실제 표본을 해시로 묶어 `kamis`를 선언하는 경로는 테스트 코드의 시연 서버뿐이다(`docs/verification/SCRUM-77-frozen-retail-price-acceptance.md` 6장).
 - `priceType=RETAIL`·`currency=KRW`는 여전히 `PriceResponses`의 고정 상수다. `source=SYNTHETIC`일 때의 `RETAIL`은 응답 모양일 뿐 실제 소매가가 아니다.
 - 현재 FE live 모드(`agrihungry-front` `dev` `eb5ded5`, `priceContract.js`)는 `source=KAMIS`만 받는다. `synthetic` 서버의 I-2·I-3은 FE에서 "응답을 처리할 수 없습니다" 오류가 된다. 합성 자료로 FE 화면까지 보려면 FE가 `SYNTHETIC`을 합성 표시와 함께 받아야 하며, 그 변경은 FE 초안 PR #33(미병합, 개발 서버 전용)에 있다. 실행 설정은 `docs/verification/SCRUM-77-frozen-retail-price-acceptance.md` 6장.
-- 이 저장소의 BE에는 KAMIS 호출 코드·서비스 적재기가 없고 마이그레이션은 데이터를 넣지 않는다. `collectedAt`은 항상 `null`이다. 기본 설정에서는 네 경로가 503이다.
+- 이 저장소의 BE에는 KAMIS 호출 코드·서비스 적재기가 없고(local·test 전용 검증용 적재 경로만 있음) 마이그레이션은 데이터를 넣지 않는다. `collectedAt`은 항상 `null`이다. 기본 설정에서는 네 경로가 503이다.
 
 ## 1. 경로
 
