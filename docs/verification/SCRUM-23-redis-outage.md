@@ -56,7 +56,7 @@ BE `dev` `58fdcb9`에서 시작했다. FE SCRUM-23 인수의 보고(전용 Redis
 - 2초를 넘는 Redis 지연(예: 느린 디스크의 AOF 지연, 메모리 압박)은 이제 실패다. 재발급 회전에서 나면 사용자는 재로그인해야 한다. FE는 8초에 이미 포기하므로 새로 잃는 구간은 2~8초 지연이다. 다른 API는 2~60초 지연이 503이 된다.
 - 시간 초과 뒤에도 보낸 명령은 적용될 수 있다: 로그인 세션이 남을 수 있고(TTL), 로그아웃은 503이어도 폐기됐을 수 있고, 요청 제한 횟수가 올라가 있을 수 있고, A-12 증명이 소비됐을 수 있다. 기존에도 같은 성질이며 빈도만 늘 수 있다.
 - SSE: Redis가 멈추면 15초 확인 지연 상한보다 먼저 확인 오류로 닫힌다.
-- 값을 바꾸려면 환경 변수 `SPRING_DATA_REDIS_TIMEOUT`·`SPRING_DATA_REDIS_CONNECT_TIMEOUT`(Spring 기본 바인딩)으로 덮을 수 있다. 운영 env 파일에 이미 같은 이름이 있는지는 확인하지 않았다.
+- 값을 바꾸려면 환경 변수 `SPRING_DATA_REDIS_TIMEOUT`·`SPRING_DATA_REDIS_CONNECTTIMEOUT`(Spring 기본 바인딩)으로 덮을 수 있다. 운영 env 파일에 이미 같은 이름이 있는지는 확인하지 않았다.
 
 ## 6. 남은 것
 
@@ -71,4 +71,4 @@ BE `dev` `58fdcb9`에서 시작했다. FE SCRUM-23 인수의 보고(전용 Redis
 | --- | --- |
 | `./mvnw -B -ntp test -Dtest=RefreshRedisOutageIntegrationTest` (운영 코드 수정 전) | 8개 중 8개 실패(위 ‘수정 전’) |
 | `./mvnw -B -ntp spotless:apply test -Dtest=RefreshRedisOutageIntegrationTest` (수정 후) | 8개 통과, 실패·건너뜀 0 |
-| `./mvnw -B -ntp verify` (수정 후 전체) | **결과 없음.** 시스템 메모리 부족으로 실행 환경이 중단했고, 첫 테스트 클래스의 결과도 나오지 않았다. 기존 인증 회귀(`AuthIntegrationTest` 등)와 다른 기능은 수정 후 코드로 확인되지 않았다 |
+| `./mvnw -B -ntp verify` (수정 후 전체) | **결과 없음.** 시스템 메모리 부족으로 실행 환경이 중단했고, 첫 테스트 클래스의 결과도 나오지 않았다. 기존 인증 회귀(`AuthIntegrationTest` 등)와 다른 기능은 수정 후 코드로 확인되지 않았다. 코디네이터 결정으로 추가 컨테이너 검증은 하지 않았고, 전체 검증은 자원에 여유가 있을 때 또는 CI에서 확인해야 한다 |
