@@ -1,0 +1,79 @@
+package com.agrihungry.member.service;
+
+import com.agrihungry.global.exception.BusinessException;
+import com.agrihungry.global.exception.ErrorCode;
+import com.agrihungry.global.transaction.DeadlockRetryTransaction;
+import com.agrihungry.member.repository.FollowJdbcRepository;
+import com.agrihungry.member.repository.ProfileJdbcRepository;
+import com.agrihungry.member.repository.ProfileJdbcRepository.ProfileImageLock;
+import com.agrihungry.post.repository.PostLikeJdbcRepository;
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 회원 탈퇴의 DB 트랜잭션(W13, SCRUM-27). 제공자와 무관한 내부 서비스다.
+ *
+ * <p><b>호출 전제:</b> 호출자가 본인 재인증(비밀번호 또는 일회용 {@code reauthToken})과 동의를 이미 확인했어야 한다. 이 서비스는 확인하지 않으며, 아직 호출하는
+ * 컨트롤러(M-6)가 없다. Redis 세션 삭제와 그 재시도 기록, 제공자 연결 폐기와 그 재시도 기록, SSE 연결의 즉시 종료도 여기에 없다(docs/db/member-auth.md의
+ * ‘탈퇴 DB 트랜잭션’).
+ *
+ * <h2>한 트랜잭션</h2>
+ *
+ * <ol>
+ *   <li>회원 행 {@code FOR UPDATE} → 활성 확인(아니면 401 {@code AUTH_UNAUTHORIZED}). 관계를 지우기 전에 잠가야 진행 중인 팔로우·좋아요·게시글·프로필 쓰기와
+ *       직렬화된다(docs/db/follow.md §7.4). 같은 회원의 중복·동시 탈퇴는 여기서 하나만 통과한다.
+ *   <li>프로필 이미지 키·URL 해제와 이전 객체 삭제 기록({@link ProfileImageCleanup#record}).
+ *   <li>{@code WITHDRAWN} 전환(활성 이메일·닉네임 유일성 해제)과 소셜 연결 해제.
+ *   <li>이 회원이 누른 좋아요와 양방향 팔로우 관계 hard delete. 작성한 게시글·댓글은 건드리지 않는다.
+ * </ol>
+ *
+ * <h2>교착과 부수 효과</h2>
+ *
+ * 맞팔로우한 두 회원이 동시에 탈퇴하면 서로의 관계 행을 기다려 교착할 수 있으므로 {@link DeadlockRetryTransaction}으로 트랜잭션 전체를 다시 실행한다. 재시도가
+ * 모두 교착이면 예외가 나가고 커밋된 쓰기는 없다. 저장소 객체 삭제는 커밋 뒤에만 하며, 실패하거나 커밋 결과를 알 수 없으면 대기열 기록을 작업자가 처리한다. 바깥
+ * 트랜잭션 안에서는 재시도할 수 없고 커밋 전에 객체를 지우게 되므로 호출을 거부한다.
+ */
+@Service
+@RequiredArgsConstructor
+public class MemberWithdrawalService {
+
+    private final ProfileJdbcRepository profiles;
+    private final FollowJdbcRepository follows;
+    private final PostLikeJdbcRepository likes;
+    private final ProfileImageCleanup cleanup;
+    private final DeadlockRetryTransaction tx;
+    private final Clock clock;
+
+    /**
+     * 재인증을 마친 본인을 탈퇴시킨다. 정상 반환은 커밋됐다는 뜻이다.
+     *
+     * @throws BusinessException 활성 회원이 아니면(이미 탈퇴 포함) {@code AUTH_UNAUTHORIZED}
+     */
+    @Transactional(propagation = Propagation.NEVER)
+    public void withdraw(long memberId) {
+        String recordedKey = tx.execute("member-withdrawal", () -> withdrawOnce(memberId));
+        cleanup.deleteNow(recordedKey);
+    }
+
+    /** 한 시도. DB 쓰기만 한다(재시도되므로 외부 호출을 넣지 않는다). @return 삭제를 기록한 이미지 키, 없으면 {@code null} */
+    private String withdrawOnce(long memberId) {
+        ProfileImageLock member = profiles.lockProfileImage(memberId)
+                .filter(ProfileImageLock::active)
+                .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_UNAUTHORIZED));
+        LocalDateTime now = LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS);
+        // 이미지 해제는 활성 회원에만 적용되므로 상태를 바꾸기 전에 한다.
+        profiles.updateProfileImage(memberId, null, null, now);
+        String recordedKey = cleanup.record(memberId, member.imageKey());
+        profiles.markWithdrawn(memberId, now);
+        profiles.unlinkSocialAccounts(memberId, now);
+        likes.deleteAllByMember(memberId);
+        follows.deleteAllByFollower(memberId);
+        follows.deleteAllByFollowing(memberId);
+        return recordedKey;
+    }
+}
