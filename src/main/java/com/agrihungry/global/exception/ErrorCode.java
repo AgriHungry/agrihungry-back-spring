@@ -58,6 +58,12 @@ public enum ErrorCode {
     NICKNAME_DUPLICATED(HttpStatus.CONFLICT, "이미 사용 중인 닉네임입니다."),
     MEMBER_NOT_FOUND(HttpStatus.NOT_FOUND, "회원을 찾을 수 없습니다."),
 
+    // 소셜 가입(W11, A-9). 코드 이름은 API v2.
+    /** 없음·만료·사용됨인 가입 증명. */
+    SIGNUP_TOKEN_INVALID(HttpStatus.BAD_REQUEST, "가입 정보가 올바르지 않거나 만료되었습니다. 소셜 로그인부터 다시 해 주세요."),
+    /** 같은 이메일의 활성 계정이 있다. 자동으로 연결하지 않는다. */
+    SOCIAL_EMAIL_CONFLICT(HttpStatus.CONFLICT, "같은 이메일의 계정이 있습니다. 기존 로그인 방식을 이용해 주세요."),
+
     // 팔로우(W23·W24, M-10~M-13)
     CANNOT_FOLLOW_SELF(HttpStatus.BAD_REQUEST, "자기 자신은 팔로우할 수 없습니다."),
     ALREADY_FOLLOWING(HttpStatus.CONFLICT, "이미 팔로우한 회원입니다."),

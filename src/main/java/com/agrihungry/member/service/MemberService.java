@@ -9,13 +9,9 @@ import com.agrihungry.member.domain.MemberSignupConsent;
 import com.agrihungry.member.dto.SignupRequest;
 import com.agrihungry.member.repository.MemberRepository;
 import com.agrihungry.member.repository.MemberSignupConsentRepository;
-import java.sql.SQLException;
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
-import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -24,12 +20,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class MemberService {
-
-    private static final int MYSQL_DUPLICATE_ENTRY = 1062;
-    private static final String UK_ACTIVE_EMAIL = "uk_member_active_email";
-    private static final String UK_ACTIVE_NICKNAME = "uk_member_active_nickname";
-    /** MySQL 중복 오류의 {@code for key 'table.index'}에서 인덱스 이름만 꺼낸다. */
-    private static final Pattern DUPLICATE_KEY = Pattern.compile("for key '(?:[^'.]*\\.)?([^']+)'");
 
     private final MemberRepository memberRepository;
     private final MemberSignupConsentRepository consentRepository;
@@ -81,32 +71,11 @@ public class MemberService {
 
     /** 알려진 활성 이메일·닉네임 UNIQUE 위반만 도메인 예외로 바꾸고, 그 외는 그대로 던져 500으로 드러낸다. */
     private static RuntimeException translateDuplicate(DataIntegrityViolationException e) {
-        boolean duplicateEntry = false;
-        String constraint = null;
-        for (Throwable t = e; t != null; t = t.getCause() == t ? null : t.getCause()) {
-            if (t instanceof ConstraintViolationException cve && cve.getConstraintName() != null) {
-                constraint = keyName(cve.getConstraintName());
-            }
-            if (t instanceof SQLException sql && sql.getErrorCode() == MYSQL_DUPLICATE_ENTRY) {
-                duplicateEntry = true;
-                if (constraint == null && sql.getMessage() != null) {
-                    Matcher m = DUPLICATE_KEY.matcher(sql.getMessage());
-                    constraint = m.find() ? m.group(1) : null;
-                }
-            }
-        }
-        if (duplicateEntry) {
-            if (UK_ACTIVE_EMAIL.equals(constraint)) {
-                return new BusinessException(ErrorCode.EMAIL_DUPLICATED);
-            }
-            if (UK_ACTIVE_NICKNAME.equals(constraint)) {
-                return new BusinessException(ErrorCode.NICKNAME_DUPLICATED);
-            }
-        }
-        return e;
-    }
-
-    private static String keyName(String constraintName) {
-        return constraintName.substring(constraintName.lastIndexOf('.') + 1);
+        String key = DuplicateKeys.violatedKey(e).orElse("");
+        return switch (key) {
+            case DuplicateKeys.ACTIVE_EMAIL -> new BusinessException(ErrorCode.EMAIL_DUPLICATED);
+            case DuplicateKeys.ACTIVE_NICKNAME -> new BusinessException(ErrorCode.NICKNAME_DUPLICATED);
+            default -> e;
+        };
     }
 }
