@@ -23,7 +23,8 @@ import org.springframework.stereotype.Component;
  * <ul>
  *   <li>A-4 로그인: 실패 횟수를 정규화한 이메일 5회/15분, IP 30회/15분으로 센다. 하나라도 넘으면 제한한다(ANY). 이메일이 없는 계정도 같은 규칙이다.
  *   <li>A-1·A-2 가용성 조회: IP 30회/분을 함께 쓴다.
- *   <li>M-5 현재 비밀번호 확인(잠정 값, D04 범위 밖): 로그인과 같은 한도를 회원 5회/15분·IP 30회/15분으로 쓰되 키를 분리해 로그인 카운터에 영향을 주지 않는다.
+ *   <li>M-5·M-6 현재 비밀번호 확인(두 API가 카운터를 공유. 잠정 값, D04 범위 밖): 로그인과 같은 한도를 회원 5회/15분·IP 30회/15분으로 쓰되 키를 분리해 로그인 카운터에 영향을 주지
+ *       않는다.
  *   <li>A-10 재설정 코드 발급: 이메일 3회/15분·IP 20회/시간, 이메일당 재발급 간격 60초. 대상 여부와 관계없이 센다.
  * </ul>
  *
@@ -106,7 +107,7 @@ public class AuthRateLimiter {
         return reserve("auth:rl:login:email:", normalizedEmail, "auth:rl:login:ip:", clientIp);
     }
 
-    /** M-5 현재 비밀번호 확인 시도를 예약한다. 되돌리기는 {@link #refundLogin}과 같다. 한도를 넘으면 429, 저장소 오류면 503. */
+    /** M-5·M-6 현재 비밀번호 확인 시도를 예약한다. 되돌리기는 {@link #refundLogin}과 같다. 한도를 넘으면 429, 저장소 오류면 503. */
     public LoginReservation reservePasswordCheck(long memberId, String clientIp) {
         return reserve("auth:rl:password:member:", Long.toString(memberId), "auth:rl:password:ip:", clientIp);
     }

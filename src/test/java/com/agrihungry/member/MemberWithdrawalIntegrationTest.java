@@ -8,18 +8,26 @@ import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.cookie;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.agrihungry.TestcontainersConfiguration;
+import com.agrihungry.auth.ratelimit.AuthRateLimiter;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.member.ProfileImageApiIntegrationTest.RecordingImageStorage;
 import com.agrihungry.member.repository.FollowJdbcRepository;
+import com.agrihungry.member.repository.MemberPasswordJdbcRepository;
+import com.agrihungry.member.repository.ProfileJdbcRepository;
 import com.agrihungry.member.service.MemberWithdrawalService;
 import com.agrihungry.member.service.ProfileImageCleanup;
 import com.jayway.jsonpath.JsonPath;
+import jakarta.servlet.http.Cookie;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -47,9 +55,11 @@ import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.SimpleJdbcInsert;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -60,10 +70,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
- * 탈퇴 DB 트랜잭션({@link MemberWithdrawalService})을 실제 MySQL·Redis로 검증한다. M-6 HTTP와 재인증은 아직 없으므로 서비스를 직접 호출하고, 탈퇴 뒤의 차단·재사용은
- * 기존 API로 확인한다. 이미지 저장소는 메모리 가짜다.
+ * 탈퇴 DB 트랜잭션({@link MemberWithdrawalService})과 M-6 비밀번호 경로를 실제 MySQL·Redis로 검증한다. 트랜잭션 성질은 서비스를 직접 호출하고, 탈퇴 뒤의 차단·재사용은 API로
+ * 확인한다. 이미지 저장소는 메모리 가짜다.
  *
- * <p>{@link FollowJdbcRepository} spy는 마지막 DB 문장({@code deleteAllByFollowing}) 앞뒤에 실패·대기를 넣는 데만 쓴다. SQL은 실제로 실행한다.
+ * <p>repository spy는 DB 문장 앞뒤에 실패·대기를 넣거나 호출을 확인하는 데만 쓴다. SQL은 실제로 실행한다.
  */
 @Testcontainers(disabledWithoutDocker = true)
 @Import({TestcontainersConfiguration.class, ProfileImageApiIntegrationTest.StorageConfig.class})
@@ -101,6 +111,12 @@ class MemberWithdrawalIntegrationTest {
     @MockitoSpyBean
     private FollowJdbcRepository follows;
 
+    @MockitoSpyBean
+    private ProfileJdbcRepository profiles;
+
+    @MockitoSpyBean
+    private MemberPasswordJdbcRepository passwords;
+
     private final LocalDateTime base = LocalDateTime.of(2026, 11, 20, 9, 0);
 
     private long alice;
@@ -122,7 +138,7 @@ class MemberWithdrawalIntegrationTest {
 
     @AfterEach
     void clean() {
-        reset(follows);
+        reset(follows, profiles, passwords);
         for (String table : List.of(
                 "notification",
                 "comment_mention",
@@ -437,7 +453,280 @@ class MemberWithdrawalIntegrationTest {
         assertThat(pendingKeys()).isEmpty();
     }
 
+    // ------------------------------------------------------------------ M-6 HTTP
+
+    @Test
+    @DisplayName("M-6 성공: 204·쿠키 삭제 뒤 DB 탈퇴, 모든 기기의 Redis 세션 삭제, 이미지 객체 삭제까지 끝나고 이전 access·refresh는 401이다")
+    void endpointRunsWholeLifecycle() throws Exception {
+        String key = image(alice, "a");
+        social(alice, "google-alice");
+        like(postBy(bob), alice);
+        follow(alice, bob);
+        follow(bob, alice);
+        MockHttpServletResponse first = loginRequest("alice@example.com")
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse();
+        String token = JsonPath.read(first.getContentAsString(), "$.accessToken");
+        Cookie refresh = first.getCookies()[0];
+        String otherDevice = login("alice@example.com");
+        String bobToken = login("bob@example.com");
+        assertThat(redis.keys("auth:session:*")).hasSize(3);
+
+        withdrawRequest(token, passwordBody(PASSWORD))
+                .andExpect(status().isNoContent())
+                .andExpect(content().string(""))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(cookie().value(refresh.getName(), ""))
+                .andExpect(cookie().maxAge(refresh.getName(), 0))
+                .andExpect(cookie().path(refresh.getName(), "/api/v1/auth"))
+                .andExpect(cookie().httpOnly(refresh.getName(), true))
+                .andExpect(cookie().sameSite(refresh.getName(), "Lax"));
+
+        assertThat(memberStatus(alice)).isEqualTo("WITHDRAWN");
+        assertThat(count("SELECT COUNT(*) FROM social_account WHERE member_id = ? AND unlinked_at IS NULL", alice))
+                .isZero();
+        assertThat(count("SELECT COUNT(*) FROM post_like WHERE member_id = ?", alice))
+                .isZero();
+        assertThat(count("SELECT COUNT(*) FROM follow")).isZero();
+        assertThat(redis.keys("auth:session:*")).hasSize(1);
+        assertThat(count("SELECT COUNT(*) FROM auth_session_cleanup")).isZero();
+        assertThat(storage.deleted).containsExactly(key);
+        assertThat(pendingKeys()).isEmpty();
+        for (String stale : List.of(token, otherDevice)) {
+            send(get("/api/v1/members/me"), stale).andExpect(status().isUnauthorized());
+        }
+        mockMvc.perform(post("/api/v1/auth/refresh")
+                        .cookie(refresh)
+                        .header(HttpHeaders.ORIGIN, "http://localhost:5173")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isUnauthorized());
+        send(get("/api/v1/members/me"), bobToken).andExpect(status().isOk());
+        withdrawRequest(token, passwordBody(PASSWORD))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("AUTH_UNAUTHORIZED"));
+    }
+
+    @Test
+    @DisplayName("M-6 인증: Bearer가 없거나 불량이면 401이고 아무것도 바뀌지 않는다")
+    void endpointRequiresAuthentication() throws Exception {
+        String key = prepareUntouched();
+
+        mockMvc.perform(post("/api/v1/members/me/withdrawal")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(passwordBody(PASSWORD)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("AUTH_UNAUTHORIZED"));
+        withdrawRequest("not-a-token", passwordBody(PASSWORD)).andExpect(status().isUnauthorized());
+
+        assertUntouched(key);
+    }
+
+    @Test
+    @DisplayName("M-6 형식: 동의가 JSON true가 아니거나 증명이 정확히 하나가 아니면 400 INVALID_INPUT이고 비밀번호 시도로 세지 않는다")
+    void endpointRejectsInvalidShapes() throws Exception {
+        String key = prepareUntouched();
+        String token = login("alice@example.com");
+        String password = "\"password\":\"" + PASSWORD + "\"";
+
+        for (String body : List.of(
+                "{}",
+                "{" + password + "}",
+                "{\"agreed\":false," + password + "}",
+                "{\"agreed\":null," + password + "}",
+                "{\"agreed\":\"true\"," + password + "}",
+                "{\"agreed\":1," + password + "}",
+                "{\"agreed\":true}",
+                "{\"agreed\":true,\"password\":null}",
+                "{\"agreed\":true,\"password\":\"\"}",
+                "{\"agreed\":true,\"password\":12345678901}",
+                "{\"agreed\":true,\"reauthToken\":\"\"}",
+                "{\"agreed\":true,\"reauthToken\":true}",
+                "{\"agreed\":true," + password + ",\"reauthToken\":\"proof\"}",
+                "{\"agreed\":true,\"password\":\"" + "a".repeat(1001) + "\"}",
+                "[]",
+                "{")) {
+            withdrawRequest(token, body)
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+                    .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+        }
+        send(
+                        post("/api/v1/members/me/withdrawal")
+                                .contentType(MediaType.TEXT_PLAIN)
+                                .content("x"),
+                        token)
+                .andExpect(status().isUnsupportedMediaType());
+
+        assertUntouched(key);
+        assertThat(redis.keys("auth:rl:password:*")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("M-6 증명 거부: 틀린 비밀번호, 발급 경로가 없는 reauthToken, 비밀번호 없는 계정은 각 계약 코드로 닫힌다")
+    void endpointRejectsUnusableProofs() throws Exception {
+        String key = prepareUntouched();
+        String token = login("alice@example.com");
+        String tokenProof = "{\"agreed\":true,\"reauthToken\":\"unissued-proof\"}";
+
+        for (String wrong : List.of("wrong-password-1", " " + PASSWORD, "a".repeat(73))) {
+            rejected(token, passwordBody(wrong), "INVALID_CURRENT_PASSWORD");
+        }
+        rejected(token, tokenProof, "REAUTH_TOKEN_INVALID");
+        jdbc.update("UPDATE member SET password_hash = NULL WHERE id = ?", alice);
+        rejected(token, passwordBody(PASSWORD), "REAUTH_REQUIRED");
+        rejected(token, tokenProof, "REAUTH_TOKEN_INVALID");
+
+        assertUntouched(key);
+        send(get("/api/v1/members/me"), token).andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("M-6 시도 제한: M-5와 같은 카운터로 5회 실패하면 맞는 비밀번호도 429와 Retry-After다")
+    void endpointIsRateLimited() throws Exception {
+        String key = prepareUntouched();
+        String token = login("alice@example.com");
+        for (int i = 0; i < AuthRateLimiter.LOGIN_EMAIL_LIMIT; i++) {
+            rejected(token, passwordBody("wrong-password-1"), "INVALID_CURRENT_PASSWORD");
+        }
+
+        withdrawRequest(token, passwordBody(PASSWORD))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("TOO_MANY_REQUESTS"))
+                .andExpect(header().exists(HttpHeaders.RETRY_AFTER));
+        send(
+                        patch("/api/v1/members/me/password")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"currentPassword\":\"" + PASSWORD
+                                        + "\",\"newPassword\":\"another-horse-2\"}"),
+                        token)
+                .andExpect(status().isTooManyRequests());
+
+        assertUntouched(key);
+    }
+
+    @Test
+    @DisplayName("M-6 경합: 대조 뒤 커밋 전인 비밀번호 변경은 행 잠금에서 기다렸다가 낡은 증명을 401로 거부한다")
+    void concurrentPasswordChangeInvalidatesProof() throws Exception {
+        String key = prepareUntouched();
+        String token = login("alice@example.com");
+        CountDownLatch changed = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> change = pool.submit(() -> tx.executeWithoutResult(status -> {
+                assertThat(passwords.replacePassword(alice, 0, passwordEncoder.encode("another-horse-2"), base))
+                        .isOne();
+                changed.countDown();
+                await(release);
+            }));
+            await(changed);
+            // 커밋 전이므로 요청의 인증·대조는 이전 버전을 읽고 통과한다.
+            Future<MockHttpServletResponse> withdrawal = pool.submit(() ->
+                    withdrawRequest(token, passwordBody(PASSWORD)).andReturn().getResponse());
+            assertThatThrownBy(() -> withdrawal.get(3, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+            verify(passwords).findActive(alice);
+            verify(profiles).lockProfileImage(alice);
+            release.countDown();
+            change.get(30, TimeUnit.SECONDS);
+            MockHttpServletResponse response = withdrawal.get(30, TimeUnit.SECONDS);
+            assertThat(response.getStatus()).isEqualTo(401);
+            assertThat(response.getHeader(HttpHeaders.SET_COOKIE)).isNull();
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+        assertUntouched(key);
+    }
+
+    @Test
+    @DisplayName("M-6 재시도: 교착 뒤의 새 시도도 auth_version을 다시 확인해, 그 사이 바뀌었으면 401이다")
+    void everyAttemptRechecksAuthVersion() throws Exception {
+        String key = prepareUntouched();
+        String token = login("alice@example.com");
+        AtomicInteger attempts = new AtomicInteger();
+        doAnswer(invocation -> {
+                    Object locked = invocation.callRealMethod();
+                    if (attempts.incrementAndGet() == 2) {
+                        // 두 번째 시도의 트랜잭션 안에서 버전을 올려, 첫 시도 뒤에 바뀐 상황을 만든다(거부되면 함께 롤백된다).
+                        jdbc.update("UPDATE member SET auth_version = auth_version + 1 WHERE id = ?", alice);
+                    }
+                    return locked;
+                })
+                .when(profiles)
+                .lockProfileImage(alice);
+        doAnswer(invocation -> {
+                    invocation.callRealMethod();
+                    throw deadlock();
+                })
+                .when(follows)
+                .deleteAllByFollowing(alice);
+
+        withdrawRequest(token, passwordBody(PASSWORD))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("AUTH_UNAUTHORIZED"));
+
+        assertThat(attempts).hasValue(2);
+        verify(follows, times(1)).deleteAllByFollowing(alice);
+        assertUntouched(key);
+    }
+
+    @Test
+    @DisplayName("M-6 저장소 실패: 교착 재시도를 소진하면 503 AUTH_STATE_UNAVAILABLE이고 쿠키·데이터가 그대로다")
+    void endpointReportsUnavailableState() throws Exception {
+        String key = prepareUntouched();
+        String token = login("alice@example.com");
+        doAnswer(invocation -> {
+                    invocation.callRealMethod();
+                    throw deadlock();
+                })
+                .when(follows)
+                .deleteAllByFollowing(alice);
+
+        withdrawRequest(token, passwordBody(PASSWORD))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("AUTH_STATE_UNAVAILABLE"))
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+
+        assertUntouched(key);
+        send(get("/api/v1/members/me"), token).andExpect(status().isOk());
+    }
+
     // ------------------------------------------------------------------ 도우미
+
+    /** {@link #assertUntouched}가 확인하는 상태를 만든다. */
+    private String prepareUntouched() {
+        String key = image(alice, "a");
+        social(alice, "google-alice");
+        like(postBy(bob), alice);
+        follow(alice, bob);
+        follow(bob, alice);
+        return key;
+    }
+
+    private static String passwordBody(String password) {
+        return "{\"agreed\":true,\"password\":\"" + password + "\"}";
+    }
+
+    private ResultActions withdrawRequest(String token, String body) throws Exception {
+        return send(
+                post("/api/v1/members/me/withdrawal")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body),
+                token);
+    }
+
+    private void rejected(String token, String body, String code) throws Exception {
+        withdrawRequest(token, body)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(code))
+                .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+    }
+
+    private static CannotAcquireLockException deadlock() {
+        return new CannotAcquireLockException("injected deadlock", new SQLException("Deadlock found", "40001", 1213));
+    }
 
     private void assertUntouched(String imageKey) {
         assertThat(memberStatus(alice)).isEqualTo("ACTIVE");

@@ -8,8 +8,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 /**
- * 비밀번호 변경(M-5)·재설정(A-12) SQL. 엔티티 변경 감지 대신 필요한 컬럼만 즉시 갱신해, 함께 커밋된 프로필 수정·탈퇴를 낡은 값으로 덮어쓰지 않는다. {@code password_hash}를 쓰는
- * 문장은 반드시 같은 문장에서 {@code auth_version}을 올린다.
+ * 비밀번호 변경(M-5)·재설정(A-12)과 탈퇴(M-6) 재인증 확인 SQL. 엔티티 변경 감지 대신 필요한 컬럼만 즉시 갱신해, 함께 커밋된 프로필 수정·탈퇴를 낡은 값으로 덮어쓰지 않는다.
+ * {@code password_hash}를 쓰는 문장은 반드시 같은 문장에서 {@code auth_version}을 올린다.
  */
 @Repository
 @RequiredArgsConstructor
@@ -35,6 +35,11 @@ public class MemberPasswordJdbcRepository {
                         MemberStatus.ACTIVE.name())
                 .stream()
                 .findFirst();
+    }
+
+    /** 회원 행을 배타 잠금으로 읽은 현재 {@code auth_version}. 커밋까지 비밀번호 변경·재설정이 끼어들 수 없다. 있는 회원에만 부른다. */
+    public int lockAuthVersion(long memberId) {
+        return jdbc.queryForObject("SELECT auth_version FROM member WHERE id = ? FOR UPDATE", Integer.class, memberId);
     }
 
     public record ResetTarget(long memberId, int authVersion) {}
