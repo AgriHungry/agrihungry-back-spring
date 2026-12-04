@@ -141,6 +141,23 @@ app:
       secure: true
     # 신뢰하는 리버스 프록시 IP/CIDR(쉼표 구분). 비어 있으면 X-Forwarded-For를 믿지 않는다.
     trusted-proxies: ${AUTH_TRUSTED_PROXIES:}
+  password-reset:
+    mail:
+      # SCRUM-26 재설정 코드 메일(SMTP). 기본 꺼짐 = A-10은 503 PASSWORD_RESET_UNAVAILABLE이고 코드를 만들지 않는다.
+      # 공급자·팀 관리 발신 주소는 미정이라 기본값을 두지 않는다. 켜면 host·username·password·from이 모두 필요하다(없으면 기동 거부).
+      # 평문 전송·무인증 발송은 지원하지 않는다. security: starttls(기본, 587, STARTTLS 필수) | ssl(465, 처음부터 TLS). 인증서·서버 이름을 확인한다.
+      enabled: ${PASSWORD_RESET_MAIL_ENABLED:false}
+      host: ${PASSWORD_RESET_MAIL_HOST:}
+      port: ${PASSWORD_RESET_MAIL_PORT:587}
+      security: ${PASSWORD_RESET_MAIL_SECURITY:starttls}
+      username: ${PASSWORD_RESET_MAIL_USERNAME:}
+      # 비밀 값. 환경 변수로만 주입하고 커밋·로그에 남기지 않는다.
+      password: ${PASSWORD_RESET_MAIL_PASSWORD:}
+      from: ${PASSWORD_RESET_MAIL_FROM:}
+      # 각 60초 이하. TCP 연결과 소켓 읽기·쓰기 한 번에 적용하며 발송 전체의 상한은 아니다. 발송 스레드 2개와 대기열 100건이 차면 그 뒤 발급은 미전달로 무효화.
+      connect-timeout: 5s
+      read-timeout: 10s
+      write-timeout: 10s
 
 ---
 spring:

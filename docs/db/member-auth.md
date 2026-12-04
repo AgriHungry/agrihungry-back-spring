@@ -646,7 +646,18 @@ Allowlist 방식이다. 세션이 Redis에 없으면 인증을 거부한다. 서
 
 ### 3.11 비밀번호 재설정 구현 (A-10~A-12, SCRUM-26)
 
-> **차단 항목: 운영에서 사용할 수 없다.** 저장소의 배포 계약(`application*.yml`, `.env.example`, `deploy/`)에 메일 발송 설정이 없어 운영 메일 어댑터를 만들지 않았다. 기본 구현 `UnconfiguredPasswordResetMailer`는 A-10을 이메일과 무관하게 503 `PASSWORD_RESET_UNAVAILABLE`로 닫고, 요청 제한·코드를 포함해 어떤 상태도 만들지 않는다. 로그로 코드를 내보내는 대체 수단은 없다. 해제하려면 발송 서비스·자격 증명·발신 주소를 정하고 `PasswordResetMailer`를 구현해 그 빈이 기본 빈을 대신하게 해야 한다. 외부 메일은 보낸 적이 없다.
+> **차단 항목: 운영에서 아직 사용할 수 없다.** 메일 공급자·팀 관리 발신 주소·검증 수신함·설정 주입 담당이 정해지지 않았다. 기본값(`app.password-reset.mail.enabled=false`)의 `UnconfiguredPasswordResetMailer`는 A-10을 이메일과 무관하게 503 `PASSWORD_RESET_UNAVAILABLE`로 닫고, 요청 제한·코드를 포함해 어떤 상태도 만들지 않는다. 로그로 코드를 내보내는 대체 수단은 없다. 설정을 주입하면 켤 수 있는 SMTP 어댑터는 준비되어 있다(§3.11.1). 실제 공급자·지정 수신함에서 A-10~A-12를 확인하기 전에는 차단이 풀린 것이 아니다. 외부 메일은 보낸 적이 없다.
+
+#### 3.11.1 SMTP 어댑터 (`SmtpPasswordResetMailer`, 준비 단계)
+
+- **선택**: `PasswordResetMailConfig`가 `app.password-reset.mail.enabled=true`일 때만 만든다. 켜면 `host`·`username`·`password`·`from`(표시 이름 없는 주소 하나)이 모두 필요하고, 하나라도 없거나 잘못되면 키 이름만 담은 오류로 기동을 거부한다(값은 메시지에 넣지 않는다). 생성 시 SMTP에 접속하지 않으며 actuator health에 메일 검사를 넣지 않는다(`spring-boot-starter-mail` 대신 `angus-mail`만 의존). 환경 변수: `.env.example`의 `PASSWORD_RESET_MAIL_*`.
+- **보안**: `security=starttls`(기본, 587)는 STARTTLS를 **필수**로 하여 서버가 지원하지 않으면 인증·발송 전에 끊는다. `ssl`(465)은 처음부터 TLS다. 평문·무인증 모드는 없다. 서버가 TLS 연결에서 AUTH를 광고하지 않거나 쓸 수 있는 방식이 없거나 인증이 성공(235)하지 않으면 MAIL 전에 끊고 미전달로 끝낸다. 두 모드 모두 JVM 기본 신뢰 저장소로 인증서를 검증하고 서버 이름을 확인하며(`mail.smtp.ssl.checkserveridentity`), TLS 1.2·1.3만 쓴다. Jakarta Mail 디버그 출력(인증 정보가 찍힌다)은 끈다.
+- **제한시간**: TCP 연결 5초·소켓 읽기 10초·쓰기 10초(각 60초 이하만 허용). 읽기·쓰기 값은 동작 한 번에 적용되며 발송 전체의 상한은 아니다. 발송 스레드는 2개라 서버가 느리면 대기열(100)이 차고 그 뒤 발급은 미전달로 무효화된다(`PasswordResetDispatcher`).
+- **실패 분류(D07)**: 메시지 전송 전 실패(수신 주소 형식, 연결 거부·제한시간, TLS·서버 이름·인증 실패)와 서버의 4xx·5xx 거절(MAIL·RCPT·DATA)은 수락되지 않은 것이 확실하므로 `NotDeliveredException` → 그 발급만 무효화. 본문 전송 뒤 연결 끊김·응답 제한시간 등 결과를 알 수 없는 실패는 `DeliveryOutcomeUnknownException` → 코드를 유지하고 5분 만료를 따른다. 어느 경우든 A-10 응답은 대상이 아닌 이메일과 같은 202다.
+- **메일 내용**: 제목 `[AgriHungry] 비밀번호 재설정 코드`(코드 없음), 본문에 코드·5분 유효·1회용 안내. 봉투·헤더 발신자와 Message-ID 도메인은 `from`을 따른다.
+- **로그**: 단계(`compose`·`connect`·`send`)·가장 안쪽 예외 클래스명·SMTP 응답 코드만 남긴다. 주소·코드·자격 증명·서버 응답 원문은 기록하거나 예외로 전파하지 않는다.
+- **검증**(외부 연결 없음): `SmtpPasswordResetMailerTest`·`PasswordResetMailConfigTest`·`SmtpPasswordResetIntegrationTest`. 테스트가 직접 띄운 루프백 SMTP 수신기(`LocalSmtpReceiver`, STARTTLS·암묵적 TLS·AUTH PLAIN)와 실행마다 keytool로 만드는 일회용 자체 서명 인증서(`TestCertificate`), `.invalid`·`.test` 합성 주소·난수 자격 증명만 쓴다. 실행: `./mvnw test -Dtest='SmtpPasswordResetMailerTest,PasswordResetMailConfigTest'`(Docker 불필요), `./mvnw test -Dtest=SmtpPasswordResetIntegrationTest`(Docker: Testcontainers MySQL·Redis).
+- **남은 일**: 공급자·발신 주소(SPF·DKIM·DMARC 포함)·검증 수신함 결정, 승인된 보관 경로로 비밀 값 주입, 검증 환경에서 실제 수신함으로 A-10~A-12 확인. 공급자가 SMTP가 아닌 HTTP API만 제공하면 이 어댑터 대신 같은 실패 분류를 따르는 구현이 필요하다.
 
 **API** (`/api/v1/auth/password-reset`, 공개, `application/json`, 성공 응답 `Cache-Control: no-store`, 쿠키를 읽거나 바꾸지 않음)
 
