@@ -18,6 +18,10 @@ app:
       secret: AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfGhIjKlMnOpQrStUvWx
     cookie:
       secure: false
+  password-reset:
+    mail:
+      # 개발자 셸의 PASSWORD_RESET_MAIL_* 값과 무관하게 테스트는 외부 메일을 보내지 않는다. SMTP 테스트는 직접 띄운 로컬 수신기만 쓴다.
+      enabled: false
   image:
     # 개발자 셸의 IMAGE_STORAGE·R2_* 값과 무관하게 테스트는 클라우드·디스크에 쓰지 않는다. 필요한 테스트는 가짜 저장소 빈을 쓴다.
     storage: none
@@ -32,4 +36,8 @@ app:
     # 테스트는 클라우드·디스크에 쓰지 않는다. 게시글 이미지 테스트는 가짜 저장소 빈과 public-base-url을 직접 준다. 스케줄러는 끄고 작업을 직접 호출한다.
     storage: none
     maintenance:
+      enabled: false
+  notification:
+    retention:
+      # 보관 기간 정리 스케줄러는 끈다. 정리 테스트는 NotificationRetention을 직접 만들어 호출한다.
       enabled: false

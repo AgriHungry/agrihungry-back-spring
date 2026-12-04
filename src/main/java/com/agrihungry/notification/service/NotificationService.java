@@ -31,10 +31,12 @@ import org.springframework.transaction.annotation.Transactional;
  * <ul>
  *   <li>N-1: {@code createdAt DESC, id DESC} 커서. 커서는 목록 종류 {@code notifications}와 수신자 ID에 묶여 다른 회원·다른 목록의 커서는 400
  *       {@code INVALID_CURSOR}다.
- *   <li>N-3: 반복 요청도 200이며 처음 읽은 시각을 유지한다(API v2 가안).
- *   <li>N-4: 처리 시각까지 생성된 미읽음을 일괄 처리한다(API v2 가안, 15 D15 미확정).
- *   <li>삭제된 대상·탈퇴 actor의 알림도 목록과 미읽음 수에 그대로 포함한다. actor는 탈퇴 회원 공개 표시 규칙으로 가린다. 숨김·{@code target:null}·보관 기간은 15 D15
- *       확정 전이라 적용하지 않는다.
+ *   <li>N-3: 반복 요청도 200이며 처음 읽은 시각을 유지한다(API v2 가안, D15 미확정).
+ *   <li>N-4: 서버가 이 요청을 처리하기 시작한 기준 시각까지(같은 시각 포함) 생성된 본인 미읽음을 일괄 처리한다(2026-12-04 요청자 결정). 기준 시각은 서버 시계로만 정하고
+ *       클라이언트 값을 받지 않는다.
+ *   <li>삭제된 게시글·댓글의 알림도 목록과 미읽음 수에 그대로 포함하고 {@code target}만 {@code null}로 내린다(2026-12-04 요청자 결정). 게시글이 삭제되면 그 아래
+ *       댓글·언급 알림도 {@code null}이다. 대상이 살아 있으면 기존 target을 그대로 둔다.
+ *   <li>탈퇴 actor는 탈퇴 회원 공개 표시 규칙으로 가린다(D15·D25 미확정 가안). 보관 기간 정리는 {@link com.agrihungry.notification.retention.NotificationRetention}(개발·테스트 전용)이다.
  * </ul>
  */
 @Service
@@ -78,9 +80,13 @@ public class NotificationService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOTIFICATION_NOT_FOUND));
     }
 
-    @Transactional
+    /**
+     * N-4. 기준 시각을 DB 연결을 얻기 전에 먼저 잡는다. 트랜잭션을 열지 않는 이유: {@code @Transactional}이면 연결 풀에서 연결을 얻은 뒤에 이 메서드 본문이
+     * 실행되므로, 연결 대기 중에 생성된 알림까지 읽음 처리될 수 있다. UPDATE 한 문장은 자동 커밋으로도 원자적이다.
+     */
     public void markAllRead(long memberId) {
-        notifications.markAllRead(memberId, now());
+        LocalDateTime asOf = now();
+        notifications.markAllRead(memberId, asOf);
     }
 
     // ---------------------------------------------------------------- 변환
@@ -93,19 +99,27 @@ public class NotificationService {
                 withdrawn ? WITHDRAWN_NICKNAME : row.actorNickname(),
                 withdrawn ? null : row.actorProfileImageUrl(),
                 withdrawn);
-        Target target = switch (row.type()) {
-            case FOLLOW -> new MemberTarget(actorId);
-            case FOLLOWING_POST -> new PostTarget(row.postId());
-            case COMMENT, MENTION -> new CommentTarget(row.postId(), row.commentId());
-        };
         return new NotificationResponse(
                 row.id(),
                 row.type(),
                 actor,
-                target,
+                target(row, actorId),
                 message(row, actor.nickname()),
                 row.readAt() != null,
                 kst(row.createdAt()));
+    }
+
+    /**
+     * 종류별 target. 삭제된 게시글·댓글로 이동할 수 없도록 대상이 삭제됐으면 {@code null}이다(2026-12-04 요청자 결정). 댓글·언급은 댓글 또는 그 게시글 중 하나라도 삭제되면
+     * {@code null}이다(게시글 하위 접근은 404이므로). FOLLOW는 게시글·댓글 대상이 아니므로 이 결정과 무관하며 탈퇴 actor면 {@code memberId:null}(기존 가안)이다.
+     */
+    static Target target(NotificationRow row, Long actorId) {
+        return switch (row.type()) {
+            case FOLLOW -> new MemberTarget(actorId);
+            case FOLLOWING_POST -> row.postLive() ? new PostTarget(row.postId()) : null;
+            case COMMENT, MENTION ->
+                row.postLive() && row.commentLive() ? new CommentTarget(row.postId(), row.commentId()) : null;
+        };
     }
 
     /** 표시 문구 가안. 닉네임은 조회 시점 값을 쓴다(닉네임 변경·탈퇴가 바로 반영된다). */

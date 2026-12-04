@@ -52,7 +52,7 @@ import org.springframework.transaction.annotation.Transactional;
  *       있어서다.
  * </ul>
  *
- * 탈퇴 서비스(W13, 아직 없음)가 지켜야 할 규칙은 {@code docs/db/follow.md} §7.4에 적었다: 관계를 지우기 <b>전에</b> 자기 회원 행을 {@code FOR UPDATE}(또는
+ * 탈퇴 서비스({@link MemberWithdrawalService})가 지키는 규칙은 {@code docs/db/follow.md} §7.4에 적었다: 관계를 지우기 <b>전에</b> 자기 회원 행을 {@code FOR UPDATE}(또는
  * 상태 {@code UPDATE})로 잠가야 하고, 다른 회원 행은 잠그지 않는다.
  *
  * <h2>목록</h2>

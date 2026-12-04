@@ -128,7 +128,7 @@ FE의 M-5 처리(`src/auth/session.js`의 `classifyPasswordFailure`·`performPas
 
 ### 별도 구현 잔여 (블로커 완료 조건 밖)
 
-- **이메일 발송 (A-10~A-12 구현과 별개):** BE의 재설정 로직과 `PasswordResetMailer` 인터페이스는 BE PR #33에 구현됐지만, 운영 메일 공급자·발신 주소·발송 어댑터와 실제 전송 검증은 남아 있다. `src/main`의 구현체는 `UnconfiguredPasswordResetMailer`뿐이어서 이 구성의 A-10은 503이다. 테스트의 발송 확인은 테스트용 구현체로 한 것이다.
+- **이메일 발송 (A-10~A-12 구현과 별개):** BE의 재설정 로직과 `PasswordResetMailer` 인터페이스는 BE PR #33에 구현됐지만, 운영 메일 공급자·발신 주소·발송 어댑터와 실제 전송 검증은 남아 있다. `src/main`의 구현체는 `UnconfiguredPasswordResetMailer`뿐이어서 이 구성의 A-10은 503이다. 테스트의 발송 확인은 테스트용 구현체로 한 것이다. (후속 갱신: 설정 주입 시 켤 수 있는 SMTP 어댑터를 기본 꺼짐으로 준비했다 — [member-auth §3.11.1](../db/member-auth.md). 공급자·발신 주소·실제 수신함 확인은 여전히 남아 있다.)
 - FE 비밀번호 재설정 화면(A-10~A-12, SCRUM-28)과 재전송 카운트다운. FE `dev`에 없다.
 - F-1(가입 화면 72바이트 검사와 낡은 문구) — FE 별도 작업.
 - M-5 장애 응답의 실제 환경 확인과 운영 HTTPS 검증, SCRUM-21 선행.

@@ -95,6 +95,11 @@
 			<groupId>software.amazon.awssdk</groupId>
 			<artifactId>url-connection-client</artifactId>
 		</dependency>
+		<!-- SCRUM-26 재설정 메일 SMTP 어댑터. 스타터 대신 구현체만 둔다: 자동 구성 JavaMailSender 빈과 메일 health 검사(SMTP 접속)를 만들지 않는다. -->
+		<dependency>
+			<groupId>org.eclipse.angus</groupId>
+			<artifactId>angus-mail</artifactId>
+		</dependency>
 
 		<dependency>
 			<groupId>com.mysql</groupId>

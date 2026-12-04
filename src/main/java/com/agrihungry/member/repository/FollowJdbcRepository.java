@@ -101,6 +101,16 @@ public class FollowJdbcRepository {
         return key.longValue();
     }
 
+    /** 탈퇴(M-6): 이 회원이 팔로우하는 관계를 모두 지운다. 반대 방향과 한 문장으로 합치지 않는다(docs/db/follow.md §7.4). */
+    public void deleteAllByFollower(long memberId) {
+        jdbc.update("DELETE FROM follow WHERE follower_id = :id", new MapSqlParameterSource("id", memberId));
+    }
+
+    /** 탈퇴(M-6): 이 회원을 팔로우하는 관계를 모두 지운다. */
+    public void deleteAllByFollowing(long memberId) {
+        jdbc.update("DELETE FROM follow WHERE following_id = :id", new MapSqlParameterSource("id", memberId));
+    }
+
     /** 관계를 물리 삭제한다(hard delete). 지운 행 수(0 또는 1). */
     public int delete(long followerId, long followingId) {
         return jdbc.update(

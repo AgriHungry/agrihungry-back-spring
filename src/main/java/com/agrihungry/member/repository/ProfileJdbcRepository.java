@@ -214,6 +214,27 @@ public class ProfileJdbcRepository {
                         .addValue("active", ACTIVE));
     }
 
+    // ---------------------------------------------------------------- 탈퇴(W13)
+
+    /** 활성 회원을 탈퇴 상태로 바꾼다. {@code active_email}·{@code active_nickname}은 생성 컬럼이라 함께 풀린다. 회원 행을 잠근 트랜잭션에서 부른다. */
+    public void markWithdrawn(long memberId, LocalDateTime now) {
+        jdbc.update(
+                "UPDATE member SET status = 'WITHDRAWN', withdrawn_at = :now, updated_at = :now"
+                        + " WHERE id = :id AND status = :active",
+                new MapSqlParameterSource()
+                        .addValue("id", memberId)
+                        .addValue("now", now)
+                        .addValue("active", ACTIVE));
+    }
+
+    /** 활성 소셜 연결을 모두 해제해 {@code (provider, subject)} 유일성을 푼다. 행은 해제 상태로 남는다. */
+    public void unlinkSocialAccounts(long memberId, LocalDateTime now) {
+        jdbc.update(
+                "UPDATE social_account SET unlinked_at = :now, updated_at = :now"
+                        + " WHERE member_id = :id AND unlinked_at IS NULL",
+                new MapSqlParameterSource().addValue("id", memberId).addValue("now", now));
+    }
+
     // ---------------------------------------------------------------- 작성 글(M-8)
 
     public long countPosts(long memberId) {
