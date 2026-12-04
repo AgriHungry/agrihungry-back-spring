@@ -35,7 +35,7 @@ final class FrozenRetailSample {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
-    /** 어떤 바이트를 어떤 결과로 인정하는지. 실제 표본의 값은 {@link #SCRUM39}. */
+    /** 어떤 바이트를 어떤 결과로 인정하는지. 실제 표본의 값은 {@link #REAL_SAMPLES}. */
     record Pins(
             String manifestSha256,
             String marketRowsSha256,
@@ -65,6 +65,39 @@ final class FrozenRetailSample {
                 "6c4d63e3798973d98cc6a74b1b07d8bbcf22ff99696bb6075865801c352701e0",
                 LocalDate.of(2022, 11, 30),
                 LocalDate.of(2026, 11, 29));
+
+        /**
+         * {@code scrum77_20261204_market_v1}. ML run {@code scrum77-20261204}(KAMIS 소매 20건, 요청 기간 2026-11-28~12-03, 2026-12-04 수집)을 ML
+         * {@code kamis-freeze-market}(ML {@code fc82faf})으로 고정한 표본이다. 파일 해시는 그 출력이고, 마지막 두 해시는 {@link #SCRUM39}의 두 값을
+         * 재현하는 같은 별도 스크립트(ML {@code region_daily.py} + HALF_UP·D33)로 계산한 기대값이다. 가격 값은 이 저장소에 두지 않는다.
+         */
+        static final Pins SCRUM77_20261204 = new Pins(
+                "43f315fc73c83ea5ae89a670e5d47869e53fb4ab9f4f336af601cd9a118403d0",
+                "ed49f394e8f7af449a074cedc0ed242467fad6698c26219064a48e67d2af755e",
+                "8c3ed79b24dd5ae9cc599fe579bf0e73f5f0ec683c19723379291f2a58997c91",
+                128,
+                3,
+                80,
+                0,
+                "4c774bb917b10fbe65751a1a5f28e22f4db8c1cba009a092ba4bb067505cb075",
+                "f14c0eabe290c7bbf6317d9f40250b955a2e3400686424a733824e492c9b18f3",
+                LocalDate.of(2026, 11, 28),
+                LocalDate.of(2026, 12, 3));
+
+        /** 실제 표본으로 인정하는 고정값. 여기 없는 바이트는 실제 표본으로 받지 않는다. */
+        static final List<Pins> REAL_SAMPLES = List.of(SCRUM39, SCRUM77_20261204);
+
+        /**
+         * {@code manifest.json}의 SHA-256이 같은 실제 표본 고정값. 없으면 {@code SHA256_MISMATCH:manifest.json}. 고른 뒤에도 {@link #load}가 나머지
+         * 파일·원본을 모두 다시 대조한다.
+         */
+        static Pins realSampleFor(Path snapshotDir) {
+            String manifest = sha256(read(snapshotDir.resolve("manifest.json")));
+            return REAL_SAMPLES.stream()
+                    .filter(p -> p.manifestSha256().equals(manifest))
+                    .findFirst()
+                    .orElseThrow(() -> new IllegalStateException("SHA256_MISMATCH:manifest.json"));
+        }
     }
 
     record Item(
