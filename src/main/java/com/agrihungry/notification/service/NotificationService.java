@@ -14,6 +14,7 @@ import com.agrihungry.notification.dto.NotificationResponse.PostTarget;
 import com.agrihungry.notification.dto.NotificationResponse.Target;
 import com.agrihungry.notification.repository.NotificationJdbcRepository;
 import com.agrihungry.notification.repository.NotificationJdbcRepository.NotificationRow;
+import com.agrihungry.notification.stream.NotificationsRead;
 import com.agrihungry.post.dto.PostResponses.AuthorSummary;
 import java.time.Clock;
 import java.time.DateTimeException;
@@ -22,6 +23,7 @@ import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -38,6 +40,8 @@ import org.springframework.transaction.annotation.Transactional;
  *       댓글·언급 알림도 {@code null}이다. 대상이 살아 있으면 기존 target을 그대로 둔다.
  *   <li>탈퇴 actor는 탈퇴 회원 공개 표시 규칙으로 가린다(D15·D25 미확정 가안). 보관 기간 정리는 {@link com.agrihungry.notification.retention.NotificationRetention}(개발·테스트 전용)이다.
  * </ul>
+ *
+ * N-3·N-4가 미읽음을 실제로 바꾸면 {@link NotificationsRead}로 알려 본인의 다른 연결(N-5)이 다시 조회하게 한다.
  */
 @Service
 @RequiredArgsConstructor
@@ -53,6 +57,7 @@ public class NotificationService {
 
     private final NotificationJdbcRepository notifications;
     private final Clock clock;
+    private final ApplicationEventPublisher events;
 
     @Transactional(readOnly = true)
     public CursorResponse<NotificationResponse> list(long memberId, CursorParams params) {
@@ -73,7 +78,9 @@ public class NotificationService {
 
     @Transactional
     public NotificationResponse markRead(long memberId, long notificationId) {
-        notifications.markRead(memberId, notificationId, now());
+        if (notifications.markRead(memberId, notificationId, now()) > 0) {
+            events.publishEvent(new NotificationsRead(memberId));
+        }
         return notifications
                 .findOwned(memberId, notificationId)
                 .map(NotificationService::toResponse)
@@ -86,7 +93,9 @@ public class NotificationService {
      */
     public void markAllRead(long memberId) {
         LocalDateTime asOf = now();
-        notifications.markAllRead(memberId, asOf);
+        if (notifications.markAllRead(memberId, asOf) > 0) {
+            events.publishEvent(new NotificationsRead(memberId));
+        }
     }
 
     // ---------------------------------------------------------------- 변환

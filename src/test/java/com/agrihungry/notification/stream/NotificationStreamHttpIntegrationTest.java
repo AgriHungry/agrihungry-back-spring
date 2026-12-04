@@ -9,7 +9,9 @@ import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import com.agrihungry.TestcontainersConfiguration;
@@ -17,6 +19,7 @@ import com.agrihungry.auth.support.MutableClock;
 import com.agrihungry.auth.support.MutableClockConfig;
 import com.agrihungry.member.service.FollowService;
 import com.agrihungry.notification.repository.NotificationJdbcRepository;
+import com.agrihungry.notification.service.NotificationService;
 import java.time.Duration;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
@@ -77,6 +80,9 @@ class NotificationStreamHttpIntegrationTest {
     @Autowired
     private FollowService follows;
 
+    @Autowired
+    private NotificationService notifications;
+
     @MockitoSpyBean
     private NotificationJdbcRepository repository;
 
@@ -120,6 +126,21 @@ class NotificationStreamHttpIntegrationTest {
     private int follow(String token, long target) throws Exception {
         return client.send("POST", "/api/v1/members/" + target + "/followers", token, null)
                 .statusCode();
+    }
+
+    private int readOne(String token, long notificationId) throws Exception {
+        return client.send("PATCH", "/api/v1/notifications/" + notificationId, token, "{\"read\":true}")
+                .statusCode();
+    }
+
+    private int readAll(String token) throws Exception {
+        return client.send("POST", "/api/v1/notifications/read-all", token, null)
+                .statusCode();
+    }
+
+    private String unreadCount(String token) throws Exception {
+        return client.send("GET", "/api/v1/notifications/unread-count", token, null)
+                .body();
     }
 
     private long notificationCount() {
@@ -225,6 +246,76 @@ class NotificationStreamHttpIntegrationTest {
 
         verify(streams, atLeastOnce()).signal(List.of(bob));
         assertThat(notificationCount()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("읽음 처리(N-3·N-4)로 미읽음이 바뀌면 그 회원의 모든 연결에만 커밋 뒤 신호, 변경 0건이면 없다")
+    void readSignalsMemberStreamsOnlyWhenChanged() throws Exception {
+        String bobToken = client.login("bob@example.com");
+        assertThat(follow(client.login("alice@example.com"), bob)).isEqualTo(201);
+        assertThat(follow(client.login("carol@example.com"), bob)).isEqualTo(201);
+        long first = jdbc.queryForObject("SELECT MIN(id) FROM notification", Long.class);
+        SseTestClient.Stream acting = connected(bobToken);
+        SseTestClient.Stream otherDevice = connected(client.login("bob@example.com"));
+        SseTestClient.Stream otherMember = connected(client.login("alice@example.com"));
+
+        assertThat(readOne(bobToken, first)).isEqualTo(200);
+        assertThat(acting.next(PROMPT)).isEqualTo(SIGNAL);
+        assertThat(otherDevice.next(PROMPT)).isEqualTo(SIGNAL);
+        assertThat(unreadCount(bobToken)).isEqualTo("{\"count\":1}");
+
+        assertThat(readOne(bobToken, first)).isEqualTo(200);
+        assertQuiet(otherDevice);
+
+        assertThat(readAll(bobToken)).isEqualTo(204);
+        assertThat(acting.next(PROMPT)).isEqualTo(SIGNAL);
+        assertThat(otherDevice.next(PROMPT)).isEqualTo(SIGNAL);
+        assertThat(unreadCount(bobToken)).isEqualTo("{\"count\":0}");
+
+        assertThat(readAll(bobToken)).isEqualTo(204);
+        assertQuiet(otherDevice);
+        assertQuiet(otherMember);
+    }
+
+    @Test
+    @DisplayName("읽음 처리도 커밋 전에는 보내지 않고, 롤백이면 신호가 없다")
+    void noReadSignalBeforeCommitOrAfterRollback() throws Exception {
+        assertThat(follow(client.login("alice@example.com"), bob)).isEqualTo(201);
+        long id = jdbc.queryForObject("SELECT id FROM notification", Long.class);
+        SseTestClient.Stream stream = connected(client.login("bob@example.com"));
+
+        for (Runnable read :
+                List.<Runnable>of(() -> notifications.markRead(bob, id), () -> notifications.markAllRead(bob))) {
+            tx.executeWithoutResult(status -> {
+                read.run();
+                assertQuiet(stream);
+                status.setRollbackOnly();
+            });
+            assertQuiet(stream);
+        }
+
+        tx.executeWithoutResult(status -> {
+            notifications.markRead(bob, id);
+            assertQuiet(stream);
+        });
+        assertThat(stream.next(PROMPT)).isEqualTo(SIGNAL);
+    }
+
+    @Test
+    @DisplayName("신호 전달이 실패해도 읽음 처리는 성공하고 커밋된다")
+    void deliveryFailureDoesNotBreakRead() throws Exception {
+        String bobToken = client.login("bob@example.com");
+        assertThat(follow(client.login("alice@example.com"), bob)).isEqualTo(201);
+        assertThat(follow(client.login("carol@example.com"), bob)).isEqualTo(201);
+        long first = jdbc.queryForObject("SELECT MIN(id) FROM notification", Long.class);
+        clearInvocations(streams);
+        doThrow(new IllegalStateException("delivery")).when(streams).signal(anyList());
+
+        assertThat(readOne(bobToken, first)).isEqualTo(200);
+        assertThat(readAll(bobToken)).isEqualTo(204);
+
+        verify(streams, times(2)).signal(List.of(bob));
+        assertThat(unreadCount(bobToken)).isEqualTo("{\"count\":0}");
     }
 
     @Test

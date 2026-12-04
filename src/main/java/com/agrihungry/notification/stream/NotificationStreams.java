@@ -128,8 +128,18 @@ public class NotificationStreams implements SmartLifecycle {
     /** 커밋된 알림의 수신자에게 신호를 예약한다. 호출한 쓰기 요청에는 어떤 실패도 전달하지 않는다. */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onStored(NotificationsStored event) {
+        signalSafely(event.recipientIds());
+    }
+
+    /** 읽음 처리가 커밋된 회원의 연결에 같은 신호를 예약한다. N-4는 트랜잭션 없이 자동 커밋하므로 {@code fallbackExecution}이 필요하다. */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    public void onRead(NotificationsRead event) {
+        signalSafely(List.of(event.recipientId()));
+    }
+
+    private void signalSafely(List<Long> recipientIds) {
         try {
-            signal(event.recipientIds());
+            signal(recipientIds);
         } catch (RuntimeException e) {
             log.error("notification signal dropped. cause={}", e.getClass().getSimpleName());
         }
