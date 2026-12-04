@@ -78,6 +78,12 @@ app:
       socket-timeout: 30s
       api-call-attempt-timeout: 60s
       api-call-timeout: 120s
+  profile-image:
+    # 교체·해제된 프로필 이미지 객체의 삭제 재시도(SCRUM-36, API v2 M-3·M-4, D11). 커밋 직후의 즉시 삭제는 이 설정과 무관하다.
+    # 복원본·복제본 DB로 띄울 때는 끈다. 저장소가 none이면 실행돼도 아무것도 하지 않는다. 간격은 ISO-8601(PT1M).
+    cleanup:
+      enabled: ${PROFILE_IMAGE_CLEANUP_ENABLED:true}
+      interval: PT1M
   image-delivery:
     # 비공개 버킷의 공개 이미지(활성 회원의 현재 프로필, 살아 있는 글의 첨부)를 앱 경로로 전달한다. 값 = API 서버 공개 origin(경로 없음). 비어 있으면 꺼짐.
     # 켜면 app.community.image-base-url은 비워야 한다(함께 주면 기동 거부). 프로필과 게시글이 같은 R2 버킷이면 반드시 켠다.

@@ -247,8 +247,8 @@ restore_stage() {
 
   use dst
   prepare_stack   # 새 비밀, 새 프로젝트(새 볼륨). 원본의 비밀·계정을 쓰지 않는다.
-  # 복원본에서는 게시글 이미지 정리 작업자를 끈다(SCRUM-79 운영·복구 검토 §6). 저장소는 예시 파일 기본값 none이다.
-  printf 'POST_IMAGE_MAINTENANCE_ENABLED=false\n' >> "$STACK_DIR/prod.env"
+  # 복원본에서는 게시글·프로필 이미지 정리 작업자를 끈다(SCRUM-79 운영·복구 검토 §6). 저장소는 예시 파일 기본값 none이다.
+  printf 'POST_IMAGE_MAINTENANCE_ENABLED=false\nPROFILE_IMAGE_CLEANUP_ENABLED=false\n' >> "$STACK_DIR/prod.env"
   dc up --detach --wait --wait-timeout 420 --pull never mysql redis
   guard_restore_target
   gunzip -c "$DUMP" | dc exec -T mysql sh -c 'MYSQL_PWD="$(cat /run/secrets/mysql_root_password)" exec mysql -uroot agrihungry'
@@ -263,6 +263,7 @@ check_api_has_string() { # 경로, 기대 문자열
 }
 check_maintenance_disabled() {
   [[ $(dc exec -T app printenv POST_IMAGE_MAINTENANCE_ENABLED </dev/null) == false \
+    && $(dc exec -T app printenv PROFILE_IMAGE_CLEANUP_ENABLED </dev/null) == false \
     && $(dc exec -T app printenv POST_IMAGE_STORAGE </dev/null) == none ]]
 }
 check_unchanged_after_boot() {

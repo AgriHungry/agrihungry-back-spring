@@ -8,6 +8,11 @@ public class UnconfiguredImageStorage implements ImageStorage {
     private static final String MESSAGE = "image storage is not configured (app.image.storage)";
 
     @Override
+    public boolean configured() {
+        return false;
+    }
+
+    @Override
     public void put(String key, byte[] bytes, String contentType) {
         throw new ImageStorageException(MESSAGE);
     }
