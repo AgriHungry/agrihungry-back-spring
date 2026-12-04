@@ -36,6 +36,12 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | 202612021000 | [post_image_lifecycle](../../src/main/resources/db/migration/V202612021000__post_image_lifecycle.sql) | `post_image`에 `member_id`·`storage`·`content_type`·`byte_size`·`expires_at` 추가, `post_id`·`position` NULL 허용, FK·CHECK·인덱스 추가. `post_image_cleanup` 생성 |
 | 202612031000 | [add_signup_consent_document_version](../../src/main/resources/db/migration/V202612031000__add_signup_consent_document_version.sql) | `member_signup_consent.document_version` 추가 |
 
+기준 commit 뒤에 추가된 마이그레이션(아래 표·그림·개수에는 아직 넣지 않았다. §9로 다시 확인하지 않았다):
+
+| 버전 | 파일 | 변화 |
+| --- | --- | --- |
+| 202612041000 | [create_profile_image_cleanup](../../src/main/resources/db/migration/V202612041000__create_profile_image_cleanup.sql) | `profile_image_cleanup` 생성(FK 없음, `object_key` UNIQUE). 규칙: [profile.md](profile.md) §6 |
+
 ## 3. 테이블 목록
 
 ‘BE 사용’은 기준 commit의 `src/main/java`에서 확인한 접근이다.

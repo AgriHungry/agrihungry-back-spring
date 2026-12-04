@@ -1,5 +1,6 @@
 package com.agrihungry.price.config;
 
+import com.agrihungry.price.domain.PriceDataOrigin;
 import java.util.Locale;
 import java.util.Set;
 import org.springframework.context.annotation.Configuration;
@@ -18,6 +19,8 @@ import org.springframework.core.env.Profiles;
  *       PriceReadApiDisabledController}가 503 {@code PRICE_API_UNAVAILABLE}로 응답한다.
  *   <li>값은 {@code true}/{@code false}만 허용한다({@code yes}·{@code on} 등은 기동 실패). 조건 판정과 해석이 어긋나지 않게 하기 위함이다.
  *   <li>{@code true}는 {@code local} 또는 {@code test} 프로필이 활성이고 {@code prod} 프로필이 비활성일 때만 허용한다. 아니면 기동 실패.
+ *   <li>{@code true}면 {@value #DATA_ORIGIN_PROPERTY}({@code kamis}·{@code synthetic})가 필수다. 응답 {@code source}가 이 선언을 따르며 기본값은 없다.
+ *       꺼져 있으면 읽지 않는다.
  * </ul>
  */
 @Configuration(proxyBeanMethods = false)
@@ -25,9 +28,15 @@ public class PriceReadApiGate {
 
     public static final String ENABLED_PROPERTY = "app.price.read-api.enabled";
 
+    public static final String DATA_ORIGIN_PROPERTY = "app.price.read-api.data-origin";
+
     static final Set<String> ALLOWED_PROFILES = Set.of("local", "test");
 
+    /** 꺼져 있으면 {@code null}. */
+    private final PriceDataOrigin dataOrigin;
+
     public PriceReadApiGate(Environment environment) {
+        PriceDataOrigin declared = null;
         if (isEnabled(environment)) {
             if (environment.matchesProfiles("prod")
                     || !environment.acceptsProfiles(Profiles.of(ALLOWED_PROFILES.toArray(String[]::new)))) {
@@ -35,7 +44,17 @@ public class PriceReadApiGate {
                         ENABLED_PROPERTY
                                 + "=true는 개발·테스트 전용입니다(local 또는 test 프로필, prod 제외). 가격 조회 API 계약 공백이 남아 있어 그 밖의 환경에서 켤 수 없습니다.");
             }
+            declared = PriceDataOrigin.fromConfig(DATA_ORIGIN_PROPERTY, environment.getProperty(DATA_ORIGIN_PROPERTY));
         }
+        this.dataOrigin = declared;
+    }
+
+    /** 켜진 API가 응답에 쓸 자료 출처 선언. 꺼져 있으면 쓸 곳이 없으므로 실패한다. */
+    public PriceDataOrigin dataOrigin() {
+        if (dataOrigin == null) {
+            throw new IllegalStateException("가격 조회 API가 꺼져 있어 자료 출처 선언이 없습니다.");
+        }
+        return dataOrigin;
     }
 
     /**

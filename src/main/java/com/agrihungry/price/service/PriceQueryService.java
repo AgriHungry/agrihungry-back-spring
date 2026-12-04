@@ -43,6 +43,7 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <ul>
  *   <li>조합 제공 여부: {@link RegionItemAvailability}(개발·테스트 전용 설정 허용 목록 {@link ConfiguredRegionItemAvailability}).
+ *   <li>{@code source}: 행에서 읽는 값이 아니라 {@link PriceReadApiGate#dataOrigin()} 선언(kamis·synthetic)이다.
  *   <li>{@code collectedAt}: 수집 시각을 보장하는 저장 위치가 없어 항상 {@code null}(명세의 "최신 수집 시각이 없으면 null").
  *   <li>I-2 {@code baseDate}: 그 지역의 제공 품목 행 중 가장 최근 날짜(상태 무관). {@code items}는 그 날짜에 행이 있는 품목만 담는다 — 행이 없는 품목을
  *       {@code MISSING}으로 채우지 않는다(D19).
@@ -57,6 +58,7 @@ public class PriceQueryService {
     private final PriceCatalogJdbcRepository catalog;
     private final PriceActualJdbcRepository actuals;
     private final RegionItemAvailability availability;
+    private final PriceReadApiGate gate;
 
     /** I-0. */
     public List<PriceRegion> regions() {
@@ -106,7 +108,7 @@ public class PriceQueryService {
         return new LatestPriceOverview(
                 region.regionCode(),
                 baseDate.orElse(null),
-                PriceResponses.SOURCE,
+                gate.dataOrigin().source(),
                 PriceResponses.PRICE_TYPE,
                 PriceResponses.CURRENCY,
                 null,
@@ -132,7 +134,7 @@ public class PriceQueryService {
                 ref(item),
                 region.regionCode(),
                 item.unit(),
-                PriceResponses.SOURCE,
+                gate.dataOrigin().source(),
                 PriceResponses.PRICE_TYPE,
                 PriceResponses.CURRENCY,
                 null,

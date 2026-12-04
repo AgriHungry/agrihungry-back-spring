@@ -31,17 +31,19 @@ import org.springframework.web.multipart.MultipartFile;
  *       {@code IMAGE_STORAGE_UNAVAILABLE}). 모두 저장소 호출 전에 끝낸다. 성공 응답의 URL은 항상 null이 아니다.
  *   <li>저장소 미설정·쓰기 실패는 503 {@code IMAGE_STORAGE_UNAVAILABLE}이다. 변환은 이 서비스에서만 하며 전역 처리기를 두지 않는다.
  *   <li>새 객체를 <b>트랜잭션 밖에서</b> 새 키({@code profile-images/{memberId}/{UUID}.{ext}})로 올린다. 업로드 동안 회원 행을 잠그지 않는다.
- *   <li>트랜잭션: 회원 행 {@code FOR UPDATE} → 활성 재확인 → 키·공개 URL 갱신. 동시 교체·탈퇴와 직렬화된다.
- *   <li>커밋 뒤 이전 객체를 지운다. 실패해도 응답은 성공이며 고아 객체로 로그만 남긴다(정리 주기는 D11).
+ *   <li>트랜잭션: 회원 행 {@code FOR UPDATE} → 활성 재확인 → 키·공개 URL 갱신 → 이전 객체 삭제 기록({@link ProfileImageCleanup#record}). 동시 교체·탈퇴와
+ *       직렬화된다.
+ *   <li>커밋 뒤 이전 객체를 지운다. 실패해도 응답은 성공이며 기록이 남아 {@link ProfileImageCleanup}이 다시 시도한다.
  * </ol>
  *
  * 트랜잭션 본문이 끝나기 전에 실패하면(롤백 확정) 새 객체를 지운다. 본문을 마친 뒤 커밋 단계에서 실패하면 커밋 여부를 알 수 없으므로, DB가 가리킬 수도 있는 새 객체를
- * 지우지 않고 고아 후보로 로그만 남긴다(참조 중인 객체 삭제보다 고아가 안전하다). 이전 객체 정리·고아 복구 정책은 D11 결정 사항이다.
+ * 지우지 않고 고아 후보로 로그만 남긴다(참조 중인 객체 삭제보다 고아가 안전하다). 이때 커밋이 실제로 됐다면 이전 객체의 삭제 기록도 함께 남아 작업자가 지운다. 커밋되지 않은 새 객체(롤백 뒤 보상 삭제
+ * 실패, 결과 불명, 업로드 뒤 프로세스 종료)는 아직 대기열에 기록하지 않는다.
  *
  * <p>URL은 {@link ProfileImageUrls}가 만든다: 앱 전달({@code app.image-delivery.base-url})이면 앱 경로, 아니면 공개 접두어(app.community.image-base-url).
  * 접두어 형식 오류는 기동 시 거부하고, 둘 다 비어 있으면 위 503이다.
  *
- * <p>M-4(해제)는 DB만 바꾸고 204다. 커밋 뒤 저장소 삭제 실패(미설정 포함)는 고아로 기록할 뿐 응답에 영향을 주지 않는다.
+ * <p>M-4(해제)는 DB 연결 해제와 삭제 기록을 함께 커밋하고 204다. 커밋 뒤 저장소 삭제 실패(미설정 포함)는 응답에 영향을 주지 않으며 기록이 남는다.
  */
 @Slf4j
 @Service
@@ -54,6 +56,7 @@ public class ProfileImageService {
     private final ProfileImageUrls urls;
     private final TransactionTemplate tx;
     private final Clock clock;
+    private final ProfileImageCleanup cleanup;
 
     /** M-3. 새 공개 URL(항상 null 아님)을 돌려준다. */
     public String replace(long memberId, MultipartFile file) {
@@ -79,9 +82,9 @@ public class ProfileImageService {
         String previousKey = commitOrDiscard(key, () -> {
             ProfileImageLock current = lockActive(memberId);
             profiles.updateProfileImage(memberId, key, url, now());
-            return current.imageKey();
+            return cleanup.record(memberId, current.imageKey());
         });
-        deleteQuietly(memberId, previousKey);
+        cleanup.deleteNow(previousKey);
         return url;
     }
 
@@ -93,9 +96,9 @@ public class ProfileImageService {
                 return null;
             }
             profiles.updateProfileImage(memberId, null, null, now());
-            return current.imageKey();
+            return cleanup.record(memberId, current.imageKey());
         });
-        deleteQuietly(memberId, previousKey);
+        cleanup.deleteNow(previousKey);
     }
 
     private ProfileImageLock lockActive(long memberId) {
@@ -124,22 +127,6 @@ public class ProfileImageService {
                 }
             }
             throw e;
-        }
-    }
-
-    /** 이 회원 접두어 아래의 서비스 소유 키만 지운다. 실패는 고아 객체로 기록하고 삼킨다. */
-    private void deleteQuietly(long memberId, String key) {
-        if (key == null) {
-            return;
-        }
-        if (!key.startsWith(ProfileImageUrls.ownedPrefix(memberId))) {
-            log.warn("skip deleting profile image outside owned prefix. memberId={} key={}", memberId, key);
-            return;
-        }
-        try {
-            storage.delete(key);
-        } catch (RuntimeException e) {
-            log.warn("orphan profile image; delete failed after commit. key={}", key, e);
         }
     }
 

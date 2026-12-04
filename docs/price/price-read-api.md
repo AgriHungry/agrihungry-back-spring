@@ -20,8 +20,8 @@ I-0~I-3은 **기본으로 꺼져 있다**. 운영 조합 목록의 실제 매핑
 | 상태 | 설정 | 동작 |
 | --- | --- | --- |
 | 꺼짐(기본) | `app.price.read-api.enabled` 없음 또는 `false`(`application.yml`에 `false`로 명시) | 네 경로 모두 파라미터·DB를 보지 않고 **503 `PRICE_API_UNAVAILABLE`** ProblemDetail(`PriceReadApiDisabledController`, OpenAPI 문서에서 숨김). `PriceController`·`PriceQueryService`·`ConfiguredRegionItemAvailability` 빈은 **만들어지지 않는다** |
-| 켜짐(개발·테스트만) | `app.price.read-api.enabled=true` + `local` 또는 `test` 프로필, `prod` 프로필 없음 | 아래 1~3장의 부분 구현이 그대로 동작한다 |
-| 기동 실패 | `true`인데 `prod` 프로필이 있거나 `local`·`test`가 없음, 또는 값이 `true`/`false`가 아님(`yes`·`on`·`1` 등) | `PriceReadApiGate`가 `IllegalStateException`으로 기동을 막는다(환경 변수 `APP_PRICE_READAPI_ENABLED`로 켜도 같음) |
+| 켜짐(개발·테스트만) | `app.price.read-api.enabled=true` + `local` 또는 `test` 프로필, `prod` 프로필 없음 + `app.price.read-api.data-origin`=`kamis`\|`synthetic`(0.3) | 아래 1~3장의 부분 구현이 그대로 동작한다 |
+| 기동 실패 | `true`인데 `prod` 프로필이 있거나 `local`·`test`가 없음, 또는 값이 `true`/`false`가 아님(`yes`·`on`·`1` 등), 또는 켜면서 `data-origin`이 없거나 `kamis`·`synthetic`이 아님 | `PriceReadApiGate`가 `IllegalStateException`으로 기동을 막는다(환경 변수 `APP_PRICE_READAPI_ENABLED`로 켜도 같음) |
 
 - 503·`PRICE_API_UNAVAILABLE`은 기존 `AUTH_STATE_UNAVAILABLE`과 같은 "서비스 사용 불가" 관례(ProblemDetail + `code`)를 따랐다. API v2 §7 확정 코드가 아닌 BE 보호용이며,
   FE가 의존할 계약으로 제안하는 것이 아니다. `Retry-After`는 붙이지 않는다(언제 풀릴지 모름).
@@ -48,12 +48,19 @@ I-0~I-3은 **기본으로 꺼져 있다**. 운영 조합 목록의 실제 매핑
 | 실측 정정 | 근거 검토 이영후(SCRUM-71), 승인 고경민(SCRUM-45) | 적재기·정정 경로 구현 **없음**(`docs/db/price.md` §5.5) |
 | 운영 활성화 | — | 운영 프로필 활성화 **미완료**. 기본 꺼짐, `prod` 기동 금지 |
 
-### 0.3 시연 주의 범위
+### 0.3 자료 출처 선언(`source`)과 시연 주의
 
-- 응답의 `source=KAMIS`·`priceType=RETAIL`(·`currency=KRW`)은 `PriceResponses`의 **고정 상수**다. 행의 출처를 읽은 값이 아니어서 **합성 데이터로 만든 응답에도 똑같이 붙는다.**
-  따라서 이 필드나 합성 데이터 테스트의 통과는 **실제 KAMIS 가격을 수집했다는 증거가 아니다.**
-- 이 저장소의 BE에는 KAMIS 호출 코드·적재기가 없고 마이그레이션은 데이터를 넣지 않는다. `collectedAt`은 항상 `null`이다.
-- 개발·테스트 opt-in으로 합성 값을 보여 줄 때는 화면·발표에서 **합성(mock) 값**이라고 표시하고 실측·실시간 KAMIS 가격이라고 설명하지 않는다. 기본 설정에서는 네 경로가 503이다.
+가격 스키마에는 원천 컬럼이 없어 행에서 출처를 읽을 수 없다. 그래서 API를 켜는 쪽이 적재한 자료가 무엇인지 선언해야 하고(환경 변수 `APP_PRICE_READAPI_DATAORIGIN`), 기본값은 없다(SCRUM-77, BE 제안).
+
+| 선언 | I-2·I-3 `source` | 뜻 |
+| --- | --- | --- |
+| `kamis` | `KAMIS` | 적재한 자료가 KAMIS 소매가에서 온 것을 적재한 쪽이 확인했다 |
+| `synthetic` | `SYNTHETIC` | 지어낸 시험 자료. API v2에 없는 값이며 개발·테스트 응답에만 나온다 |
+
+- **선언일 뿐 검증이 아니다.** 서버는 행의 내용을 확인하지 않으므로 합성 자료에 `kamis`를 선언하면 거짓 표시가 된다. `source`는 수집 증거가 아니다. 실제 표본을 해시로 묶어 `kamis`를 선언하는 경로는 테스트 코드의 시연 서버뿐이다(`docs/verification/SCRUM-77-frozen-retail-price-acceptance.md` 6장).
+- `priceType=RETAIL`·`currency=KRW`는 여전히 `PriceResponses`의 고정 상수다. `source=SYNTHETIC`일 때의 `RETAIL`은 응답 모양일 뿐 실제 소매가가 아니다.
+- 현재 FE live 모드(`agrihungry-front` `dev` `eb5ded5`, `priceContract.js`)는 `source=KAMIS`만 받는다. `synthetic` 서버의 I-2·I-3은 FE에서 "응답을 처리할 수 없습니다" 오류가 된다. 합성 자료로 FE 화면까지 보려면 FE가 `SYNTHETIC`을 합성 표시와 함께 받아야 하며, 그 변경은 FE 초안 PR #33(미병합, 개발 서버 전용)에 있다. 실행 설정은 `docs/verification/SCRUM-77-frozen-retail-price-acceptance.md` 6장.
+- 이 저장소의 BE에는 KAMIS 호출 코드·서비스 적재기가 없고 마이그레이션은 데이터를 넣지 않는다. `collectedAt`은 항상 `null`이다. 기본 설정에서는 네 경로가 503이다.
 
 ## 1. 경로
 
@@ -68,7 +75,7 @@ I-0~I-3은 **기본으로 꺼져 있다**. 운영 조합 목록의 실제 매핑
 | I-3 | `GET /api/v1/prices?itemId=&region=&from=&to=` | `PriceSeries` |
 
 필드 매핑: `regionCode`=`price_region.source_region_code`, `itemId`=`price_item.id`, `name`=`product_name`, `kind`=`variety_name`, `grade`=`grade_name`,
-`unit`=`price_item.unit`. `source`·`priceType`·`currency`는 고정 `KAMIS`·`RETAIL`·`KRW`(스키마에 원천·가격 유형 컬럼이 없고 카탈로그가 KAMIS 소매만 전제).
+`unit`=`price_item.unit`. `priceType`·`currency`는 고정 `RETAIL`·`KRW`(스키마에 원천·가격 유형 컬럼이 없고 카탈로그가 KAMIS 소매만 전제), `source`는 자료 출처 선언(0.3).
 
 ## 2. 근거 있는 규칙 (그대로 구현)
 
@@ -110,7 +117,7 @@ I-0~I-3은 **기본으로 꺼져 있다**. 운영 조합 목록의 실제 매핑
 | B2 | 합집합 itemId와 게시글 태그 정합 | 공통 `price_item` ID는 결정됐지만 게시글 태그(P-1·P-4)는 아직 `app.community.items`의 itemId를 쓴다. 두 ID 체계를 맞추는 이전은 이 변경 범위 밖 | I-1 합집합은 `price_item.id`로 내려간다(구현됨). 게시글 태그와의 일치는 보장되지 않음 | 게시글 카탈로그를 `price_item`(또는 승인된 매핑)으로 옮기는 작업 |
 | B3 | 운영 조합 목록 | BE 버전 관리 초기 제공 목록(ML 읽기)으로 결정됐지만 실제 매핑·목록 선정(SCRUM-44/69)과 목록·읽기 구현이 없다. 스키마에는 조합 저장소가 없다 | 기본 빈 목록 → 활성 지역·활성 품목의 지정 조합은 I-3에서 `ITEM_NOT_AVAILABLE_IN_REGION`, I-1 `[]`. 검증은 합성 허용 목록으로만 | 목록 선정 후 `RegionItemAvailability` 교체(6.3) |
 | B4 | `CLOSED`·`NO_TRADE` 상태 | D19: 근거 없이 만들지 않음. 저장소 CHECK도 거부 | 나오지 않음 | 휴장·미거래 판정 근거가 생기고 스키마가 바뀌어야 함 |
-| B5 | 실제 데이터로 검증 | 카탈로그·실측 데이터가 없다(마이그레이션은 데이터를 넣지 않음, 실제 목록 선정 SCRUM-44/69 미완료) | 합성 데이터 테스트만 | 목록 선정·카탈로그 등록·적재기와 실제 적재 |
+| B5 | 실제 데이터로 검증 | 카탈로그·실측 데이터가 없다(마이그레이션은 데이터를 넣지 않음, 실제 목록 선정 SCRUM-44/69 미완료) | 서비스 데이터 없음. 고정 소매 표본의 일회용 DB 인수 재현만 별도로 있음(docs/verification/SCRUM-77-frozen-retail-price-acceptance.md) | 목록 선정·카탈로그 등록·적재기와 실제 적재 |
 
 ### 3.3 FE mock과의 알려진 차이 (준비 문서 #8·#9 그대로, 이 작업에서 FE를 고치지 않음)
 
@@ -130,10 +137,17 @@ I-0~I-3은 **기본으로 꺼져 있다**. 운영 조합 목록의 실제 매핑
 | `price/controller/PriceControllerWebMvcTest` | 불필요 | (명시적 `true`) 경로·ProblemDetail·JSON 모양, `region` 생략 시 합집합 위임(문자열 regionCode, 정수 가격, null 키 존재), 꺼짐 컨트롤러 미등록 |
 | `price/PriceApiDefaultOffIntegrationTest` | **필요** | 스위치 없는 전체 앱·보안 체인에서 네 경로 503, 지역 행이 있어도 노출 없음 |
 | `price/PriceApiIntegrationTest` | **필요**(Testcontainers MySQL 8.4·Redis 7.4) | (명시적 `true`) 합성 카탈로그·실측·합성 허용 목록으로 I-0~I-3 끝까지: 활성 필터, 합집합·지역별 목록, 미지원 조합 404, D19 행 없음, D33 건너뛰기, 단위가 다른 item 비교 안 함, 양끝 포함, latest 기간 무관, 빈 조합, 오류 코드, 공개 경로 잘못된 Bearer |
+| `price/acceptance/FrozenRetailSampleTest`·`PriceDemoServerDataTest` | 불필요 | 표본 검증의 거부 조건, 시연 서버의 자료 선택(합성은 `SYNTHETIC`만, 고정 해시와 다른 파일 거부) |
+| `price/acceptance/SyntheticPriceAcceptanceIntegrationTest`·`PriceDemoServerIntegrationTest` | **필요** | 합성 표본의 적재 → I-0~I-3 대조, loopback 시연 서버의 HTTP 응답·컨테이너 정리 |
+| `price/acceptance/RealSamplePriceAcceptanceIntegrationTest` | **필요** + 표본 경로 | 실제 고정 표본(opt-in). CI에서는 skipped |
 
 Docker가 없으면 통합 테스트는 실패가 아니라 **skipped**다(`disabledWithoutDocker`).
 
-### 4.1 커밋별 CI 상태 (2026-12-03, GitHub Actions `ci` 결과·로그 읽기)
+### 4.1 커밋별 CI 상태 (GitHub Actions `ci` 결과·로그 읽기)
+
+2026-12-04 확인: PR #16은 2026-12-03 `dev`에 병합됐다(merge `673a4c0`, head `d99c713`, PR run `47076107231` success). 그 뒤의 `dev` `58fdcb9`는 push run `47185965190` success이며 693건, 실패 0·skipped 0으로 `PriceApiIntegrationTest` 16건·`PriceApiDefaultOffIntegrationTest` 1건·`PriceSchemaTest` 8건이 포함된다(합성 데이터). SCRUM-77 변경(`data-origin`, `price/acceptance`)은 이 run에 없고, 이 브랜치의 로컬 실행은 중간에 중지돼 일부 테스트가 남았다(`docs/verification/SCRUM-77-frozen-retail-price-acceptance.md` 8장).
+
+아래 표는 2026-12-03 병합 전의 이력이다.
 
 | 커밋 | CI | 가격 통합 테스트 |
 | --- | --- | --- |
