@@ -19,6 +19,7 @@ import com.jayway.jsonpath.JsonPath;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -39,6 +40,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.ResultMatcher;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -228,10 +230,11 @@ class NotificationAcceptanceCrossCheckIntegrationTest {
 
         fetch(URL, aliceToken)
                 .andExpect(header().string("Cache-Control", "private, no-store"))
-                .andExpect(header().string("Vary", "Authorization"));
+                .andExpect(varyIncludesAuthorization());
         send(patch(URL + "/" + followId), aliceToken, "{\"read\":true}")
                 .andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "private, no-store"))
+                .andExpect(varyIncludesAuthorization())
                 .andExpect(jsonPath("$.actor.memberId").value(nullValue()))
                 .andExpect(jsonPath("$.actor.nickname").value("탈퇴한 회원"))
                 .andExpect(jsonPath("$.actor.profileImageUrl").value(nullValue()))
@@ -297,6 +300,18 @@ class NotificationAcceptanceCrossCheckIntegrationTest {
 
     private ResultActions fetch(String url, String token) throws Exception {
         return send(get(url), token, null);
+    }
+
+    /**
+     * CORS 필터가 Vary에 Origin 등을 먼저 붙이므로 첫 값이 아니라 전체 값(콤마 분리 포함)에 Authorization이 있는지 본다.
+     * 사용자별 응답이 공유 캐시에서 토큰 구분 없이 재사용되지 않게 하는 격리 의도 그 자체를 검증한다.
+     */
+    private static ResultMatcher varyIncludesAuthorization() {
+        return result -> assertThat(result.getResponse().getHeaders("Vary").stream()
+                        .flatMap(value -> Arrays.stream(value.split(",")))
+                        .map(String::trim))
+                .as("Vary values %s", result.getResponse().getHeaders("Vary"))
+                .anyMatch("Authorization"::equalsIgnoreCase);
     }
 
     private ResultActions send(MockHttpServletRequestBuilder request, String token, String json) throws Exception {
