@@ -651,8 +651,8 @@ Allowlist 방식이다. 세션이 Redis에 없으면 인증을 거부한다. 서
 #### 3.11.1 SMTP 어댑터 (`SmtpPasswordResetMailer`, 준비 단계)
 
 - **선택**: `PasswordResetMailConfig`가 `app.password-reset.mail.enabled=true`일 때만 만든다. 켜면 `host`·`username`·`password`·`from`(표시 이름 없는 주소 하나)이 모두 필요하고, 하나라도 없거나 잘못되면 키 이름만 담은 오류로 기동을 거부한다(값은 메시지에 넣지 않는다). 생성 시 SMTP에 접속하지 않으며 actuator health에 메일 검사를 넣지 않는다(`spring-boot-starter-mail` 대신 `angus-mail`만 의존). 환경 변수: `.env.example`의 `PASSWORD_RESET_MAIL_*`.
-- **보안**: `security=starttls`(기본, 587)는 STARTTLS를 **필수**로 하여 서버가 지원하지 않으면 인증·발송 전에 끊는다. `ssl`(465)은 처음부터 TLS다. 평문·무인증 모드는 없다. 두 모드 모두 JVM 기본 신뢰 저장소로 인증서를 검증하고 서버 이름을 확인하며(`mail.smtp.ssl.checkserveridentity`), TLS 1.2·1.3만 쓴다. Jakarta Mail 디버그 출력(인증 정보가 찍힌다)은 끈다.
-- **제한시간**: 연결 5초·응답 10초·쓰기 10초(각 60초 이하만 허용). 발송 스레드는 2개라 서버가 느리면 대기열(100)이 차고 그 뒤 발급은 미전달로 무효화된다(`PasswordResetDispatcher`).
+- **보안**: `security=starttls`(기본, 587)는 STARTTLS를 **필수**로 하여 서버가 지원하지 않으면 인증·발송 전에 끊는다. `ssl`(465)은 처음부터 TLS다. 평문·무인증 모드는 없다. 서버가 TLS 연결에서 AUTH를 광고하지 않거나 쓸 수 있는 방식이 없거나 인증이 성공(235)하지 않으면 MAIL 전에 끊고 미전달로 끝낸다. 두 모드 모두 JVM 기본 신뢰 저장소로 인증서를 검증하고 서버 이름을 확인하며(`mail.smtp.ssl.checkserveridentity`), TLS 1.2·1.3만 쓴다. Jakarta Mail 디버그 출력(인증 정보가 찍힌다)은 끈다.
+- **제한시간**: TCP 연결 5초·소켓 읽기 10초·쓰기 10초(각 60초 이하만 허용). 읽기·쓰기 값은 동작 한 번에 적용되며 발송 전체의 상한은 아니다. 발송 스레드는 2개라 서버가 느리면 대기열(100)이 차고 그 뒤 발급은 미전달로 무효화된다(`PasswordResetDispatcher`).
 - **실패 분류(D07)**: 메시지 전송 전 실패(수신 주소 형식, 연결 거부·제한시간, TLS·서버 이름·인증 실패)와 서버의 4xx·5xx 거절(MAIL·RCPT·DATA)은 수락되지 않은 것이 확실하므로 `NotDeliveredException` → 그 발급만 무효화. 본문 전송 뒤 연결 끊김·응답 제한시간 등 결과를 알 수 없는 실패는 `DeliveryOutcomeUnknownException` → 코드를 유지하고 5분 만료를 따른다. 어느 경우든 A-10 응답은 대상이 아닌 이메일과 같은 202다.
 - **메일 내용**: 제목 `[AgriHungry] 비밀번호 재설정 코드`(코드 없음), 본문에 코드·5분 유효·1회용 안내. 봉투·헤더 발신자와 Message-ID 도메인은 `from`을 따른다.
 - **로그**: 단계(`compose`·`connect`·`send`)·가장 안쪽 예외 클래스명·SMTP 응답 코드만 남긴다. 주소·코드·자격 증명·서버 응답 원문은 기록하거나 예외로 전파하지 않는다.

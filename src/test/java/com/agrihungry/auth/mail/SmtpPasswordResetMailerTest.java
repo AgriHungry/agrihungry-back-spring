@@ -183,6 +183,33 @@ class SmtpPasswordResetMailerTest {
     }
 
     @Test
+    @DisplayName("TLS 뒤 쓸 수 있는 AUTH가 없는 릴레이: 인증 없이 MAIL·DATA를 보내지 않고 연결을 닫으며 미전달")
+    void refusesUnauthenticatedRelay(CapturedOutput output) throws Exception {
+        for (Mode mode : new Mode[] {Mode.STARTTLS, Mode.IMPLICIT_TLS}) {
+            for (Fault fault : new Fault[] {Fault.NO_AUTH_ADVERTISED, Fault.UNUSABLE_AUTH_MECHANISM}) {
+                try (LocalSmtpReceiver relay = start(mode, loopback)) {
+                    relay.fault(fault);
+                    Security security = mode == Mode.STARTTLS ? Security.STARTTLS : Security.SSL;
+                    AtomicReference<Transport> opened = new AtomicReference<>();
+                    SmtpPasswordResetMailer mailer =
+                            capturing(properties(security, relay.port(), Duration.ofSeconds(5)), opened);
+
+                    assertThatThrownBy(() -> mailer.send(RECIPIENT, CODE))
+                            .as("%s %s", mode, fault)
+                            .isExactlyInstanceOf(NotDeliveredException.class)
+                            .hasNoCause();
+
+                    assertThat(opened.get().isConnected()).isFalse();
+                    assertThat(relay.await(200)).isNull();
+                    assertThat(relay.events()).doesNotContain("AUTH", "AUTH-PLAINTEXT", "MAIL", "RCPT", "DATA");
+                }
+            }
+        }
+        assertThat(output.getAll()).contains("stage=connect", "cause=AuthenticationFailedException");
+        assertSecretsAbsent(output);
+    }
+
+    @Test
     @DisplayName("MAIL 451·RCPT 550·DATA 554 거절: 서버가 받지 않았으므로 미전달이며 응답 코드만 기록한다")
     void serverRejections(CapturedOutput output) throws Exception {
         receiver = start(Mode.STARTTLS, loopback);
@@ -332,16 +359,7 @@ class SmtpPasswordResetMailerTest {
         receiver = new LocalSmtpReceiver(Mode.STARTTLS, loopback, USERNAME, "different-" + UUID.randomUUID());
         AtomicReference<Transport> opened = new AtomicReference<>();
         SmtpPasswordResetMailer mailer =
-                new SmtpPasswordResetMailer(
-                        properties(Security.STARTTLS, receiver.port(), Duration.ofSeconds(5)),
-                        loopback.clientSocketFactory()) {
-                    @Override
-                    Transport openTransport() throws MessagingException {
-                        Transport transport = super.openTransport();
-                        opened.set(transport);
-                        return transport;
-                    }
-                };
+                capturing(properties(Security.STARTTLS, receiver.port(), Duration.ofSeconds(5)), opened);
 
         assertThatThrownBy(() -> mailer.send(RECIPIENT, CODE)).isExactlyInstanceOf(NotDeliveredException.class);
 
@@ -349,6 +367,19 @@ class SmtpPasswordResetMailerTest {
         assertThat(opened.get().isConnected()).isFalse();
         assertThat(receiver.events()).contains("AUTH-REJECTED").doesNotContain("MAIL");
         assertSecretsAbsent(output);
+    }
+
+    /** 실제 SMTP 전송 객체를 그대로 쓰되, 발송 뒤 상태를 확인할 수 있게 붙잡아 둔다. */
+    private static SmtpPasswordResetMailer capturing(
+            PasswordResetMailProperties properties, AtomicReference<Transport> opened) {
+        return new SmtpPasswordResetMailer(properties, loopback.clientSocketFactory()) {
+            @Override
+            Transport openTransport() throws MessagingException {
+                Transport transport = super.openTransport();
+                opened.set(transport);
+                return transport;
+            }
+        };
     }
 
     private SmtpPasswordResetMailer withTransport(Transport transport) {

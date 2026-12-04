@@ -20,8 +20,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param password SMTP 인증 비밀 값. 환경 변수로만 주입한다.
  * @param from 팀이 관리하는 발신 주소(봉투·헤더 모두).
  * @param connectTimeout TCP 연결 제한시간.
- * @param readTimeout 서버 응답 제한시간(명령 하나당).
- * @param writeTimeout 쓰기 제한시간.
+ * @param readTimeout 소켓 읽기 한 번의 대기 제한시간. 응답이나 발송 전체의 상한이 아니다.
+ * @param writeTimeout 소켓 쓰기 한 번의 제한시간.
  */
 @ConfigurationProperties(prefix = "app.password-reset.mail")
 public record PasswordResetMailProperties(
@@ -36,7 +36,7 @@ public record PasswordResetMailProperties(
         @DefaultValue("10s") Duration readTimeout,
         @DefaultValue("10s") Duration writeTimeout) {
 
-    /** 발송 스레드 2개가 한 서버에 묶이는 상한. 이보다 길면 대기열이 차서 발급이 미전달 처리된다. */
+    /** 설정값 하나의 상한. 발송 전체나 발송 스레드가 묶이는 시간의 상한은 아니다. */
     static final Duration MAX_TIMEOUT = Duration.ofSeconds(60);
 
     /**

@@ -50,7 +50,11 @@ public final class LocalSmtpReceiver implements AutoCloseable {
         /** 본문을 다 받은 뒤 응답 없이 연결을 끊는다. */
         DROP_AFTER_DATA,
         /** 본문을 다 받은 뒤 응답하지 않는다. */
-        STALL_AFTER_DATA
+        STALL_AFTER_DATA,
+        /** TLS 뒤 EHLO에 AUTH를 광고하지 않고, 인증 없는 MAIL도 받는다(개방형 릴레이 흉내). */
+        NO_AUTH_ADVERTISED,
+        /** TLS 뒤 EHLO에 클라이언트가 쓸 수 없는 인증 방식만 광고하고, 인증 없는 MAIL도 받는다. */
+        UNUSABLE_AUTH_MECHANISM
     }
 
     /** 받은 메시지. {@code data}는 점 채우기를 푼 원문이다. */
@@ -162,7 +166,10 @@ public final class LocalSmtpReceiver implements AutoCloseable {
                     if (!tls && mode == Mode.STARTTLS) {
                         extensions.add("STARTTLS");
                     }
-                    extensions.add("AUTH PLAIN");
+                    if (!tls || fault != Fault.NO_AUTH_ADVERTISED) {
+                        extensions.add(
+                                tls && fault == Fault.UNUSABLE_AUTH_MECHANISM ? "AUTH X-UNSUPPORTED" : "AUTH PLAIN");
+                    }
                     for (int i = 0; i < extensions.size(); i++) {
                         line.reply("250" + (i == extensions.size() - 1 ? " " : "-") + extensions.get(i));
                     }
@@ -202,7 +209,9 @@ public final class LocalSmtpReceiver implements AutoCloseable {
                     }
                 } else if (upper.startsWith("MAIL FROM:")) {
                     events.add("MAIL");
-                    if (authUser == null) {
+                    if (authUser == null
+                            && fault != Fault.NO_AUTH_ADVERTISED
+                            && fault != Fault.UNUSABLE_AUTH_MECHANISM) {
                         line.reply("530 authentication required");
                     } else if (fault == Fault.REJECT_MAIL) {
                         line.reply("451 try later");

@@ -2,6 +2,7 @@ package com.agrihungry.auth.mail;
 
 import com.agrihungry.auth.session.PasswordResetStore;
 import jakarta.mail.Address;
+import jakarta.mail.AuthenticationFailedException;
 import jakarta.mail.Message;
 import jakarta.mail.MessagingException;
 import jakarta.mail.SendFailedException;
@@ -17,12 +18,14 @@ import javax.net.ssl.SSLSocketFactory;
 import lombok.extern.slf4j.Slf4j;
 import org.eclipse.angus.mail.smtp.SMTPAddressFailedException;
 import org.eclipse.angus.mail.smtp.SMTPSendFailedException;
+import org.eclipse.angus.mail.smtp.SMTPTransport;
 
 /**
  * SMTP로 재설정 코드를 보낸다(SCRUM-26). {@link PasswordResetMailConfig}가 {@code app.password-reset.mail.enabled=true}일 때만 만든다.
  *
  * <p>보안: 평문 전송은 없다. STARTTLS 모드는 서버가 STARTTLS를 지원하지 않으면 인증 전에 끊고, 두 모드 모두 인증서와 서버 이름을 확인한다(신뢰 저장소는 JVM
- * 기본). 인증 없는 발송은 없다. 연결·읽기·쓰기에 제한시간을 둔다. Jakarta Mail 디버그 출력(인증 정보가 찍힌다)은 끈다.
+ * 기본). 인증 없는 발송은 없다: 서버가 AUTH를 광고하고 인증이 성공하지 않으면 MAIL 전에 끊는다. TCP 연결과 개별 읽기·쓰기에 제한시간을 두며, 발송 전체의 시간 상한은 아니다.
+ * Jakarta Mail 디버그 출력(인증 정보가 찍힌다)은 끈다.
  *
  * <p>실패 분류({@link PasswordResetMailer} 계약):
  *
@@ -38,6 +41,9 @@ import org.eclipse.angus.mail.smtp.SMTPSendFailedException;
 public class SmtpPasswordResetMailer implements PasswordResetMailer {
 
     static final String SUBJECT = "[AgriHungry] 비밀번호 재설정 코드";
+
+    /** SMTP AUTH 성공 응답 코드(RFC 4954). */
+    private static final int AUTH_SUCCEEDED = 235;
 
     private final PasswordResetMailProperties properties;
     private final Session session;
@@ -83,15 +89,16 @@ public class SmtpPasswordResetMailer implements PasswordResetMailer {
         } catch (MessagingException e) {
             throw notDelivered("connect", e);
         }
-        boolean connected = false;
+        boolean ready = false;
         try {
             transport.connect(properties.host(), properties.port(), properties.username(), properties.password());
-            connected = true;
+            requireAuthenticated(transport);
+            ready = true;
         } catch (MessagingException e) {
             throw notDelivered("connect", e);
         } finally {
             // 연결·TLS·인증 도중 실패해도 열렸을 수 있는 소켓을 닫는다. 결과(미전달)는 닫기 성패와 무관하다.
-            if (!connected) {
+            if (!ready) {
                 closeQuietly(transport);
             }
         }
@@ -116,6 +123,18 @@ public class SmtpPasswordResetMailer implements PasswordResetMailer {
     /** 발송마다 새 전송 객체를 얻는다. 테스트가 연결 실패 뒤 정리를 확인하려고 바꿔 끼우는 지점이다. */
     Transport openTransport() throws MessagingException {
         return session.getTransport("smtp");
+    }
+
+    /**
+     * Angus는 {@code mail.smtp.auth=true}여도 서버가 EHLO에 AUTH를 광고하지 않으면 인증을 건너뛰고 연결 성공으로 끝낸다. 그래서 메시지를 넘기기 전에 AUTH 광고와, 연결
+     * 단계의 마지막 응답이 인증 성공(235)인지를 함께 확인한다. 광고된 방식을 쓸 수 없거나 인증이 거절되면 {@code connect}가 이미 실패한다.
+     */
+    private static void requireAuthenticated(Transport transport) throws AuthenticationFailedException {
+        if (!(transport instanceof SMTPTransport smtp
+                && (smtp.supportsExtension("AUTH") || smtp.supportsExtension("AUTH=LOGIN"))
+                && smtp.getLastReturnCode() == AUTH_SUCCEEDED)) {
+            throw new AuthenticationFailedException("SMTP authentication did not take place");
+        }
     }
 
     private MimeMessage message(InternetAddress recipient, String code) throws MessagingException {

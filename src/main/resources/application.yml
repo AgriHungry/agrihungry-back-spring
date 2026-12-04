@@ -154,7 +154,7 @@ app:
       # 비밀 값. 환경 변수로만 주입하고 커밋·로그에 남기지 않는다.
       password: ${PASSWORD_RESET_MAIL_PASSWORD:}
       from: ${PASSWORD_RESET_MAIL_FROM:}
-      # 각 60초 이하. 발송 스레드 2개가 묶이는 상한이다(초과 시 대기열 100건을 넘는 발급은 미전달로 무효화).
+      # 각 60초 이하. TCP 연결과 소켓 읽기·쓰기 한 번에 적용하며 발송 전체의 상한은 아니다. 발송 스레드 2개와 대기열 100건이 차면 그 뒤 발급은 미전달로 무효화.
       connect-timeout: 5s
       read-timeout: 10s
       write-timeout: 10s
