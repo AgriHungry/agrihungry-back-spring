@@ -119,7 +119,8 @@ D32: M-1과 M-7은 `followingCount`·`followerCount`를 같은 기준으로 집�
 3. 관계 삭제는 인덱스를 타는 두 문장으로 나눈다: `DELETE FROM follow WHERE follower_id = ?`(유일 키), `DELETE FROM follow WHERE following_id = ?`(`idx_follow_following_id_created_at_id`). `WHERE follower_id = ? OR following_id = ?` 한 문장은 REPEATABLE READ에서 전체 스캔·광범위 잠금이 될 수 있어 권장하지 않는다.
 4. 회원 비활성화·관계 삭제·(이후) 좋아요 삭제·정리 기록을 한 트랜잭션으로 커밋한다. 롤백 시 관계는 그대로다.
 5. 결과: 팔로우가 먼저 잠금을 잡으면 탈퇴는 그 커밋을 기다렸다가 새 관계까지 지운다. 탈퇴가 먼저면 팔로우는 기다렸다가 `WITHDRAWN`을 읽고 쓰지 않는다(대상이면 404, 요청자면 401).
-6. 이미 진행 중인 일반 요청의 강제 취소는 보장하지 않는다(API v2 탈퇴 처리). 탈퇴 커밋 전에 시작해 이미 응답한 목록 조회는 탈퇴 직전 상태를 보일 수 있다.
+6. 맞팔로우한 두 회원이 동시에 탈퇴하면 3의 두 DELETE가 서로의 관계 행을 기다려 교착할 수 있다(`mutualWithdrawal_deadlocksAndCompletesWithRetry`: 순서를 강제한 흉내 트랜잭션에서 재현). W13의 DB 트랜잭션은 `DeadlockRetryTransaction` 또는 동등한 재시도로 감싼다.
+7. 이미 진행 중인 일반 요청의 강제 취소는 보장하지 않는다(API v2 탈퇴 처리). 탈퇴 커밋 전에 시작해 이미 응답한 목록 조회는 탈퇴 직전 상태를 보일 수 있다.
 
 ### 7.5 명세에 정해지지 않아 구현에서 고른 세부 (팀 확인 필요)
 
