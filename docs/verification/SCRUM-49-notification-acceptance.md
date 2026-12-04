@@ -1,5 +1,7 @@
 # SCRUM-49 알림 저장·조회·읽음 인수 검토 (N-1~N-4)
 
+> **2026-12-04 갱신**: 이 검토 이후 요청자가 D15 중 세 항목(삭제 대상 `target:null`, N-4 서버 처리 시작 시각, 보관 90일 개발 기준)을 작업 기준으로 승인했고 이를 구현했다. 아래 §1~§5는 승인 전 검토 기록이며, 구현과 검증은 §6을 본다. §3의 `realDeletes_keepNotificationsAndTargetIds`는 승인된 동작에 맞춰 `realDeletes_keepNotificationsWithNullTarget`로 바뀌었다.
+
 > 독립 검토 기록이다. 구현 결함은 발견하지 못해 **운영 코드는 바꾸지 않았다.** 실제 API 경계를 다시 확인하는 통합 테스트 1개(4건)와 이 문서를 추가하고, `docs/db/notification.md`의 오래된 선행 상태 문장 한 줄을 고쳤다. 정책(D15)은 확정하지 않으며 Jira·Notion은 바꾸지 않았다.
 
 - 기준 커밋: `7f2bba7`(origin/dev 최신, 2026-12-04 fetch). 알림 구현은 BE PR #12(dev 병합 `7da2e6e`, 2026-12-01)이고, 이후 SSE(SCRUM-73)·이미지 전달(SCRUM-32)·프로필 이미지(SCRUM-36) 변경이 같은 패키지 일부를 거쳤다.
@@ -45,7 +47,7 @@
 
 | 테스트 | 내용 |
 | --- | --- |
-| `realDeletes_keepNotificationsAndTargetIds` | 실제 M-12·P-4·R-2로 네 종류 알림을 만든 뒤 R-3 댓글 삭제·P-6 게시글 삭제 → 알림 4건·각 미읽음 수·target ID 유지, 삭제 대상 알림도 N-3 200, target 게시글 조회는 404 `POST_NOT_FOUND`(현재 가안 고정) |
+| `realDeletes_keepNotificationsAndTargetIds` → (2026-12-04) `realDeletes_keepNotificationsWithNullTarget` | 실제 M-12·P-4·R-2로 네 종류 알림을 만든 뒤 R-3 댓글 삭제·P-6 게시글 삭제 → 알림 4건·각 미읽음 수 유지, 삭제 대상 알림도 N-3 200, 삭제된 게시글 조회는 404 `POST_NOT_FOUND`. 승인 전에는 target ID 유지를 단언했고, 승인 후에는 목록·N-3의 `target:null`과 FOLLOW의 MEMBER target 유지, DB 대상 ID 보존을 단언한다 |
 | `realEvents_isolatedPerRecipient` | 실제 팔로우 알림이 수신자별로 갈리고, 다른 회원의 N-3은 404·N-4는 남의 미읽음을 바꾸지 않음 |
 | `markRead_pathIdFormat` | N-3 경로 ID `abc`·`1.5`·long 범위 밖은 400 `INVALID_INPUT`, `0`·`-1`은 404 `NOTIFICATION_NOT_FOUND`, 미읽음 불변 |
 | `withdrawnActor_markReadMaskedAndLaterEventUnread` | 탈퇴 actor 알림의 N-3 응답도 가림·N-1/N-3 `private, no-store`·`Vary: Authorization`, N-4 뒤 새로 생긴 알림은 미읽음 |
@@ -69,3 +71,28 @@
 - 알림 저장 실패는 원천 쓰기 500으로 이어진다(같은 트랜잭션 설계 트레이드오프).
 - M-6 탈퇴 API가 없어 탈퇴 경계는 DB 상태 변경 대역으로만 검증됐다.
 - 배포 환경(EC2·프록시·실제 DB 데이터량)에서의 N-1 실행 계획·응답, FE 종 아이콘 연동은 미검증이다.
+
+## 6. 2026-12-04 요청자 결정 반영 (구현·검증)
+
+근거(읽기 전용 조회, 2026-12-04): Jira SCRUM-49 본문 "2026-12-04 알림 처리 요청자 결정", Notion 15 "2026-12-04 D15 알림 처리 요청자 결정", 35 API v2 §6 같은 제목의 절. 세 항목은 **요청자가 승인한 작업 기준**이며 D15의 다른 항목(댓글·언급 병합, N-3 반복, 탈퇴 actor·수신자 처리)은 승인되지 않았다. 이 작업은 그 항목들을 바꾸지 않았다. 기준: origin/dev `f7af2b7`을 이 브랜치에 병합한 뒤 작업(충돌 없음).
+
+| 결정 | 구현 | 검증(테스트) |
+| --- | --- | --- |
+| 삭제된 글·댓글 알림은 목록·미읽음에 유지, `target:null` | 목록·N-3 공통 SELECT에 `LEFT JOIN post/comment`(PK eq_ref)로 삭제 여부를 함께 읽어 FOLLOWING_POST는 글 삭제 시, COMMENT·MENTION은 댓글 또는 그 글 삭제 시 `target:null`. N-2는 변경 없음. DB 대상 ID 보존 | `NotificationUnitTest.deletedTarget_nullTargetMatrix`, `NotificationApprovedPolicyIntegrationTest.deletedTargets_onlyAffectedNotificationsLoseTarget`·`listAndSingleReadAgree`, 갱신한 `realDeletes_keepNotificationsWithNullTarget`·`withdrawnActorAndDeletedTarget`, 실행 계획 `listPlan_usesIndex`(p·c PK eq_ref 추가 단언) |
+| N-4는 서버가 요청 처리를 시작한 시각까지 | 이전에도 `created_at <= 처리 시각`으로 구현돼 있었다. 기준 시각을 DB 연결을 얻기 전에 잡도록 `markAllRead`의 트랜잭션을 없앴다(UPDATE 한 문장, 자동 커밋). 클라이언트 기준값 없음 | `NotificationUnitTest.markAllRead_usesServerReferenceTimeOnce`, 통합 `readAll_boundaryIsServerReferenceTimeInclusive`(T−1µs·T 읽음, T+1µs 미읽음), `readAll_concurrentCreation`, `readAll_ignoresClientSuppliedBoundary` |
+| 보관 90일은 개발 기준, 운영은 D25와 별도 확인 | 기본 꺼짐 정리 작업. local·test 프로필에서 명시적으로 켤 때만 동작, prod에서 켜면 기동 실패. `created_at < now−90일` 묶음 삭제, `(created_at, id)` 인덱스 마이그레이션(인덱스만) | `NotificationRetentionGateTest`, `NotificationRetentionTest`, `NotificationRetentionIntegrationTest`(경계·묶음·동시 실행·장애·인덱스/계획) |
+
+### 실행 결과
+
+| 명령 | 결과 |
+| --- | --- |
+| `mvnw spotless:apply test-compile` | BUILD SUCCESS(전체 테스트 소스 컴파일) |
+| `mvnw surefire:test -Dtest=NotificationUnitTest,NotificationRetentionTest,NotificationRetentionGateTest,NotificationStreamsTest,PriceReadApiGateTest` | 80 run, 0 fail, 0 skip |
+| Testcontainers 통합 테스트(`NotificationApiIntegrationTest`, `NotificationAcceptanceCrossCheckIntegrationTest`, `NotificationApprovedPolicyIntegrationTest`, `NotificationRetentionIntegrationTest`) | **로컬 미실행.** 같은 시각 다른 세션의 Testcontainers MySQL·Redis가 실행 중이었고 호스트 여유 메모리가 약 2.3GB라 격리·여유를 확인할 수 없어 실행하지 않았다(§4의 이전 실패와 같은 조건). **PR CI에서 확인해야 한다** |
+
+### 미검증·잔여
+
+- 새·갱신 통합 테스트는 아직 한 번도 실행되지 않았다. 특히 실행 계획(p·c eq_ref, 정리 후보 인덱스)과 N-4 동시성(미커밋 행 잠금 대기) 단언은 MySQL 8.4 동작을 근거로 작성했으며 CI 결과로 확정해야 한다.
+- 실제 탈퇴 API(M-6, W13 미구현)·운영 환경·운영 데이터량에서의 정리 작업과 90일의 운영 적용은 검증하지 않았다(운영에서는 켤 수 없다).
+- 정리 작업과 N-4가 같은 90일 초과 미읽음 행을 동시에 건드릴 때의 교착 가능성, N-4 잠금 이후 도착한 "T 이전 생성" 알림이 미읽음으로 남는 경계는 `docs/db/notification.md` §9·§10에 기록했다.
+- Jira 완료 기준 2번("보관 기간과 삭제된 알림 대상 처리 확정")은 삭제 대상은 요청자 결정으로 반영됐으나, 보관 기간은 개발 기준만 정해졌고 운영 기간은 D25 확인 전이다. 이 작업은 Jira·Notion을 바꾸지 않았다.

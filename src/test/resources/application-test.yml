@@ -37,3 +37,7 @@ app:
     storage: none
     maintenance:
       enabled: false
+  notification:
+    retention:
+      # 보관 기간 정리 스케줄러는 끈다. 정리 테스트는 NotificationRetention을 직접 만들어 호출한다.
+      enabled: false

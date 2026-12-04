@@ -116,6 +116,16 @@ app:
       enabled: ${POST_IMAGE_MAINTENANCE_ENABLED:true}
       interval: PT1M
       batch-size: 100
+  notification:
+    retention:
+      # 알림 보관 기간 정리(SCRUM-49). 90일은 2026-12-04 요청자가 승인한 개발 기준이며 운영 보관 기간·적용은 D25와 함께 미확정이다.
+      # 기본 꺼짐 = 아무것도 지우지 않는다. true는 local·test 프로필에서만 허용하고 prod에서 켜면 기동을 거부한다(NotificationRetentionGate).
+      # 생성 시각이 (지금 - retention)보다 이른 알림을 batch-size씩 지우고 한 실행에 max-batches-per-run 묶음까지. 상세는 docs/db/notification.md §9.
+      enabled: false
+      retention: P90D
+      interval: PT1H
+      batch-size: 500
+      max-batches-per-run: 20
   signup-consent:
     # 승인·게시·시행이 확인된 가입 문서 묶음 버전(Notion D02). 기본은 비어 있다 = 승인 버전 없음: 버전을 보낸 가입은 400, 안 보낸 가입은 버전 NULL로 저장.
     document-version: ${SIGNUP_DOCUMENT_VERSION:}

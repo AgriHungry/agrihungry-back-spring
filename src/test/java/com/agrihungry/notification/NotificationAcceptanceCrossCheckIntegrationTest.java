@@ -50,13 +50,15 @@ import org.testcontainers.junit.jupiter.Testcontainers;
  * 흉내 낸 경계를 실제 API(M-12·P-4·P-6·R-2·R-3)로 다시 확인한다.
  *
  * <ul>
- *   <li>삭제된 대상(D15 미정): 실제 R-3·P-6 삭제 뒤에도 알림·미읽음 수·target ID가 그대로이고 target 링크는 404로 이어진다(현재 가안 동작 고정).
+ *   <li>삭제된 대상(2026-12-04 요청자 결정): 실제 R-3·P-6 삭제 뒤에도 알림·미읽음 수는 그대로이고 목록·N-3 응답의 {@code target}만 {@code null}이다. 삭제된
+ *       글은 여전히 404라 링크를 주지 않는다.
  *   <li>타 계정 차단: 실제 이벤트로 만든 알림이 수신자별로 갈리고, 다른 회원의 단건·전체 읽음이 영향을 주지 않는다.
  *   <li>N-3 경로 ID 형식 오류는 400 {@code INVALID_INPUT}, 0·음수는 없는 알림과 같은 404.
  *   <li>탈퇴 actor 알림의 N-3 응답도 공개 표시 규칙으로 가리고, 전체 읽음 뒤 새로 생긴 알림은 미읽음이다.
  * </ul>
  *
- * 정책(보관 기간·삭제 대상 숨김 등)을 정하지 않는다. 현재 동작이 바뀌면 이 테스트와 보고서를 함께 고친다.
+ * 이 테스트는 정책을 정하지 않는다. 삭제 대상 {@code target:null}은 2026-12-04 요청자 결정을 따르고, 그 밖의 D15 항목(탈퇴 actor 등)은 현재 가안 동작을 기록할 뿐이다.
+ * 동작이 바뀌면 이 테스트와 보고서를 함께 고친다.
  */
 @Testcontainers(disabledWithoutDocker = true)
 @Import({TestcontainersConfiguration.class, MutableClockConfig.class})
@@ -131,8 +133,8 @@ class NotificationAcceptanceCrossCheckIntegrationTest {
     }
 
     @Test
-    @DisplayName("삭제 대상(D15 미정): 실제 R-3·P-6 삭제 뒤에도 알림·미읽음·target ID가 그대로이고 target 링크는 404다")
-    void realDeletes_keepNotificationsAndTargetIds() throws Exception {
+    @DisplayName("삭제 대상(2026-12-04 결정): 실제 R-3·P-6 삭제 뒤에도 알림·미읽음은 그대로이고 목록·N-3의 target은 null이다")
+    void realDeletes_keepNotificationsWithNullTarget() throws Exception {
         send(post("/api/v1/members/" + alice + "/followers"), bobToken, null).andExpect(status().isCreated());
         long postId = createPost(aliceToken);
         long commentId = createComment(postId, bobToken, "@n49carol 확인해 보세요", List.of(carol));
@@ -148,28 +150,33 @@ class NotificationAcceptanceCrossCheckIntegrationTest {
         fetch(URL, aliceToken)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content[*].type", contains("COMMENT", "FOLLOW")))
-                .andExpect(jsonPath("$.content[0].target.postId").value((int) postId))
-                .andExpect(jsonPath("$.content[0].target.commentId").value((int) commentId));
+                .andExpect(targetIsNull("$.content[0]"))
+                // FOLLOW는 게시글·댓글 대상이 아니므로 결정과 무관하게 MEMBER target이 남는다.
+                .andExpect(jsonPath("$.content[1].target.type").value("MEMBER"))
+                .andExpect(jsonPath("$.content[1].target.memberId").value((int) bob));
         fetch(URL, bobToken)
                 .andExpect(jsonPath("$.content[*].type", contains("FOLLOWING_POST")))
-                .andExpect(jsonPath("$.content[0].target.postId").value((int) postId));
+                .andExpect(targetIsNull("$.content[0]"));
         String carolBody = body(fetch(URL, carolToken)
                 .andExpect(jsonPath("$.content[*].type", contains("MENTION")))
-                .andExpect(jsonPath("$.content[0].target.postId").value((int) postId))
-                .andExpect(jsonPath("$.content[0].target.commentId").value((int) commentId)));
+                .andExpect(targetIsNull("$.content[0]")));
         long mentionId = ((Number) JsonPath.read(carolBody, "$.content[0].notificationId")).longValue();
         unread(aliceToken, 2);
         unread(bobToken, 1);
         unread(carolToken, 1);
 
-        // 대상이 삭제돼도 읽음 처리는 된다.
+        // 대상이 삭제돼도 읽음 처리는 되고, N-3 응답도 목록과 같이 target:null이다.
         send(patch(URL + "/" + mentionId), carolToken, "{\"read\":true}")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.read").value(true))
-                .andExpect(jsonPath("$.target.commentId").value((int) commentId));
+                .andExpect(jsonPath("$.type").value("MENTION"))
+                .andExpect(targetIsNull("$"));
         unread(carolToken, 0);
+        // DB의 대상 ID는 지우지 않는다(응답에서만 숨김).
+        assertThat(count("SELECT COUNT(*) FROM notification WHERE post_id = " + postId))
+                .isEqualTo(3);
 
-        // 현재 가안: target을 숨기지 않으므로 FE가 따라가면 기존 404 응답을 받는다.
+        // 삭제된 글은 여전히 404다. target:null이므로 FE는 이 링크를 만들지 않는다.
         fetch("/api/v1/posts/" + postId, carolToken)
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("POST_NOT_FOUND"));
@@ -296,6 +303,16 @@ class NotificationAcceptanceCrossCheckIntegrationTest {
             jdbc.update("DELETE FROM follow WHERE follower_id = ?", memberId);
             jdbc.update("DELETE FROM follow WHERE following_id = ?", memberId);
         });
+    }
+
+    /** {@code target} 키가 있고 값이 JSON {@code null}이다(키 생략과 구분). */
+    static ResultMatcher targetIsNull(String objectPath) {
+        return result -> {
+            Map<String, Object> object =
+                    JsonPath.read(result.getResponse().getContentAsString(StandardCharsets.UTF_8), objectPath);
+            assertThat(object).as(objectPath).containsKey("target");
+            assertThat(object.get("target")).as(objectPath + ".target").isNull();
+        };
     }
 
     private ResultActions fetch(String url, String token) throws Exception {

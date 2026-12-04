@@ -7,7 +7,8 @@ import com.agrihungry.post.dto.PostResponses.AuthorSummary;
  * N-1·N-3의 {@code Notification}(35 API 명세 v2 §6).
  *
  * @param actor {@code MemberSummary}. 탈퇴 회원은 {@code memberId:null, nickname:"탈퇴한 회원", profileImageUrl:null, withdrawn:true}
- * @param target 종류별 대상. 삭제된 대상의 {@code target:null} 처리는 미정(15 D15)이라 현재는 저장된 ID를 그대로 내린다
+ * @param target 종류별 대상. 대상 게시글이나 댓글(또는 댓글의 게시글)이 삭제됐으면 {@code null}이다(2026-12-04 요청자 결정, 15 D15). 알림 자체는 목록·미읽음
+ *     수에 남는다. 필드는 생략하지 않고 {@code "target": null}로 내린다
  * @param message 서버가 만든 표시 문구(가안)
  */
 public record NotificationResponse(
