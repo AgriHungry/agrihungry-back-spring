@@ -56,11 +56,15 @@ public class AuthSessionStore {
     /**
      * KEYS: session, used, memberSessions. ARGV: memberId, presentedHash, newHash, expectedAuthVersion, nowMillis, expiresAtMillis,
      * ttlSeconds, sid. 반환: 1 회전, -1 재사용(세션 삭제), 0 거부(변경 없음). 유예시간 0.
+     *
+     * <p>현재 해시가 이미 newHash면 이 호출이 앞서 적용된 것이므로 1이다. 응답 전에 연결이 끊기면 Lettuce가 재연결 뒤 같은 명령을 다시 보내는데, 이 분기가 없으면
+     * 자기 회전을 재사용으로 판정해 세션을 지운다. newHash는 호출마다 새 난수라 클라이언트의 이전 토큰 재제시는 여기에 걸리지 않는다.
      */
     private static final String ROTATE = """
             local current = redis.call('HGET', KEYS[1], 'refreshHash')
             if not current then return 0 end
             if redis.call('HGET', KEYS[1], 'memberId') ~= ARGV[1] then return 0 end
+            if current == ARGV[3] then return 1 end
             if current == ARGV[2] then
               if redis.call('HGET', KEYS[1], 'authVersion') ~= ARGV[4] then return 0 end
               redis.call('SADD', KEYS[2], current)
