@@ -34,7 +34,13 @@ public class NotificationJdbcRepository {
     public record NewNotification(
             long recipientId, long actorId, NotificationType type, long sourceId, Long postId, Long commentId) {}
 
-    /** 목록·단건 조회 행. actor 회원 상태를 함께 읽어 탈퇴 표시를 판단한다. */
+    /**
+     * 목록·단건 조회 행. actor 회원 상태를 함께 읽어 탈퇴 표시를 판단하고, 대상 게시글·댓글의 삭제 여부를 함께 읽어 {@code target:null}을 판단한다(2026-12-04
+     * 요청자 결정, 15 D15).
+     *
+     * @param postLive {@code post_id}의 게시글이 있고 삭제되지 않았으면 true. FOLLOW(게시글 없음)는 false이며 쓰지 않는다
+     * @param commentLive {@code comment_id}의 댓글이 있고 삭제되지 않았으면 true. 댓글이 없는 종류는 false이며 쓰지 않는다
+     */
     public record NotificationRow(
             long id,
             NotificationType type,
@@ -44,6 +50,8 @@ public class NotificationJdbcRepository {
             String actorProfileImageUrl,
             Long postId,
             Long commentId,
+            boolean postLive,
+            boolean commentLive,
             LocalDateTime readAt,
             LocalDateTime createdAt) {}
 
@@ -111,12 +119,50 @@ public class NotificationJdbcRepository {
                         .addValue("now", now));
     }
 
-    /** 처리 시각까지 생성된 본인 미읽음 알림을 모두 읽음으로 바꾼다(N-4 가안). */
-    public int markAllRead(long recipientId, LocalDateTime now) {
+    /**
+     * 기준 시각 {@code asOf}까지(같은 시각 포함) 생성된 본인 미읽음 알림을 모두 읽음으로 바꾼다(N-4, 2026-12-04 요청자 결정). {@code asOf}보다 늦게 생성된 알림은
+     * 그대로 미읽음이다. 문장 하나라 그 자체로 원자적이다. 읽음 시각은 {@code asOf}이며 대상 행은 모두 {@code created_at <= asOf}라 {@code
+     * ck_notification_read_at}을 지킨다.
+     */
+    public int markAllRead(long recipientId, LocalDateTime asOf) {
         return jdbc.update(
-                "UPDATE notification SET read_at = :now, updated_at = :now"
-                        + " WHERE recipient_id = :recipient AND read_at IS NULL AND created_at <= :now",
-                new MapSqlParameterSource().addValue("recipient", recipientId).addValue("now", now));
+                "UPDATE notification SET read_at = :asOf, updated_at = :asOf"
+                        + " WHERE recipient_id = :recipient AND read_at IS NULL AND created_at <= :asOf",
+                new MapSqlParameterSource().addValue("recipient", recipientId).addValue("asOf", asOf));
+    }
+
+    // ---------------------------------------------------------------- 보관 기간 정리(개발·테스트 전용)
+
+    /**
+     * {@code cutoff}보다 먼저(같은 시각 제외) 생성된 알림 ID를 오래된 순으로 최대 {@code limit}개. 잠금 없는 스냅샷 읽기이며 {@code
+     * idx_notification_created_at_id}만 읽는다(커버링).
+     */
+    public List<Long> expiredIds(LocalDateTime cutoff, int limit) {
+        return jdbc.queryForList(
+                expiredIdsSql(),
+                new MapSqlParameterSource().addValue("cutoff", cutoff).addValue("limit", limit),
+                Long.class);
+    }
+
+    /** 정리 후보 SQL. 실행 계획 회귀 테스트가 같은 문장을 {@code EXPLAIN}하도록 공개한다. */
+    public static String expiredIdsSql() {
+        return "SELECT id FROM notification FORCE INDEX (idx_notification_created_at_id)"
+                + " WHERE created_at < :cutoff ORDER BY created_at, id LIMIT :limit";
+    }
+
+    /**
+     * 주어진 ID 중 아직 {@code cutoff}보다 오래된 행만 지운다. 기본 키로만 찾으므로 잠그는 행이 이 묶음으로 한정되고, 조건을 다시 확인하므로 후보를 읽은 뒤 바뀐 행(다른 실행이 이미 지운
+     * 행 등)은 건너뛴다. 알림을 참조하는 테이블은 없다.
+     *
+     * @return 실제로 지운 행 수
+     */
+    public int deleteExpired(Collection<Long> ids, LocalDateTime cutoff) {
+        if (ids.isEmpty()) {
+            return 0;
+        }
+        return jdbc.update(
+                "DELETE FROM notification WHERE id IN (:ids) AND created_at < :cutoff",
+                new MapSqlParameterSource().addValue("ids", ids).addValue("cutoff", cutoff));
     }
 
     // ---------------------------------------------------------------- 조회
@@ -165,10 +211,16 @@ public class NotificationJdbcRepository {
 
     // notification 인덱스를 역순으로 읽다가 LIMIT에서 멈추도록 조인 순서를 고정하고 actor는 PK로만 찾는다. 회원 수가 적으면 옵티마이저가
     // member 해시 조인을 골라 임시 테이블·filesort가 생기는 것을 실제 MySQL 8.4 EXPLAIN에서 확인했다.
+    // 대상 게시글·댓글도 같은 문장에서 PK로 한 행씩만 찾는다(페이지당 쿼리 하나, 행마다 추가 조회 없음). 목록과 단건(N-3) 응답이 같은 문장을 써서 target 판단이
+    // 어긋나지 않는다. 게시글·댓글은 soft delete라 행이 남고 FK가 있으므로 LEFT JOIN이 비는 경우는 없지만, 비면 삭제된 것과 같이 본다.
     private static final String SELECT =
             "SELECT n.id, n.type, n.actor_id, m.status, m.nickname, m.profile_image_url, m.profile_image_key,"
-                    + " n.post_id, n.comment_id, n.read_at, n.created_at"
-                    + " FROM notification n STRAIGHT_JOIN member m FORCE INDEX (PRIMARY) ON m.id = n.actor_id";
+                    + " n.post_id, n.comment_id, n.read_at, n.created_at,"
+                    + " (p.id IS NOT NULL AND p.deleted_at IS NULL) AS post_live,"
+                    + " (c.id IS NOT NULL AND c.deleted_at IS NULL) AS comment_live"
+                    + " FROM notification n STRAIGHT_JOIN member m FORCE INDEX (PRIMARY) ON m.id = n.actor_id"
+                    + " LEFT JOIN post p FORCE INDEX (PRIMARY) ON p.id = n.post_id"
+                    + " LEFT JOIN comment c FORCE INDEX (PRIMARY) ON c.id = n.comment_id";
 
     private NotificationRow row(ResultSet rs, int rowNum) throws SQLException {
         return new NotificationRow(
@@ -181,6 +233,8 @@ public class NotificationJdbcRepository {
                         rs.getLong("actor_id"), rs.getString("profile_image_key"), rs.getString("profile_image_url")),
                 rs.getObject("post_id", Long.class),
                 rs.getObject("comment_id", Long.class),
+                rs.getBoolean("post_live"),
+                rs.getBoolean("comment_live"),
                 rs.getObject("read_at", LocalDateTime.class),
                 rs.getObject("created_at", LocalDateTime.class));
     }
