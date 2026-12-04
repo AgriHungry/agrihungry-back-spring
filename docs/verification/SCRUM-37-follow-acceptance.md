@@ -80,7 +80,7 @@ CI [`46793743115`](https://github.com/AgriHungry/agrihungry-back-spring/actions/
 
 ## 7. 2026-12-04 재점검 (dev `0debaff`)
 
-> 위 §1~§6은 2026-12-02 기록이며 고치지 않았다. 이 절은 최신 dev 기준의 재점검이다. Jira·Notion·GitHub는 읽기만 했고, 컨테이너 테스트는 로컬에서 실행하지 않았다(병렬 세션·낮은 메모리). Jira 상태 변경과 인수 승인은 담당자와 팀의 몫이다.
+> 위 §1~§6은 2026-12-02 기록이며 고치지 않았다. 이 절은 최신 dev 기준의 재점검이다. Jira·Notion·GitHub는 읽기만 했고, 컨테이너 테스트는 로컬에서 실행하지 않았다(병렬 세션·낮은 메모리). Jira 상태 변경과 인수 승인은 담당자와 팀의 몫이다. 같은 날 이후 요청자가 승인한 인수 순서는 §7.5에 따로 적었고, §7.1~§7.4의 판정 기록은 고치지 않고 승인 반영 위치만 덧붙였다.
 
 ### 7.1 근거 구분
 
@@ -97,7 +97,7 @@ CI [`46793743115`](https://github.com/AgriHungry/agrihungry-back-spring/actions/
 | Jira 완료 기준 | 판정 | 근거 |
 | --- | --- | --- |
 | 자기 팔로우·중복 차단 | **충족**(코드·CI) | `FollowService.follow` 자기 400 `CANNOT_FOLLOW_SELF`(DB 접근 전) + `ck_follow_not_self`, 중복 유일 키 → 409 `ALREADY_FOLLOWING`. 단위 `follow_self_*`·`follow_duplicate_*`(로컬), 통합 `follow_errors`·`concurrentFollow_onlyOneSucceeds`(CI) |
-| 탈퇴 차단 | **데이터 상태 모의 범위에서 충족**, 실제 M-6 연동은 **미검증** | `member.status = WITHDRAWN`을 직접 만들거나 follow.md §7.4를 흉내 낸 트랜잭션: 대상 404·요청자 401·목록 제외(`withdrawalFirst_*`, `followFirst_withdrawalDeletesNewRelation`, `withdrawalRollback_keepsRelations`, `followingsCursor_boundaryMemberWithdrawsBetweenPages`, CI). 실제 탈퇴 서비스 호출이 아니다(§7.3) |
+| 탈퇴 차단 | **데이터 상태 모의 범위에서 충족**, 실제 M-6 연동은 **미검증** | `member.status = WITHDRAWN`을 직접 만들거나 follow.md §7.4를 흉내 낸 트랜잭션: 대상 404·요청자 401·목록 제외(`withdrawalFirst_*`, `followFirst_withdrawalDeletesNewRelation`, `withdrawalRollback_keepsRelations`, `followingsCursor_boundaryMemberWithdrawsBetweenPages`, CI). 실제 탈퇴 서비스 호출이 아니다(§7.3). 인수 범위는 요청자 승인으로 이 모의 검증까지이며, 실제 M-6 연동 검증은 SCRUM-27 완료 조건으로 넘겼다(§7.5) |
 | 팔로우·해제 | **충족**(코드·CI) | `follow_created`·`unfollow`·`unfollow_missingTarget`, 교착 재시도 단위 12·통합 4, 경합 탐침 1(CI). 재시도 소진·1205는 여전히 500 가능(§6 한계 유지) |
 | 안정적 커서 | **충족**(코드·CI) | `(created_at, id)` 키셋, 목록 종류·대상 묶인 커서, 같은 시각 경계·경계 관계 해제·경계 회원 탈퇴·재팔로우 반복 없음(CI), 커서 왕복·잘못된 커서 DB 접근 전 400(로컬 단위) |
 | 권한별 플래그 | **충족**(코드·CI) | 게스트 `isFollowing`·`isMe` 강제 false, 회원·본인 목록 플래그, 팔로우·해제 직후 즉시 변경(`list_guestFlagsAlwaysFalse`·`list_memberFlags` 로컬, `followers_*Flags`·`ownLists_viewerFlags`·`viewerFlag_flipsImmediately…` CI) |
@@ -108,9 +108,22 @@ CI [`46793743115`](https://github.com/AgriHungry/agrihungry-back-spring/actions/
 
 - 최신 dev `0debaff`에도 **M-6은 없다.** `git grep -nE '\.withdraw\(|\.unlink\(' -- src/main/java` 일치 없음(`Member.withdraw`·`SocialAccount.unlink`는 정의만 있음), `withdrawal|me/withdraw|WithdrawalService` 일치 없음. 원격 브랜치 전체(`origin/*`)의 `src/main/java`에서도 `me/withdrawal|\.withdraw\(|WithdrawalService` 일치 없음. 제목·브랜치에 SCRUM-27·withdraw·탈퇴가 든 PR 없음(최근 100건, 전체 상태). 열린 PR은 #46(SCRUM-36 이미지 정리), #45(SCRUM-23 Redis)뿐이다. Jira SCRUM-27은 **해야 할 일**.
 - **모의와 실제의 차이.** 지금의 검증은 회원 상태 값을 바꾸거나 §7.4 규칙(자기 회원 행 `FOR UPDATE` → 양방향 DELETE 두 문장)을 테스트가 직접 실행한 것이다. 실제 M-6이 그 규칙을 지키는지, 같은 트랜잭션에서 좋아요·이미지·세션 정리 기록과 함께 커밋되는지, 맞팔로우한 두 회원이 동시에 탈퇴할 때 교착이 나는지(SCRUM-38 검토 §3.3의 추론, 미재현)는 **검증되지 않았다.** 상태만 바뀐 회원의 `follow` 행은 남아 조회에서만 빠진다.
-- **순환.** SCRUM-37의 완료 선행에는 SCRUM-27이 없고 Relates 링크만 있다. 반면 SCRUM-27 본문의 "실제 연결·완료 선행"에는 W23(SCRUM-37)이 있다. SCRUM-37을 닫기 전에 실제 M-6 통합 검증을 요구하면 두 티켓이 서로를 기다린다. Jira SCRUM-37 본문(2026-12-02)도 "실제 탈퇴와의 통합 검증은 남아 있다"고 적고 진행 중을 유지한다. 실제 탈퇴 통합 검증을 SCRUM-27의 인수 조건으로 넘길지는 **팀 합의 사항이며 이 검토가 정하지 않는다.**
+- **순환.** SCRUM-37의 완료 선행에는 SCRUM-27이 없고 Relates 링크만 있다. 반면 SCRUM-27 본문의 "실제 연결·완료 선행"에는 W23(SCRUM-37)이 있다. SCRUM-37을 닫기 전에 실제 M-6 통합 검증을 요구하면 두 티켓이 서로를 기다린다. Jira SCRUM-37 본문(2026-12-02)도 "실제 탈퇴와의 통합 검증은 남아 있다"고 적고 진행 중을 유지한다. 실제 탈퇴 통합 검증을 SCRUM-27의 인수 조건으로 넘길지는 **팀 합의 사항이며 이 검토가 정하지 않는다.**(재점검 작성 당시 기록) → 이후 요청자가 SCRUM-27 완료 조건으로 넘기도록 승인했다(§7.5). 이 검토가 정한 것이 아니며, 실제 M-6 연동이 검증된 것도 아니다.
 
 ### 7.4 결함·변경
 
 - 이번 재점검에서 독립적으로 고칠 수 있는 코드 결함은 찾지 못했다. 코드와 테스트는 바꾸지 않았고 이 절만 추가했다.
 - §4 F2(동시 커밋 관계가 커서 뒤에 나타날 수 있다는 follow.md §7.2 표현)는 그대로 남아 있다. 문서 표현 조정 여부는 팀 판단이다.
+
+### 7.5 인수 순서 승인 반영 (2026-12-04)
+
+> 이 절은 §7.3의 순환에 대한 요청자 결정을 기록한다. 이 검토가 정한 것이 아니며, 팀 전체 합의로 적지 않는다. 승인 기록 위치: Jira SCRUM-27·SCRUM-37, Notion SCRUM-38 선행 요청(요청자 승인으로 기록됨, 이 문서 작업에서는 다시 조회·수정하지 않았다).
+
+- **SCRUM-37 인수 범위.** 요청자는 2026-12-04 SCRUM-37의 인수 범위를 현재 팔로우 구현(§7.2의 코드·CI 근거)과 탈퇴 상태 **모의** 검증까지로 승인했다.
+- **SCRUM-27로 넘긴 항목.** 실제 M-6 탈퇴 서비스에서의 다음 검증은 SCRUM-27 완료 조건으로 명시해 수행하도록 승인됐다.
+  - 양방향 팔로우 관계 정리(follow.md §7.4: 자기 회원 행 `FOR UPDATE` → 양방향 DELETE 두 문장)
+  - 탈퇴 회원의 조회 제외·팔로우 차단이 실제 탈퇴 경로에서도 유지되는지
+  - 트랜잭션·잠금(좋아요·이미지·세션 정리와 같은 트랜잭션 커밋 여부 포함)
+  - 맞팔로우한 두 회원의 동시 탈퇴 통합 검증(SCRUM-38 검토 §3.3의 교착 추론, 미재현)
+- **순환 처리.** 이 승인으로 SCRUM-37 인수는 실제 M-6 통합 검증을 기다리지 않는다. 대신 그 검증 책임은 SCRUM-27에 있다.
+- **현재 상태는 그대로다.** 실제 M-6은 dev `0debaff`에 없고(§7.3), 실제 탈퇴와 팔로우의 연동은 **여전히 미검증**이다. 이번 반영은 문서만 바꿨고 코드·테스트를 실행하거나 바꾸지 않았다. Jira 상태 전환은 담당자 몫이다.
