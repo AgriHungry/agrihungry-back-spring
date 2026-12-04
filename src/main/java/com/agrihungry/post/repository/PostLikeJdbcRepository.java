@@ -50,6 +50,12 @@ public class PostLikeJdbcRepository {
                 new MapSqlParameterSource().addValue("postId", postId).addValue("memberId", memberId));
     }
 
+    /** 탈퇴(M-6): 이 회원이 누른 좋아요를 모두 hard delete한다. 이 회원의 글이 받은 다른 회원의 좋아요는 남는다. */
+    public void deleteAllByMember(long memberId) {
+        jdbc.update(
+                "DELETE FROM post_like WHERE member_id = :memberId", new MapSqlParameterSource("memberId", memberId));
+    }
+
     /** P-1·P-2 요약·상세의 {@code like_count} 서브쿼리와 같은 정의. */
     public long count(long postId) {
         Long total = jdbc.queryForObject(

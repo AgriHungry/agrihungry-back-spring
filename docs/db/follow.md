@@ -112,14 +112,14 @@ D32: M-1과 M-7은 `followingCount`·`followerCount`를 같은 기준으로 집�
 
 ### 7.4 탈퇴 서비스(W13)가 맞춰야 할 잠금 규칙
 
-아직 실제 탈퇴 서비스가 없으므로 아래 규칙을 테스트의 독립 트랜잭션으로 검증했다(`withdrawalFirst_*`, `followFirst_withdrawalDeletesNewRelation`, `withdrawalRollback_keepsRelations`, `mutualWithdrawal_deadlocksAndCompletesWithRetry`). 실제 M-6 호출로 바꾼 통합 검증은 SCRUM-27 완료 조건이다.
+내부 서비스 `MemberWithdrawalService`(W13, [member-auth.md ‘탈퇴 DB 트랜잭션’](member-auth.md))가 아래 규칙을 따른다. `FollowApiIntegrationTest`의 `withdrawalFirst_*`·`followFirst_withdrawalDeletesNewRelation`·`withdrawalRollback_keepsRelations`·`mutualWithdrawal_deadlocksAndCompletesWithRetry`는 여전히 흉내 트랜잭션이고, `MemberWithdrawalIntegrationTest`는 **내부 서비스를 직접 호출해** 롤백·팔로우 경합·맞팔로우 동시 탈퇴(실제 InnoDB 교착 뒤 재시도)를 확인한다. 재인증을 거친 **인증된 M-6 호출의 통합 검증은 아직 남아 있다**(M-6 컨트롤러 없음, SCRUM-27 완료 조건).
 
 1. 탈퇴 트랜잭션은 **관계를 지우기 전에** 자기 회원 행을 배타 잠금한다: `SELECT … FROM member WHERE id = ? FOR UPDATE`(또는 상태 `UPDATE`를 먼저 실행). 잠금 없이 DELETE부터 하면 진행 중인 팔로우가 DELETE 뒤에 커밋돼 탈퇴 회원 관계가 남을 수 있다.
 2. 다른 회원 행은 잠그지 않는다(팔로우는 오름차순 공유 잠금만 쓰므로 탈퇴의 단일 배타 잠금과 순환하지 않는다).
 3. 관계 삭제는 인덱스를 타는 두 문장으로 나눈다: `DELETE FROM follow WHERE follower_id = ?`(유일 키), `DELETE FROM follow WHERE following_id = ?`(`idx_follow_following_id_created_at_id`). `WHERE follower_id = ? OR following_id = ?` 한 문장은 REPEATABLE READ에서 전체 스캔·광범위 잠금이 될 수 있어 권장하지 않는다.
-4. 회원 비활성화·관계 삭제·(이후) 좋아요 삭제·정리 기록을 한 트랜잭션으로 커밋한다. 롤백 시 관계는 그대로다.
+4. 회원 비활성화·관계 삭제·좋아요 삭제·이미지 정리 기록을 한 트랜잭션으로 커밋한다(Redis·제공자 폐기 재시도 기록은 아직 없다). 롤백 시 관계는 그대로다.
 5. 결과: 팔로우가 먼저 잠금을 잡으면 탈퇴는 그 커밋을 기다렸다가 새 관계까지 지운다. 탈퇴가 먼저면 팔로우는 기다렸다가 `WITHDRAWN`을 읽고 쓰지 않는다(대상이면 404, 요청자면 401).
-6. 맞팔로우한 두 회원이 동시에 탈퇴하면 3의 두 DELETE가 서로의 관계 행을 기다려 교착할 수 있다(`mutualWithdrawal_deadlocksAndCompletesWithRetry`: 순서를 강제한 흉내 트랜잭션에서 재현). W13의 DB 트랜잭션은 `DeadlockRetryTransaction` 또는 동등한 재시도로 감싼다. 재시도 소진 시의 응답과 운영 발생 빈도는 정하지 않았다.
+6. 맞팔로우한 두 회원이 동시에 탈퇴하면 3의 두 DELETE가 서로의 관계 행을 기다려 교착할 수 있다(`mutualWithdrawal_deadlocksAndCompletesWithRetry`: 순서를 강제한 흉내 트랜잭션에서 재현). W13의 DB 트랜잭션은 `DeadlockRetryTransaction`으로 감싼다. 재시도 소진 시의 M-6 응답과 운영 발생 빈도는 정하지 않았다.
 7. 이미 진행 중인 일반 요청의 강제 취소는 보장하지 않는다(API v2 탈퇴 처리). 탈퇴 커밋 전에 시작해 이미 응답한 목록 조회는 탈퇴 직전 상태를 보일 수 있다.
 
 ### 7.5 명세에 정해지지 않아 구현에서 고른 세부 (팀 확인 필요)
