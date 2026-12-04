@@ -1,5 +1,6 @@
 package com.agrihungry.member.service;
 
+import com.agrihungry.auth.session.WithdrawnSessionCleanup;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.global.transaction.DeadlockRetryTransaction;
@@ -19,8 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
  * 회원 탈퇴의 DB 트랜잭션(W13, SCRUM-27). 제공자와 무관한 내부 서비스다.
  *
  * <p><b>호출 전제:</b> 호출자가 본인 재인증(비밀번호 또는 일회용 {@code reauthToken})과 동의를 이미 확인했어야 한다. 이 서비스는 확인하지 않으며, 아직 호출하는
- * 컨트롤러(M-6)가 없다. Redis 세션 삭제와 그 재시도 기록, 제공자 연결 폐기와 그 재시도 기록, SSE 연결의 즉시 종료도 여기에 없다(docs/db/member-auth.md의
- * ‘탈퇴 DB 트랜잭션’).
+ * 컨트롤러(M-6)가 없다. 제공자 연결 폐기와 그 재시도 기록, SSE 연결의 즉시 종료도 여기에 없다(docs/db/member-auth.md의 ‘탈퇴 DB 트랜잭션’).
  *
  * <h2>한 트랜잭션</h2>
  *
@@ -29,14 +29,16 @@ import org.springframework.transaction.annotation.Transactional;
  *       직렬화된다(docs/db/follow.md §7.4). 같은 회원의 중복·동시 탈퇴는 여기서 하나만 통과한다.
  *   <li>프로필 이미지 키·URL 해제와 이전 객체 삭제 기록({@link ProfileImageCleanup#record}).
  *   <li>{@code WITHDRAWN} 전환(활성 이메일·닉네임 유일성 해제)과 소셜 연결 해제.
+ *   <li>Redis 세션 정리 의도 기록({@link WithdrawnSessionCleanup#record}).
  *   <li>이 회원이 누른 좋아요와 양방향 팔로우 관계 hard delete. 작성한 게시글·댓글은 건드리지 않는다.
  * </ol>
  *
  * <h2>교착과 부수 효과</h2>
  *
  * 맞팔로우한 두 회원이 동시에 탈퇴하면 서로의 관계 행을 기다려 교착할 수 있으므로 {@link DeadlockRetryTransaction}으로 트랜잭션 전체를 다시 실행한다. 재시도가
- * 모두 교착이면 예외가 나가고 커밋된 쓰기는 없다. 저장소 객체 삭제는 커밋 뒤에만 하며, 실패하거나 커밋 결과를 알 수 없으면 대기열 기록을 작업자가 처리한다. 바깥
- * 트랜잭션 안에서는 재시도할 수 없고 커밋 전에 객체를 지우게 되므로 호출을 거부한다.
+ * 모두 교착이면 예외가 나가고 커밋된 쓰기는 없다. Redis 세션 정리와 저장소 객체 삭제는 커밋 뒤에만 하며, 실패하거나 커밋 결과를 알 수 없으면 대기열 기록을 작업자가
+ * 처리한다. 인증 차단은 커밋된 {@code WITHDRAWN}이 하므로 두 정리의 실패는 탈퇴 결과를 바꾸지 않는다. 바깥 트랜잭션 안에서는 재시도할 수 없고 커밋 전에 지우게 되므로
+ * 호출을 거부한다.
  */
 @Service
 @RequiredArgsConstructor
@@ -46,6 +48,7 @@ public class MemberWithdrawalService {
     private final FollowJdbcRepository follows;
     private final PostLikeJdbcRepository likes;
     private final ProfileImageCleanup cleanup;
+    private final WithdrawnSessionCleanup sessionCleanup;
     private final DeadlockRetryTransaction tx;
     private final Clock clock;
 
@@ -57,6 +60,7 @@ public class MemberWithdrawalService {
     @Transactional(propagation = Propagation.NEVER)
     public void withdraw(long memberId) {
         String recordedKey = tx.execute("member-withdrawal", () -> withdrawOnce(memberId));
+        sessionCleanup.purgeNow(memberId);
         cleanup.deleteNow(recordedKey);
     }
 
@@ -71,6 +75,7 @@ public class MemberWithdrawalService {
         String recordedKey = cleanup.record(memberId, member.imageKey());
         profiles.markWithdrawn(memberId, now);
         profiles.unlinkSocialAccounts(memberId, now);
+        sessionCleanup.record(memberId);
         likes.deleteAllByMember(memberId);
         follows.deleteAllByFollower(memberId);
         follows.deleteAllByFollowing(memberId);

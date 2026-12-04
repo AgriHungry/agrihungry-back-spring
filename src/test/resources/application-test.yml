@@ -18,6 +18,9 @@ app:
       secret: AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfGhIjKlMnOpQrStUvWx
     cookie:
       secure: false
+    # 세션 정리 재시도 스케줄러는 끄고 작업을 직접 호출한다.
+    session-cleanup:
+      enabled: false
   password-reset:
     mail:
       # 개발자 셸의 PASSWORD_RESET_MAIL_* 값과 무관하게 테스트는 외부 메일을 보내지 않는다. SMTP 테스트는 직접 띄운 로컬 수신기만 쓴다.

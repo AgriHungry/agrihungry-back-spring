@@ -4,10 +4,13 @@ import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.InvalidDataAccessApiUsageException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.core.script.RedisScript;
@@ -20,6 +23,7 @@ import org.springframework.stereotype.Component;
  *   <li>{@code auth:session:<sid>} HASH: memberId, refreshHash, authVersion, createdAt, rotatedAt, refreshExpiresAt
  *   <li>{@code auth:session:<sid>:used} SET: 회전으로 소비된 refresh 해시(세션 키와 같은 만료)
  *   <li>{@code auth:member:<memberId>:sessions} SET: 회원의 sid 목록(만료는 줄이지 않고 늘리기만 한다)
+ *   <li>{@code auth:member:<memberId>:closed} STRING: 탈퇴 회원의 세션 생성을 막는 표식({@link #CLOSED_TTL})
  * </ul>
  *
  * <p>실패 처리: 조회·로그인 저장·로그아웃 실패는 {@code AUTH_STATE_UNAVAILABLE}, 재발급 회전 명령을 보낸 뒤의 실패는 결과를 알 수 없으므로
@@ -32,6 +36,12 @@ public class AuthSessionStore {
     static final String SESSION_PREFIX = "auth:session:";
     static final String MEMBER_PREFIX = "auth:member:";
 
+    /**
+     * 탈퇴 정리가 남기는 생성 차단 표식의 수명. 탈퇴 커밋 전에 회원 {@code ACTIVE} 확인을 통과한 로그인이 {@link #create}에 닿기까지 걸릴 수 있는 시간보다 훨씬
+     * 길게 둔다. 회원 id는 재사용하지 않으므로(재가입은 새 id) 표식이 남아 있어도 다른 계정에 영향이 없다.
+     */
+    static final Duration CLOSED_TTL = Duration.ofHours(24);
+
     /** {@code KEYS[1]=session}. 없으면 빈 목록, 있으면 memberId, authVersion, refreshHash. */
     private static final String FIND = """
             if redis.call('EXISTS', KEYS[1]) == 0 then return {} end
@@ -39,10 +49,11 @@ public class AuthSessionStore {
             """;
 
     /**
-     * KEYS: session, used, memberSessions. ARGV: memberId, authVersion, refreshHash, nowMillis, expiresAtMillis, ttlSeconds, sid.
-     * 세션 키와 :used는 같은 TTL, 회원 인덱스는 더 길어질 때만 늘린다.
+     * KEYS: session, used, memberSessions, memberClosed. ARGV: memberId, authVersion, refreshHash, nowMillis, expiresAtMillis, ttlSeconds,
+     * sid. 세션 키와 :used는 같은 TTL, 회원 인덱스는 더 길어질 때만 늘린다. 반환 1 생성, 0 탈퇴 정리가 닫은 회원(변경 없음).
      */
     private static final String CREATE = """
+            if redis.call('EXISTS', KEYS[4]) == 1 then return 0 end
             redis.call('DEL', KEYS[1], KEYS[2])
             redis.call('HSET', KEYS[1], 'memberId', ARGV[1], 'authVersion', ARGV[2], 'refreshHash', ARGV[3],
               'createdAt', ARGV[4], 'rotatedAt', ARGV[4], 'refreshExpiresAt', ARGV[5])
@@ -120,6 +131,24 @@ public class AuthSessionStore {
             return 1
             """;
 
+    /**
+     * KEYS: memberSessions, memberClosed, 이어서 sid마다 session, used. ARGV: memberId, closedTtlSeconds, 이어서 sid. 생성 차단 표식을 먼저 남기고, 이 회원의
+     * 세션(과 세션이 이미 없는 sid의 :used)을 지운 뒤 sid를 인덱스에서 뺀다. 다른 회원의 세션을 가리키는 항목은 인덱스에서만 뺀다. 반환: 인덱스에 남은 sid 수.
+     * 같은 인자로 다시 실행해도 결과가 같다.
+     */
+    private static final String PURGE = """
+            redis.call('SET', KEYS[2], '1', 'EX', ARGV[2])
+            for i = 3, #ARGV do
+              local session = KEYS[2 * i - 3]
+              local used = KEYS[2 * i - 2]
+              if redis.call('EXISTS', session) == 0 or redis.call('HGET', session, 'memberId') == ARGV[1] then
+                redis.call('DEL', session, used)
+              end
+              redis.call('SREM', KEYS[1], ARGV[i])
+            end
+            return redis.call('SCARD', KEYS[1])
+            """;
+
     @SuppressWarnings("rawtypes")
     private static final RedisScript<List> FIND_SCRIPT = new DefaultRedisScript<>(FIND, List.class);
 
@@ -128,6 +157,7 @@ public class AuthSessionStore {
     private static final RedisScript<Long> REVOKE_SCRIPT = new DefaultRedisScript<>(REVOKE, Long.class);
 
     private static final RedisScript<Long> PROMOTE_SCRIPT = new DefaultRedisScript<>(PROMOTE, Long.class);
+    private static final RedisScript<Long> PURGE_SCRIPT = new DefaultRedisScript<>(PURGE, Long.class);
 
     private final StringRedisTemplate redis;
 
@@ -156,14 +186,18 @@ public class AuthSessionStore {
         }
     }
 
-    /** 로그인 세션 생성. 실패하면 토큰을 발급하지 않는다(503). */
-    public void create(
+    /**
+     * 로그인 세션 생성. 실패하면 토큰을 발급하지 않는다(503).
+     *
+     * @return 만들었으면 true. 탈퇴 정리가 닫은 회원이면 아무것도 만들지 않고 false
+     */
+    public boolean create(
             String sessionId, long memberId, int authVersion, String refreshHash, Instant now, Duration ttl) {
         Long created;
         try {
             created = redis.execute(
                     CREATE_SCRIPT,
-                    List.of(sessionKey(sessionId), usedKey(sessionId), memberKey(memberId)),
+                    List.of(sessionKey(sessionId), usedKey(sessionId), memberKey(memberId), closedKey(memberId)),
                     Long.toString(memberId),
                     Integer.toString(authVersion),
                     refreshHash,
@@ -174,10 +208,11 @@ public class AuthSessionStore {
         } catch (DataAccessException e) {
             throw unavailable("create", e);
         }
-        if (created == null || created != 1L) {
+        if (created == null) {
             log.error("auth session create returned no confirmation");
             throw new BusinessException(ErrorCode.AUTH_STATE_UNAVAILABLE);
         }
+        return created == 1L;
     }
 
     /**
@@ -287,6 +322,34 @@ public class AuthSessionStore {
         }
     }
 
+    /**
+     * 탈퇴 회원의 세션을 최대 {@code batchSize}개 지우고, 이후의 {@link #create}를 {@link #CLOSED_TTL} 동안 막는다. <b>탈퇴가 커밋된 회원에게만</b> 부른다.
+     * 요청 응답용이 아니므로 Redis 오류는 {@link DataAccessException} 그대로 던지며, 이때 적용 여부는 알 수 없다(다시 불러도 안전하다).
+     *
+     * @return 회원 인덱스에 남은 sid 수. 0이면 정리가 끝났다
+     */
+    public long purgeMember(long memberId, int batchSize) {
+        Set<String> sessionIds = redis.opsForSet().distinctRandomMembers(memberKey(memberId), batchSize);
+        List<String> keys = new ArrayList<>();
+        List<String> args = new ArrayList<>();
+        keys.add(memberKey(memberId));
+        keys.add(closedKey(memberId));
+        args.add(Long.toString(memberId));
+        args.add(Long.toString(CLOSED_TTL.toSeconds()));
+        if (sessionIds != null) {
+            for (String sessionId : sessionIds) {
+                keys.add(sessionKey(sessionId));
+                keys.add(usedKey(sessionId));
+                args.add(sessionId);
+            }
+        }
+        Long remaining = redis.execute(PURGE_SCRIPT, keys, args.toArray());
+        if (remaining == null) {
+            throw new InvalidDataAccessApiUsageException("auth session purge returned no result");
+        }
+        return remaining;
+    }
+
     private static BusinessException unavailable(String operation, DataAccessException e) {
         log.error(
                 "auth session store unavailable. op={} cause={}",
@@ -305,6 +368,10 @@ public class AuthSessionStore {
 
     static String memberKey(long memberId) {
         return MEMBER_PREFIX + memberId + ":sessions";
+    }
+
+    static String closedKey(long memberId) {
+        return MEMBER_PREFIX + memberId + ":closed";
     }
 
     public enum RotateResult {
