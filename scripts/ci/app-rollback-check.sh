@@ -10,7 +10,8 @@
 # 하지 않는 일: 실제 자격 증명·실데이터·운영 서버·R2·OAuth·KAMIS 사용, 레지스트리 게시·배포, 비밀번호·토큰·쿠키·응답 본문 출력이나 업로드.
 # 보여 주지 않는 것: 운영 롤백 절차·중단 시간·이미지 보관, 스키마가 다른 버전 사이의 롤백.
 #   앱 이미지 전달(SCRUM-32)·재설정 메일(SCRUM-26)은 꺼진 상태(IMAGE_DELIVERY_BASE_URL 빈 값, 저장소 none,
-#   PASSWORD_RESET_MAIL_ENABLED=false)만 다룬다. 켠 상태에서의 롤백은 확인하지 않는다(이전 버전에는 SMTP 어댑터가 없다).
+#   PASSWORD_RESET_MAIL_ENABLED=false)만 다룬다. 켠 상태에서의 롤백은 확인하지 않는다.
+#   이전·현재의 src/main·pom.xml이 같으면 서로 다른 앱 코드 사이의 호환성은 보여 주지 않는다(build 단계가 차이 파일 수를 남긴다).
 #
 # deploy-stack-check.sh를 source해 스택 준비·준비 대기·정리 함수를 그대로 쓴다. 앱에 닿는 경로만 dc()·fetch_health()를 대신해 바꾼다.
 # SC2016: 작은따옴표 안의 $·백틱은 컨테이너 셸에서 확장하거나 SQL·Lua 문자 그대로 넘기려는 것이다.
@@ -28,20 +29,21 @@ PROJECT="agrihungry-rollback-$RUN_KEY"
 STACK_DIR="$RUNNER_TEMP/$PROJECT"
 WORK_DIR="$RUNNER_TEMP/$PROJECT-work"   # 합성 자격 증명·응답·스냅숏. 700, 업로드하지 않고 cleanup에서 지운다.
 
-# 이전 버전: PR #46의 dev 커밋. 프로필 이미지 정리 마이그레이션(V202612041000)을 처음 포함한 dev first-parent 커밋이고
-# SCRUM-26 SMTP 어댑터(PR #50) 이전이다. 마이그레이션이 추가되면 check_sources가 실패한다.
+# 이전 버전: PR #51의 dev 커밋. 알림 인덱스 마이그레이션(V202612041500)을 처음 포함한 dev first-parent 커밋이다.
+# 마이그레이션이 추가되면 check_sources가 실패한다.
 # 근거와 갱신 조건: docs/verification/SCRUM-79-isolated-app-rollback.md
-PREVIOUS_SHA=81e80d89848e26644dcc3c1fb3cf7b0ee5bf66d9
+PREVIOUS_SHA=2b1760ae7a73238b4ed8bf849853f55fab8e0f3b
 CURRENT_IMAGE="agrihungry-be:rollback-$RUN_KEY-current"
 PREVIOUS_IMAGE="agrihungry-be:rollback-$RUN_KEY-previous"
 # shellcheck disable=SC2034  # source한 스크립트의 write_env·cleanup이 쓴다.
 IMAGE=$CURRENT_IMAGE
 PREVIOUS_SRC="$WORK_DIR/previous-src"
-# 두 이미지를 가르는 클래스: SMTP 재설정 메일 어댑터는 현재에만 있다. 인증·M-5·앱 이미지 전달 컨트롤러는 양쪽에 있어야 한다.
+# 양쪽 소스·이미지에 있어야 하는 클래스: 인증·M-5·앱 이미지 전달 컨트롤러, SMTP 재설정 메일 어댑터.
+# 두 이미지는 클래스 유무가 아니라 revision 라벨과 이미지 ID로 구분한다(앱 소스가 같은 두 커밋일 수 있다).
 AUTH_CLASS=com/agrihungry/auth/controller/AuthController
 PASSWORD_CLASS=com/agrihungry/auth/controller/PasswordController
 DELIVERY_CLASS=com/agrihungry/member/controller/ProfileImageDeliveryController
-MARKER_CLASS=com/agrihungry/auth/mail/SmtpPasswordResetMailer
+MAILER_CLASS=com/agrihungry/auth/mail/SmtpPasswordResetMailer
 # 앱 이미지 전달 프로필 경로의 형식에 맞는, 존재하지 않는 파일 이름
 PROBE_FILE=00000000-0000-0000-0000-000000000000.png
 ORIGIN=https://rollback-check.example.invalid
@@ -84,17 +86,38 @@ check_sources() {
       log "  $path: 다름"
     fi
   done
-  git cat-file -e "HEAD:src/main/java/$PASSWORD_CLASS.java" || die "현재 소스에 M-5 컨트롤러가 없다"
-  git cat-file -e "$PREVIOUS_SHA:src/main/java/$PASSWORD_CLASS.java" || die "이전 소스에 M-5 컨트롤러가 없다(전제와 다름)"
-  git cat-file -e "HEAD:src/main/java/$DELIVERY_CLASS.java" || die "현재 소스에 앱 이미지 전달 컨트롤러가 없다"
-  git cat-file -e "$PREVIOUS_SHA:src/main/java/$DELIVERY_CLASS.java" || die "이전 소스에 앱 이미지 전달 컨트롤러가 없다(전제와 다름)"
-  git cat-file -e "HEAD:src/main/java/$MARKER_CLASS.java" || die "현재 소스에 SMTP 재설정 메일 어댑터가 없다"
-  ! git cat-file -e "$PREVIOUS_SHA:src/main/java/$MARKER_CLASS.java" 2>/dev/null \
-    || die "이전 소스에 SMTP 재설정 메일 어댑터가 있다(전제와 다름)"
+  local class
+  for class in "$AUTH_CLASS" "$PASSWORD_CLASS" "$DELIVERY_CLASS" "$MAILER_CLASS"; do
+    git cat-file -e "HEAD:src/main/java/$class.java" || die "현재 소스에 필수 클래스가 없다: ${class##*/}"
+    git cat-file -e "$PREVIOUS_SHA:src/main/java/$class.java" || die "이전 소스에 필수 클래스가 없다: ${class##*/}"
+  done
+  report_app_diff
+}
+
+# 이전↔현재의 앱 소스(src/main·pom.xml) 차이 파일 수를 로그와 job summary에 남긴다. 0이어도 실패가 아니다.
+report_app_diff() {
+  local changed count message
+  changed=$(git diff --name-only --no-renames "$PREVIOUS_SHA" HEAD -- src/main pom.xml) || die "앱 소스 차이를 계산하지 못했다"
+  count=$(sed '/^$/d' <<<"$changed" | wc -l)
+  count=$((count))
+  if ((count == 0)); then
+    message="이전↔현재 src/main·pom.xml 차이: 없음(파일 0개). 앱 소스 동일: 이번 실행은 재배포 절차와 상태 보존만 확인한다."
+  else
+    message="이전↔현재 src/main·pom.xml 차이: 있음(파일 ${count}개)"
+  fi
+  log "$message"
+  [[ -z ${GITHUB_STEP_SUMMARY:-} ]] || printf -- '- %s\n' "$message" >> "$GITHUB_STEP_SUMMARY"
 }
 
 image_has_class() { # 이미지, 클래스 경로
   docker run --rm --pull never --network none --entrypoint test "$1" -f "/app/BOOT-INF/classes/$2.class"
+}
+
+check_image_revision() { # current|previous, 이미지, 기대 SHA
+  local got
+  got=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$2") \
+    || die "$1 이미지의 revision 라벨을 읽지 못했다"
+  [[ $got == "$3" ]] || die "$1 이미지의 revision 라벨이 기대 SHA와 다르다: 기대=$3 실제=${got:-없음}"
 }
 
 build_both() {
@@ -113,15 +136,14 @@ build_both() {
   docker image inspect -f '{{.Id}}' "$CURRENT_IMAGE" > "$WORK_DIR/current.image-id"
   docker image inspect -f '{{.Id}}' "$PREVIOUS_IMAGE" > "$WORK_DIR/previous.image-id"
   [[ $(<"$WORK_DIR/current.image-id") != "$(<"$WORK_DIR/previous.image-id")" ]] || die "두 이미지 ID가 같다"
-  # AuthController는 대조군: 클래스 경로가 틀려서 "없음"으로 보이는 경우를 거른다.
-  image_has_class "$CURRENT_IMAGE" "$AUTH_CLASS" || die "현재 이미지에서 대조 클래스(AuthController)를 찾지 못했다"
-  image_has_class "$PREVIOUS_IMAGE" "$AUTH_CLASS" || die "이전 이미지에서 대조 클래스(AuthController)를 찾지 못했다"
-  image_has_class "$CURRENT_IMAGE" "$PASSWORD_CLASS" || die "현재 이미지에 M-5 클래스가 없다"
-  image_has_class "$PREVIOUS_IMAGE" "$PASSWORD_CLASS" || die "이전 이미지에 M-5 클래스가 없다"
-  image_has_class "$CURRENT_IMAGE" "$DELIVERY_CLASS" || die "현재 이미지에 앱 이미지 전달 클래스가 없다"
-  image_has_class "$PREVIOUS_IMAGE" "$DELIVERY_CLASS" || die "이전 이미지에 앱 이미지 전달 클래스가 없다"
-  image_has_class "$CURRENT_IMAGE" "$MARKER_CLASS" || die "현재 이미지에 SMTP 재설정 메일 어댑터 클래스가 없다"
-  ! image_has_class "$PREVIOUS_IMAGE" "$MARKER_CLASS" || die "이전 이미지에 SMTP 재설정 메일 어댑터 클래스가 있다"
+  check_image_revision current "$CURRENT_IMAGE" "$CURRENT_SHA"
+  check_image_revision previous "$PREVIOUS_IMAGE" "$PREVIOUS_SHA"
+  local class image_ref
+  for image_ref in "$CURRENT_IMAGE" "$PREVIOUS_IMAGE"; do
+    for class in "$AUTH_CLASS" "$PASSWORD_CLASS" "$DELIVERY_CLASS" "$MAILER_CLASS"; do
+      image_has_class "$image_ref" "$class" || die "이미지에 필수 클래스가 없다: $image_ref ${class##*/}"
+    done
+  done
 
   local row
   for row in "current $CURRENT_SHA $CURRENT_IMAGE" "previous $PREVIOUS_SHA $PREVIOUS_IMAGE"; do
