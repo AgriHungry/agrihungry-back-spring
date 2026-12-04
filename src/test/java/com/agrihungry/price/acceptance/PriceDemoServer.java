@@ -1,6 +1,7 @@
 package com.agrihungry.price.acceptance;
 
 import com.agrihungry.AgrihungryApplication;
+import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.price.acceptance.FrozenRetailSample.Day;
 import com.agrihungry.price.acceptance.FrozenRetailSample.Item;
 import com.agrihungry.price.acceptance.FrozenRetailSample.Pins;
@@ -45,7 +46,7 @@ import org.testcontainers.utility.DockerImageName;
  *
  * <ul>
  *   <li>표본 경로 환경 변수가 <b>없으면</b> {@link SyntheticSnapshot}의 지어낸 값을 넣고 응답 {@code source=SYNTHETIC}.
- *   <li>{@code PRICE_ACCEPTANCE_SNAPSHOT_DIR}·{@code PRICE_ACCEPTANCE_RUN_DIR}가 <b>둘 다</b> 있으면 고정 소매 표본({@link Pins#SCRUM39})만 받아 넣고
+ *   <li>{@code PRICE_ACCEPTANCE_SNAPSHOT_DIR}·{@code PRICE_ACCEPTANCE_RUN_DIR}가 <b>둘 다</b> 있으면 고정한 소매 표본({@link Pins#REAL_SAMPLES})만 받아 넣고
  *       {@code source=KAMIS}. 해시가 하나라도 다르면 기동하지 않는다. 하나만 있어도 합성으로 넘어가지 않고 실패한다.
  * </ul>
  *
@@ -115,8 +116,9 @@ public final class PriceDemoServer implements AutoCloseable {
         String runDir = env.getOrDefault(RUN_DIR, "");
         FrozenRetailSample.require(snapshotDir.isBlank() == runDir.isBlank(), "SET_BOTH_SAMPLE_PATHS_OR_NEITHER");
         if (!snapshotDir.isBlank()) {
-            FrozenRetailSample sample = FrozenRetailSample.load(Path.of(snapshotDir), Path.of(runDir), Pins.SCRUM39);
-            return new DemoData(sample, Pins.SCRUM39, PriceDataOrigin.KAMIS);
+            Pins pins = Pins.realSampleFor(Path.of(snapshotDir));
+            FrozenRetailSample sample = FrozenRetailSample.load(Path.of(snapshotDir), Path.of(runDir), pins);
+            return new DemoData(sample, pins, PriceDataOrigin.KAMIS);
         }
         Path directory = Files.createTempDirectory("agrihungry-price-demo-synthetic-");
         try {
@@ -247,7 +249,8 @@ public final class PriceDemoServer implements AutoCloseable {
         MySQLContainer priceDemoMysql(Environment environment) {
             MySQLContainer mysql = new MySQLContainer(DockerImageName.parse("mysql:8.4"))
                     .withCommand("--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci")
-                    .withPassword(UUID.randomUUID().toString());
+                    .withPassword(UUID.randomUUID().toString())
+                    .withStartupTimeoutSeconds(TestcontainersConfiguration.MYSQL_STARTUP_TIMEOUT_SECONDS);
             return loopbackOnly(mysql, 3306, environment);
         }
 

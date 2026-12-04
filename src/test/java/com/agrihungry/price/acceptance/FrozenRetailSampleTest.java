@@ -49,6 +49,19 @@ class FrozenRetailSampleTest {
     }
 
     @Test
+    @DisplayName("실제 표본 고정값은 manifest 해시로만 고르고, 고정하지 않은 manifest는 거부한다")
+    void selectsRealSamplePinsByManifestOnly() {
+        SyntheticSnapshot synthetic = SyntheticSnapshot.write(dir);
+
+        assertThat(Pins.REAL_SAMPLES).extracting(Pins::manifestSha256).doesNotHaveDuplicates();
+        assertThat(Pins.REAL_SAMPLES).allSatisfy(p -> assertThat(p.from()).isBefore(p.to()));
+        assertThatThrownBy(() -> Pins.realSampleFor(synthetic.snapshotDir)).hasMessage("SHA256_MISMATCH:manifest.json");
+        assertThatThrownBy(
+                        () -> FrozenRetailSample.load(synthetic.snapshotDir, synthetic.runDir, Pins.SCRUM77_20261204))
+                .hasMessage("SHA256_MISMATCH:manifest.json");
+    }
+
+    @Test
     @DisplayName("소매 원천 선언이 아니면 해시가 맞아도 거부한다")
     void refusesNonRetailSource() {
         SyntheticSnapshot synthetic =

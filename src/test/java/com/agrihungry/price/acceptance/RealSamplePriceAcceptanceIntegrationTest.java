@@ -15,7 +15,8 @@ import org.springframework.test.context.ActiveProfiles;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
- * 실제 고정 표본 {@code scrum39_20261130_market_v1}의 인수 재현(opt-in). 표본을 가진 사람이 자기 PC의 일회용 컨테이너에서만 돌린다. 표본은 git에 없고 재배포
+ * 실제 고정 표본({@link Pins#REAL_SAMPLES}: {@code scrum39_20261130_market_v1}, {@code scrum77_20261204_market_v1})의 인수 재현(opt-in).
+ * 표본은 {@code manifest.json} 해시로 고른다. 표본을 가진 사람이 자기 PC의 일회용 컨테이너에서만 돌린다. 표본은 git에 없고 재배포
  * 조건이 확인되지 않아 저장소·CI에 올리지 않으므로 CI에서는 <b>건너뛴다</b>. 표본 경로를 줬는데 Docker가 없으면 건너뛰지 않고 실패한다.
  *
  * <p>절차: {@code docs/verification/SCRUM-77-frozen-retail-price-acceptance.md}.
@@ -52,8 +53,8 @@ class RealSamplePriceAcceptanceIntegrationTest extends AbstractFrozenRetailPrice
         String runDir = System.getenv(RUN_DIR);
         FrozenRetailSample.require(runDir != null && !runDir.isBlank(), RUN_DIR + "_REQUIRED");
 
-        accept(
-                FrozenRetailSample.load(Path.of(System.getenv(SNAPSHOT_DIR)), Path.of(runDir), Pins.SCRUM39),
-                Pins.SCRUM39);
+        Path snapshotDir = Path.of(System.getenv(SNAPSHOT_DIR));
+        Pins pins = Pins.realSampleFor(snapshotDir);
+        accept(FrozenRetailSample.load(snapshotDir, Path.of(runDir), pins), pins);
     }
 }
