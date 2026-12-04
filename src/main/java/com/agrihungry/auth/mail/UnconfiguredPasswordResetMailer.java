@@ -1,9 +1,9 @@
 package com.agrihungry.auth.mail;
 
-import org.springframework.stereotype.Component;
-
-/** 기본 구현. 저장소의 배포 계약에 메일 발송 설정이 없어 운영 어댑터를 두지 않는다. 아무것도 보내거나 기록하지 않고 사용 불가로 닫는다. */
-@Component
+/**
+ * 기본 구현({@code app.password-reset.mail.enabled=false}). 공급자·발신 주소가 정해지기 전까지 운영 기본값이다. 아무것도 보내거나 기록하지 않고 사용 불가로
+ * 닫는다.
+ */
 public class UnconfiguredPasswordResetMailer implements PasswordResetMailer {
 
     @Override
