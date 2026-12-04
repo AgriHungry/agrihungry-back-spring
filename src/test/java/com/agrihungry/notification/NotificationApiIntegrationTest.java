@@ -692,7 +692,7 @@ class NotificationApiIntegrationTest {
     }
 
     @Test
-    @DisplayName("목록 SQL은 수신자·생성순 인덱스를 범위로 읽고 filesort가 없다")
+    @DisplayName("목록 SQL은 수신자·생성순 인덱스를 범위로 읽고 filesort가 없으며 actor·게시글·댓글은 PK eq_ref다")
     void listPlan_usesIndex() {
         for (int i = 0; i < 30; i++) {
             insertNotification(i % 2 == 0 ? alice : bob, carol, base.plusSeconds(i), null);
@@ -723,11 +723,24 @@ class NotificationApiIntegrationTest {
                     .orElseThrow();
             assertThat(actor.get("key")).isEqualTo("PRIMARY");
             assertThat(actor.get("type")).isEqualTo("eq_ref");
+            // 삭제 대상 판단(target:null)용 게시글·댓글도 행마다 PK 한 건씩만 찾는다(페이지당 쿼리 하나, N+1 없음).
+            for (String joined : List.of("p", "c")) {
+                Map<String, Object> target = plan.stream()
+                        .filter(r -> joined.equals(r.get("table")))
+                        .findFirst()
+                        .orElseThrow();
+                assertThat(target.get("key"))
+                        .as(joined + " cursor=" + hasCursor)
+                        .isEqualTo("PRIMARY");
+                assertThat(target.get("type"))
+                        .as(joined + " cursor=" + hasCursor)
+                        .isEqualTo("eq_ref");
+            }
         }
     }
 
     @Test
-    @DisplayName("탈퇴한 actor는 공개 표시 규칙으로 가리고 FOLLOW target의 memberId도 null, 삭제된 대상은 ID를 그대로 둔다(D15 미정)")
+    @DisplayName("탈퇴한 actor는 공개 표시 규칙으로 가리고 FOLLOW target의 memberId도 null(D15 가안), 삭제된 대상은 target:null(2026-12-04 결정)")
     void withdrawnActorAndDeletedTarget() throws Exception {
         long postId = insertPost(alice);
         createComment(postId, bobToken, "@alice1", List.of(alice));
@@ -743,7 +756,7 @@ class NotificationApiIntegrationTest {
                 .andExpect(jsonPath("$.content[0].actor.withdrawn").value(true))
                 .andExpect(jsonPath("$.content[0].target.type").value("MEMBER"))
                 .andExpect(jsonPath("$.content[0].target.memberId").value(nullValue()))
-                .andExpect(jsonPath("$.content[1].target.postId").value((int) postId))
+                .andExpect(NotificationAcceptanceCrossCheckIntegrationTest.targetIsNull("$.content[1]"))
                 .andExpect(jsonPath("$.content[1].message").value("탈퇴한 회원님이 댓글에서 회원님을 언급했어요."));
         fetch(URL + "/unread-count", aliceToken).andExpect(jsonPath("$.count").value(2));
     }

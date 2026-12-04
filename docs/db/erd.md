@@ -41,6 +41,7 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | 버전 | 파일 | 변화 |
 | --- | --- | --- |
 | 202612041000 | [create_profile_image_cleanup](../../src/main/resources/db/migration/V202612041000__create_profile_image_cleanup.sql) | `profile_image_cleanup` 생성(FK 없음, `object_key` UNIQUE). 규칙: [profile.md](profile.md) §6 |
+| 202612041500 | [add_notification_created_at_index](../../src/main/resources/db/migration/V202612041500__add_notification_created_at_index.sql) | `notification`에 `idx_notification_created_at_id` (created_at, id) 추가(보관 기간 정리 후보 조회, 데이터 변경 없음). 규칙: [notification.md](notification.md) §9 |
 
 ## 3. 테이블 목록
 

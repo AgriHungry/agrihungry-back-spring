@@ -29,7 +29,10 @@ import org.mockito.ArgumentCaptor;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
-/** DB 없이 검증하는 알림 규칙: 수신자 결정·중복 병합, 응답 형태(JSON), N-3 본문 검증. DB 경계는 {@link NotificationApiIntegrationTest}. */
+/**
+ * DB 없이 검증하는 알림 규칙: 수신자 결정·중복 병합, 응답 형태(JSON), 삭제 대상 target:null, N-4 기준 시각, N-3 본문 검증. DB 경계는 {@link
+ * NotificationApiIntegrationTest}·{@link NotificationApprovedPolicyIntegrationTest}.
+ */
 class NotificationUnitTest {
 
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 1, 15, 0);
@@ -99,8 +102,8 @@ class NotificationUnitTest {
     @Test
     @DisplayName("응답 JSON: API v2 §6 예시의 필드와 종류별 target 형태, 탈퇴 actor 가림")
     void responseJson() throws Exception {
-        Map<String, Object> mention = toJson(
-                new NotificationRow(900L, NotificationType.MENTION, 5L, "ACTIVE", "초보농부", null, 101L, 501L, null, NOW));
+        Map<String, Object> mention = toJson(new NotificationRow(
+                900L, NotificationType.MENTION, 5L, "ACTIVE", "초보농부", null, 101L, 501L, true, true, null, NOW));
         assertThat(mention)
                 .containsOnlyKeys("notificationId", "type", "actor", "target", "message", "read", "createdAt");
         assertThat(mention.get("notificationId")).isEqualTo(900);
@@ -112,18 +115,92 @@ class NotificationUnitTest {
         assertThat(mention.get("createdAt")).isEqualTo("2026-12-01T15:00:00+09:00");
 
         Map<String, Object> post = toJson(new NotificationRow(
-                1L, NotificationType.FOLLOWING_POST, 5L, "ACTIVE", "초보농부", "u", 101L, null, NOW, NOW));
+                1L, NotificationType.FOLLOWING_POST, 5L, "ACTIVE", "초보농부", "u", 101L, null, true, false, NOW, NOW));
         assertThat(post.get("target")).isEqualTo(Map.of("type", "POST", "postId", 101));
         assertThat(post.get("read")).isEqualTo(true);
 
-        Map<String, Object> follow = toJson(
-                new NotificationRow(2L, NotificationType.FOLLOW, 5L, "WITHDRAWN", "옛닉네임", "u", null, null, null, NOW));
+        Map<String, Object> follow = toJson(new NotificationRow(
+                2L, NotificationType.FOLLOW, 5L, "WITHDRAWN", "옛닉네임", "u", null, null, false, false, null, NOW));
         assertThat(follow.get("actor")).isEqualTo(actor(null, "탈퇴한 회원", true));
         Map<String, Object> memberTarget = new HashMap<>();
         memberTarget.put("type", "MEMBER");
         memberTarget.put("memberId", null);
         assertThat(follow.get("target")).isEqualTo(memberTarget);
         assertThat(follow.get("message")).isEqualTo("탈퇴한 회원님이 회원님을 팔로우했어요.");
+    }
+
+    @Test
+    @DisplayName("삭제 대상(2026-12-04 결정): 글·댓글이 삭제되면 target만 null, 글이 삭제되면 그 아래 댓글·언급도 null, 살아 있으면 그대로")
+    void deletedTarget_nullTargetMatrix() throws Exception {
+        record Case(
+                NotificationType type,
+                Long postId,
+                Long commentId,
+                boolean postLive,
+                boolean commentLive,
+                Object expected) {}
+        Map<String, Object> livePost = Map.of("type", "POST", "postId", 101);
+        Map<String, Object> liveComment = Map.of("type", "POST", "postId", 101, "commentId", 501);
+        Map<String, Object> liveMember = Map.of("type", "MEMBER", "memberId", 5);
+        List<Case> cases = List.of(
+                new Case(NotificationType.FOLLOWING_POST, 101L, null, true, false, livePost),
+                new Case(NotificationType.FOLLOWING_POST, 101L, null, false, false, null),
+                new Case(NotificationType.COMMENT, 101L, 501L, true, true, liveComment),
+                new Case(NotificationType.COMMENT, 101L, 501L, true, false, null),
+                new Case(NotificationType.COMMENT, 101L, 501L, false, true, null),
+                new Case(NotificationType.COMMENT, 101L, 501L, false, false, null),
+                new Case(NotificationType.MENTION, 101L, 501L, true, true, liveComment),
+                new Case(NotificationType.MENTION, 101L, 501L, true, false, null),
+                new Case(NotificationType.MENTION, 101L, 501L, false, true, null),
+                // FOLLOW는 게시글·댓글 대상이 아니다. 조인 결과(false)와 무관하게 MEMBER target을 유지한다.
+                new Case(NotificationType.FOLLOW, null, null, false, false, liveMember));
+        for (Case c : cases) {
+            Map<String, Object> body = toJson(new NotificationRow(
+                    1L,
+                    c.type(),
+                    5L,
+                    "ACTIVE",
+                    "초보농부",
+                    null,
+                    c.postId(),
+                    c.commentId(),
+                    c.postLive(),
+                    c.commentLive(),
+                    null,
+                    NOW));
+            assertThat(body).as("%s", c).containsKey("target");
+            assertThat(body.get("target")).as("%s", c).isEqualTo(c.expected());
+            // 알림 자체(종류·actor·문구·읽음)는 그대로다.
+            assertThat(body.get("type")).isEqualTo(c.type().name());
+            assertThat(body.get("actor")).isEqualTo(actor(5, "초보농부", false));
+            assertThat(body.get("read")).isEqualTo(false);
+        }
+
+        // 탈퇴 actor + 삭제된 대상: actor는 가리고 target은 null.
+        Map<String, Object> withdrawnDeleted = toJson(new NotificationRow(
+                3L, NotificationType.MENTION, 5L, "WITHDRAWN", "옛닉네임", "u", 101L, 501L, false, false, null, NOW));
+        assertThat(withdrawnDeleted.get("actor")).isEqualTo(actor(null, "탈퇴한 회원", true));
+        assertThat(withdrawnDeleted).containsEntry("target", null);
+    }
+
+    @Test
+    @DisplayName("N-4 기준 시각: 트랜잭션·연결보다 먼저 서버 시계로 한 번 잡아 그 값으로만 처리한다(클라이언트 값 없음)")
+    void markAllRead_usesServerReferenceTimeOnce() throws Exception {
+        java.time.Instant instant = java.time.Instant.parse("2026-12-04T06:00:00.123456789Z");
+        NotificationJdbcRepository repo = mock(NotificationJdbcRepository.class);
+        NotificationService service = new NotificationService(
+                repo, java.time.Clock.fixed(instant, com.agrihungry.global.config.JpaAuditingConfig.KST));
+        service.markAllRead(7L);
+        // KST 15:00:00.123456 — DATETIME(6)에 맞춰 마이크로초로 자른 값.
+        verify(repo).markAllRead(7L, LocalDateTime.of(2026, 12, 4, 15, 0, 0, 123_456_000));
+        // 메서드에 트랜잭션이 없어야 연결 대기 전에 기준 시각이 잡힌다.
+        assertThat(NotificationService.class
+                        .getMethod("markAllRead", long.class)
+                        .isAnnotationPresent(org.springframework.transaction.annotation.Transactional.class))
+                .isFalse();
+        assertThat(NotificationService.class.isAnnotationPresent(
+                        org.springframework.transaction.annotation.Transactional.class))
+                .isFalse();
     }
 
     @Test
