@@ -13,6 +13,11 @@ public interface ImageStorage {
     /** 객체 본문과 저장소가 알려 준 길이. */
     record StoredObject(InputStream body, long length) {}
 
+    /** 저장소가 설정돼 있는지. 아니면 삭제 작업자는 대기 항목을 건드리지 않고 남겨 둔다. */
+    default boolean configured() {
+        return true;
+    }
+
     void put(String key, byte[] bytes, String contentType);
 
     /** 앱 전달용 읽기. 없으면 빈 값. 호출자가 본문 스트림을 닫는다. 호출 전에 DB로 공개 대상인지 확인해야 한다. */

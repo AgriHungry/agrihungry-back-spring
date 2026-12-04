@@ -46,7 +46,10 @@
 
 - 마이그레이션 `V202612011800`: `member.profile_image_key`(서비스가 올린 객체 키, `utf8mb4_bin`). `profile_image_url`은 기존 읽기 경로용으로 같은 트랜잭션에서 함께 채운다. 키가 없는 기존 URL은 서비스 소유가 아니므로 저장소에서 지우지 않는다.
 - 누락·빈 파일과 허용되지 않은 시그니처는 400 `INVALID_IMAGE`로 응답한다. 파일 또는 multipart 한도 초과는 413 `IMAGE_TOO_LARGE`다. 현재 파일 상한은 D11 확정 전까지 20,000,000바이트다. 저장 Content-Type은 JPEG·PNG·WebP 시그니처로 판단한다.
-- 순서: 검증 → 활성 확인(401) → 트랜잭션 밖 업로드(새 키 `profile-images/{memberId}/{UUID}.{ext}`) → 회원 행 `FOR UPDATE`·활성 재확인·갱신 → 커밋 뒤 이전 객체 삭제. 본문 실패(롤백 확정)면 새 객체를 지우고, 커밋 단계 실패(결과 불명)면 지우지 않고 로그만 남긴다. 이전 객체 삭제 실패는 응답에 영향 없이 고아로 기록한다.
+- 순서: 검증 → 활성 확인(401) → 트랜잭션 밖 업로드(새 키 `profile-images/{memberId}/{UUID}.{ext}`) → 회원 행 `FOR UPDATE`·활성 재확인·갱신·**이전 객체 삭제 기록** → 커밋 뒤 이전 객체 삭제. 본문 실패(롤백 확정)면 새 객체를 지우고, 커밋 단계 실패(결과 불명)면 지우지 않고 로그만 남긴다. 이전 객체 삭제 실패는 응답에 영향 없이 기록이 남아 재시도된다.
+- 삭제 기록·재시도(API v2 §2, D11 실패 복구): 마이그레이션 `V202612041000`의 `profile_image_cleanup`. M-3 교체와 M-4 해제는 연결 해제와 기록 INSERT를 한 트랜잭션으로 커밋한다. 기록을 저장하지 못하면 해제도 커밋되지 않는다(500). 커밋 뒤 요청 스레드가 한 번 삭제해 성공하면 행을 지운다. 남은 행은 작업자(`ProfileImageCleanupScheduler`, 기본 켜짐, `app.image.cleanup.interval` 1분)가 `FOR UPDATE SKIP LOCKED`로 가져가 5분 임대하고 트랜잭션 밖에서 삭제한다. 실패하면 2^시도분(최대 6시간) 뒤 횟수 상한 없이 재시도하고 `last_error`에는 예외 클래스명만 남긴다. 삭제 직전에 그 회원의 현재 `profile_image_key`면 객체를 지우지 않고 행만 버린다. `IMAGE_STORAGE=none`이면 행을 건드리지 않고 남긴다. 서비스 소유 접두어(`profile-images/{memberId}/`) 밖의 키와 키 없는 기존 URL은 기록하지 않는다.
+- 기록 대상이 아닌 것: 업로드 보상 삭제 실패(롤백 확정)와 커밋 결과 불명으로 남는 **새** 객체, `V202612041000` 이전에 삭제에 실패해 남은 객체. 버킷을 바꾸면 남은 행의 삭제는 새 버킷에 가므로 이전 버킷 객체는 남는다.
+- M-6(미구현)은 이미지 해제 트랜잭션에서 `ProfileImageCleanup.schedule(memberId, key)`를 부르면 같은 기록·재시도를 쓴다.
 - 비공개 버킷 앱 전달(`app.image-delivery.base-url`): URL은 `{base}/api/v1/profile-images/{memberId}/{UUID}.{ext}`이며 활성 회원의 현재 이미지만 200이다. `profile_image_key`가 있는 기존 행은 모든 읽기 경로에서 이 URL로 내려가고(DB 변경 없음), 키가 없는 URL은 그대로다. 상세: `../deployment/SCRUM-32-private-bucket-delivery.md`.
 - 저장소 포트 `ImageStorage`(`app.image.storage`, env `IMAGE_STORAGE`). 업로드에는 `COMMUNITY_IMAGE_BASE_URL` 또는 `IMAGE_DELIVERY_BASE_URL`도 필요하다. URL을 만들 수 없거나 저장소가 미설정 또는 쓰기 실패 상태면 503 `IMAGE_STORAGE_UNAVAILABLE`로 응답한다.
   - `none`(모든 프로필 기본): 아무 데도 쓰지 않는다.
@@ -54,7 +57,7 @@
   - `r2`: 명시적으로 선택했을 때만. `R2_ACCOUNT_ID`·`R2_BUCKET`·`R2_ACCESS_KEY_ID`·`R2_SECRET_ACCESS_KEY`(선택 `R2_ENDPOINT`)가 모두 유효해야 기동한다. 검증은 바인딩이 아니라 빈 생성 시 하므로 기동 실패 로그에 비밀 값이 찍히지 않고, 설정 `toString`도 키를 가린다.
   - R2 어댑터(`R2ImageStorage`, AWS SDK for Java v2 BOM `aws-sdk.version`): 계정 엔드포인트 `https://<account>.r2.cloudflarestorage.com`, 리전 `auto`, path-style, chunked 인코딩 끔, 요청·응답 체크섬 `WHEN_REQUIRED`, 정적 자격 증명만(기본 자격 증명 체인 미사용). 판정한 Content-Type·Content-Length로 PutObject, 해제·교체 시 DeleteObject. 연결 5초·읽기 30초·시도 60초·전체 120초 제한(설정 가능). SDK 예외는 `ImageStorageException`(키·버킷만 기록). 컨텍스트 종료 시 SDK·HTTP 클라이언트를 닫는다. 생성 시 네트워크 호출 없음. 테스트는 가짜 HTTP 클라이언트로 요청 형태만 검증하며 실제 계정에 접속하지 않는다.
   - 버킷 생성·공개 도메인·CORS·수명주기 규칙 등 R2 쪽 준비는 이 코드 범위 밖이다.
-- 미결(D11): "20 MB" 바이트 환산(현재 두 해석의 공통 하한), 고아 객체 정리 주기·복구, 이미지 디코딩·EXIF 제거 여부. P-3·P-9(임시 게시글 이미지)와 P-4·P-5 새 첨부 연결은 임시 메타데이터·미리보기 접근 결정 전이라 구현하지 않았다.
+- 미결(D11): "20 MB" 바이트 환산(현재 두 해석의 공통 하한), 위 "기록 대상이 아닌 것"의 정리, 이미지 디코딩·EXIF 제거 여부. P-3·P-9(임시 게시글 이미지)와 P-4·P-5 새 첨부 연결은 임시 메타데이터·미리보기 접근 결정 전이라 구현하지 않았다.
 
 ## 5. 가안 (팀 확인 필요)
 

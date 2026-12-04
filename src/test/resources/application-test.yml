@@ -21,6 +21,9 @@ app:
   image:
     # 개발자 셸의 IMAGE_STORAGE·R2_* 값과 무관하게 테스트는 클라우드·디스크에 쓰지 않는다. 필요한 테스트는 가짜 저장소 빈을 쓴다.
     storage: none
+    # 프로필 객체 삭제 스케줄러는 끄고 작업을 직접 호출한다.
+    cleanup:
+      enabled: false
   image-delivery:
     # 개발자 셸의 IMAGE_DELIVERY_BASE_URL과 무관하게 기본 테스트는 앱 전달이 꺼져 있다. 필요한 테스트만 값을 직접 준다.
     base-url: ""

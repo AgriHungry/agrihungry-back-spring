@@ -37,6 +37,7 @@ class ProfileImageServiceTest {
     private final ProfileJdbcRepository profiles = mock(ProfileJdbcRepository.class);
     private final ImageStorage storage = mock(ImageStorage.class);
     private final TransactionTemplate tx = mock(TransactionTemplate.class);
+    private final ProfileImageCleanup cleanup = mock(ProfileImageCleanup.class);
     private final ImageUploadValidator validator =
             new ImageUploadValidator(new ImageProperties(1_000L, null, null, null));
 
@@ -86,7 +87,7 @@ class ProfileImageServiceTest {
     private ProfileImageService service(String baseUrl) {
         ProfileImageUrls urls =
                 new ProfileImageUrls(new ImageDeliveryProperties(null), new CommunityProperties(List.of(), baseUrl));
-        return new ProfileImageService(profiles, validator, storage, urls, tx, Clock.systemUTC());
+        return new ProfileImageService(profiles, validator, storage, cleanup, urls, tx, Clock.systemUTC());
     }
 
     private static MockMultipartFile png() {

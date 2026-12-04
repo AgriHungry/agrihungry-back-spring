@@ -27,6 +27,9 @@ VALUES
 INSERT INTO post_image_cleanup (id, object_key, reason, attempts, next_attempt_at, last_error, created_at)
 VALUES (401, 'synthetic/cancelled.png', 'CANCELLED', 0, '2026-01-02 03:04:05.000000', NULL, '2026-01-02 03:04:05.000000');
 
+INSERT INTO profile_image_cleanup (id, member_id, object_key, attempts, next_attempt_at, last_error, created_at)
+VALUES (501, 103, 'profile-images/103/synthetic-Detached.png', 2, '2026-01-02 03:08:05.000000', 'SyntheticError', '2026-01-02 03:04:05.000000');
+
 INSERT INTO comment (id, post_id, member_id, content, deleted_at, created_at, updated_at)
 VALUES
     (501, 201, 102, '합성 댓글', NULL, '2026-01-02 04:00:00.000000', '2026-01-02 04:00:00.000000'),

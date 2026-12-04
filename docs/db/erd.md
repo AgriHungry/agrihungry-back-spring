@@ -7,7 +7,8 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | 기준 commit | `dev` [`5207747c1b821cfe234a1f8342fd6889304d7639`](https://github.com/AgriHungry/agrihungry-back-spring/tree/5207747c1b821cfe234a1f8342fd6889304d7639) (2026-12-03 `git ls-remote`로 원격 `dev`와 같음을 확인, 그 커밋의 [push CI](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/47067834765) 성공) |
 | 원본의 우선순위 | 스키마의 원본은 [`src/main/resources/db/migration`](../../src/main/resources/db/migration)이다. 이 문서는 거기서 만든 통합 ERD이며, 어긋나면 마이그레이션이 맞다 |
 | 확인 방법 | 마이그레이션 10개를 버전 순서로 새 MySQL 8.4.13 컨테이너에 적용하고 `information_schema`를 읽었다(§9). 컬럼 상세(§5)와 인덱스·FK 표(§6.1·§6.2)는 그 결과에서 만들었다 |
-| 규모 | 애플리케이션 테이블 **19**개, 컬럼 159개, FK **27**개, PK 밖 UNIQUE 21개, 비유일 인덱스 28개, CHECK 33개, 생성 컬럼 4개. 트리거·뷰·저장 루틴 0개 |
+| 규모 | 애플리케이션 테이블 **20**개, 컬럼 166개, FK **27**개, PK 밖 UNIQUE 22개, 비유일 인덱스 29개, CHECK 34개, 생성 컬럼 4개. 트리거·뷰·저장 루틴 0개 |
+| 기준 commit 뒤의 추가 | `V202612041000`(`profile_image_cleanup`, SCRUM-38 선행 작업)을 반영했다. 위 기준 commit과 그 CI에는 없는 마이그레이션이다. 개수는 §9를 11개 마이그레이션으로 다시 실행해 확인했다(2026-12-04) |
 
 설계 이유와 서비스 규칙은 도메인 문서에 있다: [회원·인증](member-auth.md) · [커뮤니티](community.md) · [게시글 이미지](post-image.md) · [팔로우](follow.md) · [프로필 통계](profile.md) · [알림](notification.md) · [가격](price.md).
 
@@ -15,7 +16,7 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 
 | 구분 | 내용 |
 | --- | --- |
-| 포함 | 위 commit의 Flyway가 만드는 애플리케이션 테이블 19개와 그 제약 |
+| 포함 | 위 commit의 Flyway와 `V202612041000`이 만드는 애플리케이션 테이블 20개와 그 제약 |
 | Flyway 메타 테이블 | `flyway_schema_history`는 Flyway가 자동으로 만드는 이력 테이블이라 ERD에서 뺐다. §9는 SQL을 직접 적용하므로 그 테이블이 생기지 않는다 |
 | DB 테이블 아님 | Redis 키, 객체 저장소(R2·로컬 디렉터리) 객체, 설정 기반 품목 목록(`app.community.items`), FE mock(§8) |
 | 미병합 | 열린 PR은 [#16](https://github.com/AgriHungry/agrihungry-back-spring/pull/16)(가격 조회 API, Draft, head `d99c713`) 하나이며 마이그레이션을 추가하지 않는다. 원격 브랜치 중 `dev`에 없는 마이그레이션을 추가하는 것은 없었다(2026-12-03) |
@@ -35,6 +36,7 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | 202612011800 | [add_member_profile_image_key](../../src/main/resources/db/migration/V202612011800__add_member_profile_image_key.sql) | `member.profile_image_key` 추가 |
 | 202612021000 | [post_image_lifecycle](../../src/main/resources/db/migration/V202612021000__post_image_lifecycle.sql) | `post_image`에 `member_id`·`storage`·`content_type`·`byte_size`·`expires_at` 추가, `post_id`·`position` NULL 허용, FK·CHECK·인덱스 추가. `post_image_cleanup` 생성 |
 | 202612031000 | [add_signup_consent_document_version](../../src/main/resources/db/migration/V202612031000__add_signup_consent_document_version.sql) | `member_signup_consent.document_version` 추가 |
+| 202612041000 | [create_profile_image_cleanup](../../src/main/resources/db/migration/V202612041000__create_profile_image_cleanup.sql) | `profile_image_cleanup` 생성 |
 
 ## 3. 테이블 목록
 
@@ -61,6 +63,7 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | 17 | 가격 | `price_daily_actual_market` | 202612011700 | 〃 |
 | 18 | 가격 | `price_prediction_batch` | 202612011700 | 〃 |
 | 19 | 가격 | `price_prediction_result` | 202612011700 | 〃 |
+| 20 | 회원 | `profile_image_cleanup` | 202612041000 | 읽기·쓰기(M-3·M-4 기록, 삭제 작업자) |
 
 ‘생성(변경)’은 §2의 마이그레이션 버전이다. 가격 테이블의 쓰기 주체는 ML 배치로 설계되어 있다([price.md](price.md) §7).
 
@@ -96,6 +99,7 @@ erDiagram
 
     follow |o..o{ notification : "논리: FOLLOW source_id"
     post_image |o..o| post_image_cleanup : "논리: object_key"
+    member |o..o{ profile_image_cleanup : "논리: member_id"
 
     price_region ||--o{ price_source_market : "fk_price_source_market_region"
     price_region ||--o{ price_daily_actual : "fk_price_daily_actual_region"
@@ -132,6 +136,15 @@ erDiagram
         VARCHAR(12) active_nickname UK "NULL · 생성 컬럼"
         DATETIME(6) created_at
         DATETIME(6) updated_at
+    }
+    profile_image_cleanup {
+        BIGINT id PK
+        BIGINT member_id "FK 없음(논리 참조)"
+        VARCHAR(512) object_key UK "utf8mb4_bin"
+        INT attempts
+        DATETIME(6) next_attempt_at
+        VARCHAR(255) last_error "NULL"
+        DATETIME(6) created_at
     }
     social_account {
         BIGINT id PK
@@ -375,6 +388,7 @@ UNIQUE는 값의 중복을 막는 제약이고, 비유일 인덱스는 조회용
 | 테이블 | PK | UNIQUE | 비유일 인덱스 |
 | --- | --- | --- | --- |
 | `member` | (id) | `uk_member_active_email` (active_email)<br>`uk_member_active_nickname` (active_nickname) | — |
+| `profile_image_cleanup` | (id) | `uk_profile_image_cleanup_object_key` (object_key) | `idx_profile_image_cleanup_next_attempt_at` (next_attempt_at) |
 | `social_account` | (id) | `uk_social_account_provider_active_subject` (provider, active_subject) | `idx_social_account_member_id` (member_id) |
 | `member_signup_consent` | (member_id) | — | — |
 | `post` | (id) | — | `idx_post_category_created_at_id` (category, created_at, id)<br>`idx_post_created_at_id` (created_at, id)<br>`idx_post_item_id_created_at_id` (item_id, created_at, id)<br>`idx_post_member_id_created_at_id` (member_id, created_at, id) |
@@ -394,12 +408,13 @@ UNIQUE는 값의 중복을 막는 제약이고, 비유일 인덱스는 조회용
 | `price_prediction_batch` | (id) | `uk_price_prediction_batch_batch_key` (batch_key) | `idx_price_prediction_batch_status_base_date_generated_at` (status, base_date, generated_at, id) |
 | `price_prediction_result` | (id) | `uk_price_prediction_result_batch_item_region_target_interval` (batch_id, item_id, region_id, target_date, prediction_interval) | `idx_price_prediction_result_item_region_interval_batch` (item_id, region_id, prediction_interval, batch_id)<br>`idx_price_prediction_result_region_id` (region_id) |
 
-### 6.3 CHECK (33)
+### 6.3 CHECK (34)
 
 | 테이블 | CHECK | 의미 |
 | --- | --- | --- |
 | `member` | `ck_member_role` | `role`은 USER·ADMIN |
 | `member` | `ck_member_status` | ACTIVE ↔ `withdrawn_at` NULL, WITHDRAWN ↔ 값 있음 |
+| `profile_image_cleanup` | `ck_profile_image_cleanup_attempts` | `attempts` ≥ 0 |
 | `social_account` | `ck_social_account_provider` | `provider`는 GOOGLE·NAVER |
 | `member_signup_consent` | `ck_member_signup_consent_marketing` | 마케팅 동의는 0·1 |
 | `member_signup_consent` | `ck_member_signup_consent_required` | 약관·개인정보 동의는 1 |
@@ -452,6 +467,7 @@ DB `DEFAULT`는 `member.auth_version = 0`, `post_image.storage = 'LEGACY_PUBLIC'
 | `notification.source_id` → `post.id`·`comment.id` | CHECK가 `source_id = post_id`(FOLLOWING_POST) 또는 `= comment_id`(COMMENT·MENTION)를 강제 | 같은 값의 `post_id`·`comment_id`에 FK가 있어 간접 보장 |
 | `notification.post_id` = 그 `comment`의 `post_id` | 두 FK는 각각 존재 | 두 값의 일치는 서비스가 보장 |
 | `post_image_cleanup.object_key` ↔ `post_image.object_key` | 각 테이블의 UNIQUE | 삭제 작업자가 참조 행이 없는지 다시 확인한 뒤 객체를 지운다 |
+| `profile_image_cleanup.member_id`·`object_key` ↔ `member.id`·`profile_image_key` | `uk_profile_image_cleanup_object_key`만 | 삭제 직전에 그 회원의 현재 키가 아닌지 서비스가 확인한다. 회원 행 파기(D25) 뒤에도 기록이 남도록 FK를 두지 않는다 |
 | `post_image.member_id` ↔ 첨부된 `post.member_id` | 두 FK는 각각 존재 | 본인 업로드만 새로 첨부하도록 서비스가 보장 |
 | `price_daily_actual.valid_market_count` = 그 실측의 `price_daily_actual_market` 행 수 | 복합 FK(지역 일치)만 | 적재기(ML) 책임 |
 | 실측 ↔ 예측 비교 | 둘 다 `region_id`·`item_id` FK. 서로를 참조하는 FK는 없음 | 조회 쿼리에서 결합 |
@@ -467,7 +483,7 @@ DB `DEFAULT`는 `member.auth_version = 0`, `post_image.storage = 'LEGACY_PUBLIC'
 | Redis 세션 | `auth:session:{sid}`, `auth:session:{sid}:used`, `auth:member:{memberId}:sessions` | 세션·사용한 refresh 해시·회원별 세션 목록. 최대 refresh 수명([member-auth.md](member-auth.md) §2) |
 | Redis 요청 제한 | `auth:rl:login:*`, `auth:rl:password:*`, `auth:rl:availability:*`, `auth:rl:reset:*` | 고정 창 카운터·재전송 간격(1분~1시간) |
 | Redis 비밀번호 재설정 | `auth:pwreset:code:*`, `auth:pwreset:proof:*` | 코드(유효 5분)·증명(10분) |
-| 객체 저장소(R2, 로컬 개발은 디렉터리) | `profile-images/{memberId}/…`, `post-images/…` | 이미지 바이트. 메타데이터는 `member`·`post_image`·`post_image_cleanup` |
+| 객체 저장소(R2, 로컬 개발은 디렉터리) | `profile-images/{memberId}/…`, `post-images/…` | 이미지 바이트. 메타데이터는 `member`·`post_image`·`post_image_cleanup`, 해제한 프로필 객체의 삭제 대기는 `profile_image_cleanup` |
 | 애플리케이션 설정 | `app.community.items[n].id/name` | 게시글 품목 태그 목록(기본 빈 목록) |
 
 ## 9. 재현
@@ -502,7 +518,7 @@ Q "SELECT constraint_name,check_clause FROM information_schema.check_constraints
 docker rm -f -v $NAME
 ```
 
-기대 개수: `19 / 159 / 27 / 21 / 28 / 33 / 4`.
+기대 개수: `20 / 166 / 27 / 22 / 29 / 34 / 4`.
 
 Flyway를 통한 적용과 제약 동작은 저장소의 스키마 테스트(`*SchemaTest`, Testcontainers MySQL 8.4)가 다루며 위 CI에서 실행된다. 이 문서를 만들 때 로컬에서 Maven 테스트를 다시 돌리지는 않았다.
 

@@ -1,12 +1,12 @@
 package com.agrihungry.post.service;
 
+import com.agrihungry.image.CleanupRetryPolicy;
 import com.agrihungry.image.storage.PostImageStorage;
 import com.agrihungry.post.repository.PostImageJdbcRepository;
 import com.agrihungry.post.repository.PostImageJdbcRepository.CleanupClaim;
 import com.agrihungry.post.repository.PostImageJdbcRepository.CleanupReason;
 import com.agrihungry.post.repository.PostJdbcRepository.ImageRow;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -31,9 +31,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Component
 @RequiredArgsConstructor
 public class PostImageMaintenance {
-
-    static final Duration LEASE = Duration.ofMinutes(5);
-    static final Duration MAX_BACKOFF = Duration.ofHours(6);
 
     private final PostImageJdbcRepository images;
     private final PostImageStorage storage;
@@ -68,7 +65,7 @@ public class PostImageMaintenance {
                     images.deleteCleanup(due.id());
                     continue;
                 }
-                images.claimCleanup(due.id(), now.plus(LEASE));
+                images.claimCleanup(due.id(), now.plus(CleanupRetryPolicy.LEASE));
                 out.add(new CleanupClaim(due.id(), due.objectKey(), due.attempts() + 1));
             }
             return out;
@@ -93,15 +90,12 @@ public class PostImageMaintenance {
         return deleted;
     }
 
-    static Duration backoff(int attempts) {
-        Duration delay = Duration.ofMinutes(1L << Math.min(Math.max(attempts, 0), 9));
-        return delay.compareTo(MAX_BACKOFF) > 0 ? MAX_BACKOFF : delay;
-    }
-
     private void recordFailure(CleanupClaim claim, RuntimeException e) {
         try {
             tx.executeWithoutResult(status -> images.recordCleanupFailure(
-                    claim.id(), e.getClass().getSimpleName(), now().plus(backoff(claim.attempts()))));
+                    claim.id(),
+                    e.getClass().getSimpleName(),
+                    now().plus(CleanupRetryPolicy.backoff(claim.attempts()))));
         } catch (RuntimeException ignored) {
             log.warn("could not record cleanup failure; lease expiry will retry. id={}", claim.id());
         }
