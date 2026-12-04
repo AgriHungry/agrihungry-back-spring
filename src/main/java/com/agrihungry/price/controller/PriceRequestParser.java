@@ -11,12 +11,12 @@ import java.util.List;
 import java.util.regex.Pattern;
 
 /**
- * I-1~I-3 쿼리 파라미터 검증. 오류는 필드마다 모아 400 {@code INVALID_INPUT}의 {@code errors}로 한 번에 돌려준다(누락 field가 남도록 수동 검증).
+ * I-1~I-4 쿼리 파라미터 검증. 오류는 필드마다 모아 400 {@code INVALID_INPUT}의 {@code errors}로 한 번에 돌려준다(누락 field가 남도록 수동 검증).
  *
  * <ul>
  *   <li>{@code region}: 필수, 공백만 있는 값은 누락과 같다. 값은 다듬지 않고 그대로 카탈로그와 정확 일치로 찾는다(없으면 404).
  *   <li>{@code itemId}: 양의 정수(10진 숫자만, 부호·공백·소수점 없음).
- *   <li>{@code from}·{@code to}: {@code YYYY-MM-DD} 실제 달력 날짜. 양끝 포함, {@code from ≤ to}.
+ *   <li>{@code from}·{@code to}: {@code YYYY-MM-DD} 실제 달력 날짜. 양끝 포함, {@code from ≤ to}. I-3은 필수, I-4는 함께 지정하거나 함께 생략(빈 값은 생략과 같다).
  *   <li>기간 길이: {@code to ≤ from + 4년}. API v2의 "과거 보관 범위 4년 이내 기준안"을 <b>요청 기간 길이</b>로 해석한 BE 제안이다(시작일이 오늘 기준
  *       4년 안이어야 한다는 해석은 적용하지 않음).
  * </ul>
@@ -33,6 +33,9 @@ final class PriceRequestParser {
 
     record SeriesQuery(String region, long itemId, LocalDate from, LocalDate to) {}
 
+    /** {@code from}·{@code to}는 둘 다 값이 있거나 둘 다 {@code null}. */
+    record PredictionQuery(String region, long itemId, LocalDate from, LocalDate to) {}
+
     static String region(String region) {
         List<FieldErrorDetail> errors = new ArrayList<>();
         String value = requireRegion(region, errors);
@@ -46,6 +49,32 @@ final class PriceRequestParser {
         String regionCode = requireRegion(region, errors);
         LocalDate start = date("from", from, errors);
         LocalDate end = date("to", to, errors);
+        checkRange(start, end, errors);
+        throwIfAny(errors);
+        return new SeriesQuery(regionCode, item, start, end);
+    }
+
+    static PredictionQuery predictions(String itemId, String region, String from, String to) {
+        List<FieldErrorDetail> errors = new ArrayList<>();
+        Long item = itemId(itemId, errors);
+        String regionCode = requireRegion(region, errors);
+        LocalDate start = null;
+        LocalDate end = null;
+        // 한쪽만 있으면 없는 쪽이 "필수" 오류가 된다.
+        if (!isAbsent(from) || !isAbsent(to)) {
+            start = date("from", from, errors);
+            end = date("to", to, errors);
+            checkRange(start, end, errors);
+        }
+        throwIfAny(errors);
+        return new PredictionQuery(regionCode, item, start, end);
+    }
+
+    private static boolean isAbsent(String raw) {
+        return raw == null || raw.isBlank();
+    }
+
+    private static void checkRange(LocalDate start, LocalDate end, List<FieldErrorDetail> errors) {
         if (start != null && end != null) {
             if (start.isAfter(end)) {
                 errors.add(new FieldErrorDetail("from", "from은 to보다 늦을 수 없습니다."));
@@ -53,8 +82,6 @@ final class PriceRequestParser {
                 errors.add(new FieldErrorDetail("to", "조회 기간은 최대 " + MAX_RANGE_YEARS + "년입니다."));
             }
         }
-        throwIfAny(errors);
-        return new SeriesQuery(regionCode, item, start, end);
     }
 
     private static String requireRegion(String region, List<FieldErrorDetail> errors) {

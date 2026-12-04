@@ -1,5 +1,6 @@
 package com.agrihungry.price.service;
 
+import com.agrihungry.global.config.JpaAuditingConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.price.config.PriceReadApiGate;
@@ -13,6 +14,8 @@ import com.agrihungry.price.dto.PriceResponses.ItemRef;
 import com.agrihungry.price.dto.PriceResponses.Latest;
 import com.agrihungry.price.dto.PriceResponses.LatestItem;
 import com.agrihungry.price.dto.PriceResponses.LatestPriceOverview;
+import com.agrihungry.price.dto.PriceResponses.Prediction;
+import com.agrihungry.price.dto.PriceResponses.PredictionSeries;
 import com.agrihungry.price.dto.PriceResponses.PriceRegion;
 import com.agrihungry.price.dto.PriceResponses.PriceSeries;
 import com.agrihungry.price.repository.PriceActualJdbcRepository;
@@ -20,6 +23,8 @@ import com.agrihungry.price.repository.PriceActualJdbcRepository.ActualRow;
 import com.agrihungry.price.repository.PriceCatalogJdbcRepository;
 import com.agrihungry.price.repository.PriceCatalogJdbcRepository.ItemRow;
 import com.agrihungry.price.repository.PriceCatalogJdbcRepository.RegionRow;
+import com.agrihungry.price.repository.PricePredictionJdbcRepository;
+import com.agrihungry.price.repository.PricePredictionJdbcRepository.BatchRow;
 import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
@@ -34,8 +39,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 실측 가격 조회(W27 SCRUM-41, I-0~I-3). 읽기 전용이며 한 요청의 조회는 한 읽기 트랜잭션(InnoDB 일관 스냅샷)에서 한다. 그래서 I-2의 기준일과 품목 행, I-3의
- * {@code latest}와 {@code prices}가 적재 도중 서로 다른 시점을 보지 않는다.
+ * 가격 조회(W27 SCRUM-41 실측 I-0~I-3, W32 SCRUM-46 예측 I-4). 읽기 전용이며 한 요청의 조회는 한 읽기 트랜잭션(InnoDB 일관 스냅샷)에서 한다. 그래서 I-2의 기준일과 품목 행, I-3의
+ * {@code latest}와 {@code prices}, I-4의 배치와 예측점이 적재 도중 서로 다른 시점을 보지 않는다.
  *
  * <p>{@link PriceReadApiGate}가 켜졌을 때만 빈으로 등록된다(기본 꺼짐, 개발·테스트 전용).
  *
@@ -57,6 +62,7 @@ public class PriceQueryService {
 
     private final PriceCatalogJdbcRepository catalog;
     private final PriceActualJdbcRepository actuals;
+    private final PricePredictionJdbcRepository predictionRows;
     private final RegionItemAvailability availability;
     private final PriceReadApiGate gate;
 
@@ -118,12 +124,7 @@ public class PriceQueryService {
     /** I-3. 지역 → 품목 → 조합 순으로 검사한다(지역·품목이 모두 없으면 {@code REGION_NOT_FOUND}). */
     public PriceSeries series(String regionCode, long itemId, LocalDate from, LocalDate to) {
         RegionRow region = activeRegion(regionCode);
-        ItemRow item = catalog.findItem(itemId)
-                .filter(ItemRow::active)
-                .orElseThrow(() -> new BusinessException(ErrorCode.ITEM_NOT_FOUND));
-        if (!availability.isAvailable(region, item)) {
-            throw new BusinessException(ErrorCode.ITEM_NOT_AVAILABLE_IN_REGION);
-        }
+        ItemRow item = offeredItem(region, itemId);
         Latest latest = actuals.latest(region.id(), item.id())
                 .map(row -> Latest.of(row.date(), PriceDisplay.price(row.price()), row.status(), compare(region, row)))
                 .orElse(null);
@@ -140,6 +141,49 @@ public class PriceQueryService {
                 null,
                 latest,
                 prices);
+    }
+
+    /**
+     * I-4. 지역·품목·조합 검사는 I-3과 같다. 설정한 간격 라벨의 결과가 있는 최신 {@code SUCCEEDED} 배치 하나(W7)만 읽고 배치를 섞지 않는다. 그런 배치가
+     * 없으면 배치 필드는 모두 {@code null}이고, 배치는 있으나 요청 기간에 점이 없으면 배치 필드는 채우고 {@code available:false}다.
+     *
+     * @param from {@code to}와 함께 {@code null}이면 배치의 점 전부
+     */
+    public PredictionSeries predictions(String regionCode, long itemId, LocalDate from, LocalDate to) {
+        RegionRow region = activeRegion(regionCode);
+        ItemRow item = offeredItem(region, itemId);
+        String interval = gate.predictionInterval();
+        Optional<BatchRow> batch = predictionRows.latestSucceededBatch(region.id(), item.id(), interval);
+        // 구간은 검증된 산출 근거가 없어 저장값과 무관하게 null이다(price.md §6.2).
+        List<Prediction> points = batch.map(b ->
+                        predictionRows.points(b.id(), region.id(), item.id(), interval, from, to).stream()
+                                .map(p -> new Prediction(p.targetDate(), PriceDisplay.price(p.price()), null, null))
+                                .toList())
+                .orElse(List.of());
+        return new PredictionSeries(
+                ref(item),
+                region.regionCode(),
+                item.unit(),
+                gate.dataOrigin().source(),
+                PriceResponses.PRICE_TYPE,
+                PriceResponses.CURRENCY,
+                !points.isEmpty(),
+                batch.map(BatchRow::baseDate).orElse(null),
+                batch.map(b -> b.generatedAt().atZone(JpaAuditingConfig.KST).toOffsetDateTime())
+                        .orElse(null),
+                batch.map(BatchRow::modelVersion).orElse(null),
+                batch.map(b -> interval).orElse(null),
+                points);
+    }
+
+    private ItemRow offeredItem(RegionRow region, long itemId) {
+        ItemRow item = catalog.findItem(itemId)
+                .filter(ItemRow::active)
+                .orElseThrow(() -> new BusinessException(ErrorCode.ITEM_NOT_FOUND));
+        if (!availability.isAvailable(region, item)) {
+            throw new BusinessException(ErrorCode.ITEM_NOT_AVAILABLE_IN_REGION);
+        }
+        return item;
     }
 
     private RegionRow activeRegion(String regionCode) {

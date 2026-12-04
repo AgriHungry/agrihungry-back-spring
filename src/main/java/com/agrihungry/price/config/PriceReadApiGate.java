@@ -8,7 +8,7 @@ import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
 
 /**
- * 가격 조회 API(I-0~I-3) 활성화 스위치. <b>기본은 꺼짐</b>이며 개발·테스트 전용 opt-in이다.
+ * 가격 조회 API(I-0~I-4) 활성화 스위치. <b>기본은 꺼짐</b>이며 개발·테스트 전용 opt-in이다.
  *
  * <p>현재 구현은 팀이 아직 확정하지 않은 운영 조합 목록·세부 매핑에 대해 설정으로 주입한 개발·테스트 전용 허용 목록
  * ({@code ConfiguredRegionItemAvailability}, 기본 빈 목록)에 기대고 있어 일반 공개 API로 내보낼 수 없다({@code docs/price/price-read-api.md} 0장). 켜도 계약 공백이 풀리지 않는다 — 격리된 개발·테스트에서 부분 구현을 검토할 수
@@ -21,6 +21,9 @@ import org.springframework.core.env.Profiles;
  *   <li>{@code true}는 {@code local} 또는 {@code test} 프로필이 활성이고 {@code prod} 프로필이 비활성일 때만 허용한다. 아니면 기동 실패.
  *   <li>{@code true}면 {@value #DATA_ORIGIN_PROPERTY}({@code kamis}·{@code synthetic})가 필수다. 응답 {@code source}가 이 선언을 따르며 기본값은 없다.
  *       꺼져 있으면 읽지 않는다.
+ *   <li>{@value #PREDICTION_INTERVAL_PROPERTY}는 선택이며 I-4가 노출할 {@code prediction_interval} 라벨 하나다(<b>잠정, ML 확정 대기</b>). 켜진 상태에서
+ *       값이 없거나 {@code false}면 I-4 조회 컨트롤러를 만들지 않고 {@code PricePredictionDisabledController}가 503 {@code PRICE_API_UNAVAILABLE}로 응답하며(잠정) I-0~I-3은 그대로다. 저장할 수 없는 모양(빈 값·앞뒤 공백·20자 초과·제어 문자)은 기동 실패.
+ *       기본값은 없다. 꺼져 있으면 읽지 않는다.
  * </ul>
  */
 @Configuration(proxyBeanMethods = false)
@@ -30,13 +33,22 @@ public class PriceReadApiGate {
 
     public static final String DATA_ORIGIN_PROPERTY = "app.price.read-api.data-origin";
 
+    public static final String PREDICTION_INTERVAL_PROPERTY = "app.price.read-api.prediction-interval";
+
+    /** {@code price_prediction_result.prediction_interval} 컬럼 길이. */
+    private static final int MAX_INTERVAL_LENGTH = 20;
+
     static final Set<String> ALLOWED_PROFILES = Set.of("local", "test");
 
     /** 꺼져 있으면 {@code null}. */
     private final PriceDataOrigin dataOrigin;
 
+    /** 꺼져 있거나 I-4 간격 라벨을 지정하지 않았으면 {@code null}. */
+    private final String predictionInterval;
+
     public PriceReadApiGate(Environment environment) {
         PriceDataOrigin declared = null;
+        String interval = null;
         if (isEnabled(environment)) {
             if (environment.matchesProfiles("prod")
                     || !environment.acceptsProfiles(Profiles.of(ALLOWED_PROFILES.toArray(String[]::new)))) {
@@ -45,8 +57,33 @@ public class PriceReadApiGate {
                                 + "=true는 개발·테스트 전용입니다(local 또는 test 프로필, prod 제외). 가격 조회 API 계약 공백이 남아 있어 그 밖의 환경에서 켤 수 없습니다.");
             }
             declared = PriceDataOrigin.fromConfig(DATA_ORIGIN_PROPERTY, environment.getProperty(DATA_ORIGIN_PROPERTY));
+            interval = interval(environment.getProperty(PREDICTION_INTERVAL_PROPERTY));
         }
         this.dataOrigin = declared;
+        this.predictionInterval = interval;
+    }
+
+    /** I-4가 노출할 간격 라벨. 저장값과 정확히(대소문자 구분) 비교한다. 지정하지 않았으면 I-4 조회 컨트롤러가 없으므로 부를 곳이 없다. */
+    public String predictionInterval() {
+        if (predictionInterval == null) {
+            throw new IllegalStateException(PREDICTION_INTERVAL_PROPERTY + " 선언이 없습니다.");
+        }
+        return predictionInterval;
+    }
+
+    /** 없거나 {@code false}는 미지정({@code @ConditionalOnProperty}의 판정과 같다). */
+    private static String interval(String raw) {
+        if (raw == null || raw.equalsIgnoreCase("false")) {
+            return null;
+        }
+        if (raw.isEmpty()
+                || !raw.equals(raw.strip())
+                || raw.codePointCount(0, raw.length()) > MAX_INTERVAL_LENGTH
+                || raw.codePoints().anyMatch(Character::isISOControl)) {
+            throw new IllegalStateException(PREDICTION_INTERVAL_PROPERTY + "는 앞뒤 공백 없는 1~" + MAX_INTERVAL_LENGTH
+                    + "자 라벨이어야 합니다: '" + raw + "'");
+        }
+        return raw;
     }
 
     /** 켜진 API가 응답에 쓸 자료 출처 선언. 꺼져 있으면 쓸 곳이 없으므로 실패한다. */

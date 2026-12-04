@@ -489,7 +489,7 @@ class PriceLoadIntegrationTest extends AbstractFrozenRetailPriceAcceptance {
                 String.class);
     }
 
-    /** {@code docs/db/price.md} §6.3(W7)의 선택 쿼리. BE에는 아직 예측 조회 API(I-4)가 없다. */
+    /** {@code docs/db/price.md} §6.3(W7)의 선택 쿼리. I-4 자체의 선택은 PricePredictionApiIntegrationTest가 본다. */
     private List<Long> latestSucceededBatch() {
         return jdbc.queryForList(
                 "SELECT b.id FROM price_prediction_batch b WHERE b.status = 'SUCCEEDED'"
