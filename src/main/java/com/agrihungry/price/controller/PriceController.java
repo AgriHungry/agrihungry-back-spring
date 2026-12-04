@@ -39,7 +39,9 @@ public class PriceController {
 
     /**
      * I-1. {@code region} 지정 시 지역별 카탈로그, 생략 시 활성 제공 지역들의 활성 품목 합집합(중복 없이 itemId 오름차순). 값은 {@code price_item.id}(공통 숫자
-     * itemId 방향, Notion 승인)이며 게시글 태그의 {@code app.community.items}와의 이전·정합은 이 변경 범위 밖이다. 제공 조합은
+     * itemId 방향, Notion 승인)이며 게시글 태그는
+     * 기본 {@code app.community.items}를 쓰고 {@code app.community.item-source=price-catalog}일 때만 지역 미지정 합집합과 같은 품목을 받는다(잠정).
+     * 제공 조합은
      * {@link com.agrihungry.price.service.RegionItemAvailability}가 정한다.
      */
     @GetMapping("/items")

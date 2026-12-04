@@ -80,6 +80,8 @@ Remove-Item Env:PRICE_ACCEPTANCE_SNAPSHOT_DIR, Env:PRICE_ACCEPTANCE_RUN_DIR
 
 **실행하지 않은 것:** 전체 `./mvnw verify`, 다른 가격 통합 테스트, GitHub CI(푸시하지 않음), 모바일 폭, 회원가입 화면을 거친 가입(가입은 API로 함), 운영·HTTPS 통합 환경. 이 결과는 **로컬 격리 리허설**이며 실제 소매가 통합 시연 완료가 아니다.
 
+**B2 후속(SCRUM-41, 이 리허설 이후):** 위 404의 해결 경로로 `app.community.item-source=price-catalog`(환경 변수 `APP_COMMUNITY_ITEMSOURCE`, `app.community.items`는 비움, 가격 조회 API 켜짐, `local`·`test` 전용)를 추가했다. 규칙은 `docs/price/price-read-api.md` 7장(**잠정**). 합성 데이터의 `PostPriceCatalogIntegrationTest`로만 확인했다. **미검증:** 이 최근 표본·`PriceDemoServer`·FE 화면에서 이 설정으로 게시글 작성과 관련 글 표시, 환경 변수 방식의 지정, 기존 게시글이 있는 DB의 전환, `prod`. 기본값은 `config`라 위 표의 결과는 설정을 바꾸지 않으면 그대로다. 최종 공통 품목 ID·제공 목록은 SCRUM-44/69에서 **정해지지 않았다**.
+
 ## 6. 아직 아닌 것
 
 | 항목 | 상태 |

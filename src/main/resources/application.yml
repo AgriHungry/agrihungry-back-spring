@@ -61,6 +61,9 @@ app:
     # 최종 이미지 공개 URL 접두어(http(s) 절대 URL). 비어 있으면 이미지 url은 null로 내려간다. 값을 임의로 정하지 않는다.
     image-base-url: ${COMMUNITY_IMAGE_BASE_URL:}
     # W26 카탈로그 확정 전 품목 설정(app.community.items[n].id/name). 운영 기본은 비어 있다.
+    # 품목 출처 app.community.item-source: config(기본, 위 items) | price-catalog(price_item, 가격 조회 I-1이 노출하는 품목만. 잠정).
+    # price-catalog는 app.price.read-api.enabled=true(local·test 전용)가 필요하고 items는 비워야 한다. 아니면 기동 실패.
+    item-source: config
   image:
     # 이미지 한 장 최대 바이트(확정: 20 MB). [임시] 10^6/2^20 환산은 D11 미결이라 두 해석 모두를 넘지 않는 보수적 값 20,000,000을 둔다.
     # D11 확정 시 이 값과 위 spring.servlet.multipart 한도를 함께 바꾼다. 초과는 413 IMAGE_TOO_LARGE.

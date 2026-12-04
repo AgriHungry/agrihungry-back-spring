@@ -2,6 +2,7 @@ package com.agrihungry.price.repository;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
@@ -52,6 +53,18 @@ public class PriceCatalogJdbcRepository {
                         PriceCatalogJdbcRepository::item)
                 .stream()
                 .findFirst();
+    }
+
+    /** 주어진 ID 중 활성 품목만. IN 한 번이며 ID가 없으면 쿼리하지 않는다. */
+    public List<ItemRow> activeItemsByIds(Collection<Long> itemIds) {
+        if (itemIds.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.query(
+                "SELECT id, product_name, variety_name, grade_name, unit, active FROM price_item"
+                        + " WHERE id IN (:ids) AND active = TRUE ORDER BY id",
+                new MapSqlParameterSource("ids", itemIds),
+                PriceCatalogJdbcRepository::item);
     }
 
     /** 활성 품목 전체. itemId 오름차순. */
