@@ -21,6 +21,8 @@
 
 ## 2. D15 항목: 가안·구현·승인 구분
 
+> 이 절의 표·선택지는 **2026-12-04 요청자 승인 이전** 기록이다. 표의 "승인된 결정: 없음"과 "현재 구현"은 당시 상태이며, 그 뒤 승인된 세 항목(삭제된 target `target:null`, N-4 서버 처리 시작 시각, 보관 90일 개발 기준)과 그 구현은 §6을 본다. 나머지 항목(댓글·언급 겹침, N-3 반복, 탈퇴 actor·수신자 처리)과 운영 보관 기간은 여전히 승인되지 않았다.
+
 | 항목 | 승인된 결정 | 문서 가안(API v2 / 15-1 권장) | 현재 구현 |
 | --- | --- | --- | --- |
 | 댓글·언급 겹침 | 없음 | MENTION 한 건(양쪽 일치) | MENTION 한 건 |
@@ -62,10 +64,11 @@
 
 - **새 통합 테스트 4건은 아직 한 번도 통과한 적이 없다.** 단언은 코드 경로(`GlobalExceptionHandler` 400 매핑, R-3/P-6/P-2 동작)를 읽고 맞췄지만 실행 증거는 없다. PR CI(Testcontainers, Skipped 0) 또는 자원 여유가 있는 격리 환경에서 실행해야 한다.
 - 팀 테스트(`NotificationApiIntegrationTest` 27건 등)의 통과 증거는 dev CI 47261414072뿐이다(§1).
+- 위 두 문장은 당시(로컬 실행 실패 시점) 기록이다. **이후 PR #51 head `0828a5c`의 GitHub Actions run [47281335568](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/47281335568) / job 144867403263(`ci`)이 성공했다**: 전체 826 run·0 failure·0 error·1 skip(가격 실샘플 `RealSamplePriceAcceptanceIntegrationTest`), `NotificationAcceptanceCrossCheckIntegrationTest` 4/4·`NotificationApiIntegrationTest` 27/27 통과(실패·skip 0). 로컬에서는 여전히 실행하지 않았다.
 
 ## 5. 잔여 위험·배포 미검증
 
-- D15 미결(§2)로 Jira 완료 기준 2번은 충족되지 않는다. 이 검토는 Jira를 완료로 옮기지 않는다.
+- (승인 전 기록) D15 미결(§2)로 Jira 완료 기준 2번은 충족되지 않는다. 승인 후 상태는 §6 마지막 항목을 본다. 이 검토는 Jira를 완료로 옮기지 않는다.
 - FOLLOWING_POST 수신자는 잠금 없는 스냅샷이라 탈퇴 커밋 직전 팔로워가 한 건 받을 수 있다(로그인 불가라 노출 없음, `notification.md` §4).
 - 언팔로우 후 재팔로우마다 FOLLOW 알림이 새로 생긴다(스팸 억제 없음, 가안).
 - 알림 저장 실패는 원천 쓰기 500으로 이어진다(같은 트랜잭션 설계 트레이드오프).
@@ -88,11 +91,11 @@
 | --- | --- |
 | `mvnw spotless:apply test-compile` | BUILD SUCCESS(전체 테스트 소스 컴파일) |
 | `mvnw surefire:test -Dtest=NotificationUnitTest,NotificationRetentionTest,NotificationRetentionGateTest,NotificationStreamsTest,PriceReadApiGateTest` | 80 run, 0 fail, 0 skip |
-| Testcontainers 통합 테스트(`NotificationApiIntegrationTest`, `NotificationAcceptanceCrossCheckIntegrationTest`, `NotificationApprovedPolicyIntegrationTest`, `NotificationRetentionIntegrationTest`) | **로컬 미실행.** 같은 시각 다른 세션의 Testcontainers MySQL·Redis가 실행 중이었고 호스트 여유 메모리가 약 2.3GB라 격리·여유를 확인할 수 없어 실행하지 않았다(§4의 이전 실패와 같은 조건). **PR CI에서 확인해야 한다** |
+| Testcontainers 통합 테스트(`NotificationApiIntegrationTest`, `NotificationAcceptanceCrossCheckIntegrationTest`, `NotificationApprovedPolicyIntegrationTest`, `NotificationRetentionIntegrationTest`) | **로컬 미실행.** 같은 시각 다른 세션의 Testcontainers MySQL·Redis가 실행 중이었고 호스트 여유 메모리가 약 2.3GB라 격리·여유를 확인할 수 없어 실행하지 않았다(§4의 이전 실패와 같은 조건). **PR CI에서 확인해야 한다**(당시 기록). → 이후 PR #51 head `0828a5c`의 CI run [47281335568](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/47281335568) / job 144867403263에서 `NotificationApprovedPolicyIntegrationTest` 5·`NotificationRetentionIntegrationTest` 6·`NotificationAcceptanceCrossCheckIntegrationTest` 4·`NotificationApiIntegrationTest` 27 모두 통과(실패·skip 0). 전체 826 run, 0 failure, 0 error, 1 skip(가격 실샘플 테스트) |
 
 ### 미검증·잔여
 
-- 새·갱신 통합 테스트는 아직 한 번도 실행되지 않았다. 특히 실행 계획(p·c eq_ref, 정리 후보 인덱스)과 N-4 동시성(미커밋 행 잠금 대기) 단언은 MySQL 8.4 동작을 근거로 작성했으며 CI 결과로 확정해야 한다.
+- 작성 당시 새·갱신 통합 테스트는 한 번도 실행되지 않았고, 실행 계획(p·c eq_ref, 정리 후보 인덱스)과 N-4 동시성(미커밋 행 잠금 대기) 단언은 MySQL 8.4 동작을 근거로 작성했다. **이후 PR CI(run 47281335568, `0828a5c`, Testcontainers MySQL 8.4)에서 이 단언을 포함한 위 네 통합 테스트 클래스가 모두 통과했다.** 로컬 실행 증거는 여전히 없다.
 - 실제 탈퇴 API(M-6, W13 미구현)·운영 환경·운영 데이터량에서의 정리 작업과 90일의 운영 적용은 검증하지 않았다(운영에서는 켤 수 없다).
 - 정리 작업과 N-4가 같은 90일 초과 미읽음 행을 동시에 건드릴 때의 교착 가능성, N-4 잠금 이후 도착한 "T 이전 생성" 알림이 미읽음으로 남는 경계는 `docs/db/notification.md` §9·§10에 기록했다.
 - Jira 완료 기준 2번("보관 기간과 삭제된 알림 대상 처리 확정")은 삭제 대상은 요청자 결정으로 반영됐으나, 보관 기간은 개발 기준만 정해졌고 운영 기간은 D25 확인 전이다. 이 작업은 Jira·Notion을 바꾸지 않았다.
