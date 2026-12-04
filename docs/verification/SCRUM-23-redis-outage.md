@@ -71,4 +71,12 @@ BE `dev` `58fdcb9`에서 시작했다. FE SCRUM-23 인수의 보고(전용 Redis
 | --- | --- |
 | `./mvnw -B -ntp test -Dtest=RefreshRedisOutageIntegrationTest` (운영 코드 수정 전) | 8개 중 8개 실패(위 ‘수정 전’) |
 | `./mvnw -B -ntp spotless:apply test -Dtest=RefreshRedisOutageIntegrationTest` (수정 후) | 8개 통과, 실패·건너뜀 0 |
-| `./mvnw -B -ntp verify` (수정 후 전체) | **결과 없음.** 시스템 메모리 부족으로 실행 환경이 중단했고, 첫 테스트 클래스의 결과도 나오지 않았다. 기존 인증 회귀(`AuthIntegrationTest` 등)와 다른 기능은 수정 후 코드로 확인되지 않았다. 코디네이터 결정으로 추가 컨테이너 검증은 하지 않았고, 전체 검증은 자원에 여유가 있을 때 또는 CI에서 확인해야 한다 |
+| `./mvnw -B -ntp verify` (수정 후 전체, 로컬) | **결과 없음.** 시스템 메모리 부족으로 실행 환경이 중단했다. 코디네이터 결정으로 로컬 컨테이너 검증은 더 하지 않았다 |
+| CI `ci` 실행 47245373989 (PR #45 head `8b025c7`를 당시 `dev` `0debaff`에 병합한 `4d24bf9`, `./mvnw -B verify`) | 성공. 726개 실행, 실패·오류 0, 건너뜀 1(`RealSamplePriceAcceptanceIntegrationTest`, 실제 표본 파일 없음). `RefreshRedisOutageIntegrationTest` 8개 통과(무응답 2,004ms·중단 2,004ms·연결 전 무응답 2,046ms·두 번 대기 3,506ms), `AuthIntegrationTest`·`NotificationStream*`·`PasswordContractAcceptanceIntegrationTest` 등 기존 인증·SSE 회귀 통과 |
+
+## 8. 최신 `dev` 반영 (2026-12-04)
+
+- `origin/dev` `7dbb310`(SCRUM-36 #46 프로필 이미지 삭제 재시도, SCRUM-37 #47 팔로우 인수 문서)을 충돌 없이 병합했다. `application.yml`은 서로 다른 구역(`spring.data.redis` / `app.profile-image`·`app.price`)이라 자동 병합됐다.
+- 새로 들어온 운영 코드(`ProfileImageCleanup*`, `PriceDataOrigin` 등)는 Redis를 쓰지 않는다. 운영 코드의 Redis 사용처는 여전히 `AuthSessionStore`·`AuthRateLimiter`·`PasswordResetStore` 셋뿐이고 블로킹 명령·pub/sub은 없어 2초 명령 제한과 충돌하는 장기 대기 명령은 없다. 앱 컨테이너 healthcheck는 없어 actuator health의 Redis 지연이 재시작으로 이어지지 않는다.
+- 2초를 넘는 Redis 지연의 운영 영향(5장 재확인): Bearer 인증이 필요한 모든 API(`AccessAuthenticator`의 세션 조회, 팔로우·프로필 이미지·게시글 쓰기 포함)와 A-1·A-2·A-4~A-6·A-10~A-12·M-5가 503 `AUTH_STATE_UNAVAILABLE`(재발급 회전 이후는 `AUTH_REFRESH_OUTCOME_UNKNOWN`)이 된다. 이전에는 60초 안에 끝나면 성공이었다. 시간 초과 뒤에도 명령은 적용될 수 있다(로그인 세션 생성, 로그아웃 폐기, 요청 제한 계수, A-12 증명 소비, M-5 승격).
+- 병합 결과(`7dbb310` 포함)는 CI로 다시 확인하지 않았다. 푸시하면 PR #45의 `ci`가 새 병합 기준으로 다시 돈다. 2초 값을 운영에서 그대로 쓸지, 운영 env에 같은 키가 있는지는 확인·결정하지 않았다.
