@@ -341,4 +341,4 @@ Redis 세션은 되돌아가지 않는다. R2 객체도 DB와 함께 되돌아�
 
 - 업로드한 사진의 EXIF(촬영 위치 포함)를 제거하지 않고 공개한다(D11 미결).
 - 공개 이미지 전달에 요청 빈도 제한이 없다. 조회가 앱 스레드·대역폭·R2 읽기를 쓴다.
-- 이전 객체 삭제가 실패하면 재시도 없이 고아가 된다([SCRUM-38 검토](../verification/SCRUM-38-prerequisite-acceptance.md) §5).
+- 이전 객체 삭제가 실패하면 재시도 없이 고아가 된다([SCRUM-38 검토](../verification/SCRUM-38-prerequisite-acceptance.md) §5). `V202612041000`이 없는 버전 기준이며, 그 뒤 버전은 삭제를 기록·재시도한다([후속 기록](../verification/SCRUM-38-prerequisite-followup.md)).

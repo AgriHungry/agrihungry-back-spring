@@ -1,6 +1,8 @@
 # SCRUM-36 프로필·내 글·좋아요한 글 API 인수 검토 (M-1·M-2·M-7~M-9)
 
 > 독립 검토 기록이다. 테스트·문서만 추가했고 운영 코드는 바꾸지 않았다. 정책은 확정하지 않으며 마스터 검토 대상이다.
+>
+> 2026-12-04 후속: F4(이전 프로필 객체 삭제 기록·재시도)는 [SCRUM-38 후속 기록](SCRUM-38-prerequisite-followup.md)에서 구현했다. F5와 실제 탈퇴 검증은 남아 있다.
 
 - 기준 커밋: 최초 검토 `3cdc78b`. **재조정 기준 `733c1d3`**(origin/dev, PR #19 SCRUM-32 이미지 수명주기 병합)을 이 브랜치에 merge(충돌 없음, 팀 변경 그대로). §6에서 PR #19가 바꾼 프로필 코드를 다시 확인했다. 프로필 구현은 PR #13(`34025cf`, dev 병합 2026-12-01, 체크 `ci` SUCCESS [`46578875615`](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/46578875615)).
 - 근거(읽기 전용 조회, 2026-12-02): Jira SCRUM-36 완료 기준·링크, Notion 35 API 명세 v2 §0·§2·§3, 15 설계 착수 전 결정 사항(D13·D32·D01/D25), `docs/db/profile.md`.

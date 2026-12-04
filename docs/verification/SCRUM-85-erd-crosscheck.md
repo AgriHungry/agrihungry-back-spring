@@ -58,6 +58,8 @@ SCRUM-85 본문의 ‘유저플로우’ 대조는 자료를 확인하지 않아
 | 9 | D1 메모는 통계를 ‘카운트 컬럼’으로 적었다(export) | ERD에 카운트 컬럼 없음. API v2도 조회 시 계산 |
 | 10 | D6 메모는 ‘1년 보관’으로 적었다(export) | API v2는 보관·파기 기준을 D25에 둠. ERD에 보관 기한 장치 없음 |
 
+2026-12-04 후속: #6은 `V202612041000`의 `profile_image_cleanup`으로 기록·재시도를 추가했다([후속 기록](SCRUM-38-prerequisite-followup.md)). 위 표는 기준 commit 시점의 대조다.
+
 대조 결과 차이가 아닌 것: 게시글 카테고리 3종·품목 태그 0~1개·이미지 최대 5장(`ck_post_category`, `post.item_id`, `ck_post_image_position`), 알림 4종(`ck_notification_type_source`), 팔로우 hard delete와 숫자 `memberId`(D2 메모의 확인 요청은 API v2가 숫자 ID로 정리).
 
 ## 5. 남은 수정 항목
