@@ -26,6 +26,7 @@ import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.global.response.Cursor;
 import com.agrihungry.global.response.CursorCodec;
+import com.agrihungry.global.transaction.DeadlockRetryTransaction;
 import com.agrihungry.member.dto.FollowResponses.FollowResult;
 import com.agrihungry.member.repository.FollowJdbcRepository;
 import com.agrihungry.member.repository.FollowJdbcRepository.Direction;
@@ -45,6 +46,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -102,6 +104,9 @@ class FollowApiIntegrationTest {
 
     @Autowired
     private TransactionTemplate tx;
+
+    @Autowired
+    private DeadlockRetryTransaction deadlockRetry;
 
     @MockitoSpyBean
     private AuthSessionStore sessionStore;
@@ -689,6 +694,40 @@ class FollowApiIntegrationTest {
         assertThat(count("SELECT COUNT(*) FROM follow")).isEqualTo(2);
         assertThat(jdbc.queryForObject("SELECT status FROM member WHERE id = ?", String.class, bob))
                 .isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("탈퇴 모사: 맞팔로우한 두 회원이 §7.4 순서로 동시에 탈퇴하면 교착이 나고, 교착 재시도 트랜잭션이면 둘 다 끝나며 관계가 남지 않는다")
+    void mutualWithdrawal_deadlocksAndCompletesWithRetry() throws Exception {
+        relation(alice, bob, base);
+        relation(bob, alice, base);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        // 두 트랜잭션이 각자 첫 DELETE까지 마친 뒤 두 번째 DELETE를 시작한다. 재시도에서는 이미 열린 상태라 기다리지 않는다.
+        CountDownLatch ownRelationsDeleted = new CountDownLatch(2);
+        AtomicInteger attempts = new AtomicInteger();
+        try {
+            List<Future<?>> withdrawals = new ArrayList<>();
+            for (long member : List.of(alice, bob)) {
+                withdrawals.add(pool.submit(() -> deadlockRetry.run("withdrawal-simulation", () -> {
+                    attempts.incrementAndGet();
+                    jdbc.queryForObject("SELECT id FROM member WHERE id = ? FOR UPDATE", Long.class, member);
+                    jdbc.update("UPDATE member SET status = 'WITHDRAWN', withdrawn_at = ? WHERE id = ?", base, member);
+                    jdbc.update("DELETE FROM follow WHERE follower_id = ?", member);
+                    ownRelationsDeleted.countDown();
+                    await(ownRelationsDeleted);
+                    jdbc.update("DELETE FROM follow WHERE following_id = ?", member);
+                })));
+            }
+            for (Future<?> withdrawal : withdrawals) {
+                withdrawal.get(60, TimeUnit.SECONDS);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(attempts).as("한 쪽이 교착 희생 뒤 한 번 더 실행됐다").hasValue(3);
+        assertThat(count("SELECT COUNT(*) FROM follow")).isZero();
+        assertThat(count("SELECT COUNT(*) FROM member WHERE status = 'WITHDRAWN'"))
+                .isEqualTo(2);
     }
 
     // =====================================================================================
