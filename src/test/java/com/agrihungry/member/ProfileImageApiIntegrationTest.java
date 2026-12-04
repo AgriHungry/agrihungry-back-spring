@@ -475,14 +475,14 @@ class ProfileImageApiIntegrationTest {
 
     private void assertPendingAfterOneFailure(String key) {
         Map<String, Object> row = jdbc.queryForMap(
-                "SELECT member_id, object_key, attempts, last_error, next_attempt_at > created_at AS delayed"
+                "SELECT member_id, object_key, attempts, last_error, next_attempt_at > created_at AS backed_off"
                         + " FROM profile_image_cleanup");
         assertThat(row)
                 .containsEntry("member_id", alice)
                 .containsEntry("object_key", key)
                 .containsEntry("attempts", 1)
                 .containsEntry("last_error", "ImageStorageException");
-        assertThat(((Number) row.get("delayed")).intValue()).isEqualTo(1);
+        assertThat(((Number) row.get("backed_off")).intValue()).isEqualTo(1);
     }
 
     /** 백오프를 기다리지 않고 처리 시각을 과거로 옮긴다. */
