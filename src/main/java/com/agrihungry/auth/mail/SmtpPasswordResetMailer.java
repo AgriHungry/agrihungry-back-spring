@@ -79,10 +79,21 @@ public class SmtpPasswordResetMailer implements PasswordResetMailer {
         }
         Transport transport;
         try {
-            transport = session.getTransport("smtp");
-            transport.connect(properties.host(), properties.port(), properties.username(), properties.password());
+            transport = openTransport();
         } catch (MessagingException e) {
             throw notDelivered("connect", e);
+        }
+        boolean connected = false;
+        try {
+            transport.connect(properties.host(), properties.port(), properties.username(), properties.password());
+            connected = true;
+        } catch (MessagingException e) {
+            throw notDelivered("connect", e);
+        } finally {
+            // 연결·TLS·인증 도중 실패해도 열렸을 수 있는 소켓을 닫는다. 결과(미전달)는 닫기 성패와 무관하다.
+            if (!connected) {
+                closeQuietly(transport);
+            }
         }
         try {
             transport.sendMessage(message, new Address[] {recipient});
@@ -100,6 +111,11 @@ public class SmtpPasswordResetMailer implements PasswordResetMailer {
         } finally {
             closeQuietly(transport);
         }
+    }
+
+    /** 발송마다 새 전송 객체를 얻는다. 테스트가 연결 실패 뒤 정리를 확인하려고 바꿔 끼우는 지점이다. */
+    Transport openTransport() throws MessagingException {
+        return session.getTransport("smtp");
     }
 
     private MimeMessage message(InternetAddress recipient, String code) throws MessagingException {
@@ -159,8 +175,8 @@ public class SmtpPasswordResetMailer implements PasswordResetMailer {
     private static void closeQuietly(Transport transport) {
         try {
             transport.close();
-        } catch (MessagingException e) {
-            // 전송 결과는 이미 정해졌다. QUIT 실패는 발송 성패를 바꾸지 않는다.
+        } catch (MessagingException | RuntimeException e) {
+            // 전송 결과는 이미 정해졌다. QUIT·닫기 실패는 발송 성패를 바꾸지 않는다.
             log.warn("password reset mail close failed. cause={}", rootCause(e));
         }
     }

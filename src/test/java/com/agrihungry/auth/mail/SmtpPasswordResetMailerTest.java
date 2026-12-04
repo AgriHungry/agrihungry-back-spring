@@ -11,7 +11,12 @@ import com.agrihungry.auth.support.LocalSmtpReceiver.Fault;
 import com.agrihungry.auth.support.LocalSmtpReceiver.Mode;
 import com.agrihungry.auth.support.LocalSmtpReceiver.Received;
 import com.agrihungry.auth.support.TestCertificate;
+import jakarta.mail.Address;
+import jakarta.mail.AuthenticationFailedException;
+import jakarta.mail.Message;
+import jakarta.mail.MessagingException;
 import jakarta.mail.Session;
+import jakarta.mail.Transport;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
 import java.io.ByteArrayInputStream;
@@ -22,6 +27,8 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.net.ssl.SSLSocketFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -275,6 +282,123 @@ class SmtpPasswordResetMailerTest {
         assertThat(receiver.await(5000)).isNotNull();
         assertThat(receiver.await(5000)).isNotNull();
         assertThat(receiver.connections()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("전송 객체를 얻은 뒤 connect가 실패하면 그 전송 객체를 닫고, 미전달로 분류하며 비밀 값을 노출하지 않는다")
+    void connectFailureClosesTransport(CapturedOutput output) {
+        RecordingTransport transport = new RecordingTransport(
+                new AuthenticationFailedException("535 rejected " + USERNAME + " " + PASSWORD + " " + RECIPIENT), null);
+        SmtpPasswordResetMailer mailer = withTransport(transport);
+
+        assertThatThrownBy(() -> mailer.send(RECIPIENT, CODE))
+                .isExactlyInstanceOf(NotDeliveredException.class)
+                .hasNoCause();
+
+        assertThat(transport.connectAttempts.get()).isEqualTo(1);
+        assertThat(transport.closeCalls.get()).isEqualTo(1);
+        assertThat(transport.sendCalls.get()).isZero();
+        assertThat(output.getAll())
+                .contains("stage=connect", "cause=AuthenticationFailedException")
+                .doesNotContain("535 rejected");
+        assertSecretsAbsent(output);
+    }
+
+    @Test
+    @DisplayName("connect 실패 뒤 닫기까지 실패해도(검사·비검사 예외) 미전달 분류는 그대로이고 비밀 값을 노출하지 않는다")
+    void connectFailureSurvivesCloseFailure(CapturedOutput output) {
+        for (RuntimeException unchecked :
+                new RuntimeException[] {null, new IllegalStateException("close " + PASSWORD)}) {
+            RecordingTransport transport = new RecordingTransport(
+                    new MessagingException("connect refused " + PASSWORD),
+                    unchecked == null ? new MessagingException("quit failed " + RECIPIENT) : null);
+            transport.uncheckedOnClose = unchecked;
+            SmtpPasswordResetMailer mailer = withTransport(transport);
+
+            assertThatThrownBy(() -> mailer.send(RECIPIENT, CODE))
+                    .isExactlyInstanceOf(NotDeliveredException.class)
+                    .hasNoCause()
+                    .hasNoSuppressedExceptions();
+            assertThat(transport.closeCalls.get()).isEqualTo(1);
+        }
+
+        assertThat(output.getAll()).contains("stage=connect", "close failed");
+        assertSecretsAbsent(output);
+    }
+
+    @Test
+    @DisplayName("실제 SMTP 전송 객체로 인증이 실패해도(535) 같은 전송 객체를 닫고 연결 상태로 남기지 않는다")
+    void realTransportClosedAfterAuthenticationFailure(CapturedOutput output) throws Exception {
+        receiver = new LocalSmtpReceiver(Mode.STARTTLS, loopback, USERNAME, "different-" + UUID.randomUUID());
+        AtomicReference<Transport> opened = new AtomicReference<>();
+        SmtpPasswordResetMailer mailer =
+                new SmtpPasswordResetMailer(
+                        properties(Security.STARTTLS, receiver.port(), Duration.ofSeconds(5)),
+                        loopback.clientSocketFactory()) {
+                    @Override
+                    Transport openTransport() throws MessagingException {
+                        Transport transport = super.openTransport();
+                        opened.set(transport);
+                        return transport;
+                    }
+                };
+
+        assertThatThrownBy(() -> mailer.send(RECIPIENT, CODE)).isExactlyInstanceOf(NotDeliveredException.class);
+
+        assertThat(opened.get()).isNotNull();
+        assertThat(opened.get().isConnected()).isFalse();
+        assertThat(receiver.events()).contains("AUTH-REJECTED").doesNotContain("MAIL");
+        assertSecretsAbsent(output);
+    }
+
+    private SmtpPasswordResetMailer withTransport(Transport transport) {
+        return new SmtpPasswordResetMailer(
+                properties(Security.STARTTLS, 2525, Duration.ofSeconds(1)), loopback.clientSocketFactory()) {
+            @Override
+            Transport openTransport() {
+                return transport;
+            }
+        };
+    }
+
+    /** 네트워크 없이 connect 실패·close 호출을 기록하는 전송 객체. 예외 메시지에 비밀 값을 넣어 노출 여부를 함께 본다. */
+    private static final class RecordingTransport extends Transport {
+
+        final AtomicInteger connectAttempts = new AtomicInteger();
+        final AtomicInteger closeCalls = new AtomicInteger();
+        final AtomicInteger sendCalls = new AtomicInteger();
+        private final MessagingException onConnect;
+        private final MessagingException onClose;
+        RuntimeException uncheckedOnClose;
+
+        RecordingTransport(MessagingException onConnect, MessagingException onClose) {
+            super(Session.getInstance(new Properties()), null);
+            this.onConnect = onConnect;
+            this.onClose = onClose;
+        }
+
+        @Override
+        protected boolean protocolConnect(String host, int port, String user, String password)
+                throws MessagingException {
+            connectAttempts.incrementAndGet();
+            throw onConnect;
+        }
+
+        @Override
+        public synchronized void close() throws MessagingException {
+            closeCalls.incrementAndGet();
+            if (uncheckedOnClose != null) {
+                throw uncheckedOnClose;
+            }
+            if (onClose != null) {
+                throw onClose;
+            }
+        }
+
+        @Override
+        public void sendMessage(Message message, Address[] addresses) {
+            sendCalls.incrementAndGet();
+        }
     }
 
     private LocalSmtpReceiver start(Mode mode, TestCertificate certificate) throws Exception {

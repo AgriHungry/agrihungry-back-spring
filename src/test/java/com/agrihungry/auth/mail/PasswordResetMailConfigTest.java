@@ -1,11 +1,13 @@
 package com.agrihungry.auth.mail;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.agrihungry.auth.support.LocalSmtpReceiver;
 import com.agrihungry.auth.support.LocalSmtpReceiver.Mode;
 import com.agrihungry.auth.support.TestCertificate;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -94,12 +96,70 @@ class PasswordResetMailConfigTest {
     }
 
     @Test
+    @DisplayName("제한시간이 1ms 미만이면(밀리초로 바꾸면 0 = 무한 대기) 기동을 거부한다")
+    void rejectsSubMillisecondTimeouts() {
+        for (String bad : new String[] {
+            "app.password-reset.mail.connect-timeout=1ns",
+            "app.password-reset.mail.read-timeout=999us",
+            "app.password-reset.mail.write-timeout=999999ns",
+            "app.password-reset.mail.connect-timeout=60001ms"
+        }) {
+            runner.withPropertyValues(complete(true)).withPropertyValues(bad).run(context -> {
+                assertThat(context).as(bad).hasFailed();
+                assertThat(rootMessage(context.getStartupFailure()))
+                        .as(bad)
+                        .contains(bad.substring("app.password-reset.mail.".length(), bad.indexOf('=')))
+                        .doesNotContain(SECRET);
+            });
+        }
+    }
+
+    @Test
+    @DisplayName("제한시간 경계: 1ms와 60s는 허용하고, 그 바로 바깥(1ms-1ns, 60s+1ns)은 거부한다")
+    void timeoutBoundaries() {
+        // 검증하려는 함정: 1ms 미만의 양수는 Jakarta Mail에 넘기는 밀리초 값이 0(무한 대기)이 된다.
+        assertThat(Duration.ofNanos(1).toMillis()).isZero();
+        assertThat(Duration.ofMillis(1).minusNanos(1).toMillis()).isZero();
+        assertThat(withTimeout(Duration.ofMillis(1)).requireComplete()).isNotNull();
+        assertThat(withTimeout(Duration.ofSeconds(60)).requireComplete()).isNotNull();
+        for (Duration bad : new Duration[] {
+            Duration.ofNanos(1),
+            Duration.ofMillis(1).minusNanos(1),
+            Duration.ofSeconds(60).plusNanos(1),
+            Duration.ZERO,
+            Duration.ofMillis(-1)
+        }) {
+            assertThatThrownBy(() -> withTimeout(bad).requireComplete())
+                    .as(bad.toString())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("connect-timeout")
+                    .hasMessageContaining("read-timeout")
+                    .hasMessageContaining("write-timeout")
+                    .hasMessageNotContaining(SECRET);
+        }
+    }
+
+    @Test
     @DisplayName("설정 객체의 문자열 표현에는 비밀 값·주소가 없다")
     void toStringHidesSecrets() {
         PasswordResetMailProperties properties =
                 SmtpPasswordResetMailerTest.properties(PasswordResetMailProperties.Security.STARTTLS, 587, null);
         assertThat(properties.toString())
                 .doesNotContain(properties.password(), properties.username(), "agrihungry.test");
+    }
+
+    private static PasswordResetMailProperties withTimeout(Duration timeout) {
+        return new PasswordResetMailProperties(
+                true,
+                "127.0.0.1",
+                587,
+                PasswordResetMailProperties.Security.STARTTLS,
+                "u",
+                SECRET,
+                "no-reply@agrihungry.test",
+                timeout,
+                timeout,
+                timeout);
     }
 
     private static String[] complete(boolean enabled) {

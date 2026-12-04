@@ -39,6 +39,12 @@ public record PasswordResetMailProperties(
     /** 발송 스레드 2개가 한 서버에 묶이는 상한. 이보다 길면 대기열이 차서 발급이 미전달 처리된다. */
     static final Duration MAX_TIMEOUT = Duration.ofSeconds(60);
 
+    /**
+     * 제한시간 하한. Jakarta Mail은 밀리초 정수를 받고 0을 "무한 대기"로 해석하므로, 1ms 미만(예: 1ns)은 {@link Duration#toMillis()}에서 0이
+     * 되어 제한시간이 사라진다. 그래서 1ms 미만은 기동을 막는다.
+     */
+    static final Duration MIN_TIMEOUT = Duration.ofMillis(1);
+
     public enum Security {
         /** 평문 연결 후 STARTTLS를 요구한다. 서버가 지원하지 않으면 인증·발송 전에 실패한다. */
         STARTTLS,
@@ -85,7 +91,7 @@ public record PasswordResetMailProperties(
     }
 
     private static void checkTimeout(String key, Duration value, List<String> problems) {
-        if (value == null || value.isNegative() || value.isZero() || value.compareTo(MAX_TIMEOUT) > 0) {
+        if (value == null || value.compareTo(MIN_TIMEOUT) < 0 || value.compareTo(MAX_TIMEOUT) > 0) {
             problems.add(key);
         }
     }
