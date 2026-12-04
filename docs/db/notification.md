@@ -1,6 +1,6 @@
 # 알림 저장·조회·읽음 (W35, SCRUM-49)
 
-> **상태**: N-1~N-4와 이벤트 저장의 BE 구현 초안. **실서비스 완료가 아니다.** 15 D15(중복 병합·읽음 경계·삭제된 대상·탈퇴 actor·보관 기간)는 "세부 조건 미정"이며, 아래 표의 **가안**은 팀 결정 전 임시 동작이다. 실제 완료 선행 W20(SCRUM-34)·W23(SCRUM-37)도 Jira상 진행 중이다. N-5 SSE의 BE 신호·연결 수명 주기는 SCRUM-73에서 구현한 초안이다(§8, 값은 되돌릴 수 있는 가안). FE 수신·재연결(SCRUM-51)과 배포 환경 검증은 남아 있다.
+> **상태**: N-1~N-4와 이벤트 저장의 BE 구현 초안. **실서비스 완료가 아니다.** 15 D15(중복 병합·읽음 경계·삭제된 대상·탈퇴 actor·보관 기간)는 "세부 조건 미정"이며, 아래 표의 **가안**은 팀 결정 전 임시 동작이다. 실제 완료 선행 W04(SCRUM-18)·W16(SCRUM-30)·W20(SCRUM-34)·W23(SCRUM-37)은 Jira상 완료다(2026-12-04 조회, 인수 기록 `docs/verification/SCRUM-49-notification-acceptance.md`). N-5 SSE의 BE 신호·연결 수명 주기는 SCRUM-73에서 구현한 초안이다(§8, 값은 되돌릴 수 있는 가안). FE 수신·재연결(SCRUM-51)과 배포 환경 검증은 남아 있다.
 
 - 근거: 35 API 명세 v2 §0(커서·오류·권한)·§6(N-1~N-5, 이벤트 표), 15 D15/D16, 16 서비스·설계 정책(알림), 42 WBS W35
 - 코드: `notification/` 패키지, `V202612011500__create_notification.sql`, 원천 쓰기 연결은 `FollowService#follow`·`PostCommandService#create`·`CommentService#create`
