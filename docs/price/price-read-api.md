@@ -59,7 +59,7 @@ I-0~I-3은 **기본으로 꺼져 있다**. 운영 조합 목록의 실제 매핑
 
 - **선언일 뿐 검증이 아니다.** 서버는 행의 내용을 확인하지 않으므로 합성 자료에 `kamis`를 선언하면 거짓 표시가 된다. `source`는 수집 증거가 아니다. 실제 표본을 해시로 묶어 `kamis`를 선언하는 경로는 테스트 코드의 시연 서버뿐이다(`docs/verification/SCRUM-77-frozen-retail-price-acceptance.md` 6장).
 - `priceType=RETAIL`·`currency=KRW`는 여전히 `PriceResponses`의 고정 상수다. `source=SYNTHETIC`일 때의 `RETAIL`은 응답 모양일 뿐 실제 소매가가 아니다.
-- 현재 FE live 모드(`agrihungry-front` `dev` `eb5ded5`, `priceContract.js`)는 `source=KAMIS`만 받는다. `synthetic` 서버의 I-2·I-3은 FE에서 "응답을 처리할 수 없습니다" 오류가 된다. 합성 자료로 FE 화면까지 보려면 FE가 `SYNTHETIC`을 합성 표시와 함께 받는 변경이 필요하다(이 저장소에서 하지 않음).
+- 현재 FE live 모드(`agrihungry-front` `dev` `eb5ded5`, `priceContract.js`)는 `source=KAMIS`만 받는다. `synthetic` 서버의 I-2·I-3은 FE에서 "응답을 처리할 수 없습니다" 오류가 된다. 합성 자료로 FE 화면까지 보려면 FE가 `SYNTHETIC`을 합성 표시와 함께 받아야 하며, 그 변경은 FE 초안 PR #33(미병합, 개발 서버 전용)에 있다. 실행 설정은 `docs/verification/SCRUM-77-frozen-retail-price-acceptance.md` 6장.
 - 이 저장소의 BE에는 KAMIS 호출 코드·서비스 적재기가 없고 마이그레이션은 데이터를 넣지 않는다. `collectedAt`은 항상 `null`이다. 기본 설정에서는 네 경로가 503이다.
 
 ## 1. 경로

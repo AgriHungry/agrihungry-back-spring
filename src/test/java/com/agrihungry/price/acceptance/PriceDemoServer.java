@@ -97,7 +97,11 @@ public final class PriceDemoServer implements AutoCloseable {
         DemoData data = load(env);
         PriceDemoServer server = start(data, port(env));
         // 웹 서버 스레드가 JVM을 유지한다. Ctrl+C로 종료하면 Spring 종료 훅이 컨테이너를 없앤다.
-        System.out.println(server.banner(data));
+        System.out.println(banner(
+                data,
+                server.url(),
+                server.runId(),
+                server.context().getEnvironment().getRequiredProperty("app.cors.allowed-origins")));
     }
 
     static int port(Map<String, String> env) {
@@ -196,8 +200,8 @@ public final class PriceDemoServer implements AutoCloseable {
         context.close();
     }
 
-    /** 가격 값은 출력하지 않는다. */
-    private String banner(DemoData data) {
+    /** 가격 값은 출력하지 않는다. FE 설정은 자료 종류에 따라 다르다(FE는 한 모드에서 한 가지 {@code source}만 받는다). */
+    static String banner(DemoData data, String url, String runId, String allowedOrigins) {
         boolean real = data.origin() == PriceDataOrigin.KAMIS;
         return String.join(
                 System.lineSeparator(),
@@ -210,12 +214,18 @@ public final class PriceDemoServer implements AutoCloseable {
                 "SCOPE: " + data.sample().regions.size() + " regions "
                         + data.sample().regions.keySet() + ", "
                         + data.sample().items.size() + " items; itemId values are valid only in this run",
-                "URL  : " + url() + "/api/v1/price-regions",
+                "URL  : " + url + "/api/v1/price-regions",
                 "RUN  : containers carry label " + RUN_LABEL + "=" + runId,
                 real
                         ? "TERMS: reuse/redistribution terms are unverified. Do not deploy, expose, record or share."
-                        : "FE   : the current FE live mode accepts source=KAMIS only and shows an error for this data.",
-                real ? "FE   : VITE_USE_MOCK=false VITE_PRICE_API=live AGRIHUNGRY_DEV_API_PROXY_TARGET=" + url() : "",
+                        : "TERMS: made-up test values. Never present them as real prices.",
+                real
+                        ? "FE   : plain live mode, synthetic mode OFF. Local dev server only (never --host)."
+                        : "FE   : local synthetic mode (FE draft PR #33), dev server only. Plain live mode rejects this data.",
+                "       VITE_USE_MOCK=false VITE_PRICE_API=live AGRIHUNGRY_DEV_API_PROXY_TARGET=" + url
+                        + " AGRIHUNGRY_DEV_SYNTHETIC_PRICE=" + !real,
+                "CORS : allowed origins " + allowedOrigins,
+                "       To change, set APP_CORS_ALLOWED_ORIGINS before start (CORS_ALLOWED_ORIGINS has no effect).",
                 "STOP : Ctrl+C",
                 "========================================================");
     }

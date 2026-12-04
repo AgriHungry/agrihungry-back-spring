@@ -60,6 +60,36 @@ class PriceDemoServerDataTest {
     }
 
     @Test
+    @DisplayName("합성 자료의 안내는 FE 합성 모드를 켜게 하고 CORS 대체 설정 이름을 알린다")
+    void banner_synthetic() throws IOException {
+        String banner = banner(PriceDemoServer.load(Map.of()));
+
+        assertThat(banner)
+                .contains("source=SYNTHETIC", "NOT KAMIS prices")
+                .contains("AGRIHUNGRY_DEV_SYNTHETIC_PRICE=true")
+                .contains("set APP_CORS_ALLOWED_ORIGINS before start")
+                .doesNotContain("source=KAMIS", "AGRIHUNGRY_DEV_SYNTHETIC_PRICE=false");
+    }
+
+    @Test
+    @DisplayName("KAMIS 선언의 안내는 FE 합성 모드를 끄게 하고 이용 조건 미확인 경고를 유지한다")
+    void banner_kamis() throws IOException {
+        // 안내 문구만 본다. 자료는 합성이고 실제 표본은 읽지 않는다.
+        DemoData synthetic = PriceDemoServer.load(Map.of());
+        String banner = banner(new DemoData(synthetic.sample(), synthetic.pins(), PriceDataOrigin.KAMIS));
+
+        assertThat(banner)
+                .contains("source=KAMIS", "NOT current prices")
+                .contains("terms are unverified. Do not deploy, expose, record or share.")
+                .contains("AGRIHUNGRY_DEV_SYNTHETIC_PRICE=false", "never --host")
+                .doesNotContain("AGRIHUNGRY_DEV_SYNTHETIC_PRICE=true", "source=SYNTHETIC");
+    }
+
+    private static String banner(DemoData data) {
+        return PriceDemoServer.banner(data, "http://127.0.0.1:18080", "run", "http://localhost:5173");
+    }
+
+    @Test
     @DisplayName("포트는 지정이 없으면 18080")
     void port() {
         assertThat(PriceDemoServer.port(Map.of())).isEqualTo(18080);

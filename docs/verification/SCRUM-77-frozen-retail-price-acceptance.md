@@ -3,7 +3,7 @@
 - 작성 2026-12-03. 기준: BE `dev` `58e7d12` + PR #16 head `28d7df6`의 로컬 병합. 표본 문서·코드 대조는 agrihungry-ml `dev` `b247450`.
 - **범위: 격리된 일회용 DB에서 과거 고정 표본이 I-0~I-3을 통과하는지의 재현.** 운영 배포·실서버 시연·실시간 가격·공동 인수가 아니며 SCRUM-77·SCRUM-41 완료 근거가 아니다.
 - KAMIS 호출 0, 표본 수정·복사 커밋·외부 업로드 0. 이 저장소에는 표본의 가격 값이 없다(파일 해시·행 수·대조 해시만 있다).
-- **2026-12-04 갱신:** 이 검증(커밋 `6b58665`, `dev`에 병합되지 않았던 것)을 `dev` `58fdcb9`에서 분기한 브랜치로 `cherry-pick -x`했다. 1·2·5장은 당시 내용이며, 바뀐 점은 3장 4단계, 6·7장이다. 4장은 당시 실행 기록이다.
+- **2026-12-04 갱신:** 이 검증(커밋 `6b58665`, `dev`에 병합되지 않았던 것)을 `dev` `58fdcb9`에서 분기한 브랜치로 `cherry-pick -x`했다. 1·2·5장은 당시 내용이며, 바뀐 점은 3장 4단계, 6·7장이다. 4장은 당시 실행 기록이다. FE 초안 PR #33과의 대조는 6·9장이다.
 
 ## 1. 표본 위치와 이용 조건
 
@@ -91,11 +91,36 @@ Remove-Item Env:PRICE_ACCEPTANCE_SNAPSHOT_DIR, Env:PRICE_ACCEPTANCE_RUN_DIR
 - 자료와 `source` 선언은 묶여 있다. 표본 경로 환경 변수가 없으면 합성 자료·`SYNTHETIC`, 둘 다 있으면 `Pins.SCRUM39`와 바이트가 같은 표본만·`KAMIS`. 하나만 있거나 해시가 다르면 기동하지 않는다.
 - 허용 목록과 `itemId`는 이 실행에서만 뜻이 있다. 게시글 품목(`app.community.items`)은 설정하지 않는다(B2). I-4 예측 경로는 없다.
 
-```powershell
-# BE 저장소 루트. 합성 자료(source=SYNTHETIC):
-.\mvnw.cmd -B spring-boot:test-run "-Dspring-boot.run.main-class=com.agrihungry.price.acceptance.PriceDemoServer"
+두 모드는 BE의 자료와 FE의 설정이 짝이어야 한다. FE는 한 모드에서 한 가지 `source`만 받는다.
 
-# 표본을 가진 사람의 PC에서만, 실제 고정 표본(source=KAMIS):
+| 모드 | BE 자료 → `source` | FE의 `AGRIHUNGRY_DEV_SYNTHETIC_PRICE` | 필요한 FE |
+| --- | --- | --- | --- |
+| **합성** | 표본 경로 변수 둘 다 없음 → `SYNTHETIC` | `true` | 초안 [PR #33](https://github.com/AgriHungry/agrihungry-front/pull/33)(미병합). 자세한 안내는 그 브랜치의 `docs/synthetic-price-local-demo.md` |
+| **실제 고정 표본** | 표본 경로 변수 둘 다 있음 → `KAMIS` | `false` (일반 live) | live 모드가 있는 FE |
+
+FE 공통: `VITE_USE_MOCK=false`, `VITE_PRICE_API=live`, `AGRIHUNGRY_DEV_API_PROXY_TARGET=<BE 배너의 주소>`. 개발 서버 전용이며 `--host`로 외부에 열지 않는다. `build`·`preview`·배포용 설정이 아니다.
+
+### 합성 자료
+
+```powershell
+# 창 1: BE 저장소 루트. 표본 경로 변수가 남아 있지 않아야 합성 자료가 된다.
+Remove-Item Env:PRICE_ACCEPTANCE_SNAPSHOT_DIR, Env:PRICE_ACCEPTANCE_RUN_DIR -ErrorAction SilentlyContinue
+.\mvnw.cmd -B spring-boot:test-run "-Dspring-boot.run.main-class=com.agrihungry.price.acceptance.PriceDemoServer"
+# 배너의 "DATA : SYNTHETIC"을 확인한 뒤
+
+# 창 2: FE PR #33 브랜치의 저장소 루트(의존성이 없으면 npm.cmd ci)
+$env:VITE_USE_MOCK='false'; $env:VITE_PRICE_API='live'
+$env:AGRIHUNGRY_DEV_API_PROXY_TARGET='http://127.0.0.1:18080'
+$env:AGRIHUNGRY_DEV_SYNTHETIC_PRICE='true'
+npm.cmd run dev -- --strictPort   # http://localhost:5173/prices
+```
+
+### 실제 고정 표본 (표본을 가진 사람의 PC에서만)
+
+**이용·재배포 조건이 확인되지 않았다(1장). 화면 공유·녹화·발표·배포·외부 게시에 쓰지 않는다.** 현재 가격도 아니다(마지막 조사일 2026-11-27).
+
+```powershell
+# 창 1: BE 저장소 루트
 $ml = '<agrihungry-ml 경로>'
 $env:PRICE_ACCEPTANCE_SNAPSHOT_DIR = "$ml\data\processed\frozen\scrum39_20261130_market_v1"
 $env:PRICE_ACCEPTANCE_RUN_DIR      = "$ml\data\raw\kamis_runs\history_20221130_20261129"
@@ -103,15 +128,26 @@ $env:PRICE_ACCEPTANCE_RUN_DIR      = "$ml\data\raw\kamis_runs\history_20221130_2
 # 끝낸 뒤
 Remove-Item Env:PRICE_ACCEPTANCE_SNAPSHOT_DIR, Env:PRICE_ACCEPTANCE_RUN_DIR
 
-# FE 저장소(다른 창). 개발 서버를 --host로 외부에 열지 않는다.
+# 창 2: FE 저장소 루트. 합성 모드는 끈다(켜져 있으면 KAMIS 응답을 거부한다).
 $env:VITE_USE_MOCK='false'; $env:VITE_PRICE_API='live'
-$env:AGRIHUNGRY_DEV_API_PROXY_TARGET='http://127.0.0.1:18080'; npm.cmd run dev
+$env:AGRIHUNGRY_DEV_API_PROXY_TARGET='http://127.0.0.1:18080'
+$env:AGRIHUNGRY_DEV_SYNTHETIC_PRICE='false'
+npm.cmd run dev -- --strictPort
 ```
 
+FE 창은 끝낸 뒤 `Remove-Item Env:VITE_USE_MOCK, Env:VITE_PRICE_API, Env:AGRIHUNGRY_DEV_API_PROXY_TARGET, Env:AGRIHUNGRY_DEV_SYNTHETIC_PRICE`.
+
+### 포트를 바꿀 때
+
+- BE 포트는 `PRICE_DEMO_PORT`. FE의 `AGRIHUNGRY_DEV_API_PROXY_TARGET`도 같은 포트로 맞춘다.
+- FE를 5173이 아닌 포트로 열면 BE를 띄우기 **전에** 창 1에 `$env:APP_CORS_ALLOWED_ORIGINS='http://localhost:<FE 포트>'`를 두고, FE는 `npm.cmd run dev -- --port <FE 포트> --strictPort`로 띄운다. 이 서버는 `test` 프로필이라 `src/test/resources/application-test.yml`의 허용 Origin이 쓰이며 **`CORS_ALLOWED_ORIGINS`는 효과가 없다.** 지정한 값은 목록 전체를 대신하므로 그 실행에서 5173은 거부된다. 끝낸 뒤 `Remove-Item Env:APP_CORS_ALLOWED_ORIGINS`.
+- 허용되지 않은 Origin(403)이나 BE 기동 전 접속(502) 뒤에는 FE의 "로그인 상태를 확인하지 못했습니다" 안내가 원인을 고쳐도 남을 수 있다. 복구 방법은 FE 안내 문서의 같은 제목 절에 있다.
+
+### 종료와 한계
+
 - 종료는 `Ctrl+C`. 컨테이너는 Spring 종료 때 없어지고, 강제 종료해도 Testcontainers Ryuk가 정리한다. 남았는지 확인: `docker ps -a --filter label=com.agrihungry.price-demo.run`.
-- FE `dev` `eb5ded5` 코드를 읽은 기준으로, 합성 서버의 I-2·I-3은 FE live 모드에서 오류가 되고(`source=KAMIS`만 수용) `KAMIS` 선언 응답은 최소 계약의 값 조건을 만족한다. **FE를 실제로 붙여 확인하지는 않았다.** 또 FE live 안내 문구는 수집 시각이 함께 표시된다고 말하지만 `collectedAt`은 `null`이다.
-- 위 PowerShell 명령(`spring-boot:test-run`)과 실제 표본으로 띄우는 것은 **아직 실행해 보지 않았다**(8장). 합성 자료의 `start`·HTTP·정리는 `PriceDemoServerIntegrationTest`가 실행했다.
-- 실제 표본은 **현재 가격이 아니다**(마지막 조사일 2026-11-27). 이용·재배포 조건 확인 전에는 화면 공유·녹화·발표·배포에 쓰지 않는다.
+- FE `dev` `eb5ded5`의 live 모드는 `source=KAMIS`만 받아 합성 서버의 I-2·I-3이 오류가 된다. 합성 자료의 `spring-boot:test-run` 기동과 FE PR #33 화면 확인은 다른 세션이 했다(9장).
+- 실제 표본으로 서버를 띄우거나 FE를 붙이는 것은 **아직 실행해 보지 않았다.** `KAMIS` 선언 응답이 FE 최소 계약의 값 조건을 만족한다는 것은 `dev` `eb5ded5` 코드를 읽은 판단이다. 또 FE live 안내 문구는 수집 시각이 함께 표시된다고 말하지만 `collectedAt`은 `null`이다.
 
 ## 7. 실제 소매가 통합 시연에 아직 필요한 것 (2026-12-04)
 
@@ -143,3 +179,24 @@ $env:AGRIHUNGRY_DEV_API_PROXY_TARGET='http://127.0.0.1:18080'; npm.cmd run dev
 합치면 가격 테스트 14개 클래스에서 112건 통과, skipped 1이다. 하나의 `BUILD SUCCESS`로 확인한 결과는 아니다.
 
 중지 뒤 남아 있던 이 실행의 Maven·surefire 프로세스를 종료했고 Testcontainers 컨테이너가 정리되는 것을 확인했다. 실행 전에 있던 컨테이너는 건드리지 않았다.
+
+## 9. FE 초안 PR #33과의 대조 (2026-12-04)
+
+FE `feat/SCRUM-77-fe-local-demo` `b004bd3`의 `docs/synthetic-price-local-demo.md`·개발 서버 설정 코드를 6장·시연 서버 배너와 대조해 고쳤다.
+
+| 어긋난 것 | 고친 것 |
+| --- | --- |
+| 6장의 FE 명령에 `AGRIHUNGRY_DEV_SYNTHETIC_PRICE=true`가 없고, 합성·실제 표본이 같은 명령을 씀 | 6장을 두 모드로 나눔. 배너가 자료 종류에 맞는 값(`true`/`false`)을 출력 |
+| 합성 서버 배너가 "FE에서 오류가 난다"고만 안내 | FE PR #33의 합성 모드가 필요하고 일반 live는 거부한다고 안내 |
+| FE 대체 포트의 CORS 설정 안내 없음 | 6장과 배너에 `APP_CORS_ALLOWED_ORIGINS` 추가. `CORS_ALLOWED_ORIGINS`는 이 서버에 효과 없음 |
+
+**다른 세션의 확인(FE 안내 문서의 "확인 기록"을 옮긴 것. 이 작업에서 다시 실행하지 않음).** 대상 BE는 이 브랜치의 `c8d9fa0`: 합성 자료의 `spring-boot:test-run` 기동, FE PR #33 합성 모드의 가격 화면·합성 표시, 합성 설정을 뺀 FE의 합성 응답 거절, FE 5277 포트에서 `CORS_ALLOWED_ORIGINS` 미적용·`APP_CORS_ALLOWED_ORIGINS` 적용. 실제 표본, 모바일 폭, 로그인·게시글 작성 흐름은 확인하지 않았다. 이번에 바꾼 배너와 6장의 명령으로는 FE를 다시 붙여 보지 않았다.
+
+**이 수정에서 실행한 것 (Windows, 로컬 Docker, 합성 데이터).**
+
+| 실행 | 결과 |
+| --- | --- |
+| `spotless:check` + `PriceDemoServerDataTest`(배너 2건 추가, 7건)·`FrozenRetailSampleTest`(5건) | 12건 통과, 실패·skip 0 |
+| 커밋하지 않은 임시 테스트로 `PriceDemoServer.main` 실행 (`PRICE_DEMO_PORT=0`, `APP_CORS_ALLOWED_ORIGINS=http://localhost:5277`, `CORS_ALLOWED_ORIGINS=http://localhost:5999`) | 1차: MySQL 컨테이너가 3회 모두 Testcontainers 대기 시간 안에 접속되지 않아 실패. 2차: MySQL 시작이 한 번 실패한 뒤 기동. 배너가 `SYNTHETIC`·`AGRIHUNGRY_DEV_SYNTHETIC_PRICE=true`를 출력했고 허용 Origin은 `APP_` 값(5277)이었음. 두 실행 뒤 시연 라벨 컨테이너 없음 |
+
+**실행하지 않은 것:** 6장의 PowerShell 명령 그대로의 실행, FE 연동(HTTP Origin 요청 포함), 실제 고정 표본, `PriceDemoServerIntegrationTest` 등 다른 테스트, 전체 `./mvnw verify`, GitHub CI(푸시하지 않음).
