@@ -48,7 +48,7 @@
 - `NotificationWriter`는 `Propagation.MANDATORY`다. 원천 서비스의 쓰기 트랜잭션 안에서만 실행되고, 밖에서 부르면 예외다.
 - 원천(팔로우·게시글·댓글)이 이후 단계에서 실패·롤백되면 알림도 함께 롤백된다. 반대로 알림 저장이 실패하면 원천도 커밋되지 않고 500이다. 테스트: `sourceRollback_leavesNoNotification`, `notificationFailure_rollsBackSource`.
 - 중복 팔로우(409 `ALREADY_FOLLOWING`)·없는 언급 대상(404)처럼 원천이 실패한 요청은 알림을 남기지 않는다.
-- 트레이드오프: 알림 저장 실패가 원천 쓰기 실패로 이어진다. 비동기·커밋 후 저장(아웃박스 등)은 SSE(W37) 연동과 함께 재검토한다. SSE 신호(§8)는 커밋 후(`AFTER_COMMIT`)에만 보내 롤백된 알림을 알리지 않는다.
+- 트레이드오프: 알림 저장 실패가 원천 쓰기 실패로 이어진다. 비동기·커밋 후 저장(아웃박스 등)은 SSE(W37) 연동과 함께 재검토한다. SSE 신호(§8)는 커밋 후(`AFTER_COMMIT`)에만 보내 롤백된 알림을 알리지 않는다. 읽음 처리의 신호(`NotificationsRead`)도 같으며, 트랜잭션이 없는 N-4는 UPDATE가 자동 커밋된 직후에 보낸다.
 
 ## 4. 잠금·동시성
 
@@ -95,7 +95,7 @@
 | 요청 | `Authorization: Bearer <access token>`, `Accept: text/event-stream`. 쿼리 파라미터 자격 증명은 없다. 브라우저 기본 `EventSource`는 헤더를 못 넣으므로 `fetch` 스트리밍을 쓴다 |
 | 열기 실패 | 공통 ProblemDetail. 401 `AUTH_TOKEN_EXPIRED`(재발급 후 재연결)·`AUTH_UNAUTHORIZED`, 503 `AUTH_STATE_UNAVAILABLE`, 429 `TOO_MANY_REQUESTS` + `Retry-After` |
 | 이벤트 | `event: notification-change` / `data: {}` 한 종류. `id` 없음. 받으면 N-2를 다시 조회한다(목록을 보고 있으면 N-1도) |
-| 보내는 때 | 연결 직후 1번, 본인 알림 INSERT가 커밋된 뒤. 여러 건이 하나로 합쳐질 수 있고, 반대로 N-2 값이 그대로일 수도 있다. 읽음 처리(N-3·N-4)는 신호를 내지 않는다 |
+| 보내는 때 | 연결 직후 1번, 본인 알림 INSERT가 커밋된 뒤, 읽음 처리(N-3·N-4)로 미읽음 수가 바뀔 때도 커밋 뒤에 보낸다(SCRUM-50). 이미 읽은 알림의 N-3 반복, 바꾼 것이 없는 N-4처럼 변경이 0건이면 보내지 않는다. 읽음을 처리한 기기를 포함해 그 회원의 모든 연결이 받는다. 여러 건이 하나로 합쳐질 수 있고, 반대로 N-2 값이 그대로일 수도 있다 |
 | 유실 | 재전송 보장 없음(`Last-Event-ID` 무시). 연결 직후 신호를 받아 N-1·N-2(DB)로 복구한다 |
 | heartbeat | 약 15초 동안 쓴 것이 없으면 comment `:hb` |
 | 종료 | 별도 이벤트 없이 스트림이 끝난다. 늘어나는 대기(backoff)를 두고 다시 연결하고, 그 응답 상태로 재발급·로그아웃을 정한다. heartbeat가 45초 넘게 없으면 끊고 다시 연결하기를 권장한다 |

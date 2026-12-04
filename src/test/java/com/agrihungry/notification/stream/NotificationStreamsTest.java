@@ -5,9 +5,12 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.after;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockingDetails;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -248,6 +251,27 @@ class NotificationStreamsTest {
         verify(authenticator, after(300).atMost(3)).authenticate(any(VerifiedAccessToken.class));
         assertThat(first.sent).containsExactly(SIGNAL);
         assertThat(second.sent).containsExactly(SIGNAL);
+    }
+
+    @Test
+    @DisplayName("읽음 신호는 그 회원의 모든 연결에만 같은 이벤트로 가고, 전달 실패는 호출자에게 새지 않는다")
+    void readSignalsOnlyThatMember() {
+        start(10, 5, 2);
+        FakeEmitter first = open(1, "a");
+        FakeEmitter second = open(1, "b");
+        FakeEmitter other = open(2, "c");
+        await().until(() -> first.sent.size() == 1 && second.sent.size() == 1 && other.sent.size() == 1);
+
+        streams.onRead(new NotificationsRead(1L));
+
+        await().until(() -> first.sent.size() == 2 && second.sent.size() == 2);
+        assertThat(first.sent).containsExactly(SIGNAL, SIGNAL);
+        assertThat(second.sent).containsExactly(SIGNAL, SIGNAL);
+        assertThat(other.sent).containsExactly(SIGNAL);
+
+        NotificationStreams failing = spy(streams);
+        doThrow(new IllegalStateException("delivery")).when(failing).signal(anyList());
+        assertThatCode(() -> failing.onRead(new NotificationsRead(1L))).doesNotThrowAnyException();
     }
 
     @Test

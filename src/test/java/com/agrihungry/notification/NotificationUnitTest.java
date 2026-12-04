@@ -2,12 +2,14 @@ package com.agrihungry.notification;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.InvalidRequestException;
 import com.agrihungry.notification.controller.NotificationController;
 import com.agrihungry.notification.domain.NotificationType;
@@ -16,6 +18,7 @@ import com.agrihungry.notification.repository.NotificationJdbcRepository.NewNoti
 import com.agrihungry.notification.repository.NotificationJdbcRepository.NotificationRow;
 import com.agrihungry.notification.service.NotificationService;
 import com.agrihungry.notification.service.NotificationWriter;
+import com.agrihungry.notification.stream.NotificationsRead;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -189,7 +192,7 @@ class NotificationUnitTest {
         java.time.Instant instant = java.time.Instant.parse("2026-12-04T06:00:00.123456789Z");
         NotificationJdbcRepository repo = mock(NotificationJdbcRepository.class);
         NotificationService service = new NotificationService(
-                repo, java.time.Clock.fixed(instant, com.agrihungry.global.config.JpaAuditingConfig.KST));
+                repo, java.time.Clock.fixed(instant, com.agrihungry.global.config.JpaAuditingConfig.KST), event -> {});
         service.markAllRead(7L);
         // KST 15:00:00.123456 — DATETIME(6)에 맞춰 마이크로초로 자른 값.
         verify(repo).markAllRead(7L, LocalDateTime.of(2026, 12, 4, 15, 0, 0, 123_456_000));
@@ -201,6 +204,33 @@ class NotificationUnitTest {
         assertThat(NotificationService.class.isAnnotationPresent(
                         org.springframework.transaction.annotation.Transactional.class))
                 .isFalse();
+    }
+
+    @Test
+    @DisplayName("읽음 신호: N-3·N-4가 실제로 바꾼 회원만 알리고, 변경 0건·없는 알림은 알리지 않는다")
+    void readPublishesOnlyWhenChanged() {
+        NotificationJdbcRepository repo = mock(NotificationJdbcRepository.class);
+        List<Object> published = new ArrayList<>();
+        NotificationService service = new NotificationService(repo, java.time.Clock.systemUTC(), published::add);
+        NotificationRow row = new NotificationRow(
+                5L, NotificationType.FOLLOW, 2L, "ACTIVE", "초보농부", null, null, null, false, false, NOW, NOW);
+        when(repo.findOwned(7L, 5L)).thenReturn(Optional.of(row));
+
+        // 이미 읽은 알림의 반복, 바꿀 것이 없는 N-4.
+        service.markRead(7L, 5L);
+        service.markAllRead(7L);
+        // 없는·타인 알림은 404.
+        assertThatThrownBy(() -> service.markRead(7L, 6L)).isInstanceOf(BusinessException.class);
+        assertThat(published).isEmpty();
+
+        when(repo.markRead(eq(7L), eq(5L), any())).thenReturn(1);
+        service.markRead(7L, 5L);
+        assertThat(published).containsExactly(new NotificationsRead(7L));
+
+        published.clear();
+        when(repo.markAllRead(eq(8L), any())).thenReturn(3);
+        service.markAllRead(8L);
+        assertThat(published).containsExactly(new NotificationsRead(8L));
     }
 
     @Test
