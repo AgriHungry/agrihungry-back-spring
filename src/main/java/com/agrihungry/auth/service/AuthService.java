@@ -91,28 +91,37 @@ public class AuthService {
                 credentialFailure = true;
                 throw new BusinessException(ErrorCode.AUTH_INVALID_CREDENTIALS);
             }
-            Member member = found.get();
-            String sessionId = refreshTokens.newSessionId();
-            String refreshToken = refreshTokens.newToken(sessionId);
-            Instant now = clock.instant();
-            boolean created = sessions.create(
-                    sessionId,
-                    member.getId(),
-                    member.getAuthVersion(),
-                    RefreshTokenCodec.hash(refreshToken),
-                    now,
-                    refreshTtl);
-            if (!created) {
-                // 위의 활성 확인 뒤에 탈퇴가 커밋되고 세션 정리까지 실행됐다. 탈퇴 계정의 로그인과 같은 응답이다.
-                throw new BusinessException(ErrorCode.AUTH_INVALID_CREDENTIALS);
-            }
-            IssuedAccessToken access = accessTokens.issue(member.getId(), sessionId, member.getAuthVersion());
-            return new TokenIssue(access, refreshToken, refreshTtl);
+            // 빈 값이면 위의 활성 확인 뒤에 탈퇴가 커밋되고 세션 정리까지 실행된 것이다. 탈퇴 계정의 로그인과 같은 응답이다.
+            return openSession(found.get())
+                    .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_INVALID_CREDENTIALS));
         } finally {
             if (!credentialFailure) {
                 rateLimiter.refundLogin(reservation);
             }
         }
+    }
+
+    /**
+     * 본인 확인(비밀번호 또는 검증된 소셜 식별)을 마친 활성 회원의 새 기기 세션. 확인은 호출자의 책임이므로 이 패키지 밖에 열지 않는다.
+     *
+     * @return 탈퇴 정리가 닫은 회원이면 아무것도 만들지 않고 빈 값
+     */
+    Optional<TokenIssue> openSession(Member member) {
+        String sessionId = refreshTokens.newSessionId();
+        String refreshToken = refreshTokens.newToken(sessionId);
+        Instant now = clock.instant();
+        boolean created = sessions.create(
+                sessionId,
+                member.getId(),
+                member.getAuthVersion(),
+                RefreshTokenCodec.hash(refreshToken),
+                now,
+                refreshTtl);
+        if (!created) {
+            return Optional.empty();
+        }
+        IssuedAccessToken access = accessTokens.issue(member.getId(), sessionId, member.getAuthVersion());
+        return Optional.of(new TokenIssue(access, refreshToken, refreshTtl));
     }
 
     // ---- A-5 ----

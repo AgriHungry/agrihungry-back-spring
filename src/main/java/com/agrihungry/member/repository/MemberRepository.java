@@ -19,6 +19,17 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
     @Query(value = "SELECT * FROM member WHERE active_email = :email", nativeQuery = true)
     Optional<Member> findActiveByEmail(@Param("email") String email);
 
+    /**
+     * 활성(해제되지 않은) 소셜 연결의 회원. UNIQUE 인덱스가 걸린 {@code (provider, active_subject)}로 조회한다. 회원 상태는 호출자가 확인한다.
+     *
+     * @param provider {@code SocialProvider.name()}
+     */
+    @Query(
+            value = "SELECT m.* FROM social_account s JOIN member m ON m.id = s.member_id"
+                    + " WHERE s.provider = :provider AND s.active_subject = :subject",
+            nativeQuery = true)
+    Optional<Member> findByActiveSocialIdentity(@Param("provider") String provider, @Param("subject") String subject);
+
     /** 활성 회원의 닉네임 수(0 또는 1). 인덱스가 걸린 {@code active_nickname}으로 조회한다. */
     @Query(value = "SELECT COUNT(*) FROM member WHERE active_nickname = :nickname", nativeQuery = true)
     long countActiveByNickname(@Param("nickname") String nickname);
