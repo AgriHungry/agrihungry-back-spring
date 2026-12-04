@@ -242,6 +242,8 @@ Allowlist 방식이다. 세션이 Redis에 없으면 인증을 거부한다. 서
 - 쿠키 값 `<sid>.<secret>`: `sid`는 난수 UUID(locator), `secret`은 256비트 난수. 서버에는 토큰 전체의 SHA-256(Base64url)만 저장한다. 키 형식이 맞지 않는 값은 Redis에 접근하지 않는다.
 - 생성·회전/재사용·폐기는 각각 Lua 스크립트 한 번(원자). 생성·폐기의 결과가 `null`(확인 불가)이면 성공으로 보지 않고 503 `AUTH_STATE_UNAVAILABLE`이다. Boot 기본 사용자 자동 구성(`UserDetailsServiceAutoConfiguration`)은 제외했다. 세션 TTL은 14일(`app.auth.refresh.ttl`)이며 회전할 때마다 새로 14일로 갱신하고 `:used`는 같은 만료를 쓴다. 회원 인덱스는 만료를 늘리기만 한다.
 - 재발급 실패 구분: 회전 명령을 보내기 **전**의 Redis·MySQL 조회 실패는 503 `AUTH_STATE_UNAVAILABLE`(FE가 안전하게 재시도 가능), 회전 명령을 보낸 **뒤**의 실패(타임아웃·연결 끊김 등)는 결과를 알 수 없어 503 `AUTH_REFRESH_OUTCOME_UNKNOWN`이다. 후자는 기존 쿠키를 지우지도 새 쿠키를 주지도 않으며, FE는 기존 쿠키로 자동 재시도하면 안 된다(재시도하면 회전이 이미 적용된 경우 재사용으로 판정된다).
+- Redis 시간 제한(SCRUM-23): 명령 2초(`spring.data.redis.timeout`), 연결 2초(`connect-timeout`). 모든 Redis 사용처에 적용되는 전역 값이다. 재발급은 명령을 최대 두 번(조회·회전) 기다리며, 조회에서 멈추면 약 2초에 `AUTH_STATE_UNAVAILABLE`이 간다. 이 값은 **명령 하나의 대기 상한**이지 요청 전체의 상한이 아니다(MySQL 대기는 별도). 시간 초과는 명령이 실행되지 않았다는 뜻이 아니다: 이미 보낸 회전은 응답 뒤에 적용될 수 있으므로 `AUTH_REFRESH_OUTCOME_UNKNOWN`이다.
+- 재전송: 응답 전에 연결이 끊기면 Lettuce는 재연결 뒤 같은 명령을 다시 보낸다. 회전 스크립트는 현재 해시가 이 호출의 새 해시면 성공으로 답해 자기 회전을 재사용으로 판정하지 않는다. 새 해시는 호출마다 새 난수이므로 유예시간 0은 그대로다. 근거: [SCRUM-23 Redis 장애 확인](../verification/SCRUM-23-redis-outage.md).
 
 **로그아웃 자격 증명 (D05 승인)**
 

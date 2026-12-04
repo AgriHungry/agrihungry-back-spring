@@ -26,6 +26,10 @@ spring:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
+      # SCRUM-23: 지정하지 않으면 명령 제한이 60초라 FE의 재발급 제한(8초)보다 늦게 503이 간다. 재발급은 명령을 최대 두 번(조회·회전) 기다리므로
+      # 그 합이 8초 안에 남게 둔다. 시간 초과는 명령이 실행되지 않았다는 뜻이 아니다(docs/db/member-auth.md W08 구현 계약).
+      timeout: 2s
+      connect-timeout: 2s
   jackson:
     time-zone: Asia/Seoul
   servlet:
