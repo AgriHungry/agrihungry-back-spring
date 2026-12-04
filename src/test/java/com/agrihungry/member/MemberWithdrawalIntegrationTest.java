@@ -135,6 +135,7 @@ class MemberWithdrawalIntegrationTest {
                 "member_signup_consent",
                 "social_account",
                 "profile_image_cleanup",
+                "auth_session_cleanup",
                 "member")) {
             jdbc.update("DELETE FROM " + table);
         }

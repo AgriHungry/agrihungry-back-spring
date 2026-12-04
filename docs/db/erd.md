@@ -42,6 +42,7 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | --- | --- | --- |
 | 202612041000 | [create_profile_image_cleanup](../../src/main/resources/db/migration/V202612041000__create_profile_image_cleanup.sql) | `profile_image_cleanup` 생성(FK 없음, `object_key` UNIQUE). 규칙: [profile.md](profile.md) §6 |
 | 202612041500 | [add_notification_created_at_index](../../src/main/resources/db/migration/V202612041500__add_notification_created_at_index.sql) | `notification`에 `idx_notification_created_at_id` (created_at, id) 추가(보관 기간 정리 후보 조회, 데이터 변경 없음). 규칙: [notification.md](notification.md) §9 |
+| 202612041600 | [create_auth_session_cleanup](../../src/main/resources/db/migration/V202612041600__create_auth_session_cleanup.sql) | `auth_session_cleanup` 생성(FK 없음, `member_id` UNIQUE). 규칙: [member-auth.md](member-auth.md) ‘탈퇴 뒤 Redis 세션 정리’ |
 
 ## 3. 테이블 목록
 
@@ -471,7 +472,7 @@ DB `DEFAULT`는 `member.auth_version = 0`, `post_image.storage = 'LEGACY_PUBLIC'
 
 | 저장소 | 키·식별자 | 내용·수명 |
 | --- | --- | --- |
-| Redis 세션 | `auth:session:{sid}`, `auth:session:{sid}:used`, `auth:member:{memberId}:sessions` | 세션·사용한 refresh 해시·회원별 세션 목록. 최대 refresh 수명([member-auth.md](member-auth.md) §2) |
+| Redis 세션 | `auth:session:{sid}`, `auth:session:{sid}:used`, `auth:member:{memberId}:sessions`, `auth:member:{memberId}:closed` | 세션·사용한 refresh 해시·회원별 세션 목록·탈퇴 회원의 생성 차단 표식(24시간). 최대 refresh 수명([member-auth.md](member-auth.md) §2) |
 | Redis 요청 제한 | `auth:rl:login:*`, `auth:rl:password:*`, `auth:rl:availability:*`, `auth:rl:reset:*` | 고정 창 카운터·재전송 간격(1분~1시간) |
 | Redis 비밀번호 재설정 | `auth:pwreset:code:*`, `auth:pwreset:proof:*` | 코드(유효 5분)·증명(10분) |
 | 객체 저장소(R2, 로컬 개발은 디렉터리) | `profile-images/{memberId}/…`, `post-images/…` | 이미지 바이트. 메타데이터는 `member`·`post_image`·`post_image_cleanup` |

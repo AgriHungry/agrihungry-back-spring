@@ -78,20 +78,43 @@ erDiagram
 - 코드: `member/service/MemberWithdrawalService.withdraw(memberId)`. 검증: `MemberWithdrawalIntegrationTest`(Testcontainers MySQL 8.4·Redis 7.4). **내부 서비스를 직접 호출한 검증이며 인증된 M-6 검증이 아니다.**
 - **호출 전제(신뢰 경계):** 서비스는 `memberId`만 받는다. 본인 확인(Bearer 세션), 동의(`agreed`), 재인증(비밀번호 또는 일회용 `reauthToken`)은 앞으로 만들 호출자가 끝내야 하며, 요청 본문의 회원 ID를 넘기면 안 된다. 재인증 확인과 탈퇴 커밋 사이에 비밀번호·`auth_version`이 바뀌는 경우는 서비스가 다시 확인하지 않는다.
 - **`Propagation.NEVER`:** 바깥 트랜잭션에서 부르면 `IllegalTransactionStateException`이다. 바깥 트랜잭션에 참여하면 교착 재시도를 할 수 없고, 커밋 전에 이미지 객체를 지우게 된다.
-- **한 트랜잭션:** 회원 행 `FOR UPDATE`·활성 확인(이미 탈퇴면 401 `AUTH_UNAUTHORIZED`) → 프로필 이미지 키·URL 해제와 `profile_image_cleanup` 기록 → `WITHDRAWN` → 활성 `social_account` 해제 → 이 회원이 누른 `post_like` 삭제 → 팔로우 양방향 삭제. 게시글·댓글과 다른 회원의 좋아요·관계는 남긴다. 상태·소셜 변경은 JDBC다(`Member`가 `profile_image_key`를 매핑하지 않아 엔티티 변경 감지를 섞지 않았다).
-- **교착:** `DeadlockRetryTransaction`으로 전체를 최대 3회 실행한다. 모두 교착이면 예외가 나가고 커밋된 쓰기는 없다. 이미지 객체 삭제는 커밋 뒤에만 시도하며 실패하면 대기열 작업자가 다시 처리한다.
+- **한 트랜잭션:** 회원 행 `FOR UPDATE`·활성 확인(이미 탈퇴면 401 `AUTH_UNAUTHORIZED`) → 프로필 이미지 키·URL 해제와 `profile_image_cleanup` 기록 → `WITHDRAWN` → 활성 `social_account` 해제 → `auth_session_cleanup` 기록 → 이 회원이 누른 `post_like` 삭제 → 팔로우 양방향 삭제. 게시글·댓글과 다른 회원의 좋아요·관계는 남긴다. 상태·소셜 변경은 JDBC다(`Member`가 `profile_image_key`를 매핑하지 않아 엔티티 변경 감지를 섞지 않았다).
+- **교착:** `DeadlockRetryTransaction`으로 전체를 최대 3회 실행한다. 모두 교착이면 예외가 나가고 커밋된 쓰기는 없다. Redis 세션 정리와 이미지 객체 삭제는 커밋 뒤에만 시도하며 실패하면 각 대기열 작업자가 다시 처리한다.
 
 **구현하지 않음 (M-6은 아직 완료가 아니다)**
 
 | 항목 | 상태 |
 | --- | --- |
 | M-6 컨트롤러·재인증·동의 검증, M-15~M-18, 증명 발급, W10·W11 OAuth | 없음. 이 서비스를 호출하는 운영 코드가 없다 |
-| Redis 세션 삭제와 **같은 트랜잭션의 재시도 기록** | 없음(기록할 테이블도 없다). 기존 세션은 회원 `ACTIVE` 확인으로 거부되며 Redis 키는 TTL까지 남는다 |
 | 제공자 연결 폐기와 재시도 기록 | 없음. `social_account.unlinked_at`은 DB 해제일 뿐이다 |
 | SSE 연결의 즉시 종료 | 없음. 기존 연결의 주기적 재확인에 맡긴다(이 작업에서 검증하지 않음) |
 | 커밋 결과 불명의 응답, 재시도 소진의 응답 | M-6에서 정한다 |
 
-위 두 재시도 기록은 API v2 탈퇴 처리가 같은 DB 트랜잭션에 요구하므로, M-6을 연결할 때 이 트랜잭션에 더해야 한다.
+제공자 연결 폐기의 재시도 기록은 API v2 탈퇴 처리가 같은 DB 트랜잭션에 요구하므로, 제공자 연동을 만들 때 이 트랜잭션에 더해야 한다.
+
+### 탈퇴 뒤 Redis 세션 정리 (W13, SCRUM-27)
+
+- 코드: `auth/session/WithdrawnSessionCleanup`·`WithdrawnSessionCleanupScheduler`, `auth/repository/SessionCleanupJdbcRepository`, `AuthSessionStore.purgeMember`. 스키마: `V202612041600__create_auth_session_cleanup.sql`. 검증: `WithdrawnSessionCleanupIntegrationTest`(Testcontainers MySQL 8.4·Redis 7.4, Redis 장애 중계). **내부 서비스를 직접 호출한 검증이다.**
+- **차단은 DB, 정리는 사후.** 인증 차단은 커밋된 `WITHDRAWN`이 한다. 정리의 지연·실패는 탈퇴 결과와 재가입에 영향을 주지 않는다.
+- **원자성.** `auth_session_cleanup`(회원당 1행, `member_id`·시도 횟수·다음 시각·마지막 실패 클래스명)을 탈퇴 트랜잭션에서 넣는다. 기록에 실패하면 탈퇴도 롤백된다. Redis 키·세션 id·토큰 해시는 DB에 저장하지 않는다.
+- **즉시 시도.** 커밋 뒤 같은 요청 스레드에서 한 묶음을 시도하고 예외를 삼킨다. Redis가 응답하지 않으면 이 시도는 명령 제한(2초)까지 기다릴 수 있다. 커밋 결과를 알 수 없어 예외가 나간 경우에는 시도하지 않으며, 커밋됐다면 작업자가 처리한다.
+- **작업자.** `app.auth.session-cleanup`(env `SESSION_CLEANUP_ENABLED`, 기본 켜짐, 1분, 한 실행에 최대 20묶음). 짧은 트랜잭션에서 `FOR UPDATE SKIP LOCKED`로 잠그고 1분 임대한 뒤, 트랜잭션 밖에서 Redis를 처리한다. 실패하면 2·4·8·16·32분, 이후 60분 간격으로 횟수 제한 없이 다시 시도하고, 그 실행은 첫 실패에서 멈춘다. 끄더라도 즉시 시도는 동작한다. 복원본·복제본 DB에서는 끈다.
+- **한 묶음.** 회원 인덱스에서 sid를 최대 100개 읽고(`SRANDMEMBER`), Lua 스크립트 하나로 생성 차단 표식 저장 → 세션 HASH·`:used` 삭제 → 인덱스에서 sid 제거 → 남은 수 반환. 남은 수가 0이면 행을 지우고, 남으면 임대를 풀고 시도 횟수를 0으로 되돌린다. 세션이 이미 만료된 sid는 남은 `:used`와 인덱스 항목을 지운다. 다른 회원의 세션을 가리키는 항목은 인덱스에서만 뺀다. 인덱스가 비면 Redis가 키를 없앤다. 키 공간 전체를 훑지 않는다.
+- **반복·중복.** 응답을 잃었거나, Lettuce가 같은 명령을 다시 보냈거나, 임대가 끝난 항목을 두 작업자가 겹쳐 처리해도 삭제 결과는 같다. 회원 id는 재사용하지 않으므로 재가입한 새 계정의 키는 대상이 아니다. 방어로, 항목의 회원이 `ACTIVE`면 Redis를 건드리지 않고 error 로그를 남긴 뒤 행을 버린다.
+- **진행 중 로그인.** 탈퇴 커밋 전에 `ACTIVE` 확인을 통과한 로그인이 정리 뒤에 세션을 저장할 수 있다. 정리 스크립트가 `auth:member:{memberId}:closed`(24시간)를 남기고 세션 생성 스크립트가 이를 원자적으로 확인한다. 표식보다 먼저 저장된 세션은 인덱스에 있어 지워지고, 뒤의 생성은 거부되어 401 `AUTH_INVALID_CREDENTIALS`다. 회전·승격은 있는 세션만 바꾸므로 지운 세션을 되살리지 않는다.
+
+**남은 한계**
+
+| 한계 | 영향 |
+| --- | --- |
+| 커밋부터 첫 정리 성공까지 Redis 키가 남는다 | 그 키의 access·refresh는 MySQL 회원 상태 확인에서 거부된다. 이 사이에 늦게 끝난 로그인은 토큰을 돌려받을 수 있으나 같은 확인에서 거부된다 |
+| 표식은 24시간, Redis에만 있다 | 로그인 하나가 24시간 넘게 멈췄거나, 정리 뒤 Redis가 표식을 잃은 상태에서 늦은 생성이 도착하면 키가 refresh TTL까지 남는다(인증은 불가) |
+| 정리를 마친 뒤 Redis를 옛 스냅숏으로 복원 | 지운 키가 다시 생기며 다시 정리하지 않는다. TTL까지 남고 인증은 불가 |
+| 회원 인덱스에 없는 세션 키 | 지우지 않는다(현재 생성·회전·승격 스크립트는 모두 인덱스에 넣는다). 인덱스가 유실되면 TTL로 사라진다 |
+| 손상된 키(타입 불일치 등) | 그 회원의 항목은 계속 실패하며 `attempts`·`last_error`로 남는다. 알림·지표는 없다 |
+| 진행 중 요청·SSE 연결 | 강제 취소하지 않는다 |
+| 단일 Redis 노드 가정 | 스크립트가 여러 키를 함께 다룬다 |
+| MySQL만 과거로 복원해 회원 id가 다시 발급되는 경우 | 남은 표식(24시간) 동안 그 id의 로그인이 거부될 수 있다. 기존 세션 키와의 충돌과 함께 복원 절차에서 Redis를 비워야 한다 |
 
 **범위 경계**
 
@@ -103,7 +126,7 @@ erDiagram
 | 항목 | 담당 작업 |
 | --- | --- |
 | 최종 약관 문구·시행일 승인과 문서 버전 기록 활성화 | D02 승인 후(아래 W07 ‘가입 문서 버전’) |
-| 세션 폐기 재시도 기록(탈퇴·비밀번호 재설정과 같은 트랜잭션) | W13 탈퇴, W12 비밀번호 재설정 |
+| 세션 폐기 재시도 기록(탈퇴·비밀번호 재설정과 같은 트랜잭션) | W13 탈퇴(구현, 아래 ‘탈퇴 뒤 Redis 세션 정리’), W12 비밀번호 재설정(미구현) |
 | 탈퇴 회원 개인정보 분리 보관·파기(백업·로그 포함) | 보관 기간 팀 확인 후 |
 
 ### 이메일 가입 (W07, SCRUM-21)
@@ -211,6 +234,7 @@ Allowlist 방식이다. 세션이 Redis에 없으면 인증을 거부한다. 서
 | `auth:session:{sessionId}` | HASH | `memberId`, `refreshHash`(현재 refresh token SHA-256, Base64url), `authVersion`, `createdAt`, `rotatedAt`, `refreshExpiresAt` | refresh 만료 시각(최대 14일). 회전 시 새 만료로 갱신 |
 | `auth:session:{sessionId}:used` | SET | 소비된(회전 전) refresh token 해시 | 세션 키와 같음 |
 | `auth:member:{memberId}:sessions` | SET | 회원의 `sessionId` 목록(전체 기기 차단용) | 회원 세션 중 가장 늦은 만료. 세션 생성·회전 시 연장 |
+| `auth:member:{memberId}:closed` | STRING | 탈퇴 정리가 남기는 세션 생성 차단 표식(위 ‘탈퇴 뒤 Redis 세션 정리’) | 24시간 |
 
 - `sessionId`는 로그인마다 새로 만드는 난수(UUID)다. access token(30분)에 `sid` 클레임으로 넣는다. 세션 TTL은 ‘가장 늦게 만료되는 유효 토큰까지’이므로 refresh 만료가 기준이다.
 - refresh token 원문은 저장하지 않는다. HttpOnly 쿠키(`HttpOnly; SameSite=Lax; Path=/api/v1/auth`)로만 전달한다. `Secure`는 설정(`app.auth.cookie.secure`)을 따른다: local 프로필(HTTP)만 false, 기본값·prod 프로필은 true. 허용되는 자격 증명과 우선순위는 D05(아래), 운영 환경의 전달 방식은 D26 확정 전까지 미확정이다. 운영 도메인 `agrimate.site` 구매는 확인되어 도메인 미확보 보류는 해제됐고 Notion D26·D28 상태는 ‘논의 중’이다. 같은 사이트 하위 도메인 방향은 수용됐지만 구체적 FE/API 호스트명, DNS 관리, 인증서, 배포, CORS/쿠키 정책, 실제 브라우저 확인은 **검증하지 않았고** 전체가 완료된 것이 아니다. 따라서 D26(주소 구조·쿠키 전달 방식)은 주소 구성이 실제로 확인되고 결정되기 전까지 미확정이며, `SameSite=Lax` host-only 쿠키·허용 Origin 값은 그때 다시 확인한다. 어떤 경우에도 위 Redis 키 설계는 바뀌지 않는다.
@@ -517,7 +541,7 @@ Allowlist 방식이다. 세션이 Redis에 없으면 인증을 거부한다. 서
 | MySQL 오류 | 커밋 호출 이전 오류 = 변경 없음. 커밋 호출의 예외 = 불명 |
 | Redis 조회·저장 오류 | 503 `AUTH_STATE_UNAVAILABLE`, 통과시키지 않음 |
 | Redis 명령 전송 후 오류 | 결과 불명으로 취급(A-5의 `AUTH_REFRESH_OUTCOME_UNKNOWN`과 같은 원칙) |
-| 재시도 기록 | 탈퇴·재설정·변경·전체 로그아웃의 Redis 정리 재시도 기록(§1 ‘이후 작업’)은 아직 테이블·마이그레이션이 없다. 없으면 정리는 TTL(≤14일)과 사용 시 `revokeQuietly`에 맡긴다. **이 경우에도 아래 버전 인식 규칙을 어기는 정리(인덱스 전체 삭제 등)는 하지 않는다** |
+| 재시도 기록 | (SCRUM-27 갱신: **탈퇴**는 §1 ‘탈퇴 뒤 Redis 세션 정리’로 구현했다. 모든 세션이 대상이라 버전 구분 없이 지우며, `auth_session_cleanup`은 탈퇴 전용이다. 아래 서술은 나머지 흐름에 해당한다) 탈퇴·재설정·변경·전체 로그아웃의 Redis 정리 재시도 기록(§1 ‘이후 작업’)은 아직 테이블·마이그레이션이 없다. 없으면 정리는 TTL(≤14일)과 사용 시 `revokeQuietly`에 맡긴다. **이 경우에도 아래 버전 인식 규칙을 어기는 정리(인덱스 전체 삭제 등)는 하지 않는다** |
 | 단일 Redis 노드 | Lua가 여러 키를 함께 다루므로 클러스터 전환 시 해시 태그 설계가 필요하다(§2 ‘남은 작업’과 같음) |
 | MySQL 읽기 일관성(전제) | 로그인·보호 요청의 회원 조회는 커밋을 즉시 보는 단일 DB(primary)라고 가정한다. 읽기 복제본·지연이 생기면 커밋 직후에도 이전 버전·해시를 읽을 수 있어 아래 경쟁 분석이 달라진다(§3.8-20) |
 

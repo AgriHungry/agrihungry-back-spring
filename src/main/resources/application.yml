@@ -151,6 +151,11 @@ app:
       secure: true
     # 신뢰하는 리버스 프록시 IP/CIDR(쉼표 구분). 비어 있으면 X-Forwarded-For를 믿지 않는다.
     trusted-proxies: ${AUTH_TRUSTED_PROXIES:}
+    # 탈퇴 회원의 Redis 세션 정리 재시도(SCRUM-27, API v2 탈퇴 처리). 커밋 직후의 즉시 시도는 이 설정과 무관하다. 인증 차단은 MySQL 회원 상태가 한다.
+    # 복원본·복제본 DB로 띄울 때는 끈다. 간격은 ISO-8601(PT1M).
+    session-cleanup:
+      enabled: ${SESSION_CLEANUP_ENABLED:true}
+      interval: PT1M
   password-reset:
     mail:
       # SCRUM-26 재설정 코드 메일(SMTP). 기본 꺼짐 = A-10은 503 PASSWORD_RESET_UNAVAILABLE이고 코드를 만들지 않는다.

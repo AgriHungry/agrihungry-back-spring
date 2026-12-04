@@ -95,13 +95,17 @@ public class AuthService {
             String sessionId = refreshTokens.newSessionId();
             String refreshToken = refreshTokens.newToken(sessionId);
             Instant now = clock.instant();
-            sessions.create(
+            boolean created = sessions.create(
                     sessionId,
                     member.getId(),
                     member.getAuthVersion(),
                     RefreshTokenCodec.hash(refreshToken),
                     now,
                     refreshTtl);
+            if (!created) {
+                // 위의 활성 확인 뒤에 탈퇴가 커밋되고 세션 정리까지 실행됐다. 탈퇴 계정의 로그인과 같은 응답이다.
+                throw new BusinessException(ErrorCode.AUTH_INVALID_CREDENTIALS);
+            }
             IssuedAccessToken access = accessTokens.issue(member.getId(), sessionId, member.getAuthVersion());
             return new TokenIssue(access, refreshToken, refreshTtl);
         } finally {
