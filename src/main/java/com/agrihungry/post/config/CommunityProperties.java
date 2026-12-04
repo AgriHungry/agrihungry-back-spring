@@ -6,20 +6,42 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 /**
  * 커뮤니티(W16) 설정. 시크릿은 없다.
  *
+ * @param itemSource 게시글 품목을 어디서 읽는지({@code app.community.item-source}). {@value #ITEM_SOURCE_CONFIG}(기본, {@code items} 설정) 또는
+ *     {@value #ITEM_SOURCE_PRICE_CATALOG}({@code price_item}). 그 밖의 값은 빈 값까지 기동 실패이고, 가격 카탈로그를 고르면 {@code items}는 비어 있어야 한다.
  * @param items W26 품목 카탈로그가 확정되기 전의 설정 기반 품목 목록. 기본은 빈 목록이며 운영 설정에 품목을 넣지 않는다.
  * @param imageBaseUrl 최종 이미지의 공개 URL 접두어(예: CDN 도메인). 비어 있으면 이미지 URL은 {@code null}로 내려가고 저장소 위치를 추측하지 않는다.
  */
 @ConfigurationProperties(prefix = "app.community")
-public record CommunityProperties(List<ItemFixture> items, String imageBaseUrl) {
+public record CommunityProperties(List<ItemFixture> items, String imageBaseUrl, String itemSource) {
+
+    public static final String ITEM_SOURCE_CONFIG = "config";
+
+    public static final String ITEM_SOURCE_PRICE_CATALOG = "price-catalog";
 
     public record ItemFixture(Long id, String name) {}
 
+    /** 품목 출처를 지정하지 않은 구성(= {@value #ITEM_SOURCE_CONFIG}). */
+    public CommunityProperties(List<ItemFixture> items, String imageBaseUrl) {
+        this(items, imageBaseUrl, null);
+    }
+
+    @ConstructorBinding
     public CommunityProperties {
         items = items == null ? List.of() : List.copyOf(items);
+        itemSource = itemSource == null ? ITEM_SOURCE_CONFIG : itemSource;
+        if (!itemSource.equals(ITEM_SOURCE_CONFIG) && !itemSource.equals(ITEM_SOURCE_PRICE_CATALOG)) {
+            throw new IllegalArgumentException(
+                    "app.community.item-source는 config 또는 price-catalog여야 합니다: '" + itemSource + "'");
+        }
+        if (itemSource.equals(ITEM_SOURCE_PRICE_CATALOG) && !items.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "app.community.item-source=price-catalog이면 app.community.items를 비워야 합니다(품목 출처는 하나).");
+        }
         Set<Long> seen = new HashSet<>();
         for (ItemFixture item : items) {
             if (item.id() == null || item.id() <= 0 || !seen.add(item.id())) {

@@ -166,7 +166,7 @@ erDiagram
 
 - 인터페이스 `ItemCatalog`(`find`, `findAll`)와 설정 기반 어댑터 `ConfigItemCatalog`만 있다. 코드와 운영 설정에는 품목이 없다(기본 빈 목록). 카탈로그에 없는 `itemId`는 쓰기에서 404, 읽기에서 `item: null`(저장된 `item_id`는 유지)로 내린다.
 - 설정: `app.community.items[n].id`(양수·중복 불가)·`.name`(비어 있으면 기동 거부). 테스트는 `@SpringBootTest(properties=…)`로 101 토마토·102 고추를 주입한다.
-- W26이 확정되면 `ItemCatalog`를 구현한 빈으로 `CommunityConfig.itemCatalog`를 대체한다. 카테고리와 품목의 조합 규칙은 여전히 강제하지 않는다.
+- `app.community.item-source`(`config` 기본 | `price-catalog`)로 구현을 고른다. `price-catalog`는 `price_item`을 읽는 `PriceItemCatalog`이며 개발·테스트 전용이고 품목 집합은 잠정이다(`../price/price-read-api.md` 7장). 최종 W26 카탈로그는 미정이다. 카테고리와 품목의 조합 규칙은 여전히 강제하지 않는다.
 
 ### 5.8 W18·W19 경계
 

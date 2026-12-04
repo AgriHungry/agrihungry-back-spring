@@ -32,7 +32,7 @@ I-0~I-3은 **기본으로 꺼져 있다**. 운영 조합 목록의 실제 매핑
 ### 0.1 운영 활성화 전제 조건 (모두 필요, 2026-12-03 현재 끝까지 충족된 항목 없음)
 
 1. BE가 버전 관리하는 초기 제공 목록(ML은 읽기)의 실제 매핑·목록 선정(SCRUM-44/69, ML R8) → `ConfiguredRegionItemAvailability`를 그 목록을 읽는 구현으로 **교체**(6장). 이 구현의 허용 목록은 운영 목록이 아니다.
-2. 공통 `price_item.id` 기준의 실제 카탈로그 정합·적재와 게시글 카탈로그(`app.community.items`) 이전(B2). ID 방향은 결정됐지만 정합·이전은 끝나지 않았다.
+2. 공통 `price_item.id` 기준의 실제 카탈로그 정합·적재와 게시글 카탈로그(`app.community.items`) 이전(B2). ID 방향은 결정됐고 선택형 어댑터는 있지만(7장, 개발·테스트 전용) 정합·이전은 끝나지 않았다.
 3. `collectedAt` 근거의 저장(B1)과 3.1장 선택(P1~P12)의 팀 확인 또는 수정.
 4. 활성화 대상 커밋에서 Docker(Testcontainers MySQL·Redis)로 `PriceApiIntegrationTest`·`PriceApiDefaultOffIntegrationTest` 실행 통과(커밋별 상태는 4장), 실제 적재 데이터로 검증(B5).
 5. 그 뒤 `PriceReadApiGate`의 프로필 제한을 풀거나 스위치를 제거하는 **별도 변경**과 리뷰. 운영 프로필 활성화는 하지 않았다.
@@ -41,7 +41,7 @@ I-0~I-3은 **기본으로 꺼져 있다**. 운영 조합 목록의 실제 매핑
 
 | 주제 | 결정 | 이 저장소의 상태 |
 | --- | --- | --- |
-| itemId | 공통 `price_item` ID | 가격 읽기 API는 `price_item.id`를 쓴다. 실제 카탈로그 정합·적재와 게시글 태그 이전은 **미완료**(B2·B5) |
+| itemId | 공통 `price_item` ID | 가격 읽기 API는 `price_item.id`를 쓴다. 게시글은 설정으로 고를 때만 같은 ID를 쓴다(7장, 기본 아님). 실제 카탈로그 정합·적재와 게시글 태그 이전은 **미완료**(B2·B5) |
 | 제공 조합 목록 | BE가 버전 관리하는 초기 제공 목록을 두고 ML이 읽는다 | 운영 목록과 그것을 읽는 구현은 **없음**. 있는 것은 개발·테스트용 설정 허용 목록(6장) |
 | 실제 매핑·목록 선정 | SCRUM-44/69에서 한다 | **미완료** |
 | 수집 manifest | ML이 발급한다 | 수집 실행 기록·`collectedAt` 근거를 BE가 읽을 저장은 **미완료**(B1). manifest 발급 결정만으로 `collection_ref` 형식·저장이 정해진 것으로 읽지 않는다 |
@@ -114,7 +114,7 @@ I-0~I-3은 **기본으로 꺼져 있다**. 운영 조합 목록의 실제 매핑
 | # | 명세 동작 | 막힌 이유 | 현재 응답 | 풀리려면 |
 | --- | --- | --- | --- | --- |
 | B1 | I-2·I-3 `collectedAt` = 최신 수집 시각 | 수집 시각 근거를 저장하는 곳이 없다. 수집 manifest는 ML 발급으로 결정됐지만(0.2) 수집 실행 기록 테이블이 없고(price.md §8 #5, ML R3), 실측 행의 `created_at`·`updated_at`은 정정(W3) 때 바뀌는 행 시각이라 수집 시각이 아니다 | 항상 `collectedAt:null`(명세의 "최신 수집 시각이 없으면 null") | `collectedAt` 근거(수집 실행 기록 또는 행 단위 수집 시각)의 정의·저장·적재 |
-| B2 | 합집합 itemId와 게시글 태그 정합 | 공통 `price_item` ID는 결정됐지만 게시글 태그(P-1·P-4)는 아직 `app.community.items`의 itemId를 쓴다. 두 ID 체계를 맞추는 이전은 이 변경 범위 밖 | I-1 합집합은 `price_item.id`로 내려간다(구현됨). 게시글 태그와의 일치는 보장되지 않음 | 게시글 카탈로그를 `price_item`(또는 승인된 매핑)으로 옮기는 작업 |
+| B2 | 합집합 itemId와 게시글 태그 정합 | 공통 `price_item` ID는 결정됐지만 게시글 태그(P-1·P-4)의 **기본** 출처는 `app.community.items`다. 선택형 어댑터(7장)는 개발·테스트에서만 켤 수 있고, 기존 게시글의 ID 이전은 하지 않았다 | 기본 설정: 게시글 태그와의 일치는 보장되지 않음. `app.community.item-source=price-catalog`(7장): I-1 합집합과 같은 품목(잠정) | 최종 공통 품목 ID·제공 목록(SCRUM-44/69), 기존 `post.item_id` 이전, 운영 활성화 |
 | B3 | 운영 조합 목록 | BE 버전 관리 초기 제공 목록(ML 읽기)으로 결정됐지만 실제 매핑·목록 선정(SCRUM-44/69)과 목록·읽기 구현이 없다. 스키마에는 조합 저장소가 없다 | 기본 빈 목록 → 활성 지역·활성 품목의 지정 조합은 I-3에서 `ITEM_NOT_AVAILABLE_IN_REGION`, I-1 `[]`. 검증은 합성 허용 목록으로만 | 목록 선정 후 `RegionItemAvailability` 교체(6.3) |
 | B4 | `CLOSED`·`NO_TRADE` 상태 | D19: 근거 없이 만들지 않음. 저장소 CHECK도 거부 | 나오지 않음 | 휴장·미거래 판정 근거가 생기고 스키마가 바뀌어야 함 |
 | B5 | 실제 데이터로 검증 | 카탈로그·실측 데이터가 없다(마이그레이션은 데이터를 넣지 않음, 실제 목록 선정 SCRUM-44/69 미완료) | 서비스 데이터 없음. 고정 소매 표본의 일회용 DB 인수 재현만 별도로 있음(docs/verification/SCRUM-77-frozen-retail-price-acceptance.md) | 목록 선정·카탈로그 등록·적재기와 실제 적재 |
@@ -205,7 +205,7 @@ app.price.read-api.availability.regions:
 
 ### 6.2 이 변경이 하지 않은 것
 
-DB 스키마·마이그레이션, 쓰기 정책, 실측 정정 경로, 적재기, 게시글 카탈로그 이전, 운영 목록·ML 매핑 값, KAMIS 호출은 건드리지 않았다.
+DB 스키마·마이그레이션, 쓰기 정책, 실측 정정 경로, 적재기, 게시글 카탈로그 이전, 운영 목록·ML 매핑 값, KAMIS 호출은 건드리지 않았다(게시글의 선택형 어댑터는 이후 7장에서 추가).
 
 ### 6.3 남은 결정·작업 (2026-12-03 기준, 결정된 것은 0.2)
 
@@ -214,3 +214,18 @@ DB 스키마·마이그레이션, 쓰기 정책, 실측 정정 경로, 적재기
 3. 수집 시각(`collectedAt`) 근거의 정의·저장(B1). 근거가 생기기 전에는 `null`.
 4. `collection_ref` 변경만으로 실측을 정정하지 않는다는 방향과 정정 검토·승인 담당(SCRUM-71·45)을 적재기 쓰기 정책·구현으로 옮기는 일(ML 쪽 계약).
 5. 지원 범위(W30)와 `ITEM_NOT_AVAILABLE_IN_REGION`을 FE가 어떻게 처리할지.
+
+## 7. 게시글 품목을 가격 카탈로그에 맞추는 선택 (SCRUM-41, **잠정**)
+
+| `app.community.item-source` | 게시글 품목(P-1·P-2·P-4·P-5) |
+| --- | --- |
+| `config`(기본) | `app.community.items` 설정(`ConfigItemCatalog`). 이전과 같다 |
+| `price-catalog` | `price_item`(`PriceItemCatalog`) |
+
+- **품목 집합(잠정):** 문서에 게시글 품목 범위의 결정이 없어 가장 좁게 I-1(지역 미지정)이 노출하는 집합과 같게 뒀다. 활성 품목이며 활성 지역 하나 이상이 `RegionItemAvailability`로 제공하는 것이다. 비활성·목록 밖·비활성 지역에만 있는·없는 `itemId`는 쓰기에서 404 `ITEM_NOT_FOUND`다. 허용 목록이 비어 있으면 어떤 품목도 달 수 없다. 최종 공통 품목 ID·제공 목록은 SCRUM-44/69에서 **정해지지 않았다**.
+- **이름:** `price_item.product_name`(I-1 `name`). 품종·등급·단위만 다른 품목은 게시글에서 같은 이름이다.
+- **이미 저장된 글:** 집합에서 빠진 `item_id`는 `item: null`로 내려가고 저장 값과 `?itemId=` 필터는 그대로다. `itemId`를 다시 명시한 수정은 404다. 설정 품목 ID로 쓴 기존 글은 옮기지 않는다. 같은 숫자의 `price_item`이 있으면 **다른 품목 이름이 붙을 수 있으므로** 기존 글이 있는 DB에서 전환하려면 먼저 ID를 대조해야 한다.
+- **조회:** 목록은 품목 `IN` 한 번과 활성 지역 조회 한 번. 캐시 없음.
+- **켜는 조건:** `app.price.read-api.enabled=true`가 필요해 0장 게이트를 그대로 따른다(`local`·`test` 전용, `prod` 불가). 환경 변수는 `APP_COMMUNITY_ITEMSOURCE`.
+- **기동 실패:** 알 수 없는 값(빈 값·대소문자 다름 포함), `price-catalog`와 `app.community.items`를 함께 지정, 가격 조회 API가 꺼진 `price-catalog`.
+- **테스트(합성 값):** `post/catalog/ItemSourceSelectionTest`·`PriceItemCatalogTest`(Docker 불필요), `post/PostPriceCatalogIntegrationTest`(Testcontainers).

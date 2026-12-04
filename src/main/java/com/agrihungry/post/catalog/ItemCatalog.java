@@ -5,7 +5,8 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * 게시글이 참조하는 품목 카탈로그의 최소 계약(W26/W33 확정 전). W26 구현이 이 인터페이스를 구현한 빈으로 {@link ConfigItemCatalog}를 대체한다.
+ * 게시글이 참조하는 품목 카탈로그의 최소 계약(W26/W33 확정 전). 구현은 설정 기반 {@link ConfigItemCatalog}(기본)와 가격 카탈로그 {@link PriceItemCatalog}이며
+ * {@code app.community.item-source}로 하나를 고른다.
  */
 public interface ItemCatalog {
 
