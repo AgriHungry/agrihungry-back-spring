@@ -54,7 +54,9 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @Import(TestcontainersConfiguration.class)
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
-@SpringBootTest(properties = PriceReadApiGate.ENABLED_PROPERTY + "=true")
+@SpringBootTest(
+        properties = {PriceReadApiGate.ENABLED_PROPERTY + "=true", PriceReadApiGate.DATA_ORIGIN_PROPERTY + "=synthetic"
+        })
 class PriceApiIntegrationTest {
 
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 1, 10, 0);
@@ -203,7 +205,7 @@ class PriceApiIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.region").value("9001"))
                 .andExpect(jsonPath("$.baseDate").value("2026-11-20"))
-                .andExpect(jsonPath("$.source").value("KAMIS"))
+                .andExpect(jsonPath("$.source").value("SYNTHETIC"))
                 .andExpect(jsonPath("$.priceType").value("RETAIL"))
                 .andExpect(jsonPath("$.currency").value("KRW"))
                 .andExpect(jsonPath("$", hasKey("collectedAt")))

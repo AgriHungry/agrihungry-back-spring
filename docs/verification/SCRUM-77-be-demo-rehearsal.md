@@ -69,6 +69,7 @@ $null  = Invoke-Step '8 read deleted'    GET    "/api/v1/posts/$id"  $null $t
 > **이력(2026-12-02, `07daafb` 기준):** 이 절의 표·목록과 6장의 가격 404 결과는 그 커밋의 기록이며 최신 상태가 아니다. 병합 커밋 `401592f`에는 I-0~I-3 읽기 코드가 있고
 > **기본 꺼짐(네 경로 503 `PRICE_API_UNAVAILABLE`)**, `local`·`test` opt-in 전용이다. I-4는 여전히 없다. `401592f`의 통합 테스트는 아직 실행하지 않았고 이 리허설도 그 커밋 기준으로 갱신하지 않았다(`docs/price/price-read-api.md` 4.1).
 > **시연 주의:** 응답의 `source=KAMIS`·`priceType=RETAIL`은 코드의 고정값이라 합성 데이터에도 붙는다. 실제 가격 수집의 증거가 아니며 합성 값은 mock이라고 표시한다(같은 문서 0.3).
+> **갱신(2026-12-04):** `source`는 더 이상 고정값이 아니라 자료 출처 선언(`kamis`·`synthetic`)이다. PR #16은 `dev`에 병합됐다. 현재 상태는 `docs/price/price-read-api.md` 0장·4.1과 `SCRUM-77-frozen-retail-price-acceptance.md` 6·7장을 본다.
 
 **병합된 BE `07daafb`에는 호출 가능한 가격 API가 없다.** 가격 데모는 이 리허설 범위에 넣지 않는다.
 
