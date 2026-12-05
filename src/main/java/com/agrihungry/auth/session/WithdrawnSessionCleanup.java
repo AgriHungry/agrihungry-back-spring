@@ -1,13 +1,14 @@
 package com.agrihungry.auth.session;
 
-import com.agrihungry.auth.repository.SessionCleanupJdbcRepository;
-import com.agrihungry.auth.repository.SessionCleanupJdbcRepository.Entry;
+import com.agrihungry.auth.mapper.SessionCleanupMapper;
+import com.agrihungry.auth.mapper.SessionCleanupMapper.Entry;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.Optional;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -37,7 +38,7 @@ public class WithdrawnSessionCleanup {
     /** Redis 스크립트 한 번이 지우는 세션 수의 상한. */
     static final int SESSIONS_PER_BATCH = 100;
 
-    private final SessionCleanupJdbcRepository queue;
+    private final SessionCleanupMapper queue;
     private final AuthSessionStore sessions;
     private final TransactionTemplate tx;
     private final Clock clock;
@@ -110,10 +111,10 @@ public class WithdrawnSessionCleanup {
     private Result purge(Entry entry) {
         long remaining;
         try {
-            if (queue.isActiveMember(entry.memberId())) {
+            if (inShortTx(() -> queue.isActiveMember(entry.memberId()))) {
                 // 탈퇴와 같은 트랜잭션에서만 기록하므로 정상 경로에는 없다. 활성 계정의 세션은 건드리지 않는다.
                 log.error("drop session cleanup of an active member. memberId={}", entry.memberId());
-                queue.delete(entry.id());
+                runInShortTx(() -> queue.delete(entry.id()));
                 return Result.DROPPED;
             }
             remaining = sessions.purgeMember(entry.memberId(), SESSIONS_PER_BATCH);
@@ -128,10 +129,10 @@ public class WithdrawnSessionCleanup {
         }
         try {
             if (remaining > 0) {
-                queue.release(entry.id(), now());
+                runInShortTx(() -> queue.release(entry.id(), now()));
                 return Result.PROGRESSED;
             }
-            queue.delete(entry.id());
+            runInShortTx(() -> queue.delete(entry.id()));
             return Result.COMPLETED;
         } catch (RuntimeException e) {
             // Redis 삭제는 적용됐고 항목은 임대가 끝나면 다시 처리된다.
@@ -145,13 +146,29 @@ public class WithdrawnSessionCleanup {
 
     private void recordFailure(Entry entry, RuntimeException failure) {
         try {
-            queue.recordFailure(entry.id(), failure.getClass().getSimpleName(), now().plus(backoff(entry.attempts())));
+            runInShortTx(() -> queue.recordFailure(
+                    entry.id(), failure.getClass().getSimpleName(), now().plus(backoff(entry.attempts()))));
         } catch (RuntimeException e) {
             log.warn(
                     "could not record session cleanup failure; lease expiry will retry. memberId={} cause={}",
                     entry.memberId(),
                     e.getClass().getSimpleName());
         }
+    }
+
+    /**
+     * 가져가기 뒤의 DB 호출은 문장마다 짧은 트랜잭션으로 실행한다. 탈퇴({@code NEVER})처럼 동기화만 켜진 범위에서 매퍼를 그대로 부르면 커넥션이 범위가 끝날 때까지 반환되지
+     * 않는다({@code docs/db/mybatis.md} 9.1).
+     */
+    private <T> T inShortTx(Supplier<T> work) {
+        return tx.execute(status -> work.get());
+    }
+
+    private void runInShortTx(Runnable work) {
+        inShortTx(() -> {
+            work.run();
+            return null;
+        });
     }
 
     private LocalDateTime now() {

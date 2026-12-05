@@ -12,7 +12,7 @@ import com.agrihungry.image.config.ImageDeliveryProperties;
 import com.agrihungry.image.config.ImageProperties;
 import com.agrihungry.image.storage.ImageStorage;
 import com.agrihungry.image.storage.PostImageStorage;
-import com.agrihungry.member.repository.ProfileJdbcRepository;
+import com.agrihungry.member.mapper.ProfileMapper;
 import com.agrihungry.member.service.ProfileImageDeliveryService;
 import com.agrihungry.post.config.CommunityProperties;
 import com.agrihungry.post.config.PostImageUrls;
@@ -40,7 +40,7 @@ class ImageDeliveryBoundaryTest {
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 11, 20, 9, 0);
     private static final long OWNER = 1;
 
-    private final ProfileJdbcRepository profiles = mock(ProfileJdbcRepository.class);
+    private final ProfileMapper profiles = mock(ProfileMapper.class);
     private final PostImageMapper images = mock(PostImageMapper.class);
     private final ImageStorage profileStorage = mock(ImageStorage.class);
     private final PostImageStorage postStorage = mock(PostImageStorage.class);
@@ -132,7 +132,7 @@ class ImageDeliveryBoundaryTest {
         assertNotFound(() -> profileDelivery(API).publicKey(7, "../8/" + FILE));
         verifyNoInteractions(profileStorage);
 
-        ProfileJdbcRepository untouched = mock(ProfileJdbcRepository.class);
+        ProfileMapper untouched = mock(ProfileMapper.class);
         ProfileImageDeliveryService off = new ProfileImageDeliveryService(
                 untouched,
                 new ProfileImageUrls(new ImageDeliveryProperties(null), new CommunityProperties(List.of(), null)),

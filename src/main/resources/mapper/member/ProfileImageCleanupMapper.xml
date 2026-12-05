@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agrihungry.member.mapper.ProfileImageCleanupMapper">
+
+    <resultMap id="entry" type="com.agrihungry.member.mapper.ProfileImageCleanupMapper$Entry">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="memberId" column="member_id" javaType="_long"/>
+            <arg name="objectKey" column="object_key" javaType="java.lang.String"/>
+            <arg name="attempts" column="attempts" javaType="_int"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="entrySelect">
+        SELECT id, member_id, object_key, attempts FROM profile_image_cleanup
+    </sql>
+
+    <insert id="enqueue">
+        INSERT INTO profile_image_cleanup (member_id, object_key, attempts, next_attempt_at, created_at)
+        VALUES (#{memberId}, #{objectKey}, 0, #{now}, #{now}) AS n
+        ON DUPLICATE KEY UPDATE next_attempt_at = LEAST(profile_image_cleanup.next_attempt_at, n.next_attempt_at)
+    </insert>
+
+    <select id="lockDue" resultMap="entry">
+        <include refid="entrySelect"/>
+        WHERE object_key = #{objectKey} AND next_attempt_at &lt;= #{now}
+        FOR UPDATE SKIP LOCKED
+    </select>
+
+    <select id="lockNextDue" resultMap="entry">
+        <include refid="entrySelect"/>
+        WHERE next_attempt_at &lt;= #{now}
+        ORDER BY next_attempt_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
+    </select>
+
+    <update id="claim">
+        UPDATE profile_image_cleanup SET attempts = attempts + 1, next_attempt_at = #{leaseUntil} WHERE id = #{id}
+    </update>
+
+    <select id="selectReference" resultType="java.lang.Integer">
+        SELECT 1 FROM member WHERE id = #{memberId} AND profile_image_key = #{objectKey}
+    </select>
+
+    <delete id="delete">
+        DELETE FROM profile_image_cleanup WHERE id = #{id}
+    </delete>
+
+    <update id="updateFailure">
+        UPDATE profile_image_cleanup SET last_error = #{error}, next_attempt_at = #{nextAttemptAt} WHERE id = #{id}
+    </update>
+</mapper>

@@ -54,7 +54,7 @@ erDiagram
 - 소셜 `subject`는 제공자 고유 ID라 대소문자를 구분해야 하므로 `utf8mb4_bin`을 쓴다.
 - 이메일 계정과 소셜 계정은 같은 이메일이어도 자동 연결하지 않는다. 활성 이메일 충돌은 A-9의 `SOCIAL_EMAIL_CONFLICT`로 처리한다(W11).
 - `email_verified_at`은 서비스가 소유권을 확인한 시각이다. 소셜 탈퇴에서 Google `auth_time`을 확인할 수 없을 때 M-18 메일을 보낼 주소의 기준이 된다. 검증된 주소가 없으면 탈퇴를 보류한다.
-- `auth_version`은 비밀번호 재설정(A-12)·비밀번호 변경·전체 로그아웃처럼 기존 세션을 무효화할 때 새 비밀번호(해당하는 경우)와 같은 트랜잭션에서 1 올린다. 보호 요청·재발급 시 Redis 세션의 값과 비교한다. **현재 코드에서 이 값을 올리는 곳은 비밀번호 변경(M-5, §3.4.1)뿐이다**(`MemberPasswordJdbcRepository`. 가입 시 0). 변경·재설정·전체 로그아웃의 상세는 §3이다. 승인된 것은 변경의 ‘`auth_version`+1·현재 세션 승격·다른 세션 무효’와 전체 로그아웃의 ‘모든 세션 무효’(및 재설정의 기존 방향)이다. 증가 조건(토큰 버전 조건부 UPDATE)과 Redis 정리 방식(새 버전 N 미만 세션만 지우는 버전 인식 정리)은 **엔지니어링 제안**이며 사용자 확인 전까지 확립된 계약이 아니다(§3.6, §3.7.2). 다만 회원 인덱스 전체 삭제 같은 정리는 새로 만든 세션까지 지우므로 제안의 전제로 쓰지 않는다.
+- `auth_version`은 비밀번호 재설정(A-12)·비밀번호 변경·전체 로그아웃처럼 기존 세션을 무효화할 때 새 비밀번호(해당하는 경우)와 같은 트랜잭션에서 1 올린다. 보호 요청·재발급 시 Redis 세션의 값과 비교한다. **현재 코드에서 이 값을 올리는 곳은 비밀번호 변경(M-5, §3.4.1)뿐이다**(`MemberPasswordMapper`. 가입 시 0). 변경·재설정·전체 로그아웃의 상세는 §3이다. 승인된 것은 변경의 ‘`auth_version`+1·현재 세션 승격·다른 세션 무효’와 전체 로그아웃의 ‘모든 세션 무효’(및 재설정의 기존 방향)이다. 증가 조건(토큰 버전 조건부 UPDATE)과 Redis 정리 방식(새 버전 N 미만 세션만 지우는 버전 인식 정리)은 **엔지니어링 제안**이며 사용자 확인 전까지 확립된 계약이 아니다(§3.6, §3.7.2). 다만 회원 인덱스 전체 삭제 같은 정리는 새로 만든 세션까지 지우므로 제안의 전제로 쓰지 않는다.
 - 시간 컬럼은 KST `DATETIME(6)`이다. JPA Auditing은 JVM 시간대와 무관하게 KST 시계(`JpaAuditingConfig`)를 쓴다.
 
 ### 재가입 (D01 승인)
@@ -78,7 +78,7 @@ erDiagram
 - 코드: `member/service/MemberWithdrawalService`. 검증: `MemberWithdrawalIntegrationTest`(Testcontainers MySQL 8.4·Redis 7.4, 이미지 저장소는 메모리 가짜).
 - **호출 전제(신뢰 경계):** 본인 확인(Bearer 세션), 동의(`agreed`), 재인증(비밀번호 또는 일회용 `reauthToken`)은 호출자가 끝내야 하며, 요청 본문의 회원 ID를 넘기면 안 된다. `withdraw(memberId)`는 증명을 확인하지 않는다. 비밀번호로 재인증한 호출자는 `withdraw(memberId, verifiedAuthVersion)`을 쓴다. 매 시도에서 회원 행 `FOR UPDATE` 안에서 `auth_version`을 다시 확인하므로, 대조 뒤의 비밀번호 변경·재설정은 401 `AUTH_UNAUTHORIZED`가 된다.
 - **`Propagation.NEVER`:** 바깥 트랜잭션에서 부르면 `IllegalTransactionStateException`이다. 바깥 트랜잭션에 참여하면 교착 재시도를 할 수 없고, 커밋 전에 이미지 객체를 지우게 된다.
-- **한 트랜잭션:** 회원 행 `FOR UPDATE`·활성 확인(이미 탈퇴면 401 `AUTH_UNAUTHORIZED`) → 프로필 이미지 키·URL 해제와 `profile_image_cleanup` 기록 → `WITHDRAWN` → 활성 `social_account` 해제 → `auth_session_cleanup` 기록 → 이 회원이 누른 `post_like` 삭제 → 팔로우 양방향 삭제. 게시글·댓글과 다른 회원의 좋아요·관계는 남긴다. 상태·소셜 변경은 JDBC다(`Member`가 `profile_image_key`를 매핑하지 않아 엔티티 변경 감지를 섞지 않았다).
+- **한 트랜잭션:** 회원 행 `FOR UPDATE`·활성 확인(이미 탈퇴면 401 `AUTH_UNAUTHORIZED`) → 프로필 이미지 키·URL 해제와 `profile_image_cleanup` 기록 → `WITHDRAWN` → 활성 `social_account` 해제 → `auth_session_cleanup` 기록 → 이 회원이 누른 `post_like` 삭제 → 팔로우 양방향 삭제. 게시글·댓글과 다른 회원의 좋아요·관계는 남긴다. 상태·소셜 변경은 직접 SQL(MyBatis 매퍼)이다(`Member`가 `profile_image_key`를 매핑하지 않아 엔티티 변경 감지를 섞지 않았다).
 - **교착:** `DeadlockRetryTransaction`으로 전체를 최대 3회 실행한다. 모두 교착이면 예외가 나가고 커밋된 쓰기는 없다. Redis 세션 정리와 이미지 객체 삭제는 커밋 뒤에만 시도하며 실패하면 각 대기열 작업자가 다시 처리한다.
 
 **M-6 비밀번호 계정 경로** (`POST /api/v1/members/me/withdrawal`, `auth/service/WithdrawalService`)
@@ -107,7 +107,7 @@ erDiagram
 
 ### 탈퇴 뒤 Redis 세션 정리 (W13, SCRUM-27)
 
-- 코드: `auth/session/WithdrawnSessionCleanup`·`WithdrawnSessionCleanupScheduler`, `auth/repository/SessionCleanupJdbcRepository`, `AuthSessionStore.purgeMember`. 스키마: `V202612041600__create_auth_session_cleanup.sql`. 검증: `WithdrawnSessionCleanupIntegrationTest`(Testcontainers MySQL 8.4·Redis 7.4, Redis 장애 중계). **내부 서비스를 직접 호출한 검증이다.**
+- 코드: `auth/session/WithdrawnSessionCleanup`·`WithdrawnSessionCleanupScheduler`, `auth/mapper/SessionCleanupMapper`, `AuthSessionStore.purgeMember`. 스키마: `V202612041600__create_auth_session_cleanup.sql`. 검증: `WithdrawnSessionCleanupIntegrationTest`(Testcontainers MySQL 8.4·Redis 7.4, Redis 장애 중계). **내부 서비스를 직접 호출한 검증이다.**
 - **차단은 DB, 정리는 사후.** 인증 차단은 커밋된 `WITHDRAWN`이 한다. 정리의 지연·실패는 탈퇴 결과와 재가입에 영향을 주지 않는다.
 - **원자성.** `auth_session_cleanup`(회원당 1행, `member_id`·시도 횟수·다음 시각·마지막 실패 클래스명)을 탈퇴 트랜잭션에서 넣는다. 기록에 실패하면 탈퇴도 롤백된다. Redis 키·세션 id·토큰 해시는 DB에 저장하지 않는다.
 - **즉시 시도.** 커밋 뒤 같은 요청 스레드에서 한 묶음을 시도하고 예외를 삼킨다. Redis가 응답하지 않으면 이 시도는 명령 제한(2초)까지 기다릴 수 있다. 커밋 결과를 알 수 없어 예외가 나간 경우에는 시도하지 않으며, 커밋됐다면 작업자가 처리한다.

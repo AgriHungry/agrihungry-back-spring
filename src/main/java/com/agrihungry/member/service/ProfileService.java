@@ -7,9 +7,10 @@ import com.agrihungry.global.response.PageParams;
 import com.agrihungry.global.response.PageResponse;
 import com.agrihungry.member.dto.ProfileResponses.MyProfile;
 import com.agrihungry.member.dto.ProfileResponses.PublicProfile;
-import com.agrihungry.member.repository.ProfileJdbcRepository;
-import com.agrihungry.member.repository.ProfileJdbcRepository.MemberLock;
-import com.agrihungry.member.repository.ProfileJdbcRepository.ProfileRow;
+import com.agrihungry.member.mapper.ProfileMapper;
+import com.agrihungry.member.mapper.ProfileMapper.MemberLock;
+import com.agrihungry.member.repository.ProfileReader;
+import com.agrihungry.member.repository.ProfileReader.ProfileRow;
 import com.agrihungry.post.dto.PostResponses.PostSummary;
 import com.agrihungry.post.service.PostQueryService;
 import java.time.Clock;
@@ -45,7 +46,8 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class ProfileService {
 
-    private final ProfileJdbcRepository profiles;
+    private final ProfileMapper profiles;
+    private final ProfileReader reader;
     private final PostQueryService postQueries;
     private final LikedPostsAccessPolicy likedPostsAccess;
     private final Clock clock;
@@ -54,7 +56,7 @@ public class ProfileService {
 
     @Transactional(readOnly = true)
     public MyProfile myProfile(long memberId) {
-        ProfileRow row = profiles.profile(memberId, null)
+        ProfileRow row = reader.profile(memberId, null)
                 .filter(ProfileRow::active)
                 .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_UNAUTHORIZED));
         return new MyProfile(
@@ -76,7 +78,7 @@ public class ProfileService {
 
     @Transactional(readOnly = true)
     public PublicProfile publicProfile(long memberId, Long viewerId) {
-        ProfileRow row = profiles.profile(memberId, viewerId)
+        ProfileRow row = reader.profile(memberId, viewerId)
                 .filter(ProfileRow::active)
                 .orElseThrow(() -> new BusinessException(ErrorCode.MEMBER_NOT_FOUND));
         boolean me = viewerId != null && viewerId == memberId;

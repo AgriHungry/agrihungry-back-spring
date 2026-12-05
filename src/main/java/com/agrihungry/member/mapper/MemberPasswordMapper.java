@@ -1,0 +1,61 @@
+package com.agrihungry.member.mapper;
+
+import java.time.LocalDateTime;
+import java.util.Optional;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.springframework.dao.EmptyResultDataAccessException;
+
+/**
+ * 비밀번호 변경(M-5)·재설정(A-12)과 탈퇴(M-6) 재인증 확인 SQL. 엔티티 변경 감지 대신 필요한 컬럼만 즉시 갱신해, 함께 커밋된 프로필 수정·탈퇴를 낡은 값으로 덮어쓰지 않는다.
+ * {@code password_hash}를 쓰는 문장은 반드시 같은 문장에서 {@code auth_version}을 올린다. SQL은 {@code mapper/member/MemberPasswordMapper.xml}.
+ */
+@Mapper
+public interface MemberPasswordMapper {
+
+    record Credential(String passwordHash, int authVersion) {
+
+        @Override
+        public String toString() {
+            return "Credential[authVersion=" + authVersion + "]";
+        }
+    }
+
+    record ResetTarget(long memberId, int authVersion) {}
+
+    /** 활성 회원의 현재 해시·버전. 비활성·없는 회원은 비어 있다. */
+    Optional<Credential> findActive(@Param("memberId") long memberId);
+
+    /**
+     * 회원 행을 배타 잠금으로 읽은 현재 {@code auth_version}. 커밋까지 비밀번호 변경·재설정이 끼어들 수 없다. 있는 회원에만 부른다.
+     *
+     * @throws EmptyResultDataAccessException 회원 행이 없을 때
+     */
+    default int lockAuthVersion(long memberId) {
+        Integer authVersion = selectAuthVersionForUpdate(memberId);
+        if (authVersion == null) {
+            throw new EmptyResultDataAccessException(1);
+        }
+        return authVersion;
+    }
+
+    /** {@link #lockAuthVersion} 전용. 없으면 {@code null}. 직접 부르지 않는다. */
+    Integer selectAuthVersionForUpdate(@Param("memberId") long memberId);
+
+    /** A-10 대상: 정규화한 이메일의 활성 회원 중 비밀번호가 있는 계정. 비밀번호 없는(소셜 전용) 계정 제외는 잠정 결정이다. */
+    Optional<ResetTarget> findResetTarget(@Param("email") String normalizedEmail);
+
+    /** 활성 회원의 버전이 {@code expectedAuthVersion}일 때만 해시를 바꾸고 버전을 1 올린다. 반환은 갱신한 행 수(0 또는 1). */
+    int replacePassword(
+            @Param("memberId") long memberId,
+            @Param("expectedAuthVersion") int expectedAuthVersion,
+            @Param("newHash") String newHash,
+            @Param("now") LocalDateTime now);
+
+    /** A-12. {@link #replacePassword}와 같은 조건에 더해, 비밀번호가 있는 계정만 바꾼다(재설정으로 최초 비밀번호를 만들지 않는다). */
+    int resetPassword(
+            @Param("memberId") long memberId,
+            @Param("expectedAuthVersion") int expectedAuthVersion,
+            @Param("newHash") String newHash,
+            @Param("now") LocalDateTime now);
+}

@@ -25,8 +25,8 @@ import com.agrihungry.auth.token.RefreshTokenCodec;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.member.domain.MemberRole;
-import com.agrihungry.member.repository.MemberPasswordJdbcRepository;
-import com.agrihungry.member.repository.MemberPasswordJdbcRepository.Credential;
+import com.agrihungry.member.mapper.MemberPasswordMapper;
+import com.agrihungry.member.mapper.MemberPasswordMapper.Credential;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
@@ -48,7 +48,7 @@ class PasswordChangeServiceTest {
     private static final AuthenticatedMember MEMBER =
             new AuthenticatedMember(7L, "0b0e7d1a-6c5f-4a53-9a9e-2f6a1d3c4b5e", 3, MemberRole.USER, Instant.MAX);
 
-    private final MemberPasswordJdbcRepository passwords = mock(MemberPasswordJdbcRepository.class);
+    private final MemberPasswordMapper passwords = mock(MemberPasswordMapper.class);
     private final PasswordEncoder encoder = mock(PasswordEncoder.class);
     private final AuthRateLimiter limiter = mock(AuthRateLimiter.class);
     private final AuthSessionStore sessions = mock(AuthSessionStore.class);

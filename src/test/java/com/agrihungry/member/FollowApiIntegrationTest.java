@@ -28,8 +28,8 @@ import com.agrihungry.global.response.Cursor;
 import com.agrihungry.global.response.CursorCodec;
 import com.agrihungry.global.transaction.DeadlockRetryTransaction;
 import com.agrihungry.member.dto.FollowResponses.FollowResult;
-import com.agrihungry.member.repository.FollowJdbcRepository;
-import com.agrihungry.member.repository.FollowJdbcRepository.Direction;
+import com.agrihungry.member.mapper.FollowMapper;
+import com.agrihungry.member.mapper.FollowMapper.Direction;
 import com.agrihungry.member.service.FollowService;
 import com.jayway.jsonpath.JsonPath;
 import java.nio.charset.StandardCharsets;
@@ -47,6 +47,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.apache.ibatis.mapping.BoundSql;
+import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -112,7 +114,10 @@ class FollowApiIntegrationTest {
     private AuthSessionStore sessionStore;
 
     @MockitoSpyBean
-    private FollowJdbcRepository followRepository;
+    private FollowMapper followRepository;
+
+    @Autowired
+    private SqlSessionFactory sqlSessionFactory;
 
     private final LocalDateTime base =
             LocalDateTime.now(JpaAuditingConfig.KST).minusDays(3).truncatedTo(ChronoUnit.SECONDS);
@@ -739,7 +744,7 @@ class FollowApiIntegrationTest {
     void databaseFailures() throws Exception {
         doThrow(new DataAccessResourceFailureException("db down: secret-host:3306"))
                 .when(followRepository)
-                .page(any(), anyLong(), any(), any(), any(), anyInt());
+                .selectPage(any(), anyLong(), any(), any(), any(), anyInt());
         fetch(followers(alice), null)
                 .andExpect(status().isInternalServerError())
                 .andExpect(jsonPath("$.code").value("INTERNAL_ERROR"))
@@ -818,15 +823,21 @@ class FollowApiIntegrationTest {
     }
 
     private void assertPlan(Direction direction, boolean hasCursor, String expectedIndex) {
-        String sql = FollowJdbcRepository.pageSql(direction, hasCursor)
-                .replace(":viewer", Long.toString(bob))
-                .replace(":active", "'ACTIVE'")
-                .replace(":owner", Long.toString(alice))
-                .replace(
-                        ":afterCreatedAt", "'" + base.plusSeconds(20).toString().replace('T', ' ') + "'")
-                .replace(":afterId", "9223372036854775807")
-                .replace(":limit", "21");
-        List<Map<String, Object>> plan = jdbc.queryForList("EXPLAIN " + sql);
+        Map<String, Object> params = new HashMap<>();
+        params.put("direction", direction);
+        params.put("ownerId", alice);
+        params.put("viewerId", bob);
+        params.put("afterCreatedAt", hasCursor ? base.plusSeconds(20) : null);
+        params.put("afterId", hasCursor ? Long.MAX_VALUE : null);
+        params.put("limit", 21);
+        BoundSql bound = sqlSessionFactory
+                .getConfiguration()
+                .getMappedStatement(FollowMapper.class.getName() + ".selectPage")
+                .getBoundSql(params);
+        Object[] args = bound.getParameterMappings().stream()
+                .map(mapping -> params.get(mapping.getProperty()))
+                .toArray();
+        List<Map<String, Object>> plan = jdbc.queryForList("EXPLAIN " + bound.getSql(), args);
         Map<String, Object> followRow = plan.stream()
                 .filter(row -> "f".equals(row.get("table")))
                 .findFirst()
