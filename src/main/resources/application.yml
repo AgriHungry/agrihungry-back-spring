@@ -146,6 +146,21 @@ app:
       # SCRUM-72 ML 배치 산출물의 검증용 일회성 적재(HTTP 경로 없음). 기본 꺼짐 = 적재 빈이 없다. true는 local·test 프로필에서만 허용하고 prod에서 켜면
       # 기동을 거부한다. 켜려면 data-origin(kamis|synthetic)과 report-dir가 필요하다. 입력 설정은 docs/verification/SCRUM-72-be-batch-load.md.
       enabled: false
+  oauth:
+    # 소셜 로그인 A-7·A-8(SCRUM-25). 기본 꺼짐(503 OAUTH_UNAVAILABLE). 제공자를 켜면 아래 두 주소와 그 제공자의 client-id·client-secret이 필요하다(없으면 기동 거부).
+    # fe-callback-url: 콜백 뒤 돌아갈 FE 화면의 절대 URL(?status=만 붙인다). callback-base-url: API 공개 origin(경로 없음).
+    # 절차·결정: docs/deployment/SCRUM-25-oauth-rollout.md
+    fe-callback-url: ${OAUTH_FE_CALLBACK_URL:}
+    callback-base-url: ${OAUTH_CALLBACK_BASE_URL:}
+    google:
+      enabled: ${OAUTH_GOOGLE_ENABLED:false}
+      client-id: ${OAUTH_GOOGLE_CLIENT_ID:}
+      # 비밀 값. 환경 변수로만 주입하고 커밋·로그에 남기지 않는다.
+      client-secret: ${OAUTH_GOOGLE_CLIENT_SECRET:}
+    naver:
+      enabled: ${OAUTH_NAVER_ENABLED:false}
+      client-id: ${OAUTH_NAVER_CLIENT_ID:}
+      client-secret: ${OAUTH_NAVER_CLIENT_SECRET:}
   auth:
     jwt:
       # 폴백 없음: 환경 변수가 없으면 기동하지 않는다. Base64, 디코딩 후 32바이트 이상.

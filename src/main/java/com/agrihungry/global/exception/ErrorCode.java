@@ -62,6 +62,12 @@ public enum ErrorCode {
     NICKNAME_DUPLICATED(HttpStatus.CONFLICT, "이미 사용 중인 닉네임입니다."),
     MEMBER_NOT_FOUND(HttpStatus.NOT_FOUND, "회원을 찾을 수 없습니다."),
 
+    // 소셜 로그인(W11, A-7·A-8)
+    /** A-7·A-8: 지원하지 않는 제공자 경로. 코드 이름은 API v2. */
+    UNSUPPORTED_PROVIDER(HttpStatus.BAD_REQUEST, "지원하지 않는 로그인 제공자입니다."),
+    /** A-7·A-8: 해당 제공자의 로그인이 꺼져 있다(기본값). API v2 §7 확정 코드가 아니라 BE 보호용 코드다(잠정). */
+    OAUTH_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "소셜 로그인을 지금은 사용할 수 없습니다."),
+
     // 소셜 가입(W11, A-9). 코드 이름은 API v2.
     /** 없음·만료·사용됨인 가입 증명. */
     SIGNUP_TOKEN_INVALID(HttpStatus.BAD_REQUEST, "가입 정보가 올바르지 않거나 만료되었습니다. 소셜 로그인부터 다시 해 주세요."),

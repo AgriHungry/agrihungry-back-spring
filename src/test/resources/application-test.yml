@@ -21,6 +21,12 @@ app:
     # 세션 정리 재시도 스케줄러는 끄고 작업을 직접 호출한다.
     session-cleanup:
       enabled: false
+  oauth:
+    # 개발자 셸의 OAUTH_* 값과 무관하게 기본 테스트는 소셜 로그인이 꺼져 있다. OAuth 테스트는 로컬 가짜 제공자만 쓴다.
+    google:
+      enabled: false
+    naver:
+      enabled: false
   password-reset:
     mail:
       # 개발자 셸의 PASSWORD_RESET_MAIL_* 값과 무관하게 테스트는 외부 메일을 보내지 않는다. SMTP 테스트는 직접 띄운 로컬 수신기만 쓴다.
