@@ -12,8 +12,9 @@ import com.agrihungry.notification.dto.NotificationResponse.CommentTarget;
 import com.agrihungry.notification.dto.NotificationResponse.MemberTarget;
 import com.agrihungry.notification.dto.NotificationResponse.PostTarget;
 import com.agrihungry.notification.dto.NotificationResponse.Target;
-import com.agrihungry.notification.repository.NotificationJdbcRepository;
-import com.agrihungry.notification.repository.NotificationJdbcRepository.NotificationRow;
+import com.agrihungry.notification.mapper.NotificationMapper;
+import com.agrihungry.notification.repository.NotificationReader;
+import com.agrihungry.notification.repository.NotificationReader.NotificationRow;
 import com.agrihungry.notification.stream.NotificationsRead;
 import com.agrihungry.post.dto.PostResponses.AuthorSummary;
 import java.time.Clock;
@@ -55,7 +56,8 @@ public class NotificationService {
 
     private static final LocalDateTime MAX_DATETIME = LocalDateTime.of(9999, 12, 31, 23, 59, 59, 999_999_000);
 
-    private final NotificationJdbcRepository notifications;
+    private final NotificationMapper notifications;
+    private final NotificationReader reader;
     private final Clock clock;
     private final ApplicationEventPublisher events;
 
@@ -65,8 +67,7 @@ public class NotificationService {
         Cursor cursor = CursorCodec.decode(params.cursor(), LIST_TYPE, scope);
         LocalDateTime after = cursor == null ? null : toKst(cursor);
         int size = params.size();
-        List<NotificationRow> fetched =
-                notifications.page(memberId, after, cursor == null ? null : cursor.id(), size + 1);
+        List<NotificationRow> fetched = reader.page(memberId, after, cursor == null ? null : cursor.id(), size + 1);
         return CursorResponse.of(fetched, size, LIST_TYPE, scope, NotificationService::cursorOf)
                 .map(NotificationService::toResponse);
     }
@@ -81,8 +82,7 @@ public class NotificationService {
         if (notifications.markRead(memberId, notificationId, now()) > 0) {
             events.publishEvent(new NotificationsRead(memberId));
         }
-        return notifications
-                .findOwned(memberId, notificationId)
+        return reader.findOwned(memberId, notificationId)
                 .map(NotificationService::toResponse)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOTIFICATION_NOT_FOUND));
     }

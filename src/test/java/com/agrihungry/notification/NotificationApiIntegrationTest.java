@@ -5,7 +5,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mockingDetails;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -22,8 +24,8 @@ import com.agrihungry.global.response.Cursor;
 import com.agrihungry.global.response.CursorCodec;
 import com.agrihungry.member.service.FollowService;
 import com.agrihungry.notification.domain.NotificationType;
-import com.agrihungry.notification.repository.NotificationJdbcRepository;
-import com.agrihungry.notification.repository.NotificationJdbcRepository.NewNotification;
+import com.agrihungry.notification.mapper.NotificationMapper;
+import com.agrihungry.notification.mapper.NotificationMapper.NewNotification;
 import com.agrihungry.notification.service.NotificationWriter;
 import com.agrihungry.post.domain.PostCategory;
 import com.agrihungry.post.domain.PostCreateCommand;
@@ -41,10 +43,13 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import org.apache.ibatis.mapping.BoundSql;
+import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.stubbing.Answer;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -111,7 +116,10 @@ class NotificationApiIntegrationTest {
     private NotificationWriter writer;
 
     @MockitoSpyBean
-    private NotificationJdbcRepository notificationRepository;
+    private NotificationMapper notificationRepository;
+
+    @Autowired
+    private SqlSessionFactory sqlSessionFactory;
 
     private final LocalDateTime base =
             LocalDateTime.now(JpaAuditingConfig.KST).minusDays(3).truncatedTo(ChronoUnit.SECONDS);
@@ -311,6 +319,37 @@ class NotificationApiIntegrationTest {
         send(post("/api/v1/posts"), aliceToken, "{\"category\":\"FREE\",\"title\":\"t\",\"content\":\"c\"}")
                 .andExpect(status().isInternalServerError());
         send(post("/api/v1/posts/" + postId + "/comments"), bobToken, "{\"content\":\"c\"}")
+                .andExpect(status().isInternalServerError());
+
+        assertThat(count("SELECT COUNT(*) FROM follow")).isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM post")).isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM comment")).isZero();
+        assertThat(count("SELECT COUNT(*) FROM notification")).isZero();
+    }
+
+    @Test
+    @DisplayName("롤백: 알림의 중복 키는 DuplicateKeyException 그대로 호출자에게 전해지고(409로 바뀌지 않는다) 팔로우·게시글·댓글까지 롤백된다")
+    void notificationDuplicateKey_rollsBackSource() throws Exception {
+        long postId = insertPost(alice);
+        relation(bob, alice);
+        // 같은 알림을 두 번 저장해 실제 유일 키를 위반시킨다. 두 호출 모두 실제 매퍼다(docs/db/mybatis.md 11.8).
+        doAnswer(invocation -> {
+                    Answer<?> real = mockingDetails(notificationRepository)
+                            .getMockCreationSettings()
+                            .getDefaultAnswer();
+                    real.answer(invocation);
+                    return real.answer(invocation);
+                })
+                .when(notificationRepository)
+                .insertAll(any(), any());
+
+        assertThatThrownBy(() -> followService.follow(carol, alice)).isExactlyInstanceOf(DuplicateKeyException.class);
+        assertThatThrownBy(() ->
+                        postService.create(alice, new PostCreateCommand(PostCategory.FREE, "t", "c", null, List.of())))
+                .isExactlyInstanceOf(DuplicateKeyException.class);
+        assertThatThrownBy(() -> commentService.create(bob, postId, "c", List.of()))
+                .isExactlyInstanceOf(DuplicateKeyException.class);
+        send(post("/api/v1/members/" + alice + "/followers"), carolToken, null)
                 .andExpect(status().isInternalServerError());
 
         assertThat(count("SELECT COUNT(*) FROM follow")).isEqualTo(1);
@@ -699,14 +738,21 @@ class NotificationApiIntegrationTest {
         }
         jdbc.execute("ANALYZE TABLE notification");
         for (boolean hasCursor : List.of(false, true)) {
-            String sql = NotificationJdbcRepository.pageSql(hasCursor)
-                    .replace(":recipient", Long.toString(alice))
-                    .replace(
-                            ":afterCreatedAt",
-                            "'" + base.plusSeconds(20).toString().replace('T', ' ') + "'")
-                    .replace(":afterId", "9223372036854775807")
-                    .replace(":limit", "21");
-            List<Map<String, Object>> plan = jdbc.queryForList("EXPLAIN " + sql);
+            Map<String, Object> parameters = new HashMap<>();
+            parameters.put("recipientId", alice);
+            parameters.put("afterCreatedAt", hasCursor ? base.plusSeconds(20) : null);
+            parameters.put("afterId", hasCursor ? Long.MAX_VALUE : null);
+            parameters.put("limit", 21);
+            // 매퍼가 실제로 실행하는 SQL(? 자리표시자)과 그 순서의 인자.
+            BoundSql bound = sqlSessionFactory
+                    .getConfiguration()
+                    .getMappedStatement(NotificationMapper.class.getName() + ".selectPage")
+                    .getBoundSql(parameters);
+            List<Map<String, Object>> plan = jdbc.queryForList(
+                    "EXPLAIN " + bound.getSql(),
+                    bound.getParameterMappings().stream()
+                            .map(mapping -> parameters.get(mapping.getProperty()))
+                            .toArray());
             Map<String, Object> row = plan.stream()
                     .filter(r -> "n".equals(r.get("table")))
                     .findFirst()

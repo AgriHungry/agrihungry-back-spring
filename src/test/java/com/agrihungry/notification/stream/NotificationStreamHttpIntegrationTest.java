@@ -18,7 +18,7 @@ import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.auth.support.MutableClock;
 import com.agrihungry.auth.support.MutableClockConfig;
 import com.agrihungry.member.service.FollowService;
-import com.agrihungry.notification.repository.NotificationJdbcRepository;
+import com.agrihungry.notification.mapper.NotificationMapper;
 import com.agrihungry.notification.service.NotificationService;
 import java.time.Duration;
 import java.util.List;
@@ -84,7 +84,7 @@ class NotificationStreamHttpIntegrationTest {
     private NotificationService notifications;
 
     @MockitoSpyBean
-    private NotificationJdbcRepository repository;
+    private NotificationMapper repository;
 
     @MockitoSpyBean
     private NotificationStreams streams;

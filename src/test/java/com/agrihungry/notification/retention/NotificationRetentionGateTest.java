@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
 import com.agrihungry.global.config.JpaAuditingConfig;
-import com.agrihungry.notification.repository.NotificationJdbcRepository;
+import com.agrihungry.notification.mapper.NotificationMapper;
 import java.io.IOException;
 import java.time.Clock;
 import java.time.Duration;
@@ -24,7 +24,7 @@ import org.springframework.core.io.ClassPathResource;
 class NotificationRetentionGateTest {
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
-            .withBean(NotificationJdbcRepository.class, () -> mock(NotificationJdbcRepository.class))
+            .withBean(NotificationMapper.class, () -> mock(NotificationMapper.class))
             .withBean(Clock.class, () -> Clock.system(JpaAuditingConfig.KST))
             .withUserConfiguration(
                     NotificationRetentionGate.class, NotificationRetention.class, NotificationRetentionScheduler.class);

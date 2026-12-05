@@ -2,16 +2,16 @@ package com.agrihungry.notification.retention;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.mock;
 
 import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.auth.support.MutableClock;
 import com.agrihungry.auth.support.MutableClockConfig;
 import com.agrihungry.global.config.JpaAuditingConfig;
-import com.agrihungry.image.ProfileImageUrls;
-import com.agrihungry.notification.repository.NotificationJdbcRepository;
+import com.agrihungry.notification.mapper.NotificationMapper;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
@@ -24,6 +24,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import org.apache.ibatis.mapping.BoundSql;
+import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -35,7 +37,6 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.core.simple.SimpleJdbcInsert;
 import org.springframework.test.context.ActiveProfiles;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -57,13 +58,10 @@ class NotificationRetentionIntegrationTest {
     private JdbcTemplate jdbc;
 
     @Autowired
-    private NamedParameterJdbcTemplate named;
+    private NotificationMapper repository;
 
     @Autowired
-    private ProfileImageUrls profileImages;
-
-    @Autowired
-    private NotificationJdbcRepository repository;
+    private SqlSessionFactory sqlSessionFactory;
 
     @Autowired
     private MutableClock clock;
@@ -205,14 +203,15 @@ class NotificationRetentionIntegrationTest {
             insert(alice, bob, cutoff.minusDays(5 - i), null);
         }
         long kept = insert(alice, bob, now, null);
-        NotificationJdbcRepository failing = spy(new NotificationJdbcRepository(named, profileImages));
+        // 매퍼(JDK 프록시)는 callRealMethod로 부를 수 없어 실제 빈에 위임하는 대역을 만든다(docs/db/mybatis.md 11.8).
+        NotificationMapper failing = mock(NotificationMapper.class, delegatesTo(repository));
         List<Integer> calls = new ArrayList<>();
         doAnswer(invocation -> {
                     calls.add(1);
                     if (calls.size() == 2) {
                         throw new CannotAcquireLockException("simulated lock wait timeout");
                     }
-                    return invocation.callRealMethod();
+                    return repository.deleteExpired(invocation.getArgument(0), invocation.getArgument(1));
                 })
                 .when(failing)
                 .deleteExpired(any(), any());
@@ -244,10 +243,18 @@ class NotificationRetentionIntegrationTest {
                     null);
         }
         jdbc.execute("ANALYZE TABLE notification");
-        String sql = NotificationJdbcRepository.expiredIdsSql()
-                .replace(":cutoff", "'" + cutoff.toString().replace('T', ' ') + "'")
-                .replace(":limit", "500");
-        Map<String, Object> plan = jdbc.queryForList("EXPLAIN " + sql).get(0);
+        Map<String, Object> parameters = Map.of("cutoff", cutoff, "limit", 500);
+        // 매퍼가 실제로 실행하는 SQL(? 자리표시자)과 그 순서의 인자.
+        BoundSql bound = sqlSessionFactory
+                .getConfiguration()
+                .getMappedStatement(NotificationMapper.class.getName() + ".expiredIds")
+                .getBoundSql(parameters);
+        Map<String, Object> plan = jdbc.queryForList(
+                        "EXPLAIN " + bound.getSql(),
+                        bound.getParameterMappings().stream()
+                                .map(mapping -> parameters.get(mapping.getProperty()))
+                                .toArray())
+                .get(0);
         assertThat(plan.get("key")).isEqualTo("idx_notification_created_at_id");
         assertThat(String.valueOf(plan.get("Extra")))
                 .contains("Using index")

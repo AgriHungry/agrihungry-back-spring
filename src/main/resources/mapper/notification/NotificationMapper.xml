@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agrihungry.notification.mapper.NotificationMapper">
+
+    <resultMap id="rawNotificationRow" type="com.agrihungry.notification.mapper.NotificationMapper$RawNotificationRow">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="type" column="type" javaType="java.lang.String"/>
+            <arg name="actorId" column="actor_id" javaType="_long"/>
+            <arg name="actorStatus" column="status" javaType="java.lang.String"/>
+            <arg name="actorNickname" column="nickname" javaType="java.lang.String"/>
+            <arg name="actorProfileImageUrl" column="profile_image_url" javaType="java.lang.String"/>
+            <arg name="actorProfileImageKey" column="profile_image_key" javaType="java.lang.String"/>
+            <arg name="postId" column="post_id" javaType="java.lang.Long"/>
+            <arg name="commentId" column="comment_id" javaType="java.lang.Long"/>
+            <arg name="postLive" column="post_live" javaType="_boolean"/>
+            <arg name="commentLive" column="comment_live" javaType="_boolean"/>
+            <arg name="readAt" column="read_at" javaType="java.time.LocalDateTime"/>
+            <arg name="createdAt" column="created_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <!-- notification 인덱스를 역순으로 읽다가 LIMIT에서 멈추도록 조인 순서를 고정하고 actor는 PK로만 찾는다. 회원 수가 적으면 옵티마이저가
+         member 해시 조인을 골라 임시 테이블·filesort가 생기는 것을 실제 MySQL 8.4 EXPLAIN에서 확인했다.
+         대상 게시글·댓글도 같은 문장에서 PK로 한 행씩만 찾는다(페이지당 쿼리 하나, 행마다 추가 조회 없음). 목록과 단건(N-3) 응답이 같은 조각을 써서
+         target 판단이 어긋나지 않는다. 게시글·댓글은 soft delete라 행이 남고 FK가 있으므로 LEFT JOIN이 비는 경우는 없지만, 비면 삭제된 것과 같이 본다. -->
+    <sql id="notificationSelect">
+        SELECT n.id, n.type, n.actor_id, m.status, m.nickname, m.profile_image_url, m.profile_image_key,
+        n.post_id, n.comment_id, n.read_at, n.created_at,
+        (p.id IS NOT NULL AND p.deleted_at IS NULL) AS post_live,
+        (c.id IS NOT NULL AND c.deleted_at IS NULL) AS comment_live
+        FROM notification n STRAIGHT_JOIN member m FORCE INDEX (PRIMARY) ON m.id = n.actor_id
+        LEFT JOIN post p FORCE INDEX (PRIMARY) ON p.id = n.post_id
+        LEFT JOIN comment c FORCE INDEX (PRIMARY) ON c.id = n.comment_id
+    </sql>
+
+    <select id="activeFollowerIds" resultType="java.lang.Long">
+        SELECT f.follower_id FROM follow f JOIN member m ON m.id = f.follower_id AND m.status = 'ACTIVE'
+        WHERE f.following_id = #{memberId} ORDER BY f.follower_id
+    </select>
+
+    <select id="activePostAuthorId" resultType="java.lang.Long">
+        SELECT p.member_id FROM post p JOIN member m ON m.id = p.member_id AND m.status = 'ACTIVE'
+        WHERE p.id = #{postId}
+    </select>
+
+    <insert id="insertRow">
+        INSERT INTO notification (recipient_id, actor_id, type, source_type, source_id, post_id, comment_id,
+        created_at, updated_at)
+        VALUES (#{notification.recipientId}, #{notification.actorId}, #{notification.type}, #{sourceType},
+        #{notification.sourceId}, #{notification.postId,jdbcType=BIGINT}, #{notification.commentId,jdbcType=BIGINT},
+        #{now}, #{now})
+    </insert>
+
+    <update id="markRead">
+        UPDATE notification SET read_at = GREATEST(#{now}, created_at), updated_at = #{now}
+        WHERE id = #{notificationId} AND recipient_id = #{recipientId} AND read_at IS NULL
+    </update>
+
+    <update id="markAllRead">
+        UPDATE notification SET read_at = #{asOf}, updated_at = #{asOf}
+        WHERE recipient_id = #{recipientId} AND read_at IS NULL AND created_at &lt;= #{asOf}
+    </update>
+
+    <select id="expiredIds" resultType="java.lang.Long">
+        SELECT id FROM notification FORCE INDEX (idx_notification_created_at_id)
+        WHERE created_at &lt; #{cutoff} ORDER BY created_at, id LIMIT #{limit}
+    </select>
+
+    <delete id="deleteExpiredRows">
+        DELETE FROM notification
+        WHERE id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        AND created_at &lt; #{cutoff}
+    </delete>
+
+    <select id="countUnread" resultType="_long">
+        SELECT COUNT(*) FROM notification WHERE recipient_id = #{recipientId} AND read_at IS NULL
+    </select>
+
+    <select id="selectOwned" resultMap="rawNotificationRow">
+        <include refid="notificationSelect"/>
+        WHERE n.id = #{notificationId} AND n.recipient_id = #{recipientId}
+    </select>
+
+    <!-- 커서 조건은 (created_at, id) &lt; (커서)를 펼쳐 쓴 것이며 앞의 created_at &lt;= 조건이 인덱스 범위가 된다. -->
+    <select id="selectPage" resultMap="rawNotificationRow">
+        <include refid="notificationSelect"/>
+        WHERE n.recipient_id = #{recipientId}
+        <if test="afterCreatedAt != null">
+            AND n.created_at &lt;= #{afterCreatedAt}
+            AND (n.created_at &lt; #{afterCreatedAt} OR n.id &lt; #{afterId,jdbcType=BIGINT})
+        </if>
+        ORDER BY n.created_at DESC, n.id DESC LIMIT #{limit}
+    </select>
+</mapper>

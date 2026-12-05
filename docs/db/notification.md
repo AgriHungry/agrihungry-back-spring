@@ -141,7 +141,7 @@
 | --- | --- |
 | 켜기 | `app.notification.retention.enabled` 기본 `false`(값 없음도 꺼짐) = 정리 빈이 없고 아무것도 지우지 않는다. `true`는 `local` 또는 `test` 프로필이 활성이고 `prod`가 비활성일 때만 허용, 아니면 **기동 실패**(조용히 무시하지 않음). `true`/`false` 외 값(`yes`·`on`·`1`)도 기동 실패. 저장소의 `application.yml`·`application-prod.yml`·local 예시는 켜지 않는다(테스트로 고정) |
 | 경계 | 서버 시계(KST, 마이크로초) `now`에서 `cutoff = now − 90일`. `created_at < cutoff`만 삭제, `created_at = cutoff`(정확히 90일)는 그 실행에서 유지. KST는 일광 절약 시간이 없어 90일 = 2,160시간. 읽음 여부·대상 삭제·탈퇴와 무관하게 생성 시각만 본다 |
-| 묶음 | 후보 `SELECT id … FORCE INDEX (idx_notification_created_at_id) WHERE created_at < :cutoff ORDER BY created_at, id LIMIT :batch`(잠금 없는 읽기, 커버링) → `DELETE … WHERE id IN (:ids) AND created_at < :cutoff`(PK로만 잠금, 조건 재확인). 묶음마다 자동 커밋(트랜잭션 없음), 기본 500행 × 실행당 20묶음. 남으면 다음 실행이 이어서 지운다 |
+| 묶음 | 후보 `SELECT id … FORCE INDEX (idx_notification_created_at_id) WHERE created_at < #{cutoff} ORDER BY created_at, id LIMIT #{limit}`(잠금 없는 읽기, 커버링) → `DELETE … WHERE id IN (…) AND created_at < #{cutoff}`(PK로만 잠금, 조건 재확인). 묶음마다 자동 커밋(트랜잭션 없음), 기본 500행 × 실행당 20묶음. 남으면 다음 실행이 이어서 지운다 |
 | 주기 | 이전 실행이 끝난 뒤 `interval`(기본 1시간), 첫 실행도 기동 후 1시간. 스케줄러 스레드는 이미지 정리와 공유하므로 실행당 상한을 둔다 |
 | 동시 실행 | 같은 인스턴스에서 겹치면 나중 실행은 건너뛴다. 여러 인스턴스가 동시에 돌아도 같은 행은 한 번만 지워진다(조건 재확인, 다른 쪽은 0행) |
 | 장애 | 실패한 묶음은 롤백되고 앞 묶음은 커밋된 채 남는다. 스케줄러는 경고 로그만 남기고 다음 간격에 다시 시도한다 |

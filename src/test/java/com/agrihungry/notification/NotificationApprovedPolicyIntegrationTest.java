@@ -14,8 +14,8 @@ import com.agrihungry.auth.support.MutableClock;
 import com.agrihungry.auth.support.MutableClockConfig;
 import com.agrihungry.global.config.JpaAuditingConfig;
 import com.agrihungry.notification.domain.NotificationType;
-import com.agrihungry.notification.repository.NotificationJdbcRepository;
-import com.agrihungry.notification.repository.NotificationJdbcRepository.NewNotification;
+import com.agrihungry.notification.mapper.NotificationMapper;
+import com.agrihungry.notification.mapper.NotificationMapper.NewNotification;
 import com.jayway.jsonpath.JsonPath;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -93,7 +93,7 @@ class NotificationApprovedPolicyIntegrationTest {
     private TransactionTemplate tx;
 
     @Autowired
-    private NotificationJdbcRepository notifications;
+    private NotificationMapper notifications;
 
     private final LocalDateTime base =
             LocalDateTime.now(JpaAuditingConfig.KST).minusDays(3).truncatedTo(ChronoUnit.SECONDS);
