@@ -24,6 +24,7 @@ import com.agrihungry.price.repository.PriceCatalogJdbcRepository.ItemRow;
 import com.agrihungry.price.repository.PriceCatalogJdbcRepository.RegionRow;
 import com.agrihungry.price.repository.PricePredictionJdbcRepository;
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
@@ -74,7 +75,8 @@ class PriceQueryServiceTest {
                 actuals,
                 mock(PricePredictionJdbcRepository.class),
                 availability,
-                new PriceReadApiGate(environment));
+                new PriceReadApiGate(environment),
+                Clock.systemUTC());
     }
 
     @ParameterizedTest

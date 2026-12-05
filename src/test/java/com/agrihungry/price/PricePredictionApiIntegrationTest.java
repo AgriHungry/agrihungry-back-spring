@@ -10,6 +10,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.agrihungry.TestcontainersConfiguration;
+import com.agrihungry.auth.support.MutableClock;
+import com.agrihungry.auth.support.MutableClockConfig;
+import com.agrihungry.global.config.JpaAuditingConfig;
 import com.agrihungry.price.config.PriceReadApiGate;
 import com.agrihungry.price.load.MlSyntheticOutputs;
 import com.agrihungry.price.load.PredictionLoadService;
@@ -48,10 +51,10 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
  * I-4를 실제 MySQL(Flyway 가격 스키마)·보안 체인으로 검증한다. 카탈로그·배치·결과는 모두 <b>합성 값</b>이며 테스트가 넣고 비운다. 간격 라벨 {@code TEST_DAY}·
- * 모델 버전·배치 키·허용 목록은 이 테스트에서만 뜻이 있다.
+ * 모델 버전·배치 키·허용 목록은 이 테스트에서만 뜻이 있다. 서비스 날짜는 {@link MutableClock}으로 고정한다(기본 {@code TODAY}).
  */
 @Testcontainers(disabledWithoutDocker = true)
-@Import(TestcontainersConfiguration.class)
+@Import({TestcontainersConfiguration.class, MutableClockConfig.class})
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
 @SpringBootTest(
@@ -75,6 +78,7 @@ class PricePredictionApiIntegrationTest {
     private static final long ONION = 3;
     private static final long UNOFFERED = 4;
     private static final String INTERVAL = "TEST_DAY";
+    private static final LocalDate TODAY = LocalDate.of(2026, 11, 27);
     private static final List<String> TABLES =
             List.of("price_prediction_result", "price_prediction_batch", "price_item", "price_region");
 
@@ -100,9 +104,13 @@ class PricePredictionApiIntegrationTest {
     @Autowired
     private TransactionTemplate transaction;
 
+    @Autowired
+    private MutableClock clock;
+
     @BeforeEach
     void catalog() {
         clean();
+        todayIs(TODAY);
         region(REGION, "3211", true);
         region(OTHER_REGION, "9102", true);
         region(33, "9103", false);
@@ -241,6 +249,31 @@ class PricePredictionApiIntegrationTest {
     }
 
     @Test
+    @DisplayName("신선도: 기준일 7일째는 표시하고 8일째는 배치 없음과 같다. 이전 배치로 내려가지 않고 행은 남는다")
+    void freshness() throws Exception {
+        long older = batch("older", "2026-11-19", "SUCCEEDED", "2026-11-19T09:30:00");
+        point(older, CABBAGE, REGION, "2026-12-01", INTERVAL, "1000");
+        long latest = batch("latest", "2026-11-20", "SUCCEEDED", "2026-11-20T09:30:00");
+        point(latest, CABBAGE, REGION, "2026-12-01", INTERVAL, "2000");
+
+        todayIs(LocalDate.of(2026, 11, 27));
+        expectBatch("model-latest", 2000);
+
+        todayIs(LocalDate.of(2026, 11, 28));
+        expectNoBatch();
+        mockMvc.perform(predictions(CABBAGE, "3211", "2026-12-01", "2026-12-01"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.available").value(false))
+                .andExpect(jsonPath("$.predictions", hasSize(0)))
+                .andExpect(jsonPath("$.baseDate").value(nullValue()))
+                .andExpect(jsonPath("$.interval").value(nullValue()));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM price_prediction_batch", Integer.class))
+                .isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM price_prediction_result", Integer.class))
+                .isEqualTo(2);
+    }
+
+    @Test
     @DisplayName("오류: 없는·비활성 지역과 품목, 제공 목록 밖 조합, 입력 오류. 공개 경로라 잘못된 Bearer도 200")
     void errors() throws Exception {
         expectCode(predictions(99, "0000"), 404, "REGION_NOT_FOUND");
@@ -260,6 +293,7 @@ class PricePredictionApiIntegrationTest {
     @Test
     @DisplayName("적재 경로(PredictionLoadService)로 넣은 ML 합성 산출물을 I-4로 읽는다")
     void loadedArtifactIsReadable() throws Exception {
+        todayIs(LocalDate.of(2026, 11, 14));
         loader.load(
                 MlSyntheticOutputs.artifact(),
                 new PredictionLoadService.Request(
@@ -325,6 +359,10 @@ class PricePredictionApiIntegrationTest {
             }
         }
         return last;
+    }
+
+    private void todayIs(LocalDate date) {
+        clock.setTo(date.atTime(12, 0).atZone(JpaAuditingConfig.KST).toInstant());
     }
 
     private void expectNoBatch() throws Exception {

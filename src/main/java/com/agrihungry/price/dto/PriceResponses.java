@@ -82,7 +82,7 @@ public final class PriceResponses {
 
     public record DailyPrice(LocalDate date, Long price, PriceStatus status) {}
 
-    /** I-4. 선택된 배치가 없으면 {@code baseDate·generatedAt·modelVersion·interval}이 {@code null}. */
+    /** I-4. 선택된 배치가 없거나 표시 기한이 지났으면 {@code baseDate·generatedAt·modelVersion·interval}이 {@code null}. */
     public record PredictionSeries(
             ItemRef item,
             String region,

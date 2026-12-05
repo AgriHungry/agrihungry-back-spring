@@ -315,6 +315,7 @@ ID를 101부터 잡은 이유: 일회용 검증 DB가 쓰던 1~4와 구분한다
 | 기간 | 지정하면 대상일 양끝 포함. 생략하면 선택한 배치의 점 **전부**(기준일 기준으로 자르거나 1년으로 제한하지 않음). 기간은 배치 선택에 쓰지 않는다 | Q3·Q4 |
 | `available` | 반환하는 점이 하나라도 있으면 `true` | I-4 사본 |
 | 선택할 배치 없음 | 200 `available:false, predictions:[]`, `baseDate·generatedAt·modelVersion·interval`은 `null` | I-4 사본 |
+| 배치 기준일이 8일 이상 지남 | 위 "선택할 배치 없음"과 **같은 응답**. 서비스 날짜(KST 오늘) − 선택한 배치의 `base_date`가 7일 이하면 표시하고(7일 전 포함) 8일부터 표시하지 않는다. 선택(W7) 뒤에 판정하며 이전 배치로 내려가지 않는다. 요청 기간과 무관하다. 배치·결과 행은 지우지 않는다. `base_date`는 NOT NULL이다 | Notion 팀 결정 "D18·D21 · 예측 배치 이력과 최신 결과 선택" 2026-12-04 기록(작업 지시로 전달받음). 7은 향후 변경 가능한 작업상 권장값 |
 | 배치는 있으나 기간에 점 없음 | 200 `available:false, predictions:[]`, 배치 필드 네 개는 **채움** | Q4 |
 | `price` | I-2·I-3과 같은 정수 원 HALF_UP(`PriceDisplay`). 저장값 0.5원 미만은 `0`으로 표시될 수 있다 | D18 |
 | `lowerBound`·`upperBound` | **항상 `null`**. 저장 열에 값이 있어도 읽지 않는다. 검증된 예측구간 산출 근거가 없다 | price.md §6.2, I-4 사본 |
@@ -351,8 +352,9 @@ ID를 101부터 잡은 이유: 일회용 검증 DB가 쓰던 1~4와 구분한다
 | Q2 | `interval` 허용 값(price.md §8 #3), 라벨 여러 개의 대응 | 설정한 라벨 하나만 노출. 저장값과 대소문자까지 정확 일치. 응답 `interval`은 그 라벨 그대로. **ML 확정 대기** | ML이 적재할 때 쓰는 라벨(`app.price.load.predictions.intervals`)과 조회 설정이 같아야 보인다. horizon마다 다른 라벨을 쓰면 한 라벨의 점만 나온다. 계약 예시의 `DAY`는 확정값이 아니다 |
 | Q3 | "일별·향후 1년"(가안)과 생략 시 범위 | 배치가 가진 점을 그대로. 날짜를 채우거나 보간하지 않고 1년으로 자르지 않는다 | 현재 ML 오프라인 산출물은 horizon 1·7·14·28일뿐이고 1년 예측은 `UNMET`이다. 점은 연속 일자가 아니다 |
 | Q4 | 요청 기간과 배치 선택 | 기간과 무관하게 W7로 고른 뒤 자른다. 이전 배치에만 있는 날짜를 찾아가지 않는다 | `available:false`여도 `baseDate`가 있으면 "그 배치에 해당 기간 점이 없음"이다 |
-| Q5 | 최신 배치에 이 조합의 결과가 없을 때 | W7대로 **결과가 있는 이전 `SUCCEEDED` 배치**를 낸다. price.md §6.1의 "정상 배치에 결과가 없으면 미생성"은 어떤 배치에도 결과가 없는 경우로 읽었다. ML 산출물의 `empty_result_meaning`도 이 점을 미결로 적는다 | 오래된 `baseDate`가 나올 수 있다. 신선도 한도는 없다. FE는 `baseDate`를 표시해야 한다. 최신 실행의 "예측 없음"을 그대로 보여야 한다면 선택 규칙을 바꿔야 한다 |
-| Q6 | 지난 대상일 | 오늘 기준으로 거르지 않는다. `target_date`와 `base_date`의 관계도 검사하지 않는다(price.md §8 #10) | 오래된 배치는 과거 날짜의 점을 낸다 |
+| Q5 | 최신 배치에 이 조합의 결과가 없을 때 | W7대로 **결과가 있는 이전 `SUCCEEDED` 배치**를 낸다. price.md §6.1의 "정상 배치에 결과가 없으면 미생성"은 어떤 배치에도 결과가 없는 경우로 읽었다. ML 산출물의 `empty_result_meaning`도 이 점을 미결로 적는다 | 이전 배치의 `baseDate`가 나올 수 있다. 그 기준일도 7일 표시 기한(8.2)을 넘으면 내지 않는다. FE는 `baseDate`를 표시해야 한다. 기한이 지난 경우는 `baseDate`까지 `null`이라 응답만으로 "배치 없음"과 구분되지 않는다. 최신 실행의 "예측 없음"을 그대로 보여야 한다면 선택 규칙을 바꿔야 한다 |
+| Q6 | 지난 대상일 | 대상일은 오늘 기준으로 거르지 않는다(배치 기준일의 7일 표시 기한은 8.2). `target_date`와 `base_date`의 관계도 검사하지 않는다(price.md §8 #10) | 표시 기한 안의 배치도 지난 날짜의 점을 낼 수 있다. FE는 `date`가 오늘 이후라고 가정하지 않는다 |
+| Q7 | 기준일이 오늘보다 미래인 배치(**미결**) | 계약에 정해진 바가 없어 거르지 않고 표시한다(표시 기한 도입 전과 같음) | 미래 `baseDate`가 나올 수 있다. 거부·숨김 규칙은 BE·ML 결정이 필요하다 |
 
 ### 8.4 막힌 동작
 
@@ -373,8 +375,8 @@ ID를 101부터 잡은 이유: 일회용 검증 DB가 쓰던 1~4와 구분한다
 | 테스트 | Docker | 다루는 것 |
 | --- | --- | --- |
 | `price/controller/PriceRequestParserTest` | 불필요 | I-4 선택 기간(생략·빈 값·한쪽만·역전·형식·4년) |
-| `price/service/PricePredictionQueryServiceTest` | 불필요 | 오류 순서, 배치 없음, 기간에 점 없음, 정수 표시·null 구간·KST 오프셋 |
+| `price/service/PricePredictionQueryServiceTest` | 불필요 | 오류 순서, 배치 없음, 기간에 점 없음, 정수 표시·null 구간·KST 오프셋, 7일 표시 기한의 경계·KST 자정 |
 | `price/controller/PricePredictionControllerWebMvcTest` | 불필요 | JSON 모양·null 키, 400, 스위치가 꺼졌거나 라벨이 없음·`false`일 때 503(정상·누락·형식 오류 파라미터), 서비스 호출 없음 |
 | `price/config/PriceReadApiGateTest` | 불필요 | I-4 조회·503 컨트롤러 등록 조건, 잘못된 라벨 기동 실패, 배포 설정이 라벨을 지정하지 않음 |
-| `price/PricePredictionApiIntegrationTest` | **필요** | 정상·기간·배치 없음·`RUNNING`/`FAILED` 비노출·W7 전환·오류 코드·`PredictionLoadService` 적재분 조회·`EXPLAIN` (합성 데이터) |
+| `price/PricePredictionApiIntegrationTest` | **필요** | 정상·기간·배치 없음·기준일 7일째/8일째·`RUNNING`/`FAILED` 비노출·W7 전환·오류 코드·`PredictionLoadService` 적재분 조회·`EXPLAIN` (합성 데이터) |
 | `price/PriceApiDefaultOffIntegrationTest` | **필요** | 기본 구성의 전체 앱에서 I-4를 포함한 다섯 경로 503 |

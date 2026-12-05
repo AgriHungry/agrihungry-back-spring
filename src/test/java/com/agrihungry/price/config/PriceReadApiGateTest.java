@@ -19,6 +19,7 @@ import com.agrihungry.price.service.RegionItemAvailability;
 import com.agrihungry.price.service.ServiceItemList;
 import com.agrihungry.price.service.ServiceListRegionItemAvailability;
 import java.io.IOException;
+import java.time.Clock;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -48,6 +49,7 @@ class PriceReadApiGateTest {
             .withBean(PriceCatalogJdbcRepository.class, ServiceCatalogFixture::repositoryDouble)
             .withBean(PriceActualJdbcRepository.class, () -> mock(PriceActualJdbcRepository.class))
             .withBean(PricePredictionJdbcRepository.class, () -> mock(PricePredictionJdbcRepository.class))
+            .withBean(Clock.class, Clock::systemUTC)
             .withUserConfiguration(
                     PriceReadApiGate.class,
                     ConfiguredRegionItemAvailability.class,
