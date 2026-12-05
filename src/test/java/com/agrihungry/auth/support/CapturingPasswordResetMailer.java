@@ -7,12 +7,13 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
-/** 테스트 전용 발송 대역. 아무것도 밖으로 보내지 않고 메모리에만 담는다. */
+/** 테스트 전용 발송 대역. 아무것도 밖으로 보내지 않고 메모리에만 담는다. 재설정 메일과 가입 확인 메일은 따로 담는다. */
 public class CapturingPasswordResetMailer implements PasswordResetMailer {
 
     public record Mail(String email, String code) {}
 
     private final BlockingQueue<Mail> sent = new LinkedBlockingQueue<>();
+    private final BlockingQueue<Mail> signupSent = new LinkedBlockingQueue<>();
     private final AtomicReference<Consumer<Mail>> behavior = new AtomicReference<>(mail -> {});
 
     @Override
@@ -27,8 +28,16 @@ public class CapturingPasswordResetMailer implements PasswordResetMailer {
         behavior.get().accept(mail);
     }
 
+    @Override
+    public void sendSocialSignupCode(String email, String code) {
+        Mail mail = new Mail(email, code);
+        signupSent.add(mail);
+        behavior.get().accept(mail);
+    }
+
     public void reset() {
         sent.clear();
+        signupSent.clear();
         behavior.set(mail -> {});
     }
 
@@ -37,10 +46,19 @@ public class CapturingPasswordResetMailer implements PasswordResetMailer {
         behavior.set(next);
     }
 
-    /** 발송을 기다린다. 시간 안에 없으면 {@code null}. */
+    /** 재설정 메일 발송을 기다린다. 시간 안에 없으면 {@code null}. */
     public Mail await(long millis) {
+        return poll(sent, millis);
+    }
+
+    /** 가입 확인 메일 발송을 기다린다. 시간 안에 없으면 {@code null}. */
+    public Mail awaitSignup(long millis) {
+        return poll(signupSent, millis);
+    }
+
+    private static Mail poll(BlockingQueue<Mail> queue, long millis) {
         try {
-            return sent.poll(millis, TimeUnit.MILLISECONDS);
+            return queue.poll(millis, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(e);

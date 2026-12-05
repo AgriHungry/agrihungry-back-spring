@@ -178,6 +178,10 @@ app:
       enabled: ${OAUTH_NAVER_ENABLED:false}
       client-id: ${OAUTH_NAVER_CLIENT_ID:}
       client-secret: ${OAUTH_NAVER_CLIENT_SECRET:}
+    signup-email:
+      # A-13·A-14 소셜 가입 이메일 확인. 기본 꺼짐 = NEED_EMAIL_VERIFICATION은 가입 증명 없이 끝나고 A-13·A-14는 503 SIGNUP_EMAIL_UNAVAILABLE.
+      # 켜면 app.password-reset.mail(SMTP)도 켜져 있어야 한다(없으면 기동 거부). 코드·한도 값은 팀 확인 전 잠정(docs/deployment/SCRUM-25-oauth-rollout.md).
+      enabled: ${OAUTH_SIGNUP_EMAIL_ENABLED:false}
   auth:
     jwt:
       # 폴백 없음: 환경 변수가 없으면 기동하지 않는다. Base64, 디코딩 후 32바이트 이상.

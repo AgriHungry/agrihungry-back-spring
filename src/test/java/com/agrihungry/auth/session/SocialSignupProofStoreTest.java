@@ -21,7 +21,7 @@ class SocialSignupProofStoreTest {
     private static final String TOKEN = "A".repeat(43);
 
     @Test
-    @DisplayName("Redis 오류: 발급·확인·소비 모두 503 AUTH_STATE_UNAVAILABLE이다")
+    @DisplayName("Redis 오류: 발급·확인·소비·코드 발급·확인·무효화 모두 503 AUTH_STATE_UNAVAILABLE이다")
     void redisFailureIsStateUnavailable() {
         assertAllUnavailable(new StringRedisTemplate() {
             @Override
@@ -47,6 +47,10 @@ class SocialSignupProofStoreTest {
         assertUnavailable(() -> store.issue(SocialProvider.GOOGLE, "sub", "a@example.com"));
         assertUnavailable(() -> store.find(TOKEN));
         assertUnavailable(() -> store.consume(TOKEN));
+        assertUnavailable(() -> store.issuePendingEmail(SocialProvider.NAVER, "sub"));
+        assertUnavailable(() -> store.saveCode(TOKEN, "issue-1", "mac", "a@example.com"));
+        assertUnavailable(() -> store.verifyCode(TOKEN, "issue-1", "mac"));
+        assertUnavailable(() -> store.revokeCode(TOKEN, "issue-1"));
     }
 
     private static void assertUnavailable(ThrowingCallable call) {
