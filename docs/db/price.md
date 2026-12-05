@@ -3,8 +3,8 @@
 > **상태**: SCRUM-65의 BE 몫으로 만든 스키마와 계약이다. **일부 방향은 결정됐고 운영 구현은 끝나지 않았다.**
 > - 최신 결정(2026-12-03 전달, 이 갱신에서 Notion을 직접 읽지 않음): 공통 `price_item` ID, BE가 버전 관리하는 초기 제공 목록과 ML 읽기, 실제 매핑·목록 선정은 SCRUM-44/69,
 >   수집 manifest는 ML 발급, 정정 근거 검토 이영후(SCRUM-71), 정정 승인 고경민(SCRUM-45).
-> - 2026-12-05(SCRUM-41): 1단계 카탈로그 초기 데이터(§3.3)와 BE 버전 관리 제공 목록을 더했다. **목록은 BE 승인 대기**다.
-> - 미완료: 목록의 BE 승인, 서비스 적재 경로(검증용 적재 경로는 `docs/verification/SCRUM-72-be-batch-load.md`), `collectedAt` 근거 저장, 가격 읽기 API의 운영 활성화(`docs/price/price-read-api.md` 0.1).
+> - 2026-12-05(SCRUM-41): 1단계 카탈로그 초기 데이터(§3.3)와 BE 버전 관리 제공 목록을 더했다. 목록은 2026-12-05 BE 담당(고경민)이 승인했다.
+> - 미완료: 운영 적재·운영 설정 반영·리허설, 지속 서비스 적재 경로(검증용·`prod` 실측 일회성 적재 경로는 `docs/verification/SCRUM-72-be-batch-load.md`), `collectedAt` 근거 저장, 가격 읽기 API의 운영 활성화(`docs/price/price-read-api.md` 0.1).
 > - 작성 시점 근거(이력): Notion 가격 결정 DB 22행은 모두 "결정완료(변경 가능)"였고 원문은 "팀 전체 합의 또는 구현 완료를 뜻하지 않는다"였다. 2026-12-01 사용자가 Notion 권장안 적용을
 >   승인해 §0의 항목을 **작업 결정**(팀 교차 확인 전, 바뀔 수 있음)으로 채택했다. 위 최신 결정이 다루지 않은 항목은 §8 미결 그대로다.
 > 테이블·컬럼·인덱스 이름과 상태 코드 문자열은 BE 제안이다(Notion에서 이름을 정한 적 없음. ML과의 공동 검토 완료는 이 문서에서 확인하지 않았다).
@@ -88,7 +88,7 @@ erDiagram
 - 원천 요청은 `p_convert_kg_yn=N`(정보조사 단위)을 전제로 한다. kg 환산 계열은 단위 문자열이 달라 다른 item이 된다.
 - 작물 단위 묶음(화면 그룹)은 이 테이블에 없다(D17 "화면에서 별도 표현").
 
-### 3.3 1단계 초기 데이터와 ID 규칙 (`V202612051000`, 목록 BE 승인 대기)
+### 3.3 1단계 초기 데이터와 ID 규칙 (`V202612051000`, 목록 2026-12-05 BE 승인)
 
 근거: ML `docs/scrum69-actual-catalog-handoff.md` 2장(권고). 모두 `active=true`.
 
@@ -147,6 +147,7 @@ SELECT COUNT(*) FROM price_item
 - `CONFIRMED` = `(region_id, market_code)` 유일. `UNKNOWN` = `(region_id, source_market_name)` 유일(생성 컬럼 키). 지역이 다르면 같은 이름도 다른 시장이다(춘천·강릉 `중앙`, 춘천·포항 `E-유통`).
 - **병합 컬럼이 없다.** 같은 지역에 같은 이름의 `UNKNOWN` 행과 `CONFIRMED` 행이 함께 있을 수 있고, 대소문자·끝 공백만 다른 이름도 별개 행이다. 예: 강릉 `C-유통`(UNKNOWN)은 강릉 A-유통이나 전주 C-유통(`0350401`)과 합치지 않는다.
 - 나중에 UNKNOWN 시장의 공식 코드가 확인되거나 시장 이름이 바뀌어도 **기존 행을 고치거나 합치지 않는다.** 확인된 코드는 새 `CONFIRMED` 행으로 넣고, 둘의 관계는 검토 기록으로 남긴다(검토 기록 절차·테이블은 미정, 이 스키마에 없음).
+- 강릉 `C-유통`처럼 공식 코드가 없는 `UNKNOWN` 시장의 유효 가격도 지역 대표값(§5.1 중앙값)과 `valid_market_count`·사용 시장에 포함한다. 표시는 "코드 미확인"(`UNKNOWN`, `market_code` NULL)으로 둔다(2026-12-05 고경민 승인).
 - 스키마가 강제하는 것은 "병합·식별 컬럼 변경 없음"까지다(7장 컬럼 단위 UPDATE 권한과 함께). 현재 ML은 시장코드를 **지역 + 이름 정확 일치**로만 얻으므로 이름이 바뀐 응답은 기존 `CONFIRMED` 행으로 가지 않고 새 `UNKNOWN` 행이 된다(병합 금지와는 맞음). 이 사실을 남길 검토 기록이 없다는 점이 미결 #7이다.
 - UNKNOWN 시장의 `market_code`는 빈 문자열이 아닌 `NULL`로 써야 한다(CHECK). ML 산출물의 `code=""`·`OFFICIAL_TABLE` 어휘는 적재 때 `NULL`·`CONFIRMED`로 바꿔야 한다.
 
@@ -162,7 +163,7 @@ SELECT COUNT(*) FROM price_item
 | `price` | DECIMAL(14,4) | Y | 그날 유효 시장 가격의 **정확한 중앙값**(짝수 개면 가운데 두 값의 평균, 반올림 없음). `TRADED`만 값 있음, 양수 |
 | `valid_market_count` | SMALLINT UNSIGNED | N | 중앙값에 쓴 유효 시장 수 |
 | `missing_market_count` | SMALLINT UNSIGNED | N | 그날 원천 가격이 `-`인 시장 수 |
-| `calc_rule_version` | VARCHAR(40) as_cs | N | 대표값 산출 규칙 버전(ML 발급). 표시 규칙 버전과 별개. 값 자체는 미정(ML 실험의 `REGION_MEDIAN_V1_PROVISIONAL`은 실험용 이름) |
+| `calc_rule_version` | VARCHAR(40) as_cs | N | 대표값 산출 규칙 버전(ML 발급). 표시 규칙 버전과 별개. 서비스 이름은 `REGION_MEDIAN_V1`(2026-12-05 사용자 결정, 적재 때 실행 설정으로 주며 코드 기본값 없음). ML 실험의 `REGION_MEDIAN_V1_PROVISIONAL`은 실험용 이름 |
 | `collection_ref` | VARCHAR(128) as_cs | Y | 근거 수집 실행·시도 식별자. 발급 주체·형식은 미결(#5·#20). `COLLECTION_FAILED`는 필수, 다른 상태는 선택 |
 
 - 유일 키: `(region_id, item_id, price_date)`. I-3 기간 조회와 D33 "직전 유효 거래가" 조회가 이 키의 범위 스캔이다.
@@ -336,9 +337,9 @@ BE 앱 계정은 가격 테이블에 SELECT면 충분하다(이 이슈 범위에
 | # | 항목 | 이 스키마의 처리 | 결정 주체 |
 | --- | --- | --- | --- |
 | 1 | 테이블·컬럼·인덱스·상태 문자열·계정 이름, 7장 권한 세부 | BE 제안 | BE·ML 공동 검토 |
-| 2 | 지원 지역·품목·간격(카탈로그 데이터), 카탈로그 등록 수단. (1단계 지역 5·품목 2는 §3.3 초기 데이터, 목록은 BE 승인 대기. 2단계·간격은 미정) | 1단계 초기 행, `active` 플래그 | BE·ML |
+| 2 | 지원 지역·품목·간격(카탈로그 데이터), 카탈로그 등록 수단. (1단계 지역 5·품목 2는 §3.3 초기 데이터, 목록은 2026-12-05 BE 승인. 2단계·간격은 미정) | 1단계 초기 행, `active` 플래그 | BE·ML |
 | 3 | `prediction_interval` 허용 값, 주별 날짜 기준 | 문자열, 값 CHECK 없음 | D21·D22 |
-| 4 | `calc_rule_version` 값(`COLLECTION_FAILED` 행 포함), 표시(HALF_UP) 규칙 버전 저장 위치 | 산출 규칙 버전만 저장. 표시 규칙은 API 계층 | D18 |
+| 4 | `COLLECTION_FAILED` 행의 `calc_rule_version` 값, 표시(HALF_UP) 규칙 버전 저장 위치. (서비스 산출 규칙 이름은 2026-12-05 `REGION_MEDIAN_V1`로 결정, §5.1) | 산출 규칙 버전만 저장. 표시 규칙은 API 계층 | D18 |
 | 5 | 수집 실행 기록 테이블(재시도·실패·원본 연결), `collection_ref`·`correction_id` 형식. (수집 manifest ML 발급은 결정) | 문자열 참조만. 실행 테이블 없음, 정정 기록은 감사 산출물(§5.5) | D19·D23 |
 | 6 | ~~"최신 정상 배치"의 정렬~~ | → W7 | — |
 | 7 | 시장 이름 변경·재등장 검토 기록 절차·테이블 | 없음(병합 금지만 강제) | D17 |

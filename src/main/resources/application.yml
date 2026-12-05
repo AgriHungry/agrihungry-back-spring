@@ -138,7 +138,7 @@ app:
     read-api:
       # 가격 조회 API(I-0~I-4). 기본 꺼짐(503 PRICE_API_UNAVAILABLE). true는 local·test 프로필, 또는 prod 프로필에서 availability.source=service-list
       # + data-origin=kamis + availability.regions.* 없음 + prediction-interval 없음 + 목록 approval_status=approved일 때만 허용한다(아니면 기동 실패).
-      # 저장소의 목록은 pending이라 지금은 prod에서 켤 수 없다. 켜도 계약 공백은 풀리지 않는다. docs/price/price-read-api.md 0장.
+      # 저장소의 목록은 approved(2026-12-05 BE 승인)지만 어떤 설정 파일도 켜지 않는다. 켜도 계약 공백은 풀리지 않는다. docs/price/price-read-api.md 0장.
       # availability.source: config(기본, 설정 주입 허용 목록, 개발·테스트용) | service-list(price/service-actual-list.json).
       # 켜려면 data-origin(kamis|synthetic, 적재한 자료의 출처 선언 = 응답 source)도 함께 줘야 한다. 기본값은 두지 않는다.
       # I-4 예측 조회는 prediction-interval(노출할 price_prediction_result.prediction_interval 라벨 하나, 잠정·ML 확정 대기)도 줘야 동작한다.
@@ -146,8 +146,10 @@ app:
       # docs/price/price-read-api.md 8장.
       enabled: false
     load:
-      # SCRUM-72 ML 배치 산출물의 검증용 일회성 적재(HTTP 경로 없음). 기본 꺼짐 = 적재 빈이 없다. true는 local·test 프로필에서만 허용하고 prod에서 켜면
-      # 기동을 거부한다. 켜려면 data-origin(kamis|synthetic)과 report-dir가 필요하다. 입력 설정은 docs/verification/SCRUM-72-be-batch-load.md.
+      # SCRUM-72 ML 배치 산출물의 일회성 적재(HTTP 경로 없음). 기본 꺼짐 = 적재 빈이 없다. 켜려면 data-origin(kamis|synthetic)과 report-dir가 필요하다.
+      # local·test는 검증용이다. prod는 실측만: data-origin=kamis + actuals.scope=service-list + predictions.* 없음 + 목록 approved
+      # + production-approval(적재를 승인한 날짜나 식별자)을 모두 갖출 때만 허용한다(아니면 기동 실패).
+      # actuals.scope: all(기본, 표본 전체) | service-list. 설정·운영 절차는 docs/verification/SCRUM-72-be-batch-load.md.
       enabled: false
   oauth:
     # 소셜 로그인 A-7·A-8(SCRUM-25). 기본 꺼짐(503 OAUTH_UNAVAILABLE). 제공자를 켜면 아래 두 주소와 그 제공자의 client-id·client-secret이 필요하다(없으면 기동 거부).

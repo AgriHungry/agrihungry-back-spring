@@ -75,7 +75,7 @@ Remove-Item Env:PRICE_ACCEPTANCE_SNAPSHOT_DIR, Env:PRICE_ACCEPTANCE_RUN_DIR
 | 표본·가격 값의 공유, 외부에 보이는 시연 | KAMIS 이용·재배포·출처 표시 조건을 공식 약관에서 확인한 기록과 팀 결정(시연 화면 공개 포함) |
 | 실행 중인 서버에서의 시연 | 로컬 PC의 일회용 서버는 6장. 공개·통합 환경의 시연은 7장의 입력이 필요하다 (`docs/price/price-read-api.md` 0.1) |
 | 서비스 `itemId`·운영 지역×품목 목록 | 여기의 id 1~4와 허용 목록은 일회용. 공통 `price_item` 값, BE 버전 관리 목록(SCRUM-44/69), 게시글 카탈로그 정합 |
-| 서비스 산출 규칙 | `REGION_MEDIAN_V1_PROVISIONAL`은 실험용 이름. 서비스 `calc_rule_version` 결정 |
+| 서비스 산출 규칙 | `REGION_MEDIAN_V1_PROVISIONAL`은 실험용 이름. 서비스 `calc_rule_version`은 2026-12-05 `REGION_MEDIAN_V1`로 결정(실행 설정으로 준다). 이 인수의 적재 값은 바꾸지 않았다 |
 | `collectedAt` | 수집 실행 식별자·시각의 저장 위치와 발급 규칙(BE B1, ML A10). 근거는 원본 manifest에 있으나 정의 전에는 넣지 않음 |
 | 시장 관측일 | `-` 행 포함 여부(A2). 여기서는 `NULL` |
 | 최신성 | 마지막 원천 날짜 2026-11-27. 이후 가격은 새 고정 표본(새 수집 승인)이 필요하며 "현재 가격"으로 설명하지 않는다 |

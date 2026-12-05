@@ -49,11 +49,7 @@ public final class ServiceCatalogFixture {
 
     private ServiceCatalogFixture() {}
 
-    /** 저장소 목록에서 승인 상태만 {@code approved}로 바꾼 <b>테스트용</b> 목록. {@code prod} 기동 테스트에 빈으로 넣는다. 실제 승인이 아니다. */
-    public static ServiceItemList approvedList() {
-        return withStatus(ServiceItemList.ApprovalStatus.APPROVED);
-    }
-
+    /** 저장소 목록에서 승인 상태만 바꾼 <b>테스트용</b> 목록. {@code prod}의 거부 시험 등에 빈으로 넣는다. */
     public static ServiceItemList withStatus(ServiceItemList.ApprovalStatus status) {
         ServiceItemList list = ServiceItemList.bundled();
         return new ServiceItemList(

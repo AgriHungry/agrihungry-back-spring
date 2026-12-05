@@ -20,14 +20,14 @@ import org.springframework.core.io.ClassPathResource;
 class ServiceItemListTest {
 
     @Test
-    @DisplayName("저장소의 목록: service-actual-v1, 2026-12-05, 승인 상태 pending, 원천 값이 정확하고 다섯 지역 × 101·102의 10조합")
+    @DisplayName("저장소의 목록: service-actual-v1, 2026-12-05, 승인 상태 approved, 원천 값이 정확하고 다섯 지역 × 101·102의 10조합")
     void bundledList() {
         ServiceItemList list = ServiceItemList.bundled();
 
         assertThat(list.listVersion()).isEqualTo("service-actual-v1");
         assertThat(list.effectiveDate()).isEqualTo(LocalDate.of(2026, 12, 5));
-        assertThat(list.approvalStatus()).isEqualTo(ServiceItemList.ApprovalStatus.PENDING);
-        assertThat(list.evidence()).contains("scrum69-actual-catalog-handoff.md");
+        assertThat(list.approvalStatus()).isEqualTo(ServiceItemList.ApprovalStatus.APPROVED);
+        assertThat(list.evidence()).contains("scrum69-actual-catalog-handoff.md", "BE 승인: 고경민 2026-12-05");
         assertThat(list.items())
                 .containsExactly(
                         new ServiceItemList.Item("onion", 101, "200", "245", "00", "04", "1kg"),
@@ -72,11 +72,11 @@ class ServiceItemListTest {
                 edit("문자열 active", "\"active\": true}", "\"active\": \"true\"}", "active는 true 또는 false"),
                 edit("앞뒤 공백", "\"unit\": \"1kg\"", "\"unit\": \"1kg \"", "앞뒤 공백"),
                 edit("빈 값", "\"service-actual-v1\"", "\"\"", "list_version"),
-                edit("알 수 없는 승인 상태", "\"pending\"", "\"BE 승인 대기\"", "pending 또는 approved"),
-                edit("승인 상태 대소문자", "\"pending\"", "\"Approved\"", "pending 또는 approved"),
-                edit("승인 상태 앞뒤 공백", "\"pending\"", "\"approved \"", "앞뒤 공백"),
-                edit("빈 승인 상태", "\"pending\"", "\"\"", "approval_status"),
-                edit("불리언 승인 상태", "\"pending\"", "true", "approval_status는 문자열"),
+                edit("알 수 없는 승인 상태", "\"approved\"", "\"BE 승인 대기\"", "pending 또는 approved"),
+                edit("승인 상태 대소문자", "\"approved\"", "\"Approved\"", "pending 또는 approved"),
+                edit("승인 상태 앞뒤 공백", "\"approved\"", "\"approved \"", "앞뒤 공백"),
+                edit("빈 승인 상태", "\"approved\"", "\"\"", "approval_status"),
+                edit("불리언 승인 상태", "\"approved\"", "true", "approval_status는 문자열"),
                 edit("날짜 형식", "\"2026-12-05\"", "\"2026/12/05\"", "YYYY-MM-DD"),
                 edit("JSON 문법", "\"items\": [", "\"items\": ", "해석할 수 없습니다"),
                 edit("뒤에 남은 내용", "  ]\n}", "  ]\n} {}", "해석할 수 없습니다"));
@@ -95,10 +95,10 @@ class ServiceItemListTest {
     }
 
     @Test
-    @DisplayName("approved는 승인 상태로 읽는다")
-    void approvedStatus() throws IOException {
-        assertThat(parse(original().replace("\"pending\"", "\"approved\"")).approvalStatus())
-                .isEqualTo(ServiceItemList.ApprovalStatus.APPROVED);
+    @DisplayName("pending은 승인 대기 상태로 읽는다")
+    void pendingStatus() throws IOException {
+        assertThat(parse(original().replace("\"approved\"", "\"pending\"")).approvalStatus())
+                .isEqualTo(ServiceItemList.ApprovalStatus.PENDING);
     }
 
     @Test

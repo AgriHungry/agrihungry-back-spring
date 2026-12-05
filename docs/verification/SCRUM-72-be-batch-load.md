@@ -1,8 +1,9 @@
-# SCRUM-72 BE: ML 배치 산출물의 검증용 적재 경로
+# SCRUM-72 BE: ML 배치 산출물의 적재 경로(검증용 + 운영 일회성 실측)
 
 - 확인일: 2026-12-04
 - 범위: ML 오프라인 배치 산출물(실측 고정 표본, 예측 산출물)을 BE 가격 스키마에 쓰는 **검증용** 경로(`com.agrihungry.price.load`)와 그 테스트.
-- 서비스 적재가 아니다. 운영 DB 적재, 실제 ML 산출물·KAMIS 자료로의 실행, 운영 프로필 활성화는 하지 않았다.
+- 서비스 적재(지속 수집)가 아니다. 운영 DB 적재, 실제 ML 산출물·KAMIS 자료로의 적재 실행, 운영 설정 반영은 하지 않았다.
+- 2026-12-05 추가: `prod`에서 **실측만 한 번** 적재할 수 있는 좁은 경로와 제공 목록 적재 범위(5.1·5.2·8장). 사용자(고경민)가 같은 날 이 경로를 승인했다. 아래 1~4·6.1~6.3장은 2026-12-04 기록이다.
 - 새 마이그레이션 없음. 공개 HTTP 경로 없음. 합성 데이터만 사용했다.
 
 ## 1. 따른 계약
@@ -44,7 +45,7 @@ ML이 `OFFLINE_PROVISIONAL_NOT_FOR_SERVICE`로 표시하며 `model_version`·`ge
 | (표현 없음) | `COLLECTION_FAILED` | 이 입력으로는 만들지 않음. 기존에 있는 행의 갱신만 지원 |
 | `src_marketname`·`market_code`·`market_code_status` | `price_source_market` | `OFFICIAL_TABLE`→`CONFIRMED`(지역+코드), `UNKNOWN`→`UNKNOWN`(지역+원문 이름). 유효 가격이 있는 시장만 등록·연결 |
 | (미결, ML A2) | `first_observed_date`·`last_observed_date` | NULL |
-| 실행 설정 | `calc_rule_version` | 기본값 없음 |
+| 실행 설정 | `calc_rule_version` | 기본값 없음. 서비스 이름은 `REGION_MEDIAN_V1`(2026-12-05 결정) |
 | (미결 #5·#20) | `collection_ref` | 쓰지 않고, 기존 값은 건드리지 않음 |
 
 ### 3.2 예측
@@ -102,7 +103,7 @@ BE에는 예측 조회 API(I-4)가 없다. 부분 결과 비노출은 트랜잭�
 
 ## 5. 실행 방법
 
-기본 꺼짐(`app.price.load.enabled=false`)이며 꺼져 있으면 적재 빈이 없다. `true`는 `local`·`test` 프로필(`prod` 제외)에서만 기동한다. 조회 API를 같이 켜면 두 `data-origin` 선언이 같아야 한다.
+기본 꺼짐(`app.price.load.enabled=false`)이며 꺼져 있으면 적재 빈이 없다. `true`는 `local`·`test` 프로필, 또는 5.1의 조건을 모두 갖춘 `prod`에서만 기동한다. 조회 API를 같이 켜면 두 `data-origin` 선언이 같아야 한다.
 
 아래 값은 형식을 보이는 합성 예시이며 팀이 정한 값이 아니다.
 
@@ -132,6 +133,37 @@ app:
 - 적재가 실패하면 기동이 실패한다. 성공하면 애플리케이션은 계속 떠 있다.
 - 카탈로그(`price_region`·`price_item`)는 먼저 있어야 한다.
 
+### 5.1 `prod`의 켜기 조건 (실측 일회성 적재)
+
+`prod` 프로필이 있으면(`prod,test` 등 포함) 아래를 **모두** 만족해야 한다. 하나라도 어기면 기동 실패이며 메시지에 어긴 조건을 적는다(`PriceLoadGate`).
+
+| 설정 | 조건 | 이유 |
+|---|---|---|
+| `app.price.load.data-origin` | `kamis` | |
+| `app.price.load.predictions.*` | 키가 하나도 없음(값이 비어 있어도, 밑줄 표기 환경 변수여도 거부). 이 검사를 지나도 예측 입력이 바인딩돼 있으면 runner가 `PREDICTIONS_NOT_ALLOWED_IN_PRODUCTION`으로 실측까지 적재하지 않고 기동 실패 | 운영 예측 적재는 간격 라벨·수용 기준 확정 전이라 범위 밖 |
+| `app.price.load.actuals.scope` | `service-list` 명시 | 운영 카탈로그에 없는 계열을 싣지 않는다 |
+| 저장소의 제공 목록 | `approval_status=approved` | |
+| `app.price.load.production-approval` | 운영 적재를 승인한 날짜나 식별자. 앞뒤 공백 없는 1~64자, `true`·`false` 제외 | `local`용 설정이 실수로 `prod`에 실려 켜지는 것을 막는다. 적재 기록의 `productionApproval`에 남는다. 값의 진위는 앱이 확인하지 않는다 |
+
+`local`·`test`는 이 값들을 요구하지 않으며 `production-approval`을 읽지 않는다.
+
+### 5.2 실측 적재 범위 (`app.price.load.actuals.scope`)
+
+| 값 | 동작 |
+|---|---|
+| `all`(없으면 기본) | 표본의 모든 계열(이전과 같음) |
+| `service-list` | 제공 목록의 활성 조합(지역 코드 × 품목 원천 코드 4개 + 단위, 정확 일치)에 있는 계열만. 나머지는 카탈로그 조회·시장 등록 없이 건너뜀 |
+
+- 그 밖의 값은 기동 실패. `local`·`test`에서는 `pending` 목록으로도 `service-list` 범위를 쓸 수 있다.
+- 표본 전체의 형식·해시 검사는 범위와 무관하게 같다(건너뛰는 계열의 행이 잘못돼도 입력 전체 거부).
+- 적재 기록: `declared.scope`·`declared.listVersion`, `details.seriesLoaded`·`seriesSkipped`·`listSeriesNotInSample`(목록의 활성 조합인데 표본에 없는 수)·`daysSkipped`.
+- 목록의 활성 조합인데 표본에 없는 계열이 있어도 적재는 진행한다. 그 계열의 지역 코드와 itemId를 WARN 로그와 `details.missingListSeries`에 남긴다.
+- 목록의 활성 조합이 가리키는 itemId가 `items`에 없으면 `SERVICE_LIST_UNKNOWN_ITEM_ID`, `items`의 itemId가 중복이면 `SERVICE_LIST_DUPLICATE_ITEM_ID`로 거부한다(저장소 파일은 읽을 때 이미 같은 것을 거부한다).
+- `details.days`는 표본 전체의 지역·품목·날짜 수다. 가격 원값은 남기지 않는다.
+- 목록의 계열이 표본에 하나도 없으면 `NO_SERVICE_LIST_SERIES`로 거부하고 DB에 손대지 않는다.
+- 목록의 계열이 카탈로그에 없거나 비활성이면 기존대로 거부한다. 재실행 무변경·값이 다른 재입력 거부·표본 하나 한 트랜잭션은 범위와 무관하게 같다.
+- 계열을 목록과 맞춰 고를 뿐 목록의 `item_id`와 DB의 `price_item.id`는 적재기가 대조하지 않는다(대조는 `service-list` 조회 API가 기동할 때 한다).
+
 ## 6. 테스트와 결과
 
 ### 6.1 합성 입력
@@ -158,12 +190,39 @@ DB 오류는 테스트가 임시 CHECK 제약을 걸어 일으켰다. `spotless:
 - 실제 ML 산출물, KAMIS 표본, 운영·공유 DB에서의 실행. 최소 권한 DB 계정으로의 실행.
 - 동시 실행, 대량 입력, 성능.
 
+### 6.4 운영 일회성 적재 경로 (로컬, 2026-12-05, 합성 입력)
+
+| 실행 | 결과 |
+|---|---|
+| 단위 테스트 10개 클래스(`PriceLoadGateTest` 53, `ActualLoadScopeTest` 4, `ActualSnapshotReaderTest` 25, `ForecastArtifactTest` 25, `PriceReadApiGateTest` 63, `ServiceItemListTest` 26, `ServiceListRegionItemAvailabilityTest` 10, `ItemSourceSelectionTest` 17, `FrozenRetailSampleTest` 6, `PriceDemoServerDataTest` 7) | 236건 통과 |
+| 통합 테스트, 한 번에 한 클래스: `PriceLoadIntegrationTest` 12, `PriceProductionLoadIntegrationTest` 2(`prod` 기동 적재 → I-0~I-3), `ServiceCatalogMigrationTest` 5, `PriceServiceListIntegrationTest` 5, `InitialCatalogPriceAcceptanceIntegrationTest` 1 | 25건 통과 |
+| `spotless:check` | 통과 |
+| `compose.price-load.yaml`을 덧붙인 `docker compose config`(가짜 값) | 값이 빠지면 거부, 채우면 해석 성공, 덧붙이지 않으면 `APP_PRICE_LOAD_*` 없음 |
+| `RealSamplePriceAcceptanceIntegrationTest`(`SCRUM-77-recent-retail-sample.md` 3장). 고정 표본 3개 파일의 SHA-256은 `Pins.SCRUM77_20261204`와 같음 | **완료하지 못함.** MySQL 컨테이너 접속 대기 중 호스트 메모리 부족으로 실행이 중단됐고 재시도하지 않았다. 결과 없음 |
+
+**실행하지 않은 것:** 실제 표본을 `prod` 적재 경로에 넣는 실행, 앱 이미지 빌드와 compose 기동, 운영 호스트의 백업·마운트·적재, 전체 `mvnw verify`, GitHub CI.
+
+### 6.5 PR #67 검토 지적 반영 (로컬, 2026-12-05, 합성 입력)
+
+바꾼 것: `dc.sh`의 `config` 검사(앞의 전역 옵션과 `convert` 별칭 포함, 모르는 전역 옵션은 거부), 적재 계층의 app `restart: "no"`, `prod` runner의 예측 입력 거부, 표본에 없는 목록 계열의 WARN·기록, 목록 itemId 오류의 거부 코드, 8.3-2 백업 위치.
+
+| 실행 | 결과 |
+|---|---|
+| `bash scripts/verify/scrum72-price-load/dc_guard_test.sh`(docker 대역) | 32건 통과 |
+| 단위 테스트, 6.4와 같은 10개 클래스(`PriceLoadGateTest` 55, `ActualLoadScopeTest` 7) | 241건 통과 |
+| 통합 테스트, 한 번에 한 클래스: `PriceLoadIntegrationTest` 12, `PriceProductionLoadIntegrationTest` 2 | 14건 통과 |
+| `spotless:check` | 통과 |
+| 가짜 `prod.env`로 `docker compose config` 정적 해석 | 값이 빠지면 거부. 적재 계층을 덧붙이면 app `restart`가 `no`(mysql·redis·caddy는 `unless-stopped`), 덧붙이지 않으면 app `unless-stopped`이고 `APP_PRICE_LOAD_*`·추가 마운트 없음 |
+| 8.3-2 백업 블록 | `bash -n` 문법만 확인 |
+
+**실행하지 않은 것:** 적재 실패 뒤 app이 멈춰 있고 되돌리기로 복귀하는지의 실제 compose 기동, 백업 명령 실행, 운영 호스트, `RealSamplePriceAcceptanceIntegrationTest`, 전체 `mvnw verify`, GitHub CI.
+
 ## 7. 미정·미구현·남은 위험
 
 | 항목 | 지금 동작 |
 |---|---|
 | 공통 품목 ID, 운영 제공 목록, 카탈로그 등록 | 적재기는 원천 코드로 조회만. 등록 절차 없음 |
-| `calc_rule_version` 서비스 값(#4) | 실행 설정. `REGION_MEDIAN_V1_PROVISIONAL`을 확정한 것이 아님 |
+| `calc_rule_version`(#4) | 서비스 이름은 `REGION_MEDIAN_V1`(2026-12-05 사용자 결정), 실행 설정으로 준다(코드 기본값 없음). ML의 실험용 이름 `REGION_MEDIAN_V1_PROVISIONAL`과 다른 값. `COLLECTION_FAILED` 행의 값은 미정 |
 | `batch_key` 규칙(A6), 재시도·남은 `RUNNING` 정리(#16) | 실행 설정. 재사용 거부, 자동 정리 없음 |
 | `model_version`(M6), `prediction_interval`(M7), `generated_at` | 실행 설정 |
 | `base_date`와 목표일의 서비스 의미(#10) | `target_date = base_date + horizon_days` 일치만 확인 |
@@ -175,4 +234,91 @@ DB 오류는 테스트가 임시 CHECK 제약을 걸어 일으켰다. `spotless:
 | 예측이 전혀 없는 실행, 예측 구간(하한·상한) | 거부 |
 | 동시 적재 | 유일 키 외의 설계 없음. 겹치면 한쪽이 `DB_ERROR`·`BATCH_KEY_IN_USE`로 실패할 수 있으며 검증하지 않음 |
 | T2 커밋 결과가 불명확한 오류 | 기록은 실패인데 배치는 `SUCCEEDED`일 수 있음. 기록의 `batchStatus`(DB 재조회)를 확인 |
-| 운영 적재 | `prod`에서 켤 수 없음. 서비스 적재 전에 위 항목 결정이 필요 |
+| 운영 적재 | `prod`는 5.1 조건의 실측 일회성 적재만(8장). 예측 적재·지속 수집·정정은 불가. **실행한 적 없음** |
+
+## 8. 운영(`prod`) 일회성 실측 적재 절차
+
+**아직 어떤 서버에서도 실행하지 않았다.** 아래 명령은 `docker compose config`의 정적 해석만 확인했고(가짜 값), 운영 호스트의 백업·마운트 권한·적재는 미검증이다. 운영 호스트의 `deploy/`에서 담당자가 실행한다.
+
+### 8.1 시작 전에 알아야 할 것
+
+- 적재는 **서비스 중인 app 컨테이너가 기동하면서** 한다. 실패하면 기동이 실패하고, 이 계층은 app의 `restart`를 `"no"`로 두므로 **app이 멈춘 채로 있다.** 다시 시도하지 않으며 설정을 되돌릴 때(8.3-5)까지 **API 전체가 내려가 있다.** 같은 이미지·표본·규칙 버전으로 격리 환경에서 먼저 확인하고 점검 시간에 한다.
+- 서비스 `calc_rule_version`은 `REGION_MEDIAN_V1`이다(2026-12-05 사용자 결정). 코드 기본값이 아니라 실행 설정(`PRICE_LOAD_CALC_RULE_VERSION`)으로 준다. 여기서 넣은 값이 행에 남고, 같은 날짜를 다른 값으로 다시 적재하면 `UNAPPROVED_ACTUAL_CHANGE`로 거부된다. 승인된 정정 경로가 없어 되돌리는 방법은 DB 복원뿐이다.
+- `collectedAt`은 저장하지 않는다(조회 응답 `null`). KAMIS 이용·재배포·출처 표시 조건은 확인되지 않았다.
+- 적재는 조회 API를 켜지 않는다. 노출은 별도 결정이며 설정은 `docs/price/price-read-api.md` 0장이다.
+- 이 경로가 든 커밋의 이미지가 먼저 배포돼 있어야 하고(카탈로그 초기 데이터 `V202612051000` 적용 포함, `docs/db/price.md` §3.3). `prod.env`에는 `APP_PRICE_LOAD_`로 시작하는 키를 두지 않는다. 특히 `APP_PRICE_LOAD_PREDICTIONS_*`가 있으면 기동이 거부된다.
+
+### 8.2 환경 변수
+
+`compose.price-load.yaml`이 app 컨테이너에 넣는 값(`prod`·DB·Redis·JWT 등 평소 값은 `prod.env` 그대로):
+
+| 환경 변수 | 값의 출처 |
+|---|---|
+| `APP_PRICE_LOAD_ENABLED` | 파일에 고정(`true`) |
+| `APP_PRICE_LOAD_DATAORIGIN` | 파일에 고정(`kamis`). 선언일 뿐 검증이 아니다 |
+| `APP_PRICE_LOAD_REPORTDIR` | 파일에 고정(컨테이너 안 경로) |
+| `APP_PRICE_LOAD_ACTUALS_SNAPSHOTDIR` | 파일에 고정(컨테이너 안 경로) |
+| `APP_PRICE_LOAD_ACTUALS_SCOPE` | 파일에 고정(`service-list`) |
+| `APP_PRICE_LOAD_ACTUALS_CALCRULEVERSION` | 셸의 `PRICE_LOAD_CALC_RULE_VERSION` |
+| `APP_PRICE_LOAD_PRODUCTIONAPPROVAL` | 셸의 `PRICE_LOAD_PRODUCTION_APPROVAL` |
+
+셸에서 함께 줘야 하는 호스트 경로: `PRICE_LOAD_SNAPSHOT_HOST_DIR`, `PRICE_LOAD_REPORT_HOST_DIR`.
+
+### 8.3 순서
+
+1. **표본과 폴더.** ML `kamis-freeze-market` 출력 폴더(`manifest.json`, `market_rows.csv`)를 호스트의 저장소 밖에 복사하고 `sha256sum`으로 넘겨받은 해시와 대조한다. 앱 컨테이너 사용자는 uid·gid `10001`이다.
+
+   ```bash
+   sudo install -d -m 755 /srv/agrihungry-price-load/snapshot
+   sudo install -d -m 750 -o 10001 -g 10001 /srv/agrihungry-price-load/reports
+   sudo install -m 644 <받은 폴더>/manifest.json <받은 폴더>/market_rows.csv /srv/agrihungry-price-load/snapshot/
+   sha256sum /srv/agrihungry-price-load/snapshot/*
+   ```
+
+2. **전환 전 DB 백업.** SCRUM-52 가이드 6절의 백업 계정으로 덤프해 저장소 checkout 밖의 백업 폴더 `~/agrihungry-backups`(권한 700)에 둔다. 명령 형식은 `docs/deployment/SCRUM-38-r2-profile-image-rollout.md` 4-2와 같다(백업 계정이 없으면 그 절에서 만든다). 이 절의 명령과 복원은 이 적재 절차로는 실행한 적이 없다. 복원 절차(SCRUM-52 가이드 6절)를 확인하지 못했으면 되돌릴 수 있다고 보지 않는다.
+
+   ```bash
+   cd ~/agrihungry-be/deploy
+   set -o pipefail
+   install -d -m 700 ~/agrihungry-backups
+   dump=~/agrihungry-backups/before-price-load-$(date -u +%Y%m%dT%H%M%SZ).sql.gz
+   ( umask 077; bash dc.sh exec -T mysql sh -c 'MYSQL_PWD="$(cat /run/secrets/mysql_backup_password)" exec mysqldump -ubackup --single-transaction --no-tablespaces --default-character-set=utf8mb4 agrihungry' </dev/null | gzip > "$dump" ) \
+     && gzip -t "$dump" && gunzip -c "$dump" | tail -n 1 | grep '^-- Dump completed' && sha256sum "$dump"
+   ```
+
+   마지막 두 줄(`-- Dump completed …`, 해시)이 나오지 않으면 백업이 없는 것이므로 적재하지 않는다. 덤프에는 개인정보가 있다.
+
+3. **적재.** 값은 이 셸에만 둔다.
+
+   ```bash
+   export PRICE_LOAD_SNAPSHOT_HOST_DIR=/srv/agrihungry-price-load/snapshot
+   export PRICE_LOAD_REPORT_HOST_DIR=/srv/agrihungry-price-load/reports
+   export PRICE_LOAD_CALC_RULE_VERSION=REGION_MEDIAN_V1
+   export PRICE_LOAD_PRODUCTION_APPROVAL=<승인 날짜나 식별자>
+   bash dc.sh -f compose.price-load.yaml config --quiet    # --quiet 없이 쓰지 않는다(비밀 출력)
+   bash dc.sh -f compose.price-load.yaml up -d app
+   ```
+
+4. **확인.** `bash dc.sh logs --tail 100 app`에서 `price load … SUCCEEDED`와 건수를 보고, `curl -fsS http://127.0.0.1:8080/actuator/health`가 `UP`인지 본다. 기록 폴더의 `*.result.json`에서 `outcome`, `seriesLoaded`·`seriesSkipped`·`listSeriesNotInSample`, `inserted`·`unchanged`, 입력 해시를 확인한다(`sudo cat`).
+
+5. **설정 되돌리기(성공·실패 모두, 바로).** 추가 파일 없이 app을 다시 만들면 적재 설정과 마운트가 사라진다.
+
+   ```bash
+   bash dc.sh up -d app
+   unset PRICE_LOAD_SNAPSHOT_HOST_DIR PRICE_LOAD_REPORT_HOST_DIR PRICE_LOAD_CALC_RULE_VERSION PRICE_LOAD_PRODUCTION_APPROVAL
+   bash dc.sh exec -T app sh -c 'env | grep -c "^APP_PRICE_LOAD_"'    # 0 이어야 한다(grep은 0건이면 종료 코드 1)
+   curl -fsS http://127.0.0.1:8080/actuator/health
+   ```
+
+   되돌리기 전의 app은 `restart: "no"`라 비정상 종료나 호스트·Docker 재시작 뒤에 스스로 올라오지 않는다. 되돌리면 `compose.prod.yaml`의 `unless-stopped`로 돌아간다. 되돌리지 않은 컨테이너를 손으로 다시 시작하면(`bash dc.sh restart app` 등) 적재를 다시 시도한다. 같은 입력이면 행은 바뀌지 않지만, 표본·기록 폴더가 없어지거나 못 쓰게 되면 기동이 실패한다. 표본 폴더는 이용 조건에 맞게 보관하거나 지우고, 기록 폴더와 백업은 남긴다.
+
+### 8.4 실패하면 남는 것
+
+| 상황 | DB | 파일·앱 | 할 일 |
+|---|---|---|---|
+| 설정 조건 위반(5.1) | 손대지 않음 | 기록 없음. 로그에 어긴 조건. 앱 기동 실패(app이 멈춘 채로 있고 API 중단) | 8.3-5로 되돌린 뒤 값을 고친다 |
+| 마운트 경로 없음 | 손대지 않음 | compose가 컨테이너를 만들지 못함. 이때 이전 app이 남아 있는지 `bash dc.sh ps`로 본다 | 경로를 고치거나 8.3-5 |
+| 기록 폴더에 못 씀 | 손대지 않음 | `REPORT_UNWRITABLE`, 앱 기동 실패(app이 멈춘 채로 있고 API 중단) | 되돌린 뒤 권한 수정 |
+| 입력·계약 거부, DB 오류 | 실측·시장·연결 **전부 롤백**(Flyway가 적용한 카탈로그는 그대로) | `result.json`의 `REJECTED`·`FAILED`와 오류 코드·위치. 앱 기동 실패(app이 멈춘 채로 있고 API 중단) | 되돌린 뒤 원인 확인. 같은 입력 재시도 가능 |
+| 프로세스 중단(메모리 부족 등) | 커밋 전이면 롤백, 커밋 뒤면 전부 반영 | `started.json`만 남을 수 있음. app은 다시 시작하지 않음(API 중단) | 되돌린 뒤 `price_daily_actual` 건수를 직접 확인. 같은 입력 재실행은 무변경 |
+| 성공했지만 잘못된 자료를 넣음 | 반영됨 | | 정정·삭제 경로 없음. 8.3-2의 백업으로 복원(복원 이후의 다른 쓰기도 함께 사라진다) |

@@ -30,9 +30,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
@@ -43,8 +41,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 /**
  * 마이그레이션 초기 카탈로그와 서비스 제공 목록으로 {@code prod} 게이트를 켠 전체 앱의 I-0~I-3을 실제 MySQL에서 본다. {@code test} 프로필은 접속 정보·시험용
  * 비밀 값을 주려고 함께 켠다. 실측 값은 모두 <b>지어낸 값</b>이며 KAMIS 값이 아니다. {@code data-origin=kamis}는 운영 게이트 조건을 통과시키려는 선언일 뿐
- * 자료의 근거가 아니다. 저장소의 목록은 {@code pending}이라 {@code prod}가 거부하므로 승인 상태만 바꾼 테스트용 목록을 빈으로 넣는다. 초기 카탈로그 행은 지우지
- * 않는다.
+ * 자료의 근거가 아니다. 제공 목록은 저장소의 승인된 파일 그대로다. 초기 카탈로그 행은 지우지 않는다.
  */
 @Testcontainers(disabledWithoutDocker = true)
 @Import(TestcontainersConfiguration.class)
@@ -57,15 +54,6 @@ import org.testcontainers.junit.jupiter.Testcontainers;
             PriceReadApiGate.AVAILABILITY_SOURCE_PROPERTY + "=service-list"
         })
 class PriceServiceListIntegrationTest {
-
-    @TestConfiguration(proxyBeanMethods = false)
-    static class ApprovedList {
-
-        @Bean
-        ServiceItemList approvedServiceList() {
-            return ServiceCatalogFixture.approvedList();
-        }
-    }
 
     @Autowired
     private MockMvc mockMvc;
