@@ -29,10 +29,10 @@ PROJECT="agrihungry-rollback-$RUN_KEY"
 STACK_DIR="$RUNNER_TEMP/$PROJECT"
 WORK_DIR="$RUNNER_TEMP/$PROJECT-work"   # 합성 자격 증명·응답·스냅숏. 700, 업로드하지 않고 cleanup에서 지운다.
 
-# 이전 버전: PR #51의 dev 커밋. 알림 인덱스 마이그레이션(V202612041500)을 처음 포함한 dev first-parent 커밋이다.
-# 마이그레이션이 추가되면 check_sources가 실패한다.
+# 이전 버전: PR #63의 dev 병합 커밋. 가격 제공 목록 시드 마이그레이션(V202612051000)을 처음 포함한 dev first-parent 커밋이다.
+# 마이그레이션이 추가되면 check_sources가 실패하므로 그때마다 이 값을 갱신해야 한다.
 # 근거와 갱신 조건: docs/verification/SCRUM-79-isolated-app-rollback.md
-PREVIOUS_SHA=2b1760ae7a73238b4ed8bf849853f55fab8e0f3b
+PREVIOUS_SHA=2315431842df8c78314f5737ad7dc2c1c8fa879f
 CURRENT_IMAGE="agrihungry-be:rollback-$RUN_KEY-current"
 PREVIOUS_IMAGE="agrihungry-be:rollback-$RUN_KEY-previous"
 # shellcheck disable=SC2034  # source한 스크립트의 write_env·cleanup이 쓴다.
