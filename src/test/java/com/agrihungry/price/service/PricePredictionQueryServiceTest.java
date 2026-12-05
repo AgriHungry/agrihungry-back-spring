@@ -2,10 +2,17 @@ package com.agrihungry.price.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.agrihungry.auth.support.MutableClock;
+import com.agrihungry.global.config.JpaAuditingConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.price.config.PriceReadApiGate;
@@ -19,14 +26,20 @@ import com.agrihungry.price.repository.PricePredictionJdbcRepository;
 import com.agrihungry.price.repository.PricePredictionJdbcRepository.BatchRow;
 import com.agrihungry.price.repository.PricePredictionJdbcRepository.PointRow;
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.env.MockEnvironment;
 
 /** I-4 서비스 규칙(저장소는 대역). 배치 선택 SQL은 PricePredictionApiIntegrationTest가 검증한다. 값은 합성이다. */
@@ -40,25 +53,19 @@ class PricePredictionQueryServiceTest {
     private static final LocalDate BASE = LocalDate.of(2026, 11, 20);
     private static final BatchRow BATCH = new BatchRow(7, BASE, LocalDateTime.of(2026, 11, 20, 9, 30), "test-model");
 
+    private PriceCatalogJdbcRepository catalog;
+    private RegionItemAvailability availability;
     private PricePredictionJdbcRepository predictions;
     private PriceQueryService service;
+    private final MutableClock clock = new MutableClock();
 
     @BeforeEach
     void setUp() {
-        PriceCatalogJdbcRepository catalog = mock(PriceCatalogJdbcRepository.class);
-        RegionItemAvailability availability = mock(RegionItemAvailability.class);
+        catalog = mock(PriceCatalogJdbcRepository.class);
+        availability = mock(RegionItemAvailability.class);
         predictions = mock(PricePredictionJdbcRepository.class);
-        MockEnvironment environment = new MockEnvironment()
-                .withProperty(PriceReadApiGate.ENABLED_PROPERTY, "true")
-                .withProperty(PriceReadApiGate.DATA_ORIGIN_PROPERTY, "synthetic")
-                .withProperty(PriceReadApiGate.PREDICTION_INTERVAL_PROPERTY, INTERVAL);
-        environment.setActiveProfiles("test");
-        service = new PriceQueryService(
-                catalog,
-                mock(PriceActualJdbcRepository.class),
-                predictions,
-                availability,
-                new PriceReadApiGate(environment));
+        service = serviceAt(clock);
+        todayIs(BASE);
         when(catalog.findRegionByCode("9001")).thenReturn(Optional.of(REGION));
         when(catalog.findRegionByCode("0000")).thenReturn(Optional.empty());
         when(catalog.findItem(1)).thenReturn(Optional.of(ITEM));
@@ -122,6 +129,100 @@ class PricePredictionQueryServiceTest {
         assertThat(series.available()).isTrue();
         assertThat(series.generatedAt()).isEqualTo(OffsetDateTime.parse("2026-11-20T09:30:00+09:00"));
         assertThat(series.predictions()).containsExactly(new Prediction(BASE.plusDays(1), 3900L, null, null));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 7})
+    @DisplayName("기준일이 오늘·1일 전·7일 전이면 표시한다")
+    void freshBatch(int age) {
+        todayIs(BASE.plusDays(age));
+        stubBatchWithPoint();
+
+        assertShown(service.predictions("9001", 1, null, null));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {8, 30})
+    @DisplayName("기준일이 8일 이상 지났으면 배치 없음과 같고 예측점은 조회하지 않는다")
+    void staleBatch(int age) {
+        todayIs(BASE.plusDays(age));
+        stubBatchWithPoint();
+
+        assertNoBatch(service.predictions("9001", 1, null, null));
+        assertNoBatch(service.predictions("9001", 1, BASE, BASE.plusDays(60)));
+        verify(predictions, never()).points(anyLong(), anyLong(), anyLong(), anyString(), any(), any());
+    }
+
+    @Test
+    @DisplayName("날짜는 KST 자정에 바뀐다(시계의 시간대가 UTC여도 같다)")
+    void kstMidnight() {
+        stubBatchWithPoint();
+        LocalDate lastDay = BASE.plusDays(7);
+
+        clock.setTo(OffsetDateTime.of(lastDay, LocalTime.of(23, 59, 59), ZoneOffset.ofHours(9))
+                .toInstant());
+        assertShown(service.predictions("9001", 1, null, null));
+
+        clock.setTo(OffsetDateTime.of(lastDay.plusDays(1), LocalTime.MIDNIGHT, ZoneOffset.ofHours(9))
+                .toInstant());
+        assertNoBatch(service.predictions("9001", 1, null, null));
+
+        Instant lastSecond = Instant.parse("2026-11-27T14:59:59Z");
+        assertShown(serviceAt(Clock.fixed(lastSecond, ZoneOffset.UTC)).predictions("9001", 1, null, null));
+        assertNoBatch(serviceAt(Clock.fixed(lastSecond.plusSeconds(1), ZoneOffset.UTC))
+                .predictions("9001", 1, null, null));
+    }
+
+    @Test
+    @DisplayName("기준일이 오늘보다 미래인 배치는 거르지 않는다(규칙 미결)")
+    void futureBaseDate() {
+        todayIs(BASE.minusDays(1));
+        stubBatchWithPoint();
+
+        assertShown(service.predictions("9001", 1, null, null));
+    }
+
+    private PriceQueryService serviceAt(Clock at) {
+        MockEnvironment environment = new MockEnvironment()
+                .withProperty(PriceReadApiGate.ENABLED_PROPERTY, "true")
+                .withProperty(PriceReadApiGate.DATA_ORIGIN_PROPERTY, "synthetic")
+                .withProperty(PriceReadApiGate.PREDICTION_INTERVAL_PROPERTY, INTERVAL);
+        environment.setActiveProfiles("test");
+        return new PriceQueryService(
+                catalog,
+                mock(PriceActualJdbcRepository.class),
+                predictions,
+                availability,
+                new PriceReadApiGate(environment),
+                at);
+    }
+
+    private void stubBatchWithPoint() {
+        when(predictions.latestSucceededBatch(10, 1, INTERVAL)).thenReturn(Optional.of(BATCH));
+        when(predictions.points(7, 10, 1, INTERVAL, null, null))
+                .thenReturn(List.of(new PointRow(BASE.plusDays(1), new BigDecimal("3900"))));
+    }
+
+    private void todayIs(LocalDate today) {
+        clock.setTo(today.atTime(12, 0).atZone(JpaAuditingConfig.KST).toInstant());
+    }
+
+    private static void assertShown(PredictionSeries series) {
+        assertThat(series.available()).isTrue();
+        assertThat(series.predictions()).hasSize(1);
+        assertThat(series.baseDate()).isEqualTo(BASE);
+        assertThat(series.generatedAt()).isNotNull();
+        assertThat(series.modelVersion()).isEqualTo("test-model");
+        assertThat(series.interval()).isEqualTo(INTERVAL);
+    }
+
+    private static void assertNoBatch(PredictionSeries series) {
+        assertThat(series.available()).isFalse();
+        assertThat(series.predictions()).isEmpty();
+        assertThat(series.baseDate()).isNull();
+        assertThat(series.generatedAt()).isNull();
+        assertThat(series.modelVersion()).isNull();
+        assertThat(series.interval()).isNull();
     }
 
     private void assertCode(String region, long item, ErrorCode code) {

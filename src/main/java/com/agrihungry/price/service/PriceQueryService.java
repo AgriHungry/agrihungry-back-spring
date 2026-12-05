@@ -25,6 +25,7 @@ import com.agrihungry.price.repository.PriceCatalogJdbcRepository.ItemRow;
 import com.agrihungry.price.repository.PriceCatalogJdbcRepository.RegionRow;
 import com.agrihungry.price.repository.PricePredictionJdbcRepository;
 import com.agrihungry.price.repository.PricePredictionJdbcRepository.BatchRow;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
@@ -51,6 +52,7 @@ import org.springframework.transaction.annotation.Transactional;
  *       ConfiguredRegionItemAvailability}).
  *   <li>{@code source}: 행에서 읽는 값이 아니라 {@link PriceReadApiGate#dataOrigin()} 선언(kamis·synthetic)이다.
  *   <li>{@code collectedAt}: 수집 시각을 보장하는 저장 위치가 없어 항상 {@code null}(명세의 "최신 수집 시각이 없으면 null").
+ *   <li>I-4 신선도: 선택한 배치의 기준일이 오늘(KST)보다 {@value #PREDICTION_DISPLAY_MAX_AGE_DAYS}일을 넘게 지났으면 선택할 배치가 없는 것과 같이 답한다.
  *   <li>I-2 {@code baseDate}: 그 지역의 제공 품목 행 중 가장 최근 날짜(상태 무관). {@code items}는 그 날짜에 행이 있는 품목만 담는다 — 행이 없는 품목을
  *       {@code MISSING}으로 채우지 않는다(D19).
  * </ul>
@@ -61,11 +63,18 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(readOnly = true)
 public class PriceQueryService {
 
+    /**
+     * I-4에서 예측 배치를 표시하는 기준일의 최대 경과 일수(경계 포함). Notion 팀 결정 "D18·D21 · 예측 배치 이력과 최신 결과 선택"의 포트폴리오 MVP 7일 권장안이며, 그 기록이
+     * "향후 변경 가능한 작업상 권장값"이라고 적은 값이다. ML 주별 산출물의 {@code last_displayable_service_date = base_date + 7}과 같은 경계다.
+     */
+    static final int PREDICTION_DISPLAY_MAX_AGE_DAYS = 7;
+
     private final PriceCatalogJdbcRepository catalog;
     private final PriceActualJdbcRepository actuals;
     private final PricePredictionJdbcRepository predictionRows;
     private final RegionItemAvailability availability;
     private final PriceReadApiGate gate;
+    private final Clock clock;
 
     /** I-0. */
     public List<PriceRegion> regions() {
@@ -146,7 +155,8 @@ public class PriceQueryService {
 
     /**
      * I-4. 지역·품목·조합 검사는 I-3과 같다. 설정한 간격 라벨의 결과가 있는 최신 {@code SUCCEEDED} 배치 하나(W7)만 읽고 배치를 섞지 않는다. 그런 배치가
-     * 없으면 배치 필드는 모두 {@code null}이고, 배치는 있으나 요청 기간에 점이 없으면 배치 필드는 채우고 {@code available:false}다.
+     * 없거나 그 배치의 기준일이 표시 기한({@link #PREDICTION_DISPLAY_MAX_AGE_DAYS})을 지났으면 배치 필드는 모두 {@code null}이고, 배치는 있으나 요청 기간에 점이 없으면 배치
+     * 필드는 채우고 {@code available:false}다. 기한이 지난 배치는 읽지 않을 뿐 이력에 그대로 남는다.
      *
      * @param from {@code to}와 함께 {@code null}이면 배치의 점 전부
      */
@@ -154,7 +164,10 @@ public class PriceQueryService {
         RegionRow region = activeRegion(regionCode);
         ItemRow item = offeredItem(region, itemId);
         String interval = gate.predictionInterval();
-        Optional<BatchRow> batch = predictionRows.latestSucceededBatch(region.id(), item.id(), interval);
+        // 신선도는 최신 배치를 고른 뒤에 본다. 기한이 지났다면 그보다 앞선 배치도 모두 지났으므로 내려가지 않는다.
+        Optional<BatchRow> batch = predictionRows
+                .latestSucceededBatch(region.id(), item.id(), interval)
+                .filter(this::displayable);
         // 구간은 검증된 산출 근거가 없어 저장값과 무관하게 null이다(price.md §6.2).
         List<Prediction> points = batch.map(b ->
                         predictionRows.points(b.id(), region.id(), item.id(), interval, from, to).stream()
@@ -175,6 +188,12 @@ public class PriceQueryService {
                 batch.map(BatchRow::modelVersion).orElse(null),
                 batch.map(b -> interval).orElse(null),
                 points);
+    }
+
+    /** 서비스 날짜(KST 오늘)와 기준일의 차이로 본다. 기준일이 미래인 배치의 규칙은 정해지지 않아 거르지 않는다. */
+    private boolean displayable(BatchRow batch) {
+        LocalDate today = LocalDate.now(clock.withZone(JpaAuditingConfig.KST));
+        return !batch.baseDate().isBefore(today.minusDays(PREDICTION_DISPLAY_MAX_AGE_DAYS));
     }
 
     private ItemRow offeredItem(RegionRow region, long itemId) {
