@@ -145,3 +145,117 @@ Jira 상태는 2026-12-05 조회값이다. 담당은 Jira 담당자 또는 블�
 | `deploy/smoke.sh`·기존 리허설 명령에 문서 버전 반영 | 미배정 | 2장 |
 
 SCRUM-21은 `완료`, SCRUM-77은 `진행 중`이다. 이 작업은 Jira·Notion을 읽기만 했다.
+
+## 7. 추가 기록: 가격 공개 활성화 이후 공개 확인 (2026-12-05 22시대 KST)
+
+1~6장은 2026-12-05 15:04~15:08 KST 시점의 기록이며 **그대로 둔다**. 그 시점 운영 I-0~I-4의 503, `priceApiLive=false`, "실제 소매가 통합 시연 NOT PERFORMED"는 당시 사실이다. 이 장은 그 뒤의 별도 증거만 덧붙인다.
+
+- 작성: 브랜치 `docs/SCRUM-77-kamis-public-release`, 기준 `origin/dev` `d972dd8`. 변경은 이 문서 하나다.
+- 7.1·7.2는 Codex의 운영 공개 확인(2026-12-05 22시대 KST, 인증 없음)이다. 7.3은 Notion 운영 기록의 값이다.
+- 운영 인증(가입·로그인)과 운영 쓰기는 없었다.
+- ECC: 1장 머리말과 같은 고정본(`4adeee67…`)의 `verification-loop`·`code-reviewer`를 다시 읽었고 SHA-256이 `ECC-PROVENANCE.md`와 일치했다. 이 장의 변경은 문서뿐이며, 로컬 회귀는 7.8에 따로 적는다.
+
+### 7.1 운영 API 공개 HTTP (Codex 운영 공개 확인, 인증 없음)
+
+| 요청 | 결과 |
+| --- | --- |
+| `GET api/actuator/health` | 200 |
+| `GET api/api/v1/posts` | 200 |
+| `GET api/api/v1/members/me` (토큰 없음) | 401 |
+| I-0 `/price-regions` | 200, 지역 5 |
+| I-1 `/items?region=3214` | 200, 품목 2 |
+| I-2 `/prices/latest?region=3214` | 200, `baseDate=2026-12-03`, `source=KAMIS`, `priceType=RETAIL`, `collectedAt=null` |
+| I-3 `/prices?itemId=102&region=3214&from=2026-11-28&to=2026-12-03` | 200, `source=KAMIS`, `priceType=RETAIL`, `collectedAt=null` |
+| I-4 `/price-predictions` | **503 `PRICE_API_UNAVAILABLE`** (계속 꺼짐) |
+| preflight `OPTIONS /api/v1/auth/refresh`·`/api/v1/members`·`/api/v1/posts`, FE origin, `POST` | 모두 200, `Allow-Origin`=FE origin 정확 일치, `Allow-Credentials: true` |
+
+이 표는 응답 상태와 필드만 보여 준다. 배포 커밋·DB 행 수는 응답으로 확인하지 않았다(7.3).
+
+### 7.2 배포 FE 공개 화면 (Codex 운영 공개 확인, Orca 브라우저, 비로그인)
+
+- 춘천 양파 3개월, 강릉 사과(후지) 1년 조회가 표시됨.
+- 출처 문구 `KAMIS`, 최근 관측일 12/03.
+- 강릉 화면에서 수집 시각 없음 표시와 예측 미제공 UI가 표시됨.
+- `/signup`에 이메일·비밀번호 입력란과 필수 약관·개인정보 동의 항목이, `/login`에 이메일·비밀번호 폼이 표시됨. 제출하지 않음.
+
+### 7.3 Notion 운영 기록 (응답으로 검증하지 않은 값)
+
+출처: [SCRUM-77 실제 소매가·통합 시연 환경 확인 요청](https://app.notion.com/p/42a790e56418811f9f97e6f8c7647187)의 운영 기록.
+
+| 항목 | 보고 값 | 성격 |
+| --- | --- | --- |
+| 운영 BE 리비전 | `dev` `6f78e7c`(이전 시점 기록), PR #67 | 리비전 보고. 현재 운영 커밋은 미확인 |
+| 승인 품목·지역 | 10쌍 | 설정 보고 |
+| 고정 원천 적재 | 8,747행 | DB 행 수 보고. 이 작업은 DB를 조회하지 않음 |
+| 활성화 | 고경민이 이후 I-0~I-3 활성화, Vercel FE live 전환 | 운영 조치 보고 |
+| FE | 트래커 기준 main 최신 `21a6a3e` | 리비전 보고 |
+
+7.1의 런타임 결과(I-0 5지역, I-1 2품목)는 "10쌍"과 모순되지 않지만 이를 증명하지도 않는다. 8,747행은 응답 표본으로 대조할 수 없는 값이다.
+
+### 7.4 출처·이용 조건 증거 (법적 판단 아님)
+
+**팀 결정(2026-12-05, 고경민 기록):** 유사 데이터셋인 공공데이터포털 [aT 15156057](https://www.data.go.kr/data/15156057/openapi.do)(엔드포인트 `apis.data.go.kr/B552845/perDay`)의 "이용허락범위 제한 없음" 표기를 근거로 출처 표시와 함께 공개하기로 함.
+
+**실제 원천:** 적재 자료는 위 데이터셋이 아니라 KAMIS XML API `action=periodRetailProductList`([Open API 상세](https://www.kamis.or.kr/customer/reference/openapi_list.do?action=detail&boardno=17))에서 왔다.
+
+| 증거 | 내용 |
+| --- | --- |
+| data.go.kr 15156057 | "이용허락범위 제한 없음" 표기는 그 목록(`B552845/perDay`)에 붙은 표기다 |
+| KAMIS 상세 페이지 | Codex가 공개 페이지를 직접 읽음(200). 요청 항목 명세와 신청 링크가 게시돼 있다. 이 경로 자료의 이용·재배포·출처 표시 조건은 이 페이지에서 확인되지 않았다 |
+| KAMIS 신청 페이지 | [openapi_write.do](https://www.kamis.or.kr/customer/reference/openapi_write.do)는 로그인 후 열린다. 신청자 약관은 미확인이다 |
+| 문의처 | [KAMIS Open API 목록](https://www.kamis.or.kr/customer/reference/openapi_list.do) 게시 번호 061-930-9971 |
+
+해석 범위:
+
+- 확인된 것: data.go.kr 이용허락 표기는 15156057 목록에 적용된다. 확인되지 않은 것: KAMIS `periodRetailProductList` 경로의 원천 이용 조건과 신청자 약관.
+- 공개 페이지에서 조건을 확인하지 못한 것을 허용이나 금지로 해석하지 않는다. 15156057의 표기를 KAMIS 경로 자료에 옮겨 적용하지 않는다.
+- 따라서 화면에 이용허락 배지(예: 공공누리 유형)를 붙이지 않는다.
+
+**권장 출처 문구(안, 팀 합의 대기):**
+
+> 출처: aT 한국농수산식품유통공사 KAMIS 일별 품목별 소매가격 (원자료 [링크](https://www.kamis.or.kr/customer/reference/openapi_list.do?action=detail&boardno=17)). 표시 값은 AgriHungry가 산출한 지역 대표값(유효 시장 가격 중앙값)이며, 조사일 YYYY-MM-DD 기준.
+
+### 7.5 제공기관 질의안 (초안, 발송하지 않음)
+
+> AgriHungry는 KAMIS Open API `periodRetailProductList`의 일별 소매가격을 받아, 지역별로 유효 시장 가격의 중앙값을 계산한 과거 값을 출처 문구와 함께 서비스 웹 화면에 공개 표시하고 있습니다. 현재 표시 방식에 적용되는 조건을 확인 부탁드립니다.
+> 1. 원자료가 아닌 파생 값(지역 중앙값)의 과거 시계열을 공개 화면에 표시하는 데 적용되는 조건.
+> 2. 필요한 출처 표시 문구와 원자료 링크 방식.
+> 3. 받은 원자료를 서버 DB에 보관해도 되는지, 보관 기간·삭제 조건이 있는지.
+> 4. 위 내용이 Open API 신청 시 약관에 이미 있다면 해당 조항 안내.
+
+문의처는 7.4의 번호다. 이 작업은 누구에게도 연락하지 않았다.
+
+### 7.6 남은 블로커: 운영 시연 계정 사용·정리 방식 (권장안, 팀 확인 대기)
+
+1. **계정:** 팀이 관리하는 일회용 계정 1개를 합의해 쓴다. 이메일·닉네임·게시글은 합성 값만 쓴다. 담당자와 사용 시간대, 정리 마감 시각을 팀이 먼저 정한다.
+2. **가입:** 현재 배포 FE의 약관 `v1`으로 가입한다(2장).
+3. **검증:** 가입 → 로그인 → refresh → 게시글 작성·조회·수정·삭제. 2장의 버전 필수 설정은 이때 운영에서 처음 재확인된다.
+4. **정리:** 시연 게시글을 먼저 삭제한다. 그다음 M-6 비밀번호 탈퇴(`dev` `d972dd8` 기준 `POST /api/v1/members/me/withdrawal`)를 쓴다. 단, **운영 배포본에 이 경로가 있는지**와 **해당 계정이 시연 계정으로 명시돼 있는지**를 확인하고 승인받은 뒤에만 실행한다. 3장 작성 시점에는 운영에 M-6이 없었다.
+5. **기록:** 비밀번호·토큰·쿠키·이메일·회원 ID 등 자격 증명과 사용자 자료는 로그·문서·스크린샷에 남기지 않는다. 결과는 상태 코드와 성공 여부만 적는다.
+
+### 7.7 상태 갱신 (이 장 기준)
+
+| 항목 | 상태 |
+| --- | --- |
+| 운영 I-0~I-3 공개 읽기 | VERIFIED (Codex 운영 공개 확인, 7.1) |
+| 운영 I-4 | 503 `PRICE_API_UNAVAILABLE` 유지 (7.1) |
+| 운영 CORS preflight (refresh·members·posts) | VERIFIED (7.1) |
+| 배포 FE 실제 소매가 표시, 가입·로그인 폼 표시 | VERIFIED (Codex 비로그인 화면, 7.2) |
+| 운영 리비전·DB 행 수 | Notion 운영 기록만 있음 (7.3) |
+| KAMIS 이용 조건 | 미확정. KAMIS 경로 원천 조건·신청자 약관 미확인 (7.4) |
+| 출처 문구 | 권장안, 팀 합의 대기 (7.4) |
+| 운영 가입·로그인·게시글 CRUD, 시연 계정 정리 | **NOT PERFORMED**. 7.6 팀 확인 대기 |
+| 로컬 대상 회귀·Spotless | PASS (7.8) |
+| GitHub CI `d972dd8` | FAILED (Spotless 단계, 7.8) |
+
+### 7.8 로컬 회귀와 CI (Codex)
+
+Windows, JDK 25, `d972dd8`:
+
+```powershell
+.\mvnw.cmd -B test "-Dtest=SignupDocumentVersionIntegrationTest,MemberSignupIntegrationTest,AuthIntegrationTest,PostApiIntegrationTest,PriceServiceListIntegrationTest" "-Dspring.test.context.cache.maxSize=3"
+```
+
+84건 통과, skip 0. 별도 Spotless 검사도 통과했다.
+
+GitHub `dev` `d972dd8`의 CI `47523717005`(BE PR #70)는 Spotless 검사 단계에서 실패했다. 로컬 Spotless는 통과했다. 원인은 이 기록에서 판단하지 않는다.
