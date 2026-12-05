@@ -16,13 +16,13 @@ import com.agrihungry.price.domain.PriceDataOrigin;
 import com.agrihungry.price.domain.PriceStatus;
 import com.agrihungry.price.dto.PriceResponses.LatestPriceOverview;
 import com.agrihungry.price.dto.PriceResponses.PriceSeries;
-import com.agrihungry.price.repository.PriceActualJdbcRepository;
-import com.agrihungry.price.repository.PriceActualJdbcRepository.ActualRow;
-import com.agrihungry.price.repository.PriceActualJdbcRepository.TradedPoint;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository.ItemRow;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository.RegionRow;
-import com.agrihungry.price.repository.PricePredictionJdbcRepository;
+import com.agrihungry.price.mapper.PriceActualMapper;
+import com.agrihungry.price.mapper.PriceActualMapper.ActualRow;
+import com.agrihungry.price.mapper.PriceActualMapper.TradedPoint;
+import com.agrihungry.price.mapper.PriceCatalogMapper;
+import com.agrihungry.price.mapper.PriceCatalogMapper.ItemRow;
+import com.agrihungry.price.mapper.PriceCatalogMapper.RegionRow;
+import com.agrihungry.price.mapper.PricePredictionMapper;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
@@ -44,15 +44,15 @@ class PriceQueryServiceTest {
     private static final ItemRow INACTIVE_ITEM = new ItemRow(2, "무", "가을", "상품", "1개", false);
     private static final LocalDate D20 = LocalDate.of(2026, 11, 20);
 
-    private PriceCatalogJdbcRepository catalog;
-    private PriceActualJdbcRepository actuals;
+    private PriceCatalogMapper catalog;
+    private PriceActualMapper actuals;
     private RegionItemAvailability availability;
     private PriceQueryService service;
 
     @BeforeEach
     void setUp() {
-        catalog = mock(PriceCatalogJdbcRepository.class);
-        actuals = mock(PriceActualJdbcRepository.class);
+        catalog = mock(PriceCatalogMapper.class);
+        actuals = mock(PriceActualMapper.class);
         availability = mock(RegionItemAvailability.class);
         service = service(PriceDataOrigin.KAMIS);
         when(catalog.findRegionByCode("9001")).thenReturn(Optional.of(REGION));
@@ -73,7 +73,7 @@ class PriceQueryServiceTest {
         return new PriceQueryService(
                 catalog,
                 actuals,
-                mock(PricePredictionJdbcRepository.class),
+                mock(PricePredictionMapper.class),
                 availability,
                 new PriceReadApiGate(environment),
                 Clock.systemUTC());

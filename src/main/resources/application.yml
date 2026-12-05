@@ -38,6 +38,18 @@ spring:
       max-file-size: 20000000B
       max-request-size: 20100000B
 
+# SCRUM-41. 값의 이유와 매퍼 관례는 docs/db/mybatis.md.
+mybatis:
+  mapper-locations: classpath:mapper/**/*.xml
+  configuration:
+    auto-mapping-behavior: none
+    map-underscore-to-camel-case: false
+    # 같은 트랜잭션의 반복 조회가 이전 결과를 재사용하지 않게 한다(JPA·JdbcTemplate 쓰기는 MyBatis 캐시를 비우지 않는다).
+    local-cache-scope: statement
+    cache-enabled: false
+    # SQL 로거 이름 = mybatis.<문장 id>. com.agrihungry의 DEBUG에 딸려 파라미터 값이 찍히지 않게 분리한다.
+    log-prefix: "mybatis."
+
 server:
   port: ${SERVER_PORT:8080}
 

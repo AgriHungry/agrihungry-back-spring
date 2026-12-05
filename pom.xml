@@ -16,6 +16,8 @@
 	<properties>
 		<java.version>25</java.version>
 		<springdoc.version>3.2.1</springdoc.version>
+		<!-- SCRUM-41: 4.0 계열은 Spring Boot 4.0+·Java 17+(공식 요구 표). 근거와 관례는 docs/db/mybatis.md -->
+		<mybatis-spring-boot.version>4.1.0</mybatis-spring-boot.version>
 		<spotless.version>3.12.0</spotless.version>
 		<palantir-java-format.version>2.103.0</palantir-java-format.version>
 		<!-- W18: Cloudflare R2(S3 호환) 클라이언트. 2.30.0+ 필요(요청·응답 체크섬 설정 API). 모든 awssdk 모듈은 아래 BOM으로 같은 버전에 고정한다. -->
@@ -60,6 +62,12 @@
 		<dependency>
 			<groupId>org.flywaydb</groupId>
 			<artifactId>flyway-mysql</artifactId>
+		</dependency>
+		<!-- SCRUM-41: 직접 SQL 저장소의 MyBatis 매퍼(mybatis 3.5.19, mybatis-spring 4.1.0) -->
+		<dependency>
+			<groupId>org.mybatis.spring.boot</groupId>
+			<artifactId>mybatis-spring-boot-starter</artifactId>
+			<version>${mybatis-spring-boot.version}</version>
 		</dependency>
 		<!-- W08: Bearer 인증 필터 체인(PasswordEncoder는 spring-security-crypto가 함께 들어온다) -->
 		<dependency>

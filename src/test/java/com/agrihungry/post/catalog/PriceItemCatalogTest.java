@@ -9,9 +9,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.agrihungry.post.catalog.ItemCatalog.CatalogItem;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository.ItemRow;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository.RegionRow;
+import com.agrihungry.price.mapper.PriceCatalogMapper;
+import com.agrihungry.price.mapper.PriceCatalogMapper.ItemRow;
+import com.agrihungry.price.mapper.PriceCatalogMapper.RegionRow;
 import com.agrihungry.price.service.ConfiguredRegionItemAvailability;
 import java.util.Arrays;
 import java.util.List;
@@ -23,7 +23,7 @@ import org.junit.jupiter.api.Test;
 /** 가격 카탈로그 품목 어댑터의 집합 규칙과 조회 횟수(저장소 대역, 합성 값). */
 class PriceItemCatalogTest {
 
-    private final PriceCatalogJdbcRepository repository = mock(PriceCatalogJdbcRepository.class);
+    private final PriceCatalogMapper repository = mock(PriceCatalogMapper.class);
     private final PriceItemCatalog catalog = new PriceItemCatalog(
             repository,
             new ConfiguredRegionItemAvailability(repository, Map.of("9001", Set.of(1L), "9002", Set.of(2L))));

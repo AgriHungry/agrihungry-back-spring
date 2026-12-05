@@ -1,8 +1,8 @@
 package com.agrihungry.post.catalog;
 
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository.ItemRow;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository.RegionRow;
+import com.agrihungry.price.mapper.PriceCatalogMapper;
+import com.agrihungry.price.mapper.PriceCatalogMapper.ItemRow;
+import com.agrihungry.price.mapper.PriceCatalogMapper.RegionRow;
 import com.agrihungry.price.service.RegionItemAvailability;
 import java.util.Collection;
 import java.util.List;
@@ -21,10 +21,10 @@ import java.util.stream.Collectors;
  */
 public class PriceItemCatalog implements ItemCatalog {
 
-    private final PriceCatalogJdbcRepository catalog;
+    private final PriceCatalogMapper catalog;
     private final RegionItemAvailability availability;
 
-    public PriceItemCatalog(PriceCatalogJdbcRepository catalog, RegionItemAvailability availability) {
+    public PriceItemCatalog(PriceCatalogMapper catalog, RegionItemAvailability availability) {
         this.catalog = catalog;
         this.availability = availability;
     }

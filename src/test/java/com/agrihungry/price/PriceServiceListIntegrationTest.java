@@ -15,7 +15,7 @@ import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.post.catalog.ConfigItemCatalog;
 import com.agrihungry.post.catalog.ItemCatalog;
 import com.agrihungry.price.config.PriceReadApiGate;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository;
+import com.agrihungry.price.mapper.PriceCatalogMapper;
 import com.agrihungry.price.service.RegionItemAvailability;
 import com.agrihungry.price.service.ServiceItemList;
 import com.agrihungry.price.service.ServiceListRegionItemAvailability;
@@ -62,7 +62,7 @@ class PriceServiceListIntegrationTest {
     private JdbcTemplate jdbc;
 
     @Autowired
-    private PriceCatalogJdbcRepository catalog;
+    private PriceCatalogMapper catalog;
 
     @Autowired
     private RegionItemAvailability availability;

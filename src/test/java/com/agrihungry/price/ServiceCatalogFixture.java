@@ -3,9 +3,9 @@ package com.agrihungry.price;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository.ItemSourceRow;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository.RegionRow;
+import com.agrihungry.price.mapper.PriceCatalogMapper;
+import com.agrihungry.price.mapper.PriceCatalogMapper.ItemSourceRow;
+import com.agrihungry.price.mapper.PriceCatalogMapper.RegionRow;
 import com.agrihungry.price.service.ServiceItemList;
 import java.util.List;
 import java.util.Optional;
@@ -57,8 +57,8 @@ public final class ServiceCatalogFixture {
     }
 
     /** 초기 행과 같은 값을 돌려주는 저장소 대역(DB 없는 테스트용). */
-    public static PriceCatalogJdbcRepository repositoryDouble() {
-        PriceCatalogJdbcRepository catalog = mock(PriceCatalogJdbcRepository.class);
+    public static PriceCatalogMapper repositoryDouble() {
+        PriceCatalogMapper catalog = mock(PriceCatalogMapper.class);
         ITEMS.forEach(item -> when(catalog.findItemSource(item.id())).thenReturn(Optional.of(item.source())));
         REGIONS.forEach(region -> when(catalog.findRegionByCode(region.code()))
                 .thenReturn(Optional.of(new RegionRow(region.id(), region.code(), region.name(), true))));

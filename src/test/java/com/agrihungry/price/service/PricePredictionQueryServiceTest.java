@@ -18,13 +18,13 @@ import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.price.config.PriceReadApiGate;
 import com.agrihungry.price.dto.PriceResponses.Prediction;
 import com.agrihungry.price.dto.PriceResponses.PredictionSeries;
-import com.agrihungry.price.repository.PriceActualJdbcRepository;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository.ItemRow;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository.RegionRow;
-import com.agrihungry.price.repository.PricePredictionJdbcRepository;
-import com.agrihungry.price.repository.PricePredictionJdbcRepository.BatchRow;
-import com.agrihungry.price.repository.PricePredictionJdbcRepository.PointRow;
+import com.agrihungry.price.mapper.PriceActualMapper;
+import com.agrihungry.price.mapper.PriceCatalogMapper;
+import com.agrihungry.price.mapper.PriceCatalogMapper.ItemRow;
+import com.agrihungry.price.mapper.PriceCatalogMapper.RegionRow;
+import com.agrihungry.price.mapper.PricePredictionMapper;
+import com.agrihungry.price.mapper.PricePredictionMapper.BatchRow;
+import com.agrihungry.price.mapper.PricePredictionMapper.PointRow;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
@@ -53,17 +53,17 @@ class PricePredictionQueryServiceTest {
     private static final LocalDate BASE = LocalDate.of(2026, 11, 20);
     private static final BatchRow BATCH = new BatchRow(7, BASE, LocalDateTime.of(2026, 11, 20, 9, 30), "test-model");
 
-    private PriceCatalogJdbcRepository catalog;
+    private PriceCatalogMapper catalog;
     private RegionItemAvailability availability;
-    private PricePredictionJdbcRepository predictions;
+    private PricePredictionMapper predictions;
     private PriceQueryService service;
     private final MutableClock clock = new MutableClock();
 
     @BeforeEach
     void setUp() {
-        catalog = mock(PriceCatalogJdbcRepository.class);
+        catalog = mock(PriceCatalogMapper.class);
         availability = mock(RegionItemAvailability.class);
-        predictions = mock(PricePredictionJdbcRepository.class);
+        predictions = mock(PricePredictionMapper.class);
         service = serviceAt(clock);
         todayIs(BASE);
         when(catalog.findRegionByCode("9001")).thenReturn(Optional.of(REGION));
@@ -190,7 +190,7 @@ class PricePredictionQueryServiceTest {
         environment.setActiveProfiles("test");
         return new PriceQueryService(
                 catalog,
-                mock(PriceActualJdbcRepository.class),
+                mock(PriceActualMapper.class),
                 predictions,
                 availability,
                 new PriceReadApiGate(environment),

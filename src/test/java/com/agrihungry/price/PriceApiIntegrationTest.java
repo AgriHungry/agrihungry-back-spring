@@ -10,9 +10,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.price.config.PriceReadApiGate;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository.ItemRow;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository.RegionRow;
+import com.agrihungry.price.mapper.PriceCatalogMapper;
+import com.agrihungry.price.mapper.PriceCatalogMapper.ItemRow;
+import com.agrihungry.price.mapper.PriceCatalogMapper.RegionRow;
 import com.agrihungry.price.service.ConfiguredRegionItemAvailability;
 import com.agrihungry.price.service.RegionItemAvailability;
 import java.math.BigDecimal;
@@ -92,7 +92,7 @@ class PriceApiIntegrationTest {
     }
 
     @Autowired
-    private PriceCatalogJdbcRepository catalog;
+    private PriceCatalogMapper catalog;
 
     @Autowired
     private MockMvc mockMvc;

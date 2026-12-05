@@ -8,11 +8,11 @@ import com.agrihungry.price.controller.PriceController;
 import com.agrihungry.price.controller.PricePredictionController;
 import com.agrihungry.price.controller.PricePredictionDisabledController;
 import com.agrihungry.price.controller.PriceReadApiDisabledController;
-import com.agrihungry.price.repository.PriceActualJdbcRepository;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository.ItemRow;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository.RegionRow;
-import com.agrihungry.price.repository.PricePredictionJdbcRepository;
+import com.agrihungry.price.mapper.PriceActualMapper;
+import com.agrihungry.price.mapper.PriceCatalogMapper;
+import com.agrihungry.price.mapper.PriceCatalogMapper.ItemRow;
+import com.agrihungry.price.mapper.PriceCatalogMapper.RegionRow;
+import com.agrihungry.price.mapper.PricePredictionMapper;
 import com.agrihungry.price.service.ConfiguredRegionItemAvailability;
 import com.agrihungry.price.service.PriceQueryService;
 import com.agrihungry.price.service.RegionItemAvailability;
@@ -46,9 +46,9 @@ import org.springframework.core.io.ClassPathResource;
 class PriceReadApiGateTest {
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
-            .withBean(PriceCatalogJdbcRepository.class, ServiceCatalogFixture::repositoryDouble)
-            .withBean(PriceActualJdbcRepository.class, () -> mock(PriceActualJdbcRepository.class))
-            .withBean(PricePredictionJdbcRepository.class, () -> mock(PricePredictionJdbcRepository.class))
+            .withBean(PriceCatalogMapper.class, ServiceCatalogFixture::repositoryDouble)
+            .withBean(PriceActualMapper.class, () -> mock(PriceActualMapper.class))
+            .withBean(PricePredictionMapper.class, () -> mock(PricePredictionMapper.class))
             .withBean(Clock.class, Clock::systemUTC)
             .withUserConfiguration(
                     PriceReadApiGate.class,

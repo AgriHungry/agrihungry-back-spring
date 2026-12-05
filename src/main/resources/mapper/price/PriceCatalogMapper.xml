@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agrihungry.price.mapper.PriceCatalogMapper">
+
+    <resultMap id="regionRow" type="com.agrihungry.price.mapper.PriceCatalogMapper$RegionRow">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="regionCode" column="source_region_code" javaType="java.lang.String"/>
+            <arg name="name" column="name" javaType="java.lang.String"/>
+            <arg name="active" column="active" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="itemRow" type="com.agrihungry.price.mapper.PriceCatalogMapper$ItemRow">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="productName" column="product_name" javaType="java.lang.String"/>
+            <arg name="varietyName" column="variety_name" javaType="java.lang.String"/>
+            <arg name="gradeName" column="grade_name" javaType="java.lang.String"/>
+            <arg name="unit" column="unit" javaType="java.lang.String"/>
+            <arg name="active" column="active" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="itemSourceRow" type="com.agrihungry.price.mapper.PriceCatalogMapper$ItemSourceRow">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="categoryCode" column="category_code" javaType="java.lang.String"/>
+            <arg name="productCode" column="product_code" javaType="java.lang.String"/>
+            <arg name="varietyCode" column="variety_code" javaType="java.lang.String"/>
+            <arg name="gradeCode" column="grade_code" javaType="java.lang.String"/>
+            <arg name="unit" column="unit" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="regionColumns">id, source_region_code, name, active</sql>
+
+    <sql id="itemColumns">id, product_name, variety_name, grade_name, unit, active</sql>
+
+    <select id="activeRegions" resultMap="regionRow">
+        SELECT <include refid="regionColumns"/> FROM price_region WHERE active = TRUE
+        ORDER BY source_region_code, id
+    </select>
+
+    <select id="findRegionByCode" resultMap="regionRow">
+        SELECT <include refid="regionColumns"/> FROM price_region WHERE source_region_code = #{regionCode}
+    </select>
+
+    <select id="findItem" resultMap="itemRow">
+        SELECT <include refid="itemColumns"/> FROM price_item WHERE id = #{itemId}
+    </select>
+
+    <select id="findItemSource" resultMap="itemSourceRow">
+        SELECT id, category_code, product_code, variety_code, grade_code, unit FROM price_item WHERE id = #{itemId}
+    </select>
+
+    <select id="selectActiveItemsByIds" resultMap="itemRow">
+        SELECT <include refid="itemColumns"/> FROM price_item
+        WHERE id IN <foreach collection="itemIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        AND active = TRUE
+        ORDER BY id
+    </select>
+
+    <select id="activeItems" resultMap="itemRow">
+        SELECT <include refid="itemColumns"/> FROM price_item WHERE active = TRUE
+        ORDER BY id
+    </select>
+</mapper>
