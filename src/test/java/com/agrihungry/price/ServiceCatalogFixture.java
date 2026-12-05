@@ -6,6 +6,7 @@ import static org.mockito.Mockito.when;
 import com.agrihungry.price.repository.PriceCatalogJdbcRepository;
 import com.agrihungry.price.repository.PriceCatalogJdbcRepository.ItemSourceRow;
 import com.agrihungry.price.repository.PriceCatalogJdbcRepository.RegionRow;
+import com.agrihungry.price.service.ServiceItemList;
 import java.util.List;
 import java.util.Optional;
 
@@ -47,6 +48,17 @@ public final class ServiceCatalogFixture {
     public static final List<Item> ITEMS = List.of(ONION, APPLE);
 
     private ServiceCatalogFixture() {}
+
+    /** 저장소 목록에서 승인 상태만 {@code approved}로 바꾼 <b>테스트용</b> 목록. {@code prod} 기동 테스트에 빈으로 넣는다. 실제 승인이 아니다. */
+    public static ServiceItemList approvedList() {
+        return withStatus(ServiceItemList.ApprovalStatus.APPROVED);
+    }
+
+    public static ServiceItemList withStatus(ServiceItemList.ApprovalStatus status) {
+        ServiceItemList list = ServiceItemList.bundled();
+        return new ServiceItemList(
+                list.listVersion(), list.effectiveDate(), status, list.evidence(), list.items(), list.combinations());
+    }
 
     /** 초기 행과 같은 값을 돌려주는 저장소 대역(DB 없는 테스트용). */
     public static PriceCatalogJdbcRepository repositoryDouble() {

@@ -1,7 +1,7 @@
 {
   "list_version": "service-actual-v1",
   "effective_date": "2026-12-05",
-  "approval_status": "BE 승인 대기",
+  "approval_status": "pending",
   "evidence": "agrihungry-ml docs/scrum69-actual-catalog-handoff.md 2·3장 (origin/docs/SCRUM-69-actual-catalog 39f99ff)",
   "items": [
     {"ref": "onion", "item_id": 101, "category_code": "200", "product_code": "245", "variety_code": "00", "grade_code": "04", "unit": "1kg"},

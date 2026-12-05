@@ -29,14 +29,14 @@ public class CommunityConfig {
         if (!properties.itemSource().equals(CommunityProperties.ITEM_SOURCE_PRICE_CATALOG)) {
             return new ConfigItemCatalog(properties);
         }
-        RegionItemAvailability provided = availability.getIfAvailable();
-        if (provided == null) {
-            throw new IllegalStateException(
-                    "app.community.item-source=price-catalog는 가격 조회 API가 켜져 있어야 합니다(app.price.read-api.enabled=true, local·test 프로필 전용).");
-        }
         if (environment.matchesProfiles("prod")) {
             throw new IllegalStateException(
                     "app.community.item-source=price-catalog는 prod에서 켤 수 없습니다(local·test 프로필 전용, 기존 게시글 품목 ID 대조 전).");
+        }
+        RegionItemAvailability provided = availability.getIfAvailable();
+        if (provided == null) {
+            throw new IllegalStateException(
+                    "app.community.item-source=price-catalog는 local·test 프로필 전용이며 가격 조회 API가 켜져 있어야 합니다(app.price.read-api.enabled=true).");
         }
         return new PriceItemCatalog(priceCatalog.getObject(), provided);
     }

@@ -25,7 +25,7 @@ import tools.jackson.databind.json.JsonMapper;
 public record ServiceItemList(
         String listVersion,
         LocalDate effectiveDate,
-        String approvalStatus,
+        ApprovalStatus approvalStatus,
         String evidence,
         List<Item> items,
         List<Combination> combinations) {
@@ -36,6 +36,32 @@ public record ServiceItemList(
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .build();
+
+    /** {@code approval_status}가 가질 수 있는 두 값. 그 밖의 값(대소문자 다름 포함)은 형식 오류다. */
+    public enum ApprovalStatus {
+        PENDING("pending"),
+        APPROVED("approved");
+
+        private final String value;
+
+        ApprovalStatus(String value) {
+            this.value = value;
+        }
+
+        /** 파일에 쓰는 값. */
+        public String value() {
+            return value;
+        }
+
+        private static ApprovalStatus of(String raw) {
+            for (ApprovalStatus status : values()) {
+                if (status.value.equals(raw)) {
+                    return status;
+                }
+            }
+            throw invalid("approval_status는 pending 또는 approved여야 합니다: '" + raw + "'");
+        }
+    }
 
     /** {@code ref}는 사람이 읽는 참조 이름이며 ID가 아니다. 원천 다섯 값은 {@code price_item}의 같은 이름 열과 정확히 같아야 한다. */
     public record Item(
@@ -137,7 +163,7 @@ public record ServiceItemList(
         return new ServiceItemList(
                 text(root, "list_version"),
                 effectiveDate,
-                text(root, "approval_status"),
+                ApprovalStatus.of(text(root, "approval_status")),
                 text(root, "evidence"),
                 items,
                 combinations);

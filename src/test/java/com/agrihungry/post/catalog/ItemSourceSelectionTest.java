@@ -7,6 +7,7 @@ import com.agrihungry.price.ServiceCatalogFixture;
 import com.agrihungry.price.config.PriceReadApiGate;
 import com.agrihungry.price.repository.PriceCatalogJdbcRepository;
 import com.agrihungry.price.service.ConfiguredRegionItemAvailability;
+import com.agrihungry.price.service.ServiceItemList;
 import com.agrihungry.price.service.ServiceListRegionItemAvailability;
 import java.io.IOException;
 import java.util.List;
@@ -92,11 +93,27 @@ class ItemSourceSelectionTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"test", "local", "prod"})
-    @DisplayName("가격 조회 API가 꺼져 있으면 price-catalog는 어느 프로필에서도 기동 실패")
+    @ValueSource(strings = {"test", "local"})
+    @DisplayName("local·test에서 가격 조회 API가 꺼진 price-catalog는 기동 실패")
     void requiresReadApi(String profile) {
         runner.withPropertyValues("spring.profiles.active=" + profile, PRICE)
-                .run(context -> assertThat(context).getFailure().rootCause().hasMessageContaining("가격 조회 API가 켜져 있어야"));
+                .run(context -> assertThat(context)
+                        .getFailure()
+                        .rootCause()
+                        .hasMessageContaining("local·test 프로필 전용")
+                        .hasMessageContaining("가격 조회 API가 켜져 있어야"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"prod", "prod,local"})
+    @DisplayName("prod의 price-catalog는 조회 API가 꺼져 있어도 켜라는 안내보다 prod 거부가 먼저다")
+    void productionRefusalComesFirst(String profiles) {
+        runner.withPropertyValues("spring.profiles.active=" + profiles, PRICE)
+                .run(context -> assertThat(context)
+                        .getFailure()
+                        .rootCause()
+                        .hasMessageContaining("price-catalog는 prod에서 켤 수 없습니다")
+                        .hasMessageNotContaining("가격 조회 API가 켜져 있어야"));
     }
 
     @Test
@@ -115,9 +132,10 @@ class ItemSourceSelectionTest {
             PriceReadApiGate.DATA_ORIGIN_PROPERTY + "=kamis",
             PriceReadApiGate.AVAILABILITY_SOURCE_PROPERTY + "=service-list"
         };
-        runner.withPropertyValues(production)
+        ApplicationContextRunner approved = runner.withBean(ServiceItemList.class, ServiceCatalogFixture::approvedList);
+        approved.withPropertyValues(production)
                 .run(context -> assertThat(context.getBean(ItemCatalog.class)).isInstanceOf(ConfigItemCatalog.class));
-        runner.withPropertyValues(production)
+        approved.withPropertyValues(production)
                 .withPropertyValues(PRICE)
                 .run(context -> assertThat(context)
                         .getFailure()

@@ -22,3 +22,8 @@ VALUES
      UTC_TIMESTAMP(6) + INTERVAL 9 HOUR, UTC_TIMESTAMP(6) + INTERVAL 9 HOUR),
     (102, '400', '411', '05', '04', '10개', '사과', '후지', '상품', TRUE,
      UTC_TIMESTAMP(6) + INTERVAL 9 HOUR, UTC_TIMESTAMP(6) + INTERVAL 9 HOUR);
+
+-- 예약 ID(품목 103·104, 지역 106~) 보호: ID 없이 넣는 행은 1000부터 받는다. MySQL의 ALTER는 암묵 커밋을 일으키므로
+-- 반드시 위 두 INSERT 뒤, 파일 맨 끝에 둔다(INSERT가 충돌하면 여기까지 오지 않아 초기 행이 남지 않는다).
+ALTER TABLE price_region AUTO_INCREMENT = 1000;
+ALTER TABLE price_item AUTO_INCREMENT = 1000;

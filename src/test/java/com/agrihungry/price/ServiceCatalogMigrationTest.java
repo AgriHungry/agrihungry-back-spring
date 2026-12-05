@@ -82,6 +82,23 @@ class ServiceCatalogMigrationTest {
         assertThat(items()).hasSize(2);
     }
 
+    @Test
+    @DisplayName("ID 없이 넣은 지역·품목은 1000부터 받아 예약 ID(품목 103·104, 지역 106~)를 차지하지 않는다")
+    void generatedIdsStartAboveReservedRange() {
+        flyway().load().migrate();
+
+        jdbc().update("INSERT INTO price_region (source_region_code, name, active, created_at, updated_at)"
+                + " VALUES ('9001', '합성', FALSE, NOW(6), NOW(6))");
+        jdbc().update("INSERT INTO price_item (category_code, product_code, variety_code, grade_code, unit,"
+                + " product_name, variety_name, grade_name, active, created_at, updated_at)"
+                + " VALUES ('900', '901', '01', '04', '1개', '합성', '합성', '합성', FALSE, NOW(6), NOW(6))");
+
+        assertThat(jdbc().queryForObject("SELECT id FROM price_region WHERE source_region_code = '9001'", Long.class))
+                .isEqualTo(1000);
+        assertThat(jdbc().queryForObject("SELECT id FROM price_item WHERE category_code = '900'", Long.class))
+                .isEqualTo(1000);
+    }
+
     private void assertSeedFails(String constraint) {
         assertThatThrownBy(() -> flyway().load().migrate())
                 .isInstanceOf(FlywayException.class)
