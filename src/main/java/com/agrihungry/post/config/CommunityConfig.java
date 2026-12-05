@@ -3,7 +3,7 @@ package com.agrihungry.post.config;
 import com.agrihungry.post.catalog.ConfigItemCatalog;
 import com.agrihungry.post.catalog.ItemCatalog;
 import com.agrihungry.post.catalog.PriceItemCatalog;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository;
+import com.agrihungry.price.mapper.PriceCatalogMapper;
 import com.agrihungry.price.service.RegionItemAvailability;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -23,7 +23,7 @@ public class CommunityConfig {
     @Bean
     ItemCatalog itemCatalog(
             CommunityProperties properties,
-            ObjectProvider<PriceCatalogJdbcRepository> priceCatalog,
+            ObjectProvider<PriceCatalogMapper> priceCatalog,
             ObjectProvider<RegionItemAvailability> availability,
             Environment environment) {
         if (!properties.itemSource().equals(CommunityProperties.ITEM_SOURCE_PRICE_CATALOG)) {

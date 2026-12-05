@@ -1,7 +1,7 @@
 package com.agrihungry.price.service;
 
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository.ItemRow;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository.RegionRow;
+import com.agrihungry.price.mapper.PriceCatalogMapper.ItemRow;
+import com.agrihungry.price.mapper.PriceCatalogMapper.RegionRow;
 import java.util.List;
 
 /**

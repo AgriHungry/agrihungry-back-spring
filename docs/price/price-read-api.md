@@ -106,10 +106,10 @@ I-0~I-4는 **기본으로 꺼져 있다**. 켜는 곳은 두 가지뿐이다: `l
 | P3 | I-2 `baseDate` 정의(준비 문서 #4) | 그 지역 **제공 품목 행 중 가장 최근 `price_date`**(상태 무관, 수집 실패 행 포함). `items`는 **그날 행이 있는 품목만**. 그날 행이 없는 품목은 빼고 `MISSING`으로 채우지 않는다(D19). I-2 항목에는 날짜 필드가 없어 다른 날짜 행을 섞지 않는다 | `PriceQueryService.latest` |
 | P4 | `changeAmount` 기준(#5) | **표시된 두 정수의 차이**(화면 숫자와 맞도록). 소수 차이를 반올림하는 방식과 x.5 경계에서 1원 다를 수 있다 | `PriceDisplay.compare` |
 | P5 | `changeRate` 자릿수·반올림(#5) | `changeAmount / 표시 비교가 × 100`, 소수 첫째 자리 HALF_UP(0에서 먼 쪽). API v2 예시 `100/3700 → 2.7`과 일치. 표시 비교가가 0원(저장값 < 0.5)이면 증감률만 `null` | `PriceDisplay.compare` |
-| P6 | 직전 유효가 탐색 한도(#6) | **한도 없음**(D33에 한도 없음). 시즌 품목은 수개월 전 값과 비교될 수 있다 | `PriceActualJdbcRepository.previousTraded` |
+| P6 | 직전 유효가 탐색 한도(#6) | **한도 없음**(D33에 한도 없음). 시즌 품목은 수개월 전 값과 비교될 수 있다 | `PriceActualMapper.previousTraded` |
 | P7 | "과거 보관 범위 4년 이내 기준안"(#7) | **요청 기간 길이 ≤ 4년**(`to ≤ from + 4년`)으로 해석. 시작일이 오늘 기준 4년 안이어야 한다는 해석은 적용하지 않음. 미래 날짜는 허용(행이 없으면 빈 목록) | `PriceRequestParser` |
-| P8 | I-0 정렬(#2) | 지역코드 오름차순 | `PriceCatalogJdbcRepository.activeRegions` |
-| P9 | I-1 정렬 | itemId 오름차순 | `PriceCatalogJdbcRepository.activeItems` |
+| P8 | I-0 정렬(#2) | 지역코드 오름차순 | `PriceCatalogMapper.activeRegions` |
+| P9 | I-1 정렬 | itemId 오름차순 | `PriceCatalogMapper.activeItems` |
 | P10 | 지역·품목이 모두 잘못됨(R3-9) | `REGION_NOT_FOUND` 먼저 | `PriceQueryService.series` |
 | P11 | `region` 값 정규화 | 다듬지 않고 정확 일치(컬럼 `as_cs`). 공백만 있으면 누락(400) | `PriceRequestParser` |
 | P12 | 표시 규칙 버전 저장 위치(price.md §8 #4) | 코드 상수 `PriceDisplay.RULE_VERSION = KRW_INT_HALF_UP_V1`만. 응답·DB에 남기지 않음 | — |
@@ -290,7 +290,7 @@ ID를 101부터 잡은 이유: 일회용 검증 DB가 쓰던 1~4와 구분한다
 
 - 근거: Notion API v2의 I-4 사본(작업 지시로 전달받음. 이 작업에서 Notion·Jira를 직접 읽지 않음. 사본의 "가안"은 여기서도 가안이다), `docs/db/price.md` §6(W5·W6·W7),
   `V202612011700__create_price.sql`, `docs/verification/SCRUM-72-be-batch-load.md`. 새 마이그레이션은 없다.
-- 코드: `PricePredictionController`, `PricePredictionDisabledController`·`PriceReadApiDisabledController`(503), `PriceQueryService.predictions`, `PricePredictionJdbcRepository`.
+- 코드: `PricePredictionController`, `PricePredictionDisabledController`·`PriceReadApiDisabledController`(503), `PriceQueryService.predictions`, `PricePredictionMapper`.
 
 ### 8.1 켜는 조건
 

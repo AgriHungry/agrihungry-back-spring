@@ -1,0 +1,145 @@
+# MyBatis 관례 (SCRUM-41)
+
+JdbcTemplate으로 직접 SQL을 쓰던 저장소를 도메인별로 MyBatis 매퍼로 옮길 때 따르는 규칙이다. 1단계(가격 조회 3개)에서 정했고 이후 단계도 이 문서를 따른다.
+Spring Data JPA 저장소(회원·소셜 계정·가입 동의)는 당분간 그대로 둔다(2026-12-05 BE 결정).
+
+## 1. 버전
+
+| 구성 | 버전 | 비고 |
+| --- | --- | --- |
+| `org.mybatis.spring.boot:mybatis-spring-boot-starter` | 4.1.0 | `pom.xml`의 `mybatis-spring-boot.version` |
+| `org.mybatis:mybatis-spring` | 4.1.0 | 스타터가 가져온다 |
+| `org.mybatis:mybatis` | 3.5.19 | 스타터가 가져온다 |
+
+근거(2026-12-05 확인): [공식 스타터 문서의 Requirements 표](https://github.com/mybatis/spring-boot-starter/blob/master/mybatis-spring-boot-autoconfigure/src/site/markdown/index.md)는
+4.0 계열을 Spring Boot `4.0+`, Java `17 or higher`로 적는다. 4.1.0은 Maven Central의 최신 릴리스이며 그 POM은 Spring Boot 4.1.0으로 빌드됐다.
+**Spring Boot 4.2.0·Java 25를 이름으로 적은 공식 문구는 없다.** 이 조합에서의 동작은 이 저장소의 통합 테스트로 확인한다. Spring Boot를 올릴 때는 이 표를 다시 본다.
+
+## 2. 위치와 이름
+
+| 대상 | 규칙 | 예 |
+| --- | --- | --- |
+| 매퍼 인터페이스 | `com.agrihungry.<도메인>.mapper.<대상>Mapper`, `@Mapper` 필수 | `price.mapper.PriceActualMapper` |
+| XML | `src/main/resources/mapper/<도메인>/<인터페이스 이름>.xml`, `namespace` = 인터페이스 FQN | `mapper/price/PriceActualMapper.xml` |
+| 문장 id | 인터페이스 메서드 이름과 같게 | `series` |
+| 행 record | 매퍼 인터페이스의 중첩 record, 이름은 `…Row`(좌표 한 쌍은 `…Point`) | `PriceActualMapper.ActualRow` |
+| 타입 핸들러 | 그 도메인의 `mapper` 패키지 | `price.mapper.PriceStatusTypeHandler` |
+
+- 매퍼 인터페이스가 저장소다. 매퍼를 감싸기만 하는 `…Repository` 클래스는 두지 않는다. 옮기는 저장소의 `…JdbcRepository` 이름은 `…Mapper`로 바꾸고,
+  **호출자가 보는 메서드 이름·인자·반환 타입·null/Optional 규칙·정렬은 그대로 둔다.** 호출자에서 바뀌는 것은 import와 타입 이름뿐이어야 한다.
+- 스캔은 `global/config/MyBatisConfig`의 `@MapperScan(basePackages = "com.agrihungry.**.mapper", annotationClass = Mapper.class)` 하나다. 새 도메인 패키지를 더해도
+  설정은 바꾸지 않는다. `mapper` 패키지 밖의 인터페이스와 JPA 저장소는 등록되지 않는다.
+- SQL 앞뒤에 Java 로직이 필요하면(빈 목록이면 조회하지 않기 등) 계약 이름의 `default` 메서드를 두고, 실제 문장은 `select…`·`insert…`처럼 동사를 앞에 둔
+  추상 메서드로 만든다. 인터페이스라 이 메서드도 공개되므로 Javadoc에 "직접 부르지 않는다"를 적는다. `default` 로직이 커지면 서비스로 옮길지 먼저 본다.
+- 기능 스위치로 꺼지는 저장소를 옮길 때는 그 빈 조건을 유지하고, 꺼짐·켜짐의 빈 구성을 실제 `@MapperScan`을 거치는 컨텍스트 테스트로 확인한다(1단계에서는 확인하지
+  않았다). 1단계의 세 저장소는 원래 스위치와 무관하게 항상 만들어졌으므로 매퍼도 항상 만들어진다.
+
+## 3. XML과 애너테이션
+
+**SQL은 XML에만 쓴다.** `@Select`·`@Insert` 등 SQL 애너테이션과 `@SelectProvider`는 쓰지 않는다.
+
+- 여러 줄 SQL, `IN` 목록(`<foreach>`), 조건 조각(`<if>`)을 `<script>` 문자열 없이 쓸 수 있다.
+- 결과 매핑(`<resultMap>`)과 열 목록(`<sql>`)을 문장끼리 공유한다.
+- SQL을 찾는 곳이 하나다. 두 방식이 섞이면 같은 문장 id가 양쪽에 생길 수 있다.
+
+테스트가 실제 SQL을 봐야 하면(EXPLAIN 등) 문자열 상수를 두지 말고
+`sqlSessionFactory.getConfiguration().getMappedStatement("<FQN>.<id>").getBoundSql(파라미터 Map)`에서 SQL(`?` 자리표시자)과 파라미터 순서를 얻는다
+(`PricePredictionApiIntegrationTest.queriesUseIndexes`).
+
+## 4. 설정(`application.yml`의 `mybatis`)
+
+| 키 | 값 | 이유 |
+| --- | --- | --- |
+| `mapper-locations` | `classpath:mapper/**/*.xml` | 위 위치 규칙 |
+| `configuration.auto-mapping-behavior` | `none` | `<resultMap>`에 적지 않은 열이 이름 추측으로 채워지지 않게 한다 |
+| `configuration.map-underscore-to-camel-case` | `false` | 열과 record 구성요소의 대응을 `<resultMap>`에 모두 적는다 |
+| `configuration.local-cache-scope` | `statement` | 5장 |
+| `configuration.cache-enabled` | `false` | 5장 |
+| `configuration.log-prefix` | `mybatis.` | 8장 |
+
+`type-aliases-package`·`type-handlers-package`는 쓰지 않는다. XML에는 전체 클래스 이름을 적고 중첩 record는 `바깥$안`으로 적는다.
+
+## 5. 캐시
+
+- **1차(로컬) 캐시: `statement`.** MyBatis 기본값 `session`은 같은 Spring 트랜잭션 안에서 같은 조회를 반복하면 DB에 가지 않고 **같은 객체**를 돌려준다.
+  같은 트랜잭션에서 JdbcTemplate이나 JPA가 쓴 변경은 이 캐시를 비우지 않아 낡은 값을 읽는다. 옮기기 전(JdbcTemplate)처럼 호출마다 조회하게 한다.
+  (`statement`는 중첩 select의 문장 내부 캐시만 남긴다.)
+- **2차(namespace) 캐시: 끔.** `<cache/>`·`<cache-ref/>`를 두지 않는다. 가격 행은 ML 적재 프로세스처럼 이 매퍼를 거치지 않는 쓰기가 있고, 인스턴스가 늘면
+  메모리 캐시끼리 어긋난다. 캐시가 필요하면 매퍼 설정이 아니라 별도 설계로 정한다.
+
+## 6. 결과 매핑과 타입
+
+record는 `<resultMap>`의 `<constructor>`로 만든다. `<arg>`는 **record 구성요소와 같은 순서**로 쓰고 `name`·`column`·`javaType`을 모두 적는다
+(`name` 대응은 `-parameters` 컴파일에 의존하며 Spring Boot 부모 POM이 켠다). `resultType`은 `LocalDate`·`Long` 같은 단일 값에만 쓴다.
+
+| DB 열 | Java | `javaType` | 주의 |
+| --- | --- | --- | --- |
+| `BIGINT NOT NULL` | `long` | `_long` | `_long`은 원시형, `long`은 `Long`이다 |
+| `INT NOT NULL` | `int` | `_int` | |
+| `BOOLEAN NOT NULL` | `boolean` | `_boolean` | |
+| nullable 숫자·불리언 | `Long`·`Integer`·`Boolean` | `java.lang.Long` 등 | 원시형으로 받으면 NULL에서 실패한다 |
+| `VARCHAR`·`TEXT` | `String` | `java.lang.String` | |
+| `DATE` | `LocalDate` | `java.time.LocalDate` | 내장 핸들러가 `getObject(.., LocalDate.class)`를 쓴다 |
+| `DATETIME(6)` | `LocalDateTime` | `java.time.LocalDateTime` | KST 벽시계 시각을 변환 없이 읽고 쓴다(마이크로초 유지). `Instant`·`Timestamp`로 받지 않는다. 오프셋은 서비스가 `JpaAuditingConfig.KST`로 붙인다 |
+| `DECIMAL` | `BigDecimal` | `java.math.BigDecimal` | 열의 자릿수가 그대로 온다(`1234.5000`). 비교는 `compareTo`. 반올림은 매퍼에서 하지 않는다 |
+| 상태 문자열 | enum | enum FQN + `typeHandler` | 아래 |
+
+- **NULL:** nullable 열은 참조형으로 받고 그대로 `null`을 넘긴다. SQL에서 다른 값으로 채우지 않는다.
+- **enum:** 내장 `EnumTypeHandler`(`valueOf`)에 기대지 말고, 도메인에 정해진 변환(예: `PriceStatus.fromDatabase`)이 있으면 그것을 부르는 `BaseTypeHandler`를
+  `<arg typeHandler="…">`로 지정한다. 전역 등록은 하지 않는다. `EnumOrdinalTypeHandler`는 쓰지 않는다.
+- **단일 행:** `Optional<T>`를 반환한다. 유일 키가 아니면 SQL에 `ORDER BY … LIMIT 1`을 둔다(두 행 이상이면 `TooManyResultsException`).
+  `MAX()`처럼 NULL 한 행이 오는 조회도 `Optional`이면 빈 값이 된다.
+- **목록:** 행이 없으면 빈 목록이다. 정렬은 SQL의 `ORDER BY`로 정하고 동률이 가능하면 유일한 열까지 적는다.
+- **전부 NULL인 행:** MyBatis는 선택한 열이 모두 NULL인 행을 객체가 아니라 `null`로 만든다. NOT NULL 열(보통 ID)을 하나 이상 선택한다.
+
+## 7. 파라미터와 동적 SQL
+
+- **파라미터는 `#{}`로만 바인딩한다. `${}`는 쓰지 않는다**(문자열 치환이라 SQL 주입이 된다). 정렬처럼 식별자가 바뀌어야 하면 `<choose>`로 정해진 SQL 조각을
+  고른다. 주석에도 `${`를 남기지 않는다(`PriceMapperIntegrationTest.configuration`이 모든 XML에서 이 문자열을 거부한다).
+- 파라미터가 있는 추상 메서드는 하나여도 `@Param`을 붙인다.
+- 동적 SQL은 **호출 인자에 따라 문장 모양이 실제로 달라질 때만** 쓴다: `IN` 목록(`<foreach>`), 선택 조건(`<if>`), 정해진 정렬 중 하나(`<choose>`).
+  서로 뜻이 다른 조회를 하나의 문장에 합치지 않는다.
+- **빈 `IN` 목록은 SQL 오류다.** `default` 메서드에서 먼저 빈 결과를 돌려준다. `<if>`로 `IN` 절만 빼면 조건이 사라져 전체 행이 나오므로 그렇게 하지 않는다.
+- `<`는 XML에서 `&lt;`로 쓴다.
+
+## 8. 로그
+
+MyBatis는 로거 `log-prefix + 문장 id`의 DEBUG에서 SQL을, 같은 곳에서 **파라미터 값**을(TRACE에서는 결과 행까지) 남긴다.
+
+- 접두어를 `mybatis.`로 둬서 `com.agrihungry: DEBUG`(local)에 딸려 켜지지 않는다.
+- `application-prod.yml`은 `logging.level.mybatis: INFO`로 고정한다. `root`나 `com.agrihungry`를 환경 변수로 올려도 SQL 파라미터는 나가지 않는다.
+  운영에서 `logging.level.mybatis`를 DEBUG 이하로 올리지 않는다.
+- 로컬에서 SQL을 보려면 개인 설정에 `logging.level.mybatis: DEBUG`를 둔다.
+- `mybatis.configuration.log-impl`(특히 `StdOutImpl`)은 설정하지 않는다. 로그 레벨을 거치지 않는다.
+
+## 9. 트랜잭션과 JPA·JdbcTemplate 혼용
+
+MyBatis, JPA, JdbcTemplate은 **같은 `DataSource`와 같은 `JpaTransactionManager`**를 쓴다. `@Transactional` 안에서는 한 커넥션·한 트랜잭션이며
+`readOnly = true`의 일관 스냅샷도 같이 적용된다. 별도 `SqlSessionFactory`·트랜잭션 매니저를 만들지 않는다. 트랜잭션 밖의 호출은 문장마다 자동 커밋이다.
+
+- **JPA의 미반영 변경:** Hibernate의 자동 flush는 MyBatis 조회를 알지 못한다. 같은 트랜잭션에서 JPA로 바꾼 뒤 MyBatis로 읽거나 그 행을 참조해 쓰려면
+  먼저 `flush()`(또는 `saveAndFlush`)를 부른다.
+- **MyBatis의 쓰기:** JPA 영속성 컨텍스트를 갱신하지 않는다. 이미 읽은 엔티티는 낡은 채로 남고, 그 엔티티를 나중에 flush하면 MyBatis의 변경을 덮을 수 있다.
+  한 트랜잭션에서 같은 행을 두 방식으로 쓰지 않는다. JPA Auditing(`created_at` 등)과 `@Version`도 MyBatis 쓰기에는 적용되지 않는다.
+- **예외:** `mybatis-spring`이 DB 예외를 Spring `DataAccessException` 계열로 바꾼다. 다만 매핑 오류 등은 `MyBatisSystemException`이 되므로, 특정 예외를 잡던
+  저장소를 옮길 때는 그 경로를 테스트로 확인한다.
+
+## 10. 테스트
+
+- **매퍼 테스트:** `<도메인>/mapper/<대상>MapperIntegrationTest`(1단계는 `price/mapper/PriceMapperIntegrationTest`). 실제 MySQL(Testcontainers,
+  `TestcontainersConfiguration`) + `@SpringBootTest` + `@ActiveProfiles("test")` + `@Transactional`(끝나면 되돌림). H2나 `@MybatisTest` 슬라이스는 쓰지 않는다
+  (콜레이션·`DATETIME(6)`·CHECK가 계약이다).
+- 문장마다 최소한 **결과 없음, nullable 열, 정렬 동률, 날짜·시각 경계(양끝 포함 여부)** 중 해당하는 것을 본다. 설정(4장)과 "모든 추상 메서드에 문장이 있다"도
+  단언한다. XML 누락·오타는 컴파일이 아니라 호출할 때 드러난다.
+- 픽스처는 JdbcTemplate으로 넣어도 된다. 검증 대상인 매퍼로 넣고 같은 매퍼로 읽지 않는다.
+- **호출자의 단위 테스트**는 매퍼 인터페이스를 Mockito로 대신한다. `mock()`은 `default` 메서드도 대체하므로 계약 메서드를 그대로 stub한다.
+- **저장소를 옮기는 순서:** 옮기기 전에 그 저장소를 쓰는 통합 테스트의 통과 건수를 기록하고, 옮긴 뒤 단언을 바꾸지 않고 같은 건수가 통과하는지 본다.
+
+## 11. 옮길 때 확인할 것(2단계 이후)
+
+1단계는 읽기 전용이었다. 쓰기 저장소를 옮길 때는 아래를 따로 확인한다.
+
+- 생성 키: `useGeneratedKeys`는 값을 파라미터 객체에 **써 넣는다**. record 파라미터에는 쓸 수 없어 가변 파라미터 객체가 필요하다.
+- 영향 행 수: 매퍼의 `int` 반환은 JdbcTemplate처럼 드라이버의 `executeUpdate` 값이다(batch executor 제외). 이 값에 기대는 조건부 갱신은 테스트로 고정한다.
+- `NULL`을 바인딩하는 파라미터는 필요하면 `jdbcType`을 적는다.
+- `SELECT … FOR UPDATE`, `INSERT … ON DUPLICATE KEY UPDATE`, 배치 처리는 문장과 트랜잭션 경계를 그대로 옮기고 동시성 통합 테스트로 확인한다.

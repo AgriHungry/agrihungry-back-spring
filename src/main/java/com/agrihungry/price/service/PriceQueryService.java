@@ -18,13 +18,13 @@ import com.agrihungry.price.dto.PriceResponses.Prediction;
 import com.agrihungry.price.dto.PriceResponses.PredictionSeries;
 import com.agrihungry.price.dto.PriceResponses.PriceRegion;
 import com.agrihungry.price.dto.PriceResponses.PriceSeries;
-import com.agrihungry.price.repository.PriceActualJdbcRepository;
-import com.agrihungry.price.repository.PriceActualJdbcRepository.ActualRow;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository.ItemRow;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository.RegionRow;
-import com.agrihungry.price.repository.PricePredictionJdbcRepository;
-import com.agrihungry.price.repository.PricePredictionJdbcRepository.BatchRow;
+import com.agrihungry.price.mapper.PriceActualMapper;
+import com.agrihungry.price.mapper.PriceActualMapper.ActualRow;
+import com.agrihungry.price.mapper.PriceCatalogMapper;
+import com.agrihungry.price.mapper.PriceCatalogMapper.ItemRow;
+import com.agrihungry.price.mapper.PriceCatalogMapper.RegionRow;
+import com.agrihungry.price.mapper.PricePredictionMapper;
+import com.agrihungry.price.mapper.PricePredictionMapper.BatchRow;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.util.Collection;
@@ -69,9 +69,9 @@ public class PriceQueryService {
      */
     static final int PREDICTION_DISPLAY_MAX_AGE_DAYS = 7;
 
-    private final PriceCatalogJdbcRepository catalog;
-    private final PriceActualJdbcRepository actuals;
-    private final PricePredictionJdbcRepository predictionRows;
+    private final PriceCatalogMapper catalog;
+    private final PriceActualMapper actuals;
+    private final PricePredictionMapper predictionRows;
     private final RegionItemAvailability availability;
     private final PriceReadApiGate gate;
     private final Clock clock;

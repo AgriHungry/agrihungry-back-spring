@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.agrihungry.post.config.CommunityConfig;
 import com.agrihungry.price.ServiceCatalogFixture;
 import com.agrihungry.price.config.PriceReadApiGate;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository;
+import com.agrihungry.price.mapper.PriceCatalogMapper;
 import com.agrihungry.price.service.ConfiguredRegionItemAvailability;
 import com.agrihungry.price.service.ServiceListRegionItemAvailability;
 import java.io.IOException;
@@ -28,7 +28,7 @@ class ItemSourceSelectionTest {
     private static final String ORIGIN = PriceReadApiGate.DATA_ORIGIN_PROPERTY + "=synthetic";
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
-            .withBean(PriceCatalogJdbcRepository.class, ServiceCatalogFixture::repositoryDouble)
+            .withBean(PriceCatalogMapper.class, ServiceCatalogFixture::repositoryDouble)
             .withUserConfiguration(
                     PriceReadApiGate.class,
                     ConfiguredRegionItemAvailability.class,

@@ -17,7 +17,7 @@ import com.agrihungry.price.config.PriceReadApiGate;
 import com.agrihungry.price.load.MlSyntheticOutputs;
 import com.agrihungry.price.load.PredictionLoadService;
 import com.agrihungry.price.load.PriceLoadGate;
-import com.agrihungry.price.repository.PricePredictionJdbcRepository;
+import com.agrihungry.price.mapper.PricePredictionMapper;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.math.BigDecimal;
@@ -25,8 +25,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.apache.ibatis.mapping.BoundSql;
+import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -39,8 +42,6 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
-import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -96,7 +97,7 @@ class PricePredictionApiIntegrationTest {
     private JdbcTemplate jdbc;
 
     @Autowired
-    private NamedParameterJdbcTemplate named;
+    private SqlSessionFactory sqlSessionFactory;
 
     @Autowired
     private PredictionLoadService loader;
@@ -322,25 +323,39 @@ class PricePredictionApiIntegrationTest {
         // 한 트랜잭션으로 넣는다(행마다 커밋하면 느린 로컬 Docker에서 수 분이 걸린다).
         long wanted = transaction.execute(status -> bulkRows());
         jdbc.queryForList("ANALYZE TABLE price_prediction_batch, price_prediction_result");
-        MapSqlParameterSource params = new MapSqlParameterSource()
-                .addValue("region", REGION)
-                .addValue("item", CABBAGE)
-                .addValue("interval", INTERVAL)
-                .addValue("batch", wanted)
-                .addValue("from", LocalDate.of(2026, 10, 31))
-                .addValue("to", LocalDate.of(2026, 11, 3));
+        Map<String, Object> all =
+                Map.of("regionId", REGION, "itemId", CABBAGE, "interval", INTERVAL, "batchId", wanted);
+        Map<String, Object> wholeBatch = new HashMap<>(all);
+        wholeBatch.put("from", null);
+        wholeBatch.put("to", null);
+        Map<String, Object> inRange = new HashMap<>(all);
+        inRange.put("from", LocalDate.of(2026, 10, 31));
+        inRange.put("to", LocalDate.of(2026, 11, 3));
 
-        for (String sql : List.of(
-                PricePredictionJdbcRepository.LATEST_BATCH_SQL,
-                PricePredictionJdbcRepository.POINTS_SQL,
-                PricePredictionJdbcRepository.POINTS_IN_RANGE_SQL)) {
-            List<String> plan = named.queryForList("EXPLAIN " + sql, params).stream()
+        for (BoundStatement statement :
+                List.of(bound("latestSucceededBatch", all), bound("points", wholeBatch), bound("points", inRange))) {
+            List<String> plan = jdbc.queryForList("EXPLAIN " + statement.sql(), statement.arguments()).stream()
                     .map(row -> "table=" + row.get("table") + " type=" + row.get("type") + " key=" + row.get("key")
                             + " rows=" + row.get("rows") + " extra=" + row.get("Extra"))
                     .toList();
             log.info("EXPLAIN {}", plan);
             assertThat(plan).isNotEmpty().allSatisfy(line -> assertThat(line).doesNotContain("type=ALL", "key=null"));
         }
+    }
+
+    private record BoundStatement(String sql, Object[] arguments) {}
+
+    /** 매퍼가 실제로 실행하는 SQL({@code ?} 자리표시자)과 그 순서의 인자. */
+    private BoundStatement bound(String id, Map<String, Object> parameters) {
+        BoundSql sql = sqlSessionFactory
+                .getConfiguration()
+                .getMappedStatement(PricePredictionMapper.class.getName() + "." + id)
+                .getBoundSql(parameters);
+        return new BoundStatement(
+                sql.getSql(),
+                sql.getParameterMappings().stream()
+                        .map(mapping -> parameters.get(mapping.getProperty()))
+                        .toArray());
     }
 
     /** 배치 60개 × 품목 3 × 지역 2 × 대상일 10. 마지막 배치 id를 돌려준다. */

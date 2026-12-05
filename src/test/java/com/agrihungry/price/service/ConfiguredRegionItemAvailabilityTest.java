@@ -4,9 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository.ItemRow;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository.RegionRow;
+import com.agrihungry.price.mapper.PriceCatalogMapper;
+import com.agrihungry.price.mapper.PriceCatalogMapper.ItemRow;
+import com.agrihungry.price.mapper.PriceCatalogMapper.RegionRow;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -27,11 +27,11 @@ class ConfiguredRegionItemAvailabilityTest {
     private static final ItemRow Z = new ItemRow(30, "품목Z", "v", "g", "u", true);
     private static final ItemRow OFF_ITEM = new ItemRow(40, "품목W(비활성)", "v", "g", "u", false);
 
-    private PriceCatalogJdbcRepository catalog;
+    private PriceCatalogMapper catalog;
 
     @BeforeEach
     void setUp() {
-        catalog = mock(PriceCatalogJdbcRepository.class);
+        catalog = mock(PriceCatalogMapper.class);
         when(catalog.activeItems()).thenReturn(List.of(X, Y, Z)); // itemId 오름차순, 비활성 제외
     }
 

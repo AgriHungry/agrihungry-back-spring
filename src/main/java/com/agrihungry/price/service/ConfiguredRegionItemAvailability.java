@@ -1,9 +1,9 @@
 package com.agrihungry.price.service;
 
 import com.agrihungry.price.config.PriceReadApiGate;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository.ItemRow;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository.RegionRow;
+import com.agrihungry.price.mapper.PriceCatalogMapper;
+import com.agrihungry.price.mapper.PriceCatalogMapper.ItemRow;
+import com.agrihungry.price.mapper.PriceCatalogMapper.RegionRow;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -39,16 +39,16 @@ public class ConfiguredRegionItemAvailability implements RegionItemAvailability 
 
     public static final String REGIONS_PROPERTY = PriceReadApiGate.CONFIGURED_REGIONS_PROPERTY;
 
-    private final PriceCatalogJdbcRepository catalog;
+    private final PriceCatalogMapper catalog;
     private final Map<String, Set<Long>> allowed;
 
     @Autowired
-    public ConfiguredRegionItemAvailability(PriceCatalogJdbcRepository catalog, Environment environment) {
+    public ConfiguredRegionItemAvailability(PriceCatalogMapper catalog, Environment environment) {
         this(catalog, bind(environment));
     }
 
     /** 합성 테스트용: 설정 바인딩 없이 허용 목록을 직접 준다. */
-    public ConfiguredRegionItemAvailability(PriceCatalogJdbcRepository catalog, Map<String, Set<Long>> allowed) {
+    public ConfiguredRegionItemAvailability(PriceCatalogMapper catalog, Map<String, Set<Long>> allowed) {
         this.catalog = catalog;
         this.allowed = Map.copyOf(allowed);
     }

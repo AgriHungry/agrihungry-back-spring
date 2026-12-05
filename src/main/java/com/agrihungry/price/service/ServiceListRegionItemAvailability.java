@@ -1,10 +1,10 @@
 package com.agrihungry.price.service;
 
 import com.agrihungry.price.config.PriceReadApiGate;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository.ItemRow;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository.ItemSourceRow;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository.RegionRow;
+import com.agrihungry.price.mapper.PriceCatalogMapper;
+import com.agrihungry.price.mapper.PriceCatalogMapper.ItemRow;
+import com.agrihungry.price.mapper.PriceCatalogMapper.ItemSourceRow;
+import com.agrihungry.price.mapper.PriceCatalogMapper.RegionRow;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -35,7 +35,7 @@ public class ServiceListRegionItemAvailability implements RegionItemAvailability
 
     private static final Logger log = LoggerFactory.getLogger(ServiceListRegionItemAvailability.class);
 
-    private final PriceCatalogJdbcRepository catalog;
+    private final PriceCatalogMapper catalog;
     private final Map<String, Set<Long>> offered;
 
     /**
@@ -44,11 +44,11 @@ public class ServiceListRegionItemAvailability implements RegionItemAvailability
      */
     @Autowired
     public ServiceListRegionItemAvailability(
-            PriceCatalogJdbcRepository catalog, PriceReadApiGate gate, ObjectProvider<ServiceItemList> replacement) {
+            PriceCatalogMapper catalog, PriceReadApiGate gate, ObjectProvider<ServiceItemList> replacement) {
         this(catalog, requireApprovedInProduction(gate, replacement.getIfAvailable(ServiceItemList::bundled)));
     }
 
-    public ServiceListRegionItemAvailability(PriceCatalogJdbcRepository catalog, ServiceItemList list) {
+    public ServiceListRegionItemAvailability(PriceCatalogMapper catalog, ServiceItemList list) {
         verify(catalog, list);
         this.catalog = catalog;
         this.offered = list.combinations().stream()
@@ -72,7 +72,7 @@ public class ServiceListRegionItemAvailability implements RegionItemAvailability
         return list;
     }
 
-    private static void verify(PriceCatalogJdbcRepository catalog, ServiceItemList list) {
+    private static void verify(PriceCatalogMapper catalog, ServiceItemList list) {
         for (ServiceItemList.Item item : list.items()) {
             ItemSourceRow expected = new ItemSourceRow(
                     item.itemId(),

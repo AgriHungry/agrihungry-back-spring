@@ -8,10 +8,10 @@ import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.Mockito.when;
 
 import com.agrihungry.price.ServiceCatalogFixture;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository.ItemRow;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository.ItemSourceRow;
-import com.agrihungry.price.repository.PriceCatalogJdbcRepository.RegionRow;
+import com.agrihungry.price.mapper.PriceCatalogMapper;
+import com.agrihungry.price.mapper.PriceCatalogMapper.ItemRow;
+import com.agrihungry.price.mapper.PriceCatalogMapper.ItemSourceRow;
+import com.agrihungry.price.mapper.PriceCatalogMapper.RegionRow;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -32,7 +32,7 @@ class ServiceListRegionItemAvailabilityTest {
     private static final ItemRow APPLE_ROW = new ItemRow(102, "사과", "후지", "상품", "10개", true);
     private static final ItemRow OUTSIDE = new ItemRow(7, "목록밖", "-", "-", "1개", true);
 
-    private PriceCatalogJdbcRepository catalog;
+    private PriceCatalogMapper catalog;
 
     @BeforeEach
     void setUp() {

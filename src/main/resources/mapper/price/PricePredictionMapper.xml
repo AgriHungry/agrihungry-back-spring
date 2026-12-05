@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agrihungry.price.mapper.PricePredictionMapper">
+
+    <resultMap id="batchRow" type="com.agrihungry.price.mapper.PricePredictionMapper$BatchRow">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="baseDate" column="base_date" javaType="java.time.LocalDate"/>
+            <arg name="generatedAt" column="generated_at" javaType="java.time.LocalDateTime"/>
+            <arg name="modelVersion" column="model_version" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="pointRow" type="com.agrihungry.price.mapper.PricePredictionMapper$PointRow">
+        <constructor>
+            <arg name="targetDate" column="target_date" javaType="java.time.LocalDate"/>
+            <arg name="price" column="predicted_price" javaType="java.math.BigDecimal"/>
+        </constructor>
+    </resultMap>
+
+    <select id="latestSucceededBatch" resultMap="batchRow">
+        SELECT b.id, b.base_date, b.generated_at, b.model_version FROM price_prediction_batch b
+        WHERE b.status = 'SUCCEEDED'
+        AND EXISTS (SELECT 1 FROM price_prediction_result r WHERE r.batch_id = b.id
+        AND r.item_id = #{itemId} AND r.region_id = #{regionId} AND r.prediction_interval = #{interval})
+        ORDER BY b.base_date DESC, b.generated_at DESC, b.id DESC LIMIT 1
+    </select>
+
+    <select id="points" resultMap="pointRow">
+        SELECT target_date, predicted_price FROM price_prediction_result
+        WHERE batch_id = #{batchId} AND item_id = #{itemId} AND region_id = #{regionId}
+        AND prediction_interval = #{interval}
+        <if test="from != null">
+            AND target_date BETWEEN #{from} AND #{to}
+        </if>
+        ORDER BY target_date
+    </select>
+</mapper>

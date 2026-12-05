@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agrihungry.price.mapper.PriceActualMapper">
+
+    <resultMap id="actualRow" type="com.agrihungry.price.mapper.PriceActualMapper$ActualRow">
+        <constructor>
+            <arg name="itemId" column="item_id" javaType="_long"/>
+            <arg name="date" column="price_date" javaType="java.time.LocalDate"/>
+            <arg name="status" column="status" javaType="com.agrihungry.price.domain.PriceStatus"
+                 typeHandler="com.agrihungry.price.mapper.PriceStatusTypeHandler"/>
+            <arg name="price" column="price" javaType="java.math.BigDecimal"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="tradedPoint" type="com.agrihungry.price.mapper.PriceActualMapper$TradedPoint">
+        <constructor>
+            <arg name="date" column="price_date" javaType="java.time.LocalDate"/>
+            <arg name="price" column="price" javaType="java.math.BigDecimal"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="columns">item_id, price_date, status, price</sql>
+
+    <sql id="itemIdList">
+        <foreach collection="itemIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </sql>
+
+    <select id="selectLatestDate" resultType="java.time.LocalDate">
+        SELECT MAX(price_date) FROM price_daily_actual
+        WHERE region_id = #{regionId} AND item_id IN <include refid="itemIdList"/>
+    </select>
+
+    <select id="selectRowsOn" resultMap="actualRow">
+        SELECT <include refid="columns"/> FROM price_daily_actual
+        WHERE region_id = #{regionId} AND price_date = #{date} AND item_id IN <include refid="itemIdList"/>
+        ORDER BY item_id
+    </select>
+
+    <select id="series" resultMap="actualRow">
+        SELECT <include refid="columns"/> FROM price_daily_actual
+        WHERE region_id = #{regionId} AND item_id = #{itemId} AND price_date BETWEEN #{from} AND #{to}
+        ORDER BY price_date DESC
+    </select>
+
+    <select id="latest" resultMap="actualRow">
+        SELECT <include refid="columns"/> FROM price_daily_actual
+        WHERE region_id = #{regionId} AND item_id = #{itemId}
+        ORDER BY price_date DESC LIMIT 1
+    </select>
+
+    <select id="previousTraded" resultMap="tradedPoint">
+        SELECT price_date, price FROM price_daily_actual
+        WHERE region_id = #{regionId} AND item_id = #{itemId} AND price_date &lt; #{before}
+        AND status = 'TRADED'
+        ORDER BY price_date DESC LIMIT 1
+    </select>
+</mapper>
