@@ -119,6 +119,24 @@ class SocialAuthIntegrationTest {
         deleteRows();
     }
 
+    // ---- A-7·A-8 HTTP: 기본 설정은 꺼짐(켠 흐름은 OAuthCallbackIntegrationTest) ----
+
+    @Test
+    @DisplayName("A-7·A-8: 기본 설정에서는 503 OAUTH_UNAVAILABLE이고 이동·쿠키·시도 기록이 없다")
+    void oauthHttpIsDisabledByDefault() throws Exception {
+        for (String path : List.of("google", "naver", "google/callback?code=c&state=s")) {
+            MockHttpServletResponse response = mockMvc.perform(get("/api/v1/auth/oauth2/" + path))
+                    .andReturn()
+                    .getResponse();
+
+            assertThat(response.getStatus()).isEqualTo(503);
+            assertThat(response.getContentAsString()).contains("\"code\":\"OAUTH_UNAVAILABLE\"");
+            assertThat(response.getHeader("Location")).isNull();
+            assertThat(response.getHeaders("Set-Cookie")).isEmpty();
+        }
+        assertThat(redis.keys("auth:oauth:*")).isEmpty();
+    }
+
     // ---- A-8 분기 ----
 
     @Test

@@ -25,6 +25,7 @@ import org.springframework.stereotype.Component;
  *   <li>A-1·A-2 가용성 조회: IP 30회/분을 함께 쓴다.
  *   <li>M-5·M-6 현재 비밀번호 확인(두 API가 카운터를 공유. 잠정 값, D04 범위 밖): 로그인과 같은 한도를 회원 5회/15분·IP 30회/15분으로 쓰되 키를 분리해 로그인 카운터에 영향을 주지
  *       않는다.
+ *   <li>A-7 소셜 로그인 시작(잠정 값, API v2에 없음): IP 30회/분.
  *   <li>A-10 재설정 코드 발급: 이메일 3회/15분·IP 20회/시간, 이메일당 재발급 간격 60초. 대상 여부와 관계없이 센다.
  * </ul>
  *
@@ -40,6 +41,8 @@ public class AuthRateLimiter {
     public static final Duration LOGIN_WINDOW = Duration.ofMinutes(15);
     public static final int AVAILABILITY_IP_LIMIT = 30;
     public static final Duration AVAILABILITY_WINDOW = Duration.ofMinutes(1);
+    public static final int OAUTH_START_IP_LIMIT = 30;
+    public static final Duration OAUTH_START_WINDOW = Duration.ofMinutes(1);
 
     /** KEYS: email, ip. ARGV: emailLimit, ipLimit, ttl. 0 통과(두 카운터 +1), 1 이메일 초과, 2 IP 초과. 초과 시 증가시키지 않는다. */
     private static final String RESERVE = """
@@ -148,21 +151,30 @@ public class AuthRateLimiter {
 
     /** A-1·A-2 공통 IP 제한. 한도를 넘으면 429(Retry-After), 저장소 오류면 503. */
     public void checkAvailability(String clientIp) {
-        long window = AVAILABILITY_WINDOW.toSeconds();
+        countByIp("availability", AVAILABILITY_WINDOW, AVAILABILITY_IP_LIMIT, clientIp);
+    }
+
+    /** A-7 IP 제한(잠정). 한도를 넘으면 429(Retry-After), 저장소 오류면 503. */
+    public void checkOAuthStart(String clientIp) {
+        countByIp("oauth-start", OAUTH_START_WINDOW, OAUTH_START_IP_LIMIT, clientIp);
+    }
+
+    private void countByIp(String scope, Duration duration, int limit, String clientIp) {
+        long window = duration.toSeconds();
         long bucket = bucket(window);
         Long count;
         try {
             count = redis.execute(
                     COUNT_SCRIPT,
-                    List.of("auth:rl:availability:ip:" + bucket + ":" + digest(clientIp)),
+                    List.of("auth:rl:" + scope + ":ip:" + bucket + ":" + digest(clientIp)),
                     Long.toString(secondsLeft(window, bucket) + 1));
         } catch (DataAccessException e) {
-            throw unavailable("availability", e);
+            throw unavailable(scope, e);
         }
         if (count == null) {
             throw new BusinessException(ErrorCode.AUTH_STATE_UNAVAILABLE);
         }
-        if (count > AVAILABILITY_IP_LIMIT) {
+        if (count > limit) {
             throw new RateLimitExceededException(secondsLeft(window, bucket));
         }
     }

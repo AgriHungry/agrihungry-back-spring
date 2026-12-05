@@ -240,9 +240,9 @@ D02의 방향: 승인한 가입 문서 묶음은 `v1`과 시행일로 관리하�
 
 ### 소셜 로그인 분기와 최초 가입 (W11, SCRUM-25 첫 조각)
 
-제공자와 전송 수단에 의존하지 않는 서버 안쪽만 구현했다. **A-7~A-9의 HTTP 경로, 제공자 어댑터, OAuth state, 콜백 리다이렉트·쿠키, A-13·A-14는 없고 이 서비스를 호출하는 운영 코드도 없다.**
+분기와 가입의 서버 안쪽이다. A-7·A-8의 HTTP 경로, 제공자 어댑터, OAuth state, 콜백 리다이렉트·쿠키는 [소셜 로그인 롤아웃 문서](../deployment/SCRUM-25-oauth-rollout.md)에 있고 기본은 꺼져 있다. **A-9의 HTTP 경로와 A-13·A-14는 아직 없다.**
 
-**신뢰 경계.** 입력 `VerifiedProviderIdentity(provider, subject, email, emailVerified)`는 서버가 제공자 콜백을 검증한 뒤에만 만든다. `emailVerified`는 어댑터가 제공자의 검증을 확인할 수 있을 때만 참이며, 제공자별 판단 근거(특히 네이버)는 어댑터 작업에서 정한다.
+**신뢰 경계.** 입력 `VerifiedProviderIdentity(provider, subject, email, emailVerified)`는 서버가 제공자 콜백을 검증한 뒤에만 만든다. `emailVerified`는 어댑터가 제공자의 검증을 확인할 수 있을 때만 참이며, Google은 검증한 ID 토큰의 `email_verified`가 참일 때만, 네이버는 근거가 없어 항상 거짓이다.
 
 **분기 (`SocialLoginService`, API v2 A-8 상태).** 위에서부터 처음 맞는 것을 적용한다.
 
@@ -270,7 +270,7 @@ D02의 방향: 승인한 가입 문서 묶음은 `v1`과 시행일로 관리하�
 
 소비한 증명은 되살리지 않는다. 따라서 소비 뒤 닉네임 경합으로 `NICKNAME_DUPLICATED`를 받은 사용자도 소셜 로그인부터 다시 해야 한다. HTTP 계층을 붙일 때 FE 안내를 정한다.
 
-**남은 결정·작업.** 증명 전달(로컬 기준안은 HttpOnly 쿠키)과 A-9의 CSRF·Origin 검사, A-7 리다이렉트·OAuth state, 제공자 어댑터와 자격 증명, 증명 TTL 확정, A-13·A-14, 요청 제한, M-18이 쓸 `email_verified_at` 설정 시점(§3.8-13. 이 경로로 만든 `social_account.provider_email`은 가입 당시 검증을 확인한 주소다).
+**남은 결정·작업.** A-9의 증명 쿠키 읽기와 CSRF·Origin 검사, 제공자 자격 증명 등록, 증명 TTL 확정, A-13·A-14, A-9·A-13·A-14 요청 제한, M-18이 쓸 `email_verified_at` 설정 시점(§3.8-13. 이 경로로 만든 `social_account.provider_email`은 가입 당시 검증을 확인한 주소다).
 
 검증: `SocialAuthIntegrationTest`(Testcontainers MySQL 8.4 + Redis 7.4), `SocialSignupProofStoreTest`.
 
@@ -382,7 +382,7 @@ Allowlist 방식이다. 세션이 Redis에 없으면 인증을 거부한다. 서
 
 표시가 없는 서술은 위 넷 중 하나로 읽는다. §3.4~§3.7의 처리 순서·SQL 조건·응답 의미·경쟁 분석·정리 방식은 승인 문구를 만족시키려는 **엔지니어링 제안과 그 분석**이며, 승인된 것은 §3.1 표의 ‘승인’ 열뿐이다. ‘…이다’로 쓰여 있어도 제안 문장은 제안이다.
 
-**API v2 대응** (구현 여부는 문단 안의 매핑 목록을 따른다): 비밀번호 변경은 M-5 `PATCH /members/me/password` `{currentPassword,newPassword}`(인증: 본인, 이메일 인증 없음), 재설정은 A-10 `POST /auth/password-reset/codes` `{email}`→202 `{expiresIn}`, A-11 `POST /auth/password-reset/verifications` `{email,code}`→200 `{resetToken,expiresIn}`, A-12 `PATCH /auth/password-reset` `{resetToken,newPassword}`→204(모든 기존 세션 폐기, 이후 다시 로그인)이다. M-5는 `PasswordController`로 구현되었다(§3.4.1). 이 브랜치 소스의 인증·비밀번호 계열 매핑은 `AuthController`의 A-4·A-5·A-6, `MemberController`의 A-1·A-2·A-3, `PasswordController`의 M-5, `PasswordResetController`의 A-10~A-12, `WithdrawalController`의 M-6(**비밀번호 경로만**. `reauthToken`은 항상 거부)이다. A-7~A-9·A-13·A-14·M-15~M-18에 해당하는 매핑은 없고 OAuth 재인증도 없다. 매핑이 있다는 것은 운영 환경의 메일 발송·HTTPS 검증이 끝났다는 뜻이 아니다. 아래 §3.1 표 등에서 재설정을 ‘없음·미구현’으로 적은 서술은 A-10~A-12 구현 전의 기록이다. **전체 로그아웃은 API v2에 번호·경로·본문이 없다**(A-6은 현재 기기만, 모든 기기 차단은 탈퇴(M-6)뿐). 따라서 §3.6의 전체 로그아웃은 승인 요약의 방향만 있고 API 계약은 없다.
+**API v2 대응** (구현 여부는 문단 안의 매핑 목록을 따른다): 비밀번호 변경은 M-5 `PATCH /members/me/password` `{currentPassword,newPassword}`(인증: 본인, 이메일 인증 없음), 재설정은 A-10 `POST /auth/password-reset/codes` `{email}`→202 `{expiresIn}`, A-11 `POST /auth/password-reset/verifications` `{email,code}`→200 `{resetToken,expiresIn}`, A-12 `PATCH /auth/password-reset` `{resetToken,newPassword}`→204(모든 기존 세션 폐기, 이후 다시 로그인)이다. M-5는 `PasswordController`로 구현되었다(§3.4.1). 이 브랜치 소스의 인증·비밀번호 계열 매핑은 `AuthController`의 A-4·A-5·A-6, `MemberController`의 A-1·A-2·A-3, `PasswordController`의 M-5, `PasswordResetController`의 A-10~A-12, `WithdrawalController`의 M-6(**비밀번호 경로만**. `reauthToken`은 항상 거부)이다. A-7·A-8은 `OAuthController`가 처리하며 제공자별로 활성화한다. A-9·A-13·A-14·M-15~M-18과 OAuth 재인증은 후속 범위다. 매핑이 있다는 것은 운영 환경의 메일 발송·HTTPS 검증이 끝났다는 뜻이 아니다. 아래 §3.1 표 등에서 재설정을 ‘없음·미구현’으로 적은 서술은 A-10~A-12 구현 전의 기록이다. **전체 로그아웃은 API v2에 번호·경로·본문이 없다**(A-6은 현재 기기만, 모든 기기 차단은 탈퇴(M-6)뿐). 따라서 §3.6의 전체 로그아웃은 승인 요약의 방향만 있고 API 계약은 없다.
 
 ### 3.1 결정 요약과 현재 코드
 

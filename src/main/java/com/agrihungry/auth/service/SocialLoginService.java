@@ -11,7 +11,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 /**
- * 검증을 마친 제공자 식별 결과의 계정 분기(A-8, W11). HTTP 콜백·리다이렉트·쿠키는 여기에 없다.
+ * 검증을 마친 제공자 식별 결과의 계정 분기(A-8, W11). HTTP 콜백·리다이렉트·쿠키는 {@link OAuthLoginService}와 컨트롤러가 맡는다.
  *
  * <ol>
  *   <li>식별 값이 쓸 수 없는 형태면 {@code FAILED}.
