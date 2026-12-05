@@ -197,7 +197,7 @@ erDiagram
 
 ## 7. W19 좋아요·일별 조회 기준선 (SCRUM-63)
 
-SCRUM-33(W19) 중 SCRUM-63 범위다. W15 `post_like`·`post_daily_view`를 그대로 쓰며 마이그레이션을 추가하지 않는다. 인증은 W08 `@PreAuthorize("isAuthenticated()")`를 재사용한다. 코드: `post.controller.PostLikeController`, `post.service.PostLikeService`, `post.repository.PostLikeJdbcRepository`, `post.view.*`. 중복 동작·KST 날짜 경계·동시성의 독립 교차 검증(SCRUM-64)은 담당자 몫이며 이 절과 이 브랜치의 테스트는 그 검증 완료를 뜻하지 않는다.
+SCRUM-33(W19) 중 SCRUM-63 범위다. W15 `post_like`·`post_daily_view`를 그대로 쓰며 마이그레이션을 추가하지 않는다. 인증은 W08 `@PreAuthorize("isAuthenticated()")`를 재사용한다. 코드: `post.controller.PostLikeController`, `post.service.PostLikeService`, `post.mapper.PostLikeMapper`, `post.view.*`. 중복 동작·KST 날짜 경계·동시성의 독립 교차 검증(SCRUM-64)은 담당자 몫이며 이 절과 이 브랜치의 테스트는 그 검증 완료를 뜻하지 않는다.
 
 ### 7.1 P-7 좋아요 `POST /api/v1/posts/{postId}/likes` · P-8 취소 `DELETE /api/v1/posts/{postId}/likes` (인증)
 

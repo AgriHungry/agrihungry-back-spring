@@ -2,11 +2,12 @@ package com.agrihungry.comment.service;
 
 import com.agrihungry.comment.dto.CommentResponse;
 import com.agrihungry.comment.dto.CommentResponse.Mention;
-import com.agrihungry.comment.repository.CommentJdbcRepository;
-import com.agrihungry.comment.repository.CommentJdbcRepository.CommentRow;
-import com.agrihungry.comment.repository.CommentJdbcRepository.LiveComment;
-import com.agrihungry.comment.repository.CommentJdbcRepository.MemberLock;
-import com.agrihungry.comment.repository.CommentJdbcRepository.MentionRow;
+import com.agrihungry.comment.mapper.CommentMapper;
+import com.agrihungry.comment.mapper.CommentMapper.LiveComment;
+import com.agrihungry.comment.mapper.CommentMapper.MemberLock;
+import com.agrihungry.comment.mapper.CommentMapper.MentionRow;
+import com.agrihungry.comment.repository.CommentReader;
+import com.agrihungry.comment.repository.CommentReader.CommentRow;
 import com.agrihungry.global.config.JpaAuditingConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
@@ -47,7 +48,8 @@ public class CommentService {
 
     static final String WITHDRAWN_NICKNAME = "탈퇴한 회원";
 
-    private final CommentJdbcRepository comments;
+    private final CommentMapper comments;
+    private final CommentReader reader;
     private final NotificationWriter notifications;
     private final Clock clock;
 
@@ -61,7 +63,7 @@ public class CommentService {
         long offset = (long) (page.page() - 1) * page.size();
         List<CommentResponse> content = List.of();
         if (offset < total) {
-            List<CommentRow> rows = comments.page(postId, page.size(), offset);
+            List<CommentRow> rows = reader.page(postId, page.size(), offset);
             content = toResponses(rows, viewer);
         }
         return PageResponse.from(new PageImpl<>(content, PageRequest.of(page.page() - 1, page.size()), total));
@@ -82,7 +84,7 @@ public class CommentService {
         long commentId = comments.insertComment(postId, memberId, content, now);
         comments.insertMentions(commentId, mentionMemberIds, now);
         notifications.commentCreated(memberId, postId, commentId, mentionMemberIds, now);
-        CommentRow row = comments.find(commentId).orElseThrow();
+        CommentRow row = reader.find(commentId).orElseThrow();
         return toResponses(List.of(row), actor).get(0);
     }
 

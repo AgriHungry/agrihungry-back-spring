@@ -16,10 +16,10 @@ import com.agrihungry.member.repository.ProfileJdbcRepository;
 import com.agrihungry.member.service.ProfileImageDeliveryService;
 import com.agrihungry.post.config.CommunityProperties;
 import com.agrihungry.post.config.PostImageUrls;
-import com.agrihungry.post.repository.PostImageJdbcRepository;
-import com.agrihungry.post.repository.PostImageJdbcRepository.ReadableImage;
-import com.agrihungry.post.repository.PostJdbcRepository;
-import com.agrihungry.post.repository.PostJdbcRepository.ImageRow;
+import com.agrihungry.post.mapper.PostImageMapper;
+import com.agrihungry.post.mapper.PostImageMapper.ReadableImage;
+import com.agrihungry.post.mapper.PostMapper;
+import com.agrihungry.post.mapper.PostMapper.ImageRow;
 import com.agrihungry.post.service.PostImageService;
 import java.time.Clock;
 import java.time.Instant;
@@ -41,7 +41,7 @@ class ImageDeliveryBoundaryTest {
     private static final long OWNER = 1;
 
     private final ProfileJdbcRepository profiles = mock(ProfileJdbcRepository.class);
-    private final PostImageJdbcRepository images = mock(PostImageJdbcRepository.class);
+    private final PostImageMapper images = mock(PostImageMapper.class);
     private final ImageStorage profileStorage = mock(ImageStorage.class);
     private final PostImageStorage postStorage = mock(PostImageStorage.class);
     private final PublicImageReader reader =
@@ -55,7 +55,7 @@ class ImageDeliveryBoundaryTest {
 
     private PostImageService postImages(String deliveryBase) {
         return new PostImageService(
-                mock(PostJdbcRepository.class),
+                mock(PostMapper.class),
                 images,
                 mock(ImageUploadValidator.class),
                 postStorage,

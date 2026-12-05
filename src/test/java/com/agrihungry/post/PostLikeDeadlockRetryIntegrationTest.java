@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -13,7 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.global.config.JpaAuditingConfig;
-import com.agrihungry.post.repository.PostLikeJdbcRepository;
+import com.agrihungry.post.mapper.PostLikeMapper;
 import com.jayway.jsonpath.JsonPath;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
@@ -26,6 +27,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.invocation.InvocationOnMock;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -71,7 +73,7 @@ class PostLikeDeadlockRetryIntegrationTest {
     private StringRedisTemplate redis;
 
     @MockitoSpyBean
-    private PostLikeJdbcRepository likes;
+    private PostLikeMapper likes;
 
     private final LocalDateTime base =
             LocalDateTime.now(JpaAuditingConfig.KST).minusDays(3).truncatedTo(ChronoUnit.SECONDS);
@@ -123,7 +125,7 @@ class PostLikeDeadlockRetryIntegrationTest {
         AtomicInteger counts = new AtomicInteger();
         doAnswer(invocation -> {
                     // 이 시점에는 이번 시도의 INSERT가 같은 트랜잭션 안에 있다.
-                    Object real = invocation.callRealMethod();
+                    Object real = callMapper(invocation);
                     if (counts.incrementAndGet() == 1) {
                         throw deadlock();
                     }
@@ -145,7 +147,7 @@ class PostLikeDeadlockRetryIntegrationTest {
     @DisplayName("좋아요가 매번 교착이면 3회 뒤 500이고 행이 생기지 않는다(201을 주장하지 않음)")
     void like_deadlockEveryAttempt_500AndNoRow() throws Exception {
         doAnswer(invocation -> {
-                    invocation.callRealMethod();
+                    callMapper(invocation);
                     throw deadlock();
                 })
                 .when(likes)
@@ -165,7 +167,7 @@ class PostLikeDeadlockRetryIntegrationTest {
         insertLike();
         AtomicInteger deletes = new AtomicInteger();
         doAnswer(invocation -> {
-                    Object real = invocation.callRealMethod();
+                    Object real = callMapper(invocation);
                     if (deletes.incrementAndGet() == 1) {
                         assertThat(real).isEqualTo(1);
                         throw deadlock();
@@ -187,7 +189,7 @@ class PostLikeDeadlockRetryIntegrationTest {
     void unlike_deadlockEveryAttempt_500AndRowKept() throws Exception {
         insertLike();
         doAnswer(invocation -> {
-                    invocation.callRealMethod();
+                    callMapper(invocation);
                     throw deadlock();
                 })
                 .when(likes)
@@ -198,6 +200,14 @@ class PostLikeDeadlockRetryIntegrationTest {
         assertThat(response.getStatus()).isEqualTo(500);
         assertThat(rows()).isEqualTo(1);
         verify(likes, times(3)).delete(anyLong(), anyLong());
+    }
+
+    /** 매퍼 spy는 인터페이스 프록시라 {@code callRealMethod()}를 쓸 수 없다. 실제 매퍼에 위임하는 spy의 기본 응답으로 넘긴다. */
+    private static Object callMapper(InvocationOnMock invocation) throws Throwable {
+        return mockingDetails(invocation.getMock())
+                .getMockCreationSettings()
+                .getDefaultAnswer()
+                .answer(invocation);
     }
 
     private String likesPath() {

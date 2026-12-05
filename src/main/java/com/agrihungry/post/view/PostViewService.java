@@ -1,6 +1,7 @@
 package com.agrihungry.post.view;
 
 import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.post.mapper.PostViewMapper;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -32,7 +33,7 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class PostViewService {
 
-    private final PostViewJdbcRepository views;
+    private final PostViewMapper views;
     private final Clock clock;
 
     public void recordMemberView(long postId, long memberId) {

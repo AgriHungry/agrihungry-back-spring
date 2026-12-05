@@ -2,7 +2,7 @@ package com.agrihungry.post.config;
 
 import com.agrihungry.image.config.ImageDeliveryProperties;
 import com.agrihungry.image.config.PostImageProperties;
-import com.agrihungry.post.repository.PostJdbcRepository.ImageRow;
+import com.agrihungry.post.mapper.PostMapper.ImageRow;
 import org.springframework.stereotype.Component;
 
 /**

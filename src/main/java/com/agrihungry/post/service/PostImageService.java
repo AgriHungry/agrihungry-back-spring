@@ -10,11 +10,11 @@ import com.agrihungry.image.config.ImageDeliveryProperties;
 import com.agrihungry.image.storage.ImageStorageException;
 import com.agrihungry.image.storage.PostImageStorage;
 import com.agrihungry.post.config.PostImageUrls;
-import com.agrihungry.post.repository.PostImageJdbcRepository;
-import com.agrihungry.post.repository.PostImageJdbcRepository.CleanupReason;
-import com.agrihungry.post.repository.PostImageJdbcRepository.ReadableImage;
-import com.agrihungry.post.repository.PostJdbcRepository;
-import com.agrihungry.post.repository.PostJdbcRepository.ImageRow;
+import com.agrihungry.post.mapper.PostImageMapper;
+import com.agrihungry.post.mapper.PostImageMapper.CleanupReason;
+import com.agrihungry.post.mapper.PostImageMapper.ReadableImage;
+import com.agrihungry.post.mapper.PostMapper;
+import com.agrihungry.post.mapper.PostMapper.ImageRow;
 import java.io.InputStream;
 import java.time.Clock;
 import java.time.Duration;
@@ -63,8 +63,8 @@ public class PostImageService {
 
     static final String KEY_PREFIX = "post-images/";
 
-    private final PostJdbcRepository posts;
-    private final PostImageJdbcRepository images;
+    private final PostMapper posts;
+    private final PostImageMapper images;
     private final ImageUploadValidator validator;
     private final PostImageStorage storage;
     private final PostImageUrls urls;
@@ -190,7 +190,7 @@ public class PostImageService {
 
     private void requireActive(long memberId) {
         posts.lockMember(memberId)
-                .filter(PostJdbcRepository.MemberLock::active)
+                .filter(PostMapper.MemberLock::active)
                 .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_UNAUTHORIZED));
     }
 

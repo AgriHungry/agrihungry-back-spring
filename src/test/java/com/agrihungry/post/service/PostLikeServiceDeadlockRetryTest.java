@@ -16,7 +16,7 @@ import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.global.transaction.DeadlockRetryTransaction;
 import com.agrihungry.post.dto.LikeResult;
-import com.agrihungry.post.repository.PostLikeJdbcRepository;
+import com.agrihungry.post.mapper.PostLikeMapper;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
@@ -38,7 +38,7 @@ class PostLikeServiceDeadlockRetryTest {
     private static final long MEMBER = 7;
     private static final long POST = 11;
 
-    private final PostLikeJdbcRepository repo = mock(PostLikeJdbcRepository.class);
+    private final PostLikeMapper repo = mock(PostLikeMapper.class);
     private final PlatformTransactionManager tm = mock(PlatformTransactionManager.class);
     private final PostLikeService service = new PostLikeService(
             repo, Clock.fixed(Instant.parse("2026-12-02T00:00:00Z"), ZoneOffset.UTC), new DeadlockRetryTransaction(tm));

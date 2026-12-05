@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agrihungry.post.mapper.PostLikeMapper">
+
+    <select id="lockMemberStatus" resultType="java.lang.String">
+        SELECT status FROM member WHERE id = #{memberId} FOR SHARE
+    </select>
+
+    <select id="selectLivePostForShare" resultType="java.lang.Long">
+        SELECT id FROM post WHERE id = #{postId} AND deleted_at IS NULL FOR SHARE
+    </select>
+
+    <insert id="insert">
+        INSERT INTO post_like (post_id, member_id, created_at) VALUES (#{postId}, #{memberId}, #{now})
+    </insert>
+
+    <delete id="delete">
+        DELETE FROM post_like WHERE post_id = #{postId} AND member_id = #{memberId}
+    </delete>
+
+    <delete id="deleteAllByMember">
+        DELETE FROM post_like WHERE member_id = #{memberId}
+    </delete>
+
+    <select id="count" resultType="_long">
+        SELECT COUNT(*) FROM post_like WHERE post_id = #{postId}
+    </select>
+</mapper>
