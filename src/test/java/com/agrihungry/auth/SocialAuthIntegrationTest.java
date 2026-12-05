@@ -6,7 +6,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
@@ -135,6 +137,44 @@ class SocialAuthIntegrationTest {
             assertThat(response.getHeaders("Set-Cookie")).isEmpty();
         }
         assertThat(redis.keys("auth:oauth:*")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("A-9: 제공자가 모두 꺼진 기본 설정에서는 Origin이 맞아도 503 OAUTH_UNAVAILABLE이고 증명을 읽거나 지우지 않는다")
+    void socialSignupHttpIsDisabledByDefault() throws Exception {
+        String token = needProfile("sub-new", "new@example.com");
+
+        MockHttpServletResponse response = mockMvc.perform(post("/api/v1/auth/oauth2/signup")
+                        .header("Origin", "http://localhost:5173")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"nickname\":\"newbie\",\"agreements\":{\"terms\":true,\"privacy\":true}}")
+                        .cookie(new Cookie("signup_proof", token)))
+                .andReturn()
+                .getResponse();
+
+        assertThat(response.getStatus()).isEqualTo(503);
+        assertThat(response.getContentAsString()).contains("\"code\":\"OAUTH_UNAVAILABLE\"");
+        assertThat(response.getHeaders("Set-Cookie")).isEmpty();
+        verify(proofs, never()).find(any());
+        verify(proofs, never()).consume(any());
+        assertThat(redis.keys(PROOF_KEYS)).hasSize(1);
+        assertThat(count("member")).isZero();
+    }
+
+    @Test
+    @DisplayName("A-9: 증명의 제공자가 꺼져 있으면 증명을 소비하지 않고 OAUTH_UNAVAILABLE이다")
+    void socialSignupRejectsDisabledProvider() {
+        String token = needProfile("sub-new", "new@example.com");
+
+        assertError(
+                () -> socialSignup.signUp(token, "newbie", AGREED, provider -> provider != SocialProvider.GOOGLE),
+                ErrorCode.OAUTH_UNAVAILABLE);
+
+        verify(proofs, never()).consume(any());
+        assertThat(count("member")).isZero();
+        assertThat(socialSignup.signUp(token, "newbie", AGREED, provider -> true))
+                .isNotNull();
+        assertAccounts(1);
     }
 
     // ---- A-8 분기 ----

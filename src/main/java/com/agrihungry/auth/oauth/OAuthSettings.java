@@ -35,6 +35,11 @@ public class OAuthSettings {
         return Optional.ofNullable(clients.get(provider));
     }
 
+    /** 켜진 제공자가 하나라도 있는지. 모두 꺼져 있으면 소셜 가입(A-9)도 받지 않는다. */
+    public boolean anyEnabled() {
+        return !clients.isEmpty();
+    }
+
     public String feCallbackUrl() {
         return feCallbackUrl;
     }

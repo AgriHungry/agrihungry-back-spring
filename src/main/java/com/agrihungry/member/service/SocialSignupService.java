@@ -11,12 +11,14 @@ import com.agrihungry.member.domain.Member;
 import com.agrihungry.member.domain.MemberInputPolicy;
 import com.agrihungry.member.domain.MemberSignupConsent;
 import com.agrihungry.member.domain.SocialAccount;
+import com.agrihungry.member.domain.SocialProvider;
 import com.agrihungry.member.dto.SignupRequest;
 import com.agrihungry.member.repository.MemberRepository;
 import com.agrihungry.member.repository.MemberSignupConsentRepository;
 import com.agrihungry.member.repository.SocialAccountRepository;
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.util.function.Predicate;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -24,7 +26,8 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 소셜 최초 가입(A-9, W11)의 내부 서비스. 계정에 들어갈 제공자·subject·이메일은 요청이 아니라 가입 증명에서만 온다. 호출하는 컨트롤러는 아직 없다.
+ * 소셜 최초 가입(A-9, W11)의 내부 서비스. 계정에 들어갈 제공자·subject·이메일은 요청이 아니라 가입 증명에서만 온다. HTTP 진입점은
+ * {@code OAuthController}(증명 쿠키)와 {@code OAuthLoginService#signUp}(제공자 활성화 확인)이다.
  *
  * <h2>순서</h2>
  *
@@ -58,7 +61,23 @@ public class SocialSignupService {
      */
     @Transactional(propagation = Propagation.NEVER)
     public Member signUp(String signupToken, String nickname, SignupRequest.Agreements agreements) {
+        return signUp(signupToken, nickname, agreements, provider -> true);
+    }
+
+    /**
+     * 위와 같고, 증명의 제공자가 {@code providerEnabled}를 통과하지 못하면 증명을 소비하지 않고 503 {@code OAUTH_UNAVAILABLE}로 거부한다. 제공자를 끈 뒤에
+     * 남은 증명(최대 {@link SocialSignupProofStore#PROOF_TTL})으로 가입하지 못하게 한다.
+     */
+    @Transactional(propagation = Propagation.NEVER)
+    public Member signUp(
+            String signupToken,
+            String nickname,
+            SignupRequest.Agreements agreements,
+            Predicate<SocialProvider> providerEnabled) {
         Proof pending = proofs.find(signupToken).orElseThrow(SocialSignupService::invalidProof);
+        if (!providerEnabled.test(pending.provider())) {
+            throw new BusinessException(ErrorCode.OAUTH_UNAVAILABLE);
+        }
         if (nickname == null || !nickname.matches(MemberInputPolicy.NICKNAME_REGEX)) {
             throw new InvalidRequestException("nickname", MemberInputPolicy.NICKNAME_MESSAGE);
         }

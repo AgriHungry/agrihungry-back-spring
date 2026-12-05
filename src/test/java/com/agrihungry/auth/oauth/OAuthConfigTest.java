@@ -87,12 +87,18 @@ class OAuthConfigTest {
 
         for (String cookie : List.of(
                 cookies.state(SocialProvider.NAVER, "value").toString(),
-                cookies.signupProof("value").toString())) {
+                cookies.signupProof("value").toString(),
+                cookies.clearSignupProof().toString())) {
             assertThat(cookie)
                     .startsWith("__Host-")
                     .contains("Secure", "HttpOnly", "SameSite=Lax", "Path=/")
                     .doesNotContain("Domain");
         }
+        // A-9가 읽는 이름과 지우는 쿠키의 이름이 같아야 브라우저가 같은 쿠키로 덮어쓴다.
+        assertThat(cookies.signupProofName()).isEqualTo("__Host-signup_proof");
+        assertThat(cookies.clearSignupProof().toString())
+                .startsWith("__Host-signup_proof=;")
+                .contains("Max-Age=0");
     }
 
     private static String authorize(OAuthSettings settings, SocialProvider provider) {

@@ -1,6 +1,6 @@
-# 소셜 로그인 A-7·A-8 롤아웃 (SCRUM-25, W11)
+# 소셜 로그인 A-7·A-8·A-9 롤아웃 (SCRUM-25, W11)
 
-SCRUM-52의 OAuth 콜백 검증을 위해 A-7·A-8을 SCRUM-27과 독립으로 구현했다. **기본은 꺼짐**이며, 실제 Google·네이버 접속, 콘솔 등록, 운영 배포는 하지 않았다. 검증은 loopback 가짜 제공자와 Testcontainers만 썼다.
+SCRUM-52의 OAuth 콜백 검증을 위해 A-7·A-8을 SCRUM-27과 독립으로 구현했고, 이어서 A-9 가입 HTTP를 붙였다(SCRUM-24 진행 중이라 로컬 가짜 제공자로만 검증). **기본은 꺼짐**이며, 실제 Google·네이버 접속, 콘솔 등록, 운영 배포는 하지 않았다. 검증은 loopback 가짜 제공자와 Testcontainers만 썼다.
 
 ## 1. 범위
 
@@ -8,7 +8,8 @@ SCRUM-52의 OAuth 콜백 검증을 위해 A-7·A-8을 SCRUM-27과 독립으로 �
 | --- | --- |
 | A-7 `GET /api/v1/auth/oauth2/{google\|naver}` | 구현 |
 | A-8 `GET /api/v1/auth/oauth2/{google\|naver}/callback` | 구현 |
-| A-9 가입 HTTP, A-13·A-14 이메일 확인, M-15~M-18 재인증 | 없음 |
+| A-9 `POST /api/v1/auth/oauth2/signup` | 구현 |
+| A-13·A-14 이메일 확인, M-15~M-18 재인증 | 없음 |
 | FE 콜백 화면 | BE 저장소 범위 밖. 2026-12-05 확인한 FE `origin/dev` 라우터에는 없다 |
 
 ## 2. 동작
@@ -16,10 +17,22 @@ SCRUM-52의 OAuth 콜백 검증을 위해 A-7·A-8을 SCRUM-27과 독립으로 �
 - A-7: 302로 제공자 인가 화면에 보낸다. 시도마다 state·nonce·PKCE verifier·브라우저 값(각 256비트)을 새로 만든다. 지원하지 않는 제공자는 400 `UNSUPPORTED_PROVIDER`.
 - A-8: 302로 **설정한 FE URL 하나**에 `?status=SUCCESS|NEED_PROFILE|NEED_EMAIL_VERIFICATION|EMAIL_CONFLICT|FAILED`만 붙여 보낸다. 요청 값으로 이동 주소를 바꿀 수 없다.
   - `SUCCESS`: W08 refresh 쿠키. FE는 A-5를 호출한다.
-  - `NEED_PROFILE`: 가입 증명 쿠키(10분). 이를 쓰는 A-9 HTTP는 아직 없다.
+  - `NEED_PROFILE`: 가입 증명 쿠키(10분). FE는 닉네임·약관 화면을 보여 주고 A-9를 호출한다.
   - `FAILED`: state 불일치·누락·만료·재사용, 중복 query 파라미터, 취소·제공자 오류, 교환·검증 실패, 저장소 장애.
 - state 기록은 Redis `auth:oauth:state:<해시>`, 10분, 일회용이다. 제공자와 브라우저 쿠키가 모두 맞아야 소비하고, 그 뒤에만 코드를 교환한다. 맞지 않는 요청은 진행 중인 시도와 쿠키를 건드리지 않는다.
 - 쿠키: `oauth_state_<provider>`, `signup_proof`. `HttpOnly; SameSite=Lax; Path=/`, `Domain` 없음. `app.auth.cookie.secure=true`(운영)면 `Secure`와 `__Host-` 접두어가 붙는다.
+- A-9 `POST /api/v1/auth/oauth2/signup`, 본문 `{nickname, agreements:{terms, privacy, marketing?, documentVersion?}}`(`application/json`만, 그 밖은 415).
+  - 증명은 위 가입 증명 쿠키에서만 읽는다. 본문의 이메일·제공자·subject는 받지 않고 무시한다. 같은 이름의 쿠키가 여럿이면 어느 것도 쓰지 않는다(`SIGNUP_TOKEN_INVALID`).
+  - `Origin`이 설정값(`app.cors.allowed-origins`)과 정확히 같아야 한다. 없음·불일치·중복은 403 `AUTH_FORBIDDEN`(A-5와 같은 필터, 증명을 읽기 전). FE는 `credentials: 'include'`로 보낸다.
+  - 성공: 201, A-3과 같은 `{memberId, email, nickname, createdAt}`, `Location: /api/v1/members/{id}`, 증명 쿠키 삭제(같은 이름·속성, `Max-Age=0`), `Cache-Control: no-store`. **토큰·refresh 쿠키·세션은 없다.** FE는 로그인 화면으로 이동하고, 사용자는 같은 제공자로 다시 로그인한다(A-7→A-8 `SUCCESS`).
+  - 오류(공통 ProblemDetail): 400 `SIGNUP_TOKEN_INVALID`(쿠키 없음·중복·형식 오류·만료·사용됨, 이미 연결된 식별자), 400 `INVALID_INPUT`(닉네임 형식·본문)·`TERMS_REQUIRED`·`TERMS_VERSION_MISMATCH`, 409 `NICKNAME_DUPLICATED`·`SOCIAL_EMAIL_CONFLICT`(자동 연결 없음), 503 `AUTH_STATE_UNAVAILABLE`·`OAUTH_UNAVAILABLE`, 500.
+  - **쿠키는 201에서만 지운다.** 오류 응답은 `Set-Cookie`가 없다. 없음·중복·사용된 증명으로 거부할 때 지우면 같은 브라우저에서 다른 로그인 흐름이 새로 받은 증명까지 지울 수 있다. 남은 쿠키는 브라우저에서 10분 뒤 만료된다. **쿠키가 남아 있다고 증명이 유효하다는 뜻은 아니다.**
+  - 단계 경계(`SocialSignupService`):
+    1. 소비 전 검사: 증명 확인(읽기만) → 제공자 활성화 → 닉네임·약관·문서 버전(W07·D02 규칙) → 식별자·이메일·닉네임 중복 확인. 여기서 거부되면 증명은 소비되지 않았고 만료 전까지 입력을 고쳐 다시 보낼 수 있다.
+    2. 증명 소비(Redis 원자 삭제) → 회원·소셜 연결·동의를 한 트랜잭션으로 저장. 소비 뒤 실패(검사 뒤 경합으로 UNIQUE 위반 → `NICKNAME_DUPLICATED`·`SOCIAL_EMAIL_CONFLICT`·`SIGNUP_TOKEN_INVALID`, 그 밖의 DB 오류 → 500)에도 증명은 되살리지 않는다.
+    3. 소비·커밋 결과를 알 수 없는 경우: 소비 단계의 Redis 장애·시간 초과(503 `AUTH_STATE_UNAVAILABLE`, 스크립트가 실행됐을 수 있다), DB 커밋 결과 불명(500), 응답 유실. 계정이 이미 만들어졌을 수도 있다.
+  - FE 처리: 같은 오류 코드가 1단계와 2단계 양쪽에서 나올 수 있어 응답만으로 증명 상태를 구분할 수 없다. 400 `INVALID_INPUT`·`TERMS_*`와 409는 사용자가 고쳐 다시 보내게 할 수 있지만, 다시 보낸 결과가 `SIGNUP_TOKEN_INVALID`이면 제공자 로그인부터 다시 한다. 503·500·네트워크 오류는 **자동으로 다시 보내지 않고** 제공자 로그인부터 다시 하게 한다(계정이 만들어졌으면 그 로그인이 `SUCCESS`다).
+  - 활성화: 제공자가 모두 꺼져 있으면 503 `OAUTH_UNAVAILABLE`(증명 저장소를 읽지 않는다). 증명의 제공자만 꺼져 있으면 증명을 소비하지 않고 503 `OAUTH_UNAVAILABLE`. 따라서 `OAUTH_*_ENABLED=false` 되돌리기는 남은 증명(최대 10분)의 가입도 막는다.
 - 콜백 응답은 `Cache-Control: no-store`, `Referrer-Policy: no-referrer`. 앱 로그에는 제공자 이름과 고정 사유·예외 종류만 남긴다. Caddy 접근 로그는 query를 지운다(`deploy/Caddyfile`).
 
 ### 접근 로그·프록시 (필수 조건)
@@ -62,7 +75,7 @@ SCRUM-52의 OAuth 콜백 검증을 위해 A-7·A-8을 SCRUM-27과 독립으로 �
 | `OAUTH_GOOGLE_ENABLED`, `OAUTH_GOOGLE_CLIENT_ID`, `OAUTH_GOOGLE_CLIENT_SECRET` | 기본 `false`·빈 값 |
 | `OAUTH_NAVER_ENABLED`, `OAUTH_NAVER_CLIENT_ID`, `OAUTH_NAVER_CLIENT_SECRET` | 기본 `false`·빈 값 |
 
-꺼진 제공자의 A-7·A-8은 503 `OAUTH_UNAVAILABLE`이다. 켰는데 값이 없거나 URL이 규칙에 맞지 않으면 기동을 거부한다. secret은 호스트의 `prod.env`에만 넣는다(커밋·대화·Jira·Notion 금지).
+꺼진 제공자의 A-7·A-8과 그 제공자의 증명으로 하는 A-9는 503 `OAUTH_UNAVAILABLE`이다. 켰는데 값이 없거나 URL이 규칙에 맞지 않으면 기동을 거부한다. secret은 호스트의 `prod.env`에만 넣는다(커밋·대화·Jira·Notion 금지).
 
 로컬 FE 개발 프록시를 쓰면 두 URL 모두 FE origin(예: `http://localhost:5173`)을 기준으로 하고 `AUTH_COOKIE_SECURE=false`다.
 
@@ -70,7 +83,7 @@ SCRUM-52의 OAuth 콜백 검증을 위해 A-7·A-8을 SCRUM-27과 독립으로 �
 
 **대기 중:** FE 콜백 화면 경로(미정, FE에 없음)와 실제 제공자 계정 시험(미실행). 둘 다 끝나기 전에는 운영에서 켜지 않는다.
 
-1. FE 콜백 화면 경로를 정하고 배포한다(상태 5개 처리, `SUCCESS`면 A-5).
+1. FE 콜백 화면 경로를 정하고 배포한다(상태 5개 처리, `SUCCESS`면 A-5, `NEED_PROFILE`이면 가입 화면 → A-9 → 로그인 화면).
 2. 콘솔에 redirect URI를 글자 그대로 등록한다: `https://api.agrimate.site/api/v1/auth/oauth2/google/callback`, `.../naver/callback`. 개발 중 상태의 앱은 등록한 테스터만 로그인할 수 있다.
 3. 호스트 `prod.env`에 위 값을 넣고 app 컨테이너를 다시 만든다.
 4. 제공자별로 시작 → 콜백 → 상태를 확인하고(§3의 확인 항목 포함), 앱·프록시 로그와 FE URL에 code·state·토큰이 없는지 본다.
@@ -88,6 +101,7 @@ SCRUM-52의 OAuth 콜백 검증을 위해 A-7·A-8을 SCRUM-27과 독립으로 �
 
 **아직 막힌 것**
 
-- 신규 가입은 끝까지 갈 수 없다. Google 신규는 `NEED_PROFILE`까지(A-9 HTTP 없음), 네이버 신규는 항상 `NEED_EMAIL_VERIFICATION`(A-13·A-14 없음, 대기 상태 저장도 없음). 기존 소셜 연결이 없으면 `SUCCESS`도 나올 수 없다.
-- A-9를 만들 때: 가입 증명 쿠키는 이름이 위와 같고 값만으로 쓰는 bearer다. Origin·JSON 검사를 붙이고 성공 시 쿠키를 지운다.
+- Google 신규(검증 이메일)는 `NEED_PROFILE` → A-9 → 다시 로그인 `SUCCESS`까지 로컬 가짜 제공자로 확인했다(`OAuthCallbackIntegrationTest`). 네이버 신규는 항상 `NEED_EMAIL_VERIFICATION`이라 아직 가입할 수 없다(A-13·A-14 없음, 대기 상태 저장도 없음).
+- A-9 요청 제한은 두지 않았다. 유효한 일회용 증명 없이는 DB에 쓰지 않으며, 증명은 A-7 요청 제한을 거친 콜백에서만 나온다.
+- FE 가입 화면과 A-9 호출은 FE 범위이고 아직 없다.
 - SCRUM-52의 배포 환경 확인(콘솔 등록, 실제 로그인)은 하지 않았다.

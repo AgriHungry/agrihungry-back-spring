@@ -5,9 +5,13 @@ import com.agrihungry.auth.service.AuthService.TokenIssue;
 import com.agrihungry.auth.service.OAuthLoginService;
 import com.agrihungry.auth.service.OAuthLoginService.Callback;
 import com.agrihungry.auth.service.OAuthLoginService.Start;
+import com.agrihungry.member.domain.Member;
 import com.agrihungry.member.domain.SocialProvider;
+import com.agrihungry.member.dto.SignupResponse;
+import com.agrihungry.member.dto.SocialSignupRequest;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
 import java.net.URI;
 import java.util.Arrays;
 import java.util.List;
@@ -15,14 +19,20 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.util.UriComponentsBuilder;
 
-/** A-7 소셜 로그인 시작, A-8 콜백. 콜백의 FE 이동 주소는 설정값 하나이고 query에는 {@code status}만 넣는다. 토큰·가입 증명은 쿠키로만 보낸다. */
+/**
+ * A-7 소셜 로그인 시작, A-8 콜백, A-9 소셜 최초 가입. 콜백의 FE 이동 주소는 설정값 하나이고 query에는 {@code status}만 넣는다. 토큰·가입 증명은 쿠키로만
+ * 보낸다.
+ */
 @RestController
 @RequestMapping("/api/v1/auth/oauth2")
 @RequiredArgsConstructor
@@ -70,6 +80,25 @@ public class OAuthController {
                             .toString());
         }
         return response.build();
+    }
+
+    /**
+     * A-9 소셜 최초 가입. 증명은 A-8이 심은 HttpOnly 쿠키에서만 읽고(없거나 같은 이름이 여럿이면 {@code SIGNUP_TOKEN_INVALID}), Origin은
+     * {@code CredentialedRequestFilter}가 먼저 확인한다. 성공하면 201과 A-3과 같은 본문·Location을 주고 증명 쿠키를 지운다. 토큰·세션은 주지 않으며 FE는
+     * 로그인 화면으로 이동한다.
+     *
+     * <p>쿠키는 201일 때만 지운다. 오류는 공통 ProblemDetail이고 쿠키를 건드리지 않는다. 없음·중복·사용된 증명으로 거부할 때 지우면 같은 브라우저의 다른 로그인
+     * 흐름이 새로 받은 증명까지 지울 수 있기 때문이다.
+     */
+    @PostMapping(value = "/signup", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<SignupResponse> signUp(
+            @Valid @RequestBody SocialSignupRequest request, HttpServletRequest http) {
+        Member member =
+                oauth.signUp(singleCookie(http, cookies.signupProofName()), request.nickname(), request.agreements());
+        return ResponseEntity.created(URI.create("/api/v1/members/" + member.getId()))
+                .header(HttpHeaders.SET_COOKIE, cookies.clearSignupProof().toString())
+                .cacheControl(CacheControl.noStore())
+                .body(SignupResponse.from(member));
     }
 
     /** 콜백 URL에는 인가 코드가 있으므로 응답 저장과 Referer 전달을 막는다. */
