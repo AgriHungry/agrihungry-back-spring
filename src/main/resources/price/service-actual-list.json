@@ -1,8 +1,8 @@
 {
   "list_version": "service-actual-v1",
   "effective_date": "2026-12-05",
-  "approval_status": "pending",
-  "evidence": "agrihungry-ml docs/scrum69-actual-catalog-handoff.md 2·3장 (origin/docs/SCRUM-69-actual-catalog 39f99ff)",
+  "approval_status": "approved",
+  "evidence": "agrihungry-ml docs/scrum69-actual-catalog-handoff.md 2·3장 (origin/docs/SCRUM-69-actual-catalog 39f99ff); BE 승인: 고경민 2026-12-05",
   "items": [
     {"ref": "onion", "item_id": 101, "category_code": "200", "product_code": "245", "variety_code": "00", "grade_code": "04", "unit": "1kg"},
     {"ref": "apple", "item_id": 102, "category_code": "400", "product_code": "411", "variety_code": "05", "grade_code": "04", "unit": "10개"}

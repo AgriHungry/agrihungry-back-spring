@@ -2,7 +2,7 @@
 
 > **상태: 검토용 부분 구현.** 이 문서는 Jira 완료·구현 전체의 교차 승인을 뜻하지 않는다. SCRUM-65(BE·ML 데이터 계약 하위 작업)는 Jira `완료`, 상위 SCRUM-40과
 > SCRUM-41은 `해야 할 일`이었다(2026-12-02 확인 시점, 이후 다시 확인하지 않음). 2026-12-05 SCRUM-41 작업에서 **1단계 카탈로그 초기 데이터, 버전 관리 제공 목록과 그
-> 구현, `prod` 프로필의 명시적 켜기 조건**을 더했다. **제공 목록은 BE 승인 대기(`approval_status=pending`)라 `prod`에서 켤 수 없고**, 서비스 적재 경로·`collectedAt` 근거 저장·운영 설정 반영과 리허설은 **미완료**이며 저장소의 어떤
+> 구현, `prod` 프로필의 명시적 켜기 조건**을 더했다. **제공 목록은 2026-12-05 BE 담당(고경민)이 승인했다(`approval_status=approved`).** 서비스 적재 경로·`collectedAt` 근거 저장·운영 적재·운영 설정 반영과 리허설은 **미완료**이며 저장소의 어떤
 > 설정도 API를 켜지 않는다. 가격 스키마(`V202612011700__create_price.sql`)의 이름·세부와 3.1장의 선택에는 BE 제안이 남아 있다. 이 문서는 구현이 따른 근거, 근거가 없어 고른
 > **임시 선택(BE 제안)**, 그리고 **막힌 동작**을 나눠 적는다. I-4 예측 조회는 SCRUM-46에서 추가했고 **8장**에 따로 적는다(1~7장은 I-0~I-3 기준이며, 꺼짐 동작은 I-4도 같다).
 
@@ -21,7 +21,7 @@ I-0~I-4는 **기본으로 꺼져 있다**. 켜는 곳은 두 가지뿐이다: `l
 | --- | --- | --- |
 | 꺼짐(기본) | `app.price.read-api.enabled` 없음 또는 `false`(`application.yml`에 `false`로 명시) | 다섯 경로(I-0~I-4) 모두 파라미터·DB를 보지 않고 **503 `PRICE_API_UNAVAILABLE`** ProblemDetail(`PriceReadApiDisabledController`, OpenAPI 문서에서 숨김). `PriceController`·`PriceQueryService`·제공 목록 빈은 **만들어지지 않는다** |
 | 켜짐(개발·테스트) | `enabled=true` + `local` 또는 `test` 프로필(`prod` 없음) + `data-origin`=`kamis`\|`synthetic`(0.3). `availability.source`는 `config`(기본) 또는 `service-list`(6장) | 1~3장의 부분 구현이 동작한다. I-4는 `prediction-interval`도 있어야 하고, 없으면 I-4만 같은 503(**잠정, ML 확정 대기**, 8.1) |
-| 켜짐(운영) | `prod` 프로필 + `enabled=true` + `availability.source=service-list` + `data-origin=kamis` + `app.price.read-api.availability.regions.*` 키 없음 + `prediction-interval` 없음·`false` + 제공 목록의 `approval_status=approved`(6.4) | 저장소의 제공 목록으로 I-0~I-3이 동작한다. I-4는 항상 503이다. 저장소의 목록은 지금 `pending`이라 **이 커밋의 `prod`는 켤 수 없다**. 조건을 갖추는 것이 운영 활성화 승인은 아니다(0.1) |
+| 켜짐(운영) | `prod` 프로필 + `enabled=true` + `availability.source=service-list` + `data-origin=kamis` + `app.price.read-api.availability.regions.*` 키 없음 + `prediction-interval` 없음·`false` + 제공 목록의 `approval_status=approved`(6.4) | 저장소의 제공 목록으로 I-0~I-3이 동작한다. I-4는 항상 503이다. 저장소의 목록은 `approved`다(2026-12-05 승인). 조건을 갖추는 것이 운영 활성화 승인은 아니다(0.1) |
 | 기동 실패 | `true`인데 `prod`·`local`·`test`가 모두 없음 / `prod`에서 위 조건 중 하나라도 어긋남(출처 미지정·`config`, `synthetic`, 설정 주입 목록 키가 값이 비어 있어도 있음, `prediction-interval` 지정, 목록이 `approved`가 아님) / `enabled`가 `true`·`false`가 아님 / 켜면서 `data-origin`이 없거나 `kamis`·`synthetic`이 아님 / `availability.source`가 `config`·`service-list`가 아님 / `service-list`인데 목록 형식 오류 또는 DB 카탈로그 불일치(6.4) | `IllegalStateException`으로 기동을 막는다(환경 변수에도 같다. 표기는 아래) |
 
 - **환경 변수 표기(`PriceReadApiGateTest`가 확인):** `-`를 없앤 `APP_PRICE_READAPI_…`와 밑줄로 바꾼 `APP_PRICE_READ_API_…`(예: `APP_PRICE_READ_API_ENABLED`, `…_DATA_ORIGIN`, `…_PREDICTION_INTERVAL`) 둘 다 켜기·자료 출처·간격 라벨 설정으로 읽힌다. 설정 주입 목록의 지역 키는 다르다: `config` 목록은 `APP_PRICE_READAPI_AVAILABILITY_REGIONS_<코드>`로는 만들어지지만 `APP_PRICE_READ_API_AVAILABILITY_REGIONS_<코드>`만으로는 키가 생기지 않는다. `prod`의 "목록 키 없음" 검사는 **두 표기 모두 거부**한다. 새로 쓸 때는 `APP_PRICE_READAPI_…`를 쓴다.
@@ -35,7 +35,7 @@ I-0~I-4는 **기본으로 꺼져 있다**. 켜는 곳은 두 가지뿐이다: `l
 | # | 항목 | 상태 |
 | --- | --- | --- |
 | 1 | BE 버전 관리 제공 목록과 그 구현, 카탈로그 초기 데이터 | **구현됨**(6.4, `docs/db/price.md` §3.3). ML이 읽는 파일도 같다 |
-| 2 | 목록(`service-actual-v1`, 1단계 10조합, 적용일 2026-12-05)의 BE 담당(고경민) 승인 | **BE 승인 대기**(파일 `approval_status=pending`, `prod` 기동 거부) |
+| 2 | 목록(`service-actual-v1`, 1단계 10조합, 적용일 2026-12-05)의 BE 담당(고경민) 승인 | **승인됨**(2026-12-05 고경민, 파일 `approval_status=approved`) |
 | 3 | `prod` 프로필의 켜기 조건 | **구현됨**(0장 표). 어떤 설정 파일도 켜지 않음 |
 | 4 | 서비스 적재 경로·쓰기 계정·지속 수집 | **없음.** SCRUM-72 적재기는 `local`·`test` 검증용이며 `prod`에서 켤 수 없다. 켜도 실측 행이 없으면 I-2·I-3은 빈 응답이다 |
 | 5 | `collectedAt` 근거의 저장(B1), 3.1장 선택(P1~P12)의 팀 확인 | **미완료** |
@@ -48,7 +48,7 @@ I-0~I-4는 **기본으로 꺼져 있다**. 켜는 곳은 두 가지뿐이다: `l
 | 주제 | 결정 | 이 저장소의 상태 |
 | --- | --- | --- |
 | itemId | D17 `BE·ML 공통 숫자형 itemId와 카탈로그`: BE `price_item`이 ID 원본, 원천 코드 조합은 유일 키 `(category_code, product_code, variety_code, grade_code, unit)`에 대조(2026-12-05 전달) | 1단계 품목 101·102를 마이그레이션이 넣는다. 게시글은 설정으로 고를 때만 같은 ID를 쓴다(7장, `local`·`test`만) |
-| 제공 조합 목록 | `SCRUM-40·41 · 지역별 품목 제공과 I-1 조회`: 승인된 지역–품목 조합을 BE가 버전 관리하는 초기 데이터로 관리하고 ML이 같은 목록을 읽는다 | `src/main/resources/price/service-actual-list.json`과 읽는 구현(6.4). 목록의 **BE 승인 대기** |
+| 제공 조합 목록 | `SCRUM-40·41 · 지역별 품목 제공과 I-1 조회`: 승인된 지역–품목 조합을 BE가 버전 관리하는 초기 데이터로 관리하고 ML이 같은 목록을 읽는다 | `src/main/resources/price/service-actual-list.json`과 읽는 구현(6.4). 목록은 **2026-12-05 BE 승인** |
 | 실제 매핑·목록 선정 | ML 권고(2026-12-05): 1단계 양파·사과 후지 × 5지역 | 1단계 값만 반영. 2단계(배추·무)는 범위 밖이며 ID 103·104를 예약만 한다 |
 | 수집 manifest | ML이 발급한다(2026-12-03 전달) | 수집 실행 기록·`collectedAt` 근거를 BE가 읽을 저장은 **미완료**(B1) |
 | 실측 정정 | 근거 검토 이영후(SCRUM-71), 승인 고경민(SCRUM-45)(2026-12-03 전달) | 서비스 적재기·정정 경로 구현 **없음**(`docs/db/price.md` §5.5) |
@@ -120,7 +120,7 @@ I-0~I-4는 **기본으로 꺼져 있다**. 켜는 곳은 두 가지뿐이다: `l
 | --- | --- | --- | --- | --- |
 | B1 | I-2·I-3 `collectedAt` = 최신 수집 시각 | 수집 시각 근거를 저장하는 곳이 없다. 수집 manifest는 ML 발급으로 결정됐지만(0.2) 수집 실행 기록 테이블이 없고(price.md §8 #5, ML R3), 실측 행의 `created_at`·`updated_at`은 정정(W3) 때 바뀌는 행 시각이라 수집 시각이 아니다 | 항상 `collectedAt:null`(명세의 "최신 수집 시각이 없으면 null") | `collectedAt` 근거(수집 실행 기록 또는 행 단위 수집 시각)의 정의·저장·적재 |
 | B2 | 합집합 itemId와 게시글 태그 정합 | 게시글 태그(P-1·P-4)의 **기본** 출처는 `app.community.items`다. 선택형 어댑터(7장)는 `local`·`test`에서만 켤 수 있고, 기존 게시글의 ID 이전은 하지 않았다 | 기본 설정: 게시글 태그와의 일치는 보장되지 않음. `app.community.item-source=price-catalog`(7장): I-1 합집합과 같은 품목(잠정) | 기존 `post.item_id` 대조·이전, 운영 전환 결정 |
-| B3 | 운영 조합 목록 | **목록과 읽는 구현은 있다**(6.4, `service-actual-v1`, 1단계 10조합). BE 승인 대기이며 2단계(배추·무)는 없다 | `service-list`: 1단계 10조합. `config`(기본)에 목록을 주지 않으면 제공 조합 없음(I-3 `ITEM_NOT_AVAILABLE_IN_REGION`, I-1 `[]`) | BE 승인(`approval_status=approved`로 바꾸는 커밋). 2단계는 ML 진입 조건 확인과 별도 승인 |
+| B3 | 운영 조합 목록 | **목록과 읽는 구현은 있다**(6.4, `service-actual-v1`, 1단계 10조합). 2026-12-05 BE 승인. 2단계(배추·무)는 없다 | `service-list`: 1단계 10조합. `config`(기본)에 목록을 주지 않으면 제공 조합 없음(I-3 `ITEM_NOT_AVAILABLE_IN_REGION`, I-1 `[]`) | 2단계는 ML 진입 조건 확인과 별도 승인 |
 | B4 | `CLOSED`·`NO_TRADE` 상태 | D19: 근거 없이 만들지 않음. 저장소 CHECK도 거부 | 나오지 않음 | 휴장·미거래 판정 근거가 생기고 스키마가 바뀌어야 함 |
 | B5 | 실제 데이터로 검증 | 카탈로그는 1단계 행만 있고 **실측 데이터가 없다**(서비스 적재 경로 없음) | 서비스 실측 없음. 고정 소매 표본의 일회용 DB 인수 재현만 별도로 있음(docs/verification/SCRUM-77-frozen-retail-price-acceptance.md) | 서비스 적재기와 실제 적재, 그 자료로의 리허설 |
 
@@ -137,10 +137,10 @@ I-0~I-4는 **기본으로 꺼져 있다**. 켜는 곳은 두 가지뿐이다: `l
 | `price/controller/PriceRequestParserTest` | 불필요 | 필수·형식·`from>to`·4년 한도·필드별 오류 |
 | `price/service/PriceQueryServiceTest` | 불필요 | 오류 우선순위, `ITEM_NOT_AVAILABLE_IN_REGION` 경로, 지원하지만 관측 없음 vs 미지원, I-1 합집합(중복 제거·정렬·빈 경우), latest MISSING이면 비교 없음, 이력 없는 I-2, `collectedAt` null |
 | `price/service/ConfiguredRegionItemAvailabilityTest` | 불필요 | 기본 빈 목록 무제공, 지역별로 다른 목록, 미설정·비활성 지역·비활성 품목·카탈로그에 없는 itemId 무시, 중복 itemId, 설정 키 바인딩 |
-| `price/config/PriceReadApiGateTest` | 불필요 | 기본·`false`면 조회 빈·제공 목록 빈 없음, `local`·`test`의 두 출처, `prod`는 `service-list`+`kamis`+설정 주입 목록 없음+간격 라벨 없음+`approved` 목록(테스트용 주입)만 허용(환경 변수 두 표기 포함), `local`·`test`는 `pending` 허용, 그 밖의 프로필·모호한 값·알 수 없는 출처는 기동 실패, 배포 설정이 켜지 않음 |
-| `price/service/ServiceItemListTest`·`ServiceListRegionItemAvailabilityTest` | 불필요 | 목록 파일의 값·10조합·`pending` 고정, 중복·형식 오류(승인 상태 값 포함) 거부, DB 카탈로그 불일치 시 실패, 6장 제공 동작 |
+| `price/config/PriceReadApiGateTest` | 불필요 | 기본·`false`면 조회 빈·제공 목록 빈 없음, `local`·`test`의 두 출처, `prod`는 `service-list`+`kamis`+설정 주입 목록 없음+간격 라벨 없음+`approved` 목록(저장소 파일)만 허용(환경 변수 두 표기 포함), `prod`는 테스트용 `pending` 목록 거부, `local`·`test`는 `pending` 허용, 그 밖의 프로필·모호한 값·알 수 없는 출처는 기동 실패, 배포 설정이 켜지 않음 |
+| `price/service/ServiceItemListTest`·`ServiceListRegionItemAvailabilityTest` | 불필요 | 목록 파일의 값·10조합·`approved` 고정, 중복·형식 오류(승인 상태 값 포함) 거부, DB 카탈로그 불일치 시 실패, 6장 제공 동작 |
 | `price/ServiceCatalogMigrationTest` | **필요** | 같은 지역코드·품목 코드·ID가 이미 있으면 초기 데이터 마이그레이션이 실패하고 기존 행 불변, `repair` 뒤 재적용, ID 없이 넣은 행은 1000부터 |
-| `price/PriceServiceListIntegrationTest` | **필요** | `prod`(+`test`) 프로필·`service-list`·테스트용 `approved` 목록 전체 앱: 초기 카탈로그의 정확한 값·ID, 합성 실측으로 I-0~I-3, 목록 밖 404, I-4 503, 게시글 품목은 설정 카탈로그 |
+| `price/PriceServiceListIntegrationTest` | **필요** | `prod`(+`test`) 프로필·`service-list`·저장소의 `approved` 목록 전체 앱: 초기 카탈로그의 정확한 값·ID, 합성 실측으로 I-0~I-3, 목록 밖 404, I-4 503, 게시글 품목은 설정 카탈로그 |
 | `price/controller/PriceReadApiDisabledWebMvcTest` | 불필요 | 기본·명시적 `false`에서 다섯 경로(정상·누락·형식 오류 파라미터 모두) 503 `PRICE_API_UNAVAILABLE`, 서비스 호출 없음 |
 | `price/controller/PriceControllerWebMvcTest` | 불필요 | (명시적 `true`) 경로·ProblemDetail·JSON 모양, `region` 생략 시 합집합 위임(문자열 regionCode, 정수 가격, null 키 존재), 꺼짐 컨트롤러 미등록 |
 | `price/PriceApiDefaultOffIntegrationTest` | **필요** | 스위치 없는 전체 앱·보안 체인에서 다섯 경로 503, 지역 행이 있어도 노출 없음 |
@@ -207,6 +207,7 @@ PR #16 브랜치(기준 `11ebe5c`)에 origin/dev `497c52e`(SCRUM-64·SCRUM-37 �
 | `config`에 설정 없음(기본) | **아무 조합도 제공하지 않는다** |
 
 - I-0은 제공 목록이 아니라 **활성 지역**을 반환한다.
+- 강릉의 공식 코드가 없는 시장(`C-유통`, `UNKNOWN`) 값은 지역 대표값 산출에 포함되며 "코드 미확인"으로 둔다(2026-12-05 고경민 승인). 조회는 저장된 대표값을 그대로 읽는다(`docs/db/price.md` §4).
 - `collectedAt`은 확인된 수집 시각 출처가 없으므로 계속 `null`이다. `created_at`·`updated_at`·`collection_ref`로 대체하지 않는다.
 - 계절·공백기라는 이유로 `active`를 끄거나 목록에서 빼면 과거 실측까지 404가 된다(ML 인계 5장 권고: 그렇게 하지 않음).
 
@@ -225,13 +226,13 @@ app.price.read-api.availability.regions:
 
 ### 6.3 남은 결정·작업
 
-1. 목록 `service-actual-v1`의 BE 승인(0.1). 승인되면 별도 커밋으로 파일의 `approval_status`를 `approved`로 바꾸고 `ServiceItemListTest`의 `pending` 고정과 이 문서를 함께 고친다.
+1. ~~목록 `service-actual-v1`의 BE 승인~~ → 2026-12-05 승인(0.1). 운영 적재·운영 설정 반영·리허설은 미완료다.
 2. 2단계(배추·무) 진입 조건 확인과 별도 승인. ID 103·104는 예약만 했다.
 3. 수집 시각(`collectedAt`) 근거의 정의·저장(B1).
 4. 서비스 적재 경로와 `calc_rule_version`, 정정 경로(SCRUM-71·45).
 5. 게시글 `app.community.items`의 이전 시점(B2)과 FE의 `ITEM_NOT_AVAILABLE_IN_REGION` 처리.
 
-### 6.4 서비스 제공 목록 파일 (**BE 승인 대기**)
+### 6.4 서비스 제공 목록 파일 (**2026-12-05 BE 승인**)
 
 `src/main/resources/price/service-actual-list.json`. 앱은 클래스패스에서 읽고 ML은 저장소의 같은 파일을 읽는다. 경로는 설정으로 바꾸지 않는다(목록 변경 = 커밋 + 배포).
 
@@ -241,7 +242,7 @@ app.price.read-api.availability.regions:
 | --- | --- |
 | `list_version` | 목록 버전. 조합·값이 바뀌면 올린다 |
 | `effective_date` | 적용일(KST). 기록 값이며 앱은 이 날짜로 켜고 끄지 않는다 |
-| `approval_status` | `pending` 또는 `approved`(그 밖의 값·대소문자 다름은 형식 오류). `prod`는 `approved`만 켤 수 있고 아니면 목록 버전·상태를 알리며 기동 실패. `local`·`test`는 둘 다 읽는다. 지금 파일은 `pending` |
+| `approval_status` | `pending` 또는 `approved`(그 밖의 값·대소문자 다름은 형식 오류). `prod`는 `approved`만 켤 수 있고 아니면 목록 버전·상태를 알리며 기동 실패. `local`·`test`는 둘 다 읽는다. 지금 파일은 `approved`(2026-12-05 고경민 승인, `evidence`에 기록) |
 | `evidence` | 검증 근거(사람용) |
 | `items[]` | `ref`(참조 이름, ID 아님), `item_id`(`price_item.id`), `category_code`, `product_code`, `variety_code`, `grade_code`, `unit` |
 | `combinations[]` | `source_region_code`, `item_id`, `active`(`false`면 제공하지 않음) |
@@ -249,7 +250,7 @@ app.price.read-api.availability.regions:
 - **읽기 규칙:** 필드는 정확히 위 집합이어야 한다. 모르는·빠진·중복 키, 타입 불일치, 앞뒤 공백, 빈 목록, 중복 `item_id`·`ref`·원천 값, 중복 조합, `items`에 없는 `item_id`, 조합이 없는 품목, 정해지지 않은 `approval_status`는 모두 기동 실패다.
 - **DB 대조(기동 시):** 각 `item_id`의 원천 다섯 값이 `price_item`과 정확히(대소문자·공백·앞자리 0 포함) 같아야 하고, 모든 `source_region_code`가 `price_region`에 있어야 한다. 아니면 기동 실패. 품목·지역 **이름**과 `active` 플래그는 대조하지 않는다(`active`는 요청마다 읽는다). 기동 뒤의 DB 변경은 다시 대조하지 않는다.
 
-**ML 대응표 (`service-actual-v1`, 적용일 2026-12-05, BE 승인 대기)**
+**ML 대응표 (`service-actual-v1`, 적용일 2026-12-05, 2026-12-05 BE 승인)**
 
 | 참조 이름(ID 아님) | `itemId` | 원천 `category/product/variety/grade`, `unit` | 이름 | 단계 |
 | --- | --- | --- | --- | --- |

@@ -138,7 +138,7 @@ app:
     read-api:
       # 가격 조회 API(I-0~I-4). 기본 꺼짐(503 PRICE_API_UNAVAILABLE). true는 local·test 프로필, 또는 prod 프로필에서 availability.source=service-list
       # + data-origin=kamis + availability.regions.* 없음 + prediction-interval 없음 + 목록 approval_status=approved일 때만 허용한다(아니면 기동 실패).
-      # 저장소의 목록은 pending이라 지금은 prod에서 켤 수 없다. 켜도 계약 공백은 풀리지 않는다. docs/price/price-read-api.md 0장.
+      # 저장소의 목록은 approved(2026-12-05 BE 승인)지만 어떤 설정 파일도 켜지 않는다. 켜도 계약 공백은 풀리지 않는다. docs/price/price-read-api.md 0장.
       # availability.source: config(기본, 설정 주입 허용 목록, 개발·테스트용) | service-list(price/service-actual-list.json).
       # 켜려면 data-origin(kamis|synthetic, 적재한 자료의 출처 선언 = 응답 source)도 함께 줘야 한다. 기본값은 두지 않는다.
       # I-4 예측 조회는 prediction-interval(노출할 price_prediction_result.prediction_interval 라벨 하나, 잠정·ML 확정 대기)도 줘야 동작한다.

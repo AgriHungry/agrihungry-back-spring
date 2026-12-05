@@ -7,7 +7,6 @@ import com.agrihungry.price.ServiceCatalogFixture;
 import com.agrihungry.price.config.PriceReadApiGate;
 import com.agrihungry.price.repository.PriceCatalogJdbcRepository;
 import com.agrihungry.price.service.ConfiguredRegionItemAvailability;
-import com.agrihungry.price.service.ServiceItemList;
 import com.agrihungry.price.service.ServiceListRegionItemAvailability;
 import java.io.IOException;
 import java.util.List;
@@ -132,10 +131,9 @@ class ItemSourceSelectionTest {
             PriceReadApiGate.DATA_ORIGIN_PROPERTY + "=kamis",
             PriceReadApiGate.AVAILABILITY_SOURCE_PROPERTY + "=service-list"
         };
-        ApplicationContextRunner approved = runner.withBean(ServiceItemList.class, ServiceCatalogFixture::approvedList);
-        approved.withPropertyValues(production)
+        runner.withPropertyValues(production)
                 .run(context -> assertThat(context.getBean(ItemCatalog.class)).isInstanceOf(ConfigItemCatalog.class));
-        approved.withPropertyValues(production)
+        runner.withPropertyValues(production)
                 .withPropertyValues(PRICE)
                 .run(context -> assertThat(context)
                         .getFailure()

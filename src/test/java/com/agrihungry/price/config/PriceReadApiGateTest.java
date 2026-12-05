@@ -135,8 +135,7 @@ class PriceReadApiGateTest {
     @ValueSource(strings = {"prod", "prod,staging"})
     @DisplayName("prod는 service-list + kamis + 설정 주입 목록 없음일 때 켜지고 서비스 목록 구현 하나가 등록된다")
     void productionEnabled(String profiles) {
-        approved()
-                .withPropertyValues("spring.profiles.active=" + profiles, ON, SERVICE_LIST, KAMIS)
+        runner.withPropertyValues("spring.profiles.active=" + profiles, ON, SERVICE_LIST, KAMIS)
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     assertThat(context).hasSingleBean(PriceController.class);
@@ -150,16 +149,18 @@ class PriceReadApiGateTest {
                 });
     }
 
-    /** 저장소의 목록은 {@code pending}이므로 {@code prod}가 켜지는 경로는 테스트용 승인 목록을 넣어 본다. */
-    private ApplicationContextRunner approved() {
-        return runner.withBean(ServiceItemList.class, ServiceCatalogFixture::approvedList);
+    /** 저장소의 목록은 {@code approved}이므로 {@code prod}의 거부 경로는 테스트용 승인 대기 목록을 넣어 본다. */
+    private ApplicationContextRunner pending() {
+        return runner.withBean(
+                ServiceItemList.class, () -> ServiceCatalogFixture.withStatus(ServiceItemList.ApprovalStatus.PENDING));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"prod", "prod,local", "test,prod"})
-    @DisplayName("prod는 저장소의 pending 목록으로 켤 수 없고 메시지에 목록 버전과 상태가 있다")
+    @DisplayName("prod는 pending 목록으로 켤 수 없고 메시지에 목록 버전과 상태가 있다")
     void productionRefusesPendingList(String profiles) {
-        runner.withPropertyValues("spring.profiles.active=" + profiles, ON, SERVICE_LIST, KAMIS)
+        pending()
+                .withPropertyValues("spring.profiles.active=" + profiles, ON, SERVICE_LIST, KAMIS)
                 .run(context -> {
                     assertThat(context).hasFailed();
                     assertThat(context.getStartupFailure())
@@ -175,9 +176,7 @@ class PriceReadApiGateTest {
     @ValueSource(strings = {"test", "local"})
     @DisplayName("local·test는 pending 목록으로도 service-list를 켠다")
     void developmentAcceptsPendingList(String profile) {
-        runner.withBean(
-                        ServiceItemList.class,
-                        () -> ServiceCatalogFixture.withStatus(ServiceItemList.ApprovalStatus.PENDING))
+        pending()
                 .withPropertyValues("spring.profiles.active=" + profile, ON, SERVICE_LIST, KAMIS)
                 .run(context -> assertThat(context.getBean(RegionItemAvailability.class))
                         .isInstanceOf(ServiceListRegionItemAvailability.class));
@@ -193,7 +192,7 @@ class PriceReadApiGateTest {
     @DisplayName("prod는 승인 목록이어도 I-4 간격 라벨을 주면(환경 변수 두 표기 포함) 기동 실패")
     void productionRefusesPredictionInterval(String key) {
         ApplicationContextRunner production =
-                approved().withPropertyValues("spring.profiles.active=prod", ON, SERVICE_LIST, KAMIS);
+                runner.withPropertyValues("spring.profiles.active=prod", ON, SERVICE_LIST, KAMIS);
         ApplicationContextRunner labelled = key.startsWith("APP_")
                 ? environmentVariables(production, Map.of(key, "TEST_DAY"))
                 : production.withPropertyValues(key + "=TEST_DAY");
@@ -210,8 +209,7 @@ class PriceReadApiGateTest {
     @Test
     @DisplayName("prod에서 라벨 false는 미지정이라 기동하고 I-4는 503이다")
     void productionIntervalFalseIsUnset() {
-        approved()
-                .withPropertyValues(
+        runner.withPropertyValues(
                         "spring.profiles.active=prod",
                         ON,
                         SERVICE_LIST,
@@ -243,8 +241,7 @@ class PriceReadApiGateTest {
     @MethodSource("productionRefusals")
     @DisplayName("prod에서 조건이 하나라도 어긋나면 기동 실패")
     void productionRefused(String name, String[] properties, String message) {
-        approved()
-                .withPropertyValues("spring.profiles.active=prod")
+        runner.withPropertyValues("spring.profiles.active=prod")
                 .withPropertyValues(properties)
                 .run(context -> {
                     assertThat(context).hasFailed();
@@ -276,7 +273,7 @@ class PriceReadApiGateTest {
     @ValueSource(strings = {"APP_PRICE_READAPI", "APP_PRICE_READ_API"})
     @DisplayName("환경 변수로 준 설정 주입 목록은 두 표기 모두 prod에서 거부한다")
     void productionRefusesRegionsFromEnvironmentVariable(String prefix) {
-        environmentVariables(approved(), Map.of(prefix + "_AVAILABILITY_REGIONS_3211", "101"))
+        environmentVariables(runner, Map.of(prefix + "_AVAILABILITY_REGIONS_3211", "101"))
                 .withPropertyValues("spring.profiles.active=prod", ON, SERVICE_LIST, KAMIS)
                 .run(context -> {
                     assertThat(context).hasFailed();
@@ -315,7 +312,7 @@ class PriceReadApiGateTest {
     void environmentVariableSpellingsEnableProduction(String prefix) {
         String origin = prefix.equals("APP_PRICE_READAPI") ? "_DATAORIGIN" : "_DATA_ORIGIN";
         environmentVariables(
-                        approved(),
+                        runner,
                         Map.of(
                                 prefix + "_ENABLED", "true",
                                 prefix + origin, "kamis",
