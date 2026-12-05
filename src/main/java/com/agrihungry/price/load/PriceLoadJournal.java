@@ -32,11 +32,15 @@ class PriceLoadJournal {
 
     private final Path directory;
     private final String dataOrigin;
+    /** 운영 적재의 승인 날짜·식별자. 운영이 아니면 {@code null}이고 기록하지 않는다. */
+    private final String productionApproval;
+
     private final Clock clock;
 
-    PriceLoadJournal(Path directory, String dataOrigin, Clock clock) {
+    PriceLoadJournal(Path directory, String dataOrigin, String productionApproval, Clock clock) {
         this.directory = directory;
         this.dataOrigin = dataOrigin;
+        this.productionApproval = productionApproval;
         this.clock = clock;
     }
 
@@ -50,6 +54,9 @@ class PriceLoadJournal {
         entry.put("loadId", loadId);
         entry.put("kind", kind);
         entry.put("dataOrigin", dataOrigin);
+        if (productionApproval != null) {
+            entry.put("productionApproval", productionApproval);
+        }
         entry.put("startedAt", startedAt.toString());
         entry.put("declared", declared);
         if (!write(loadId + ".started.json", entry)) {

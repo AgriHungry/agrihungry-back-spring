@@ -12,8 +12,12 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties("app.price.load")
 public record PriceLoadProperties(String reportDir, Actuals actuals, Predictions predictions) {
 
-    /** @param snapshotDir ML {@code kamis-freeze-market} 출력 폴더 */
-    public record Actuals(String snapshotDir, String calcRuleVersion) {}
+    /**
+     * @param snapshotDir ML {@code kamis-freeze-market} 출력 폴더
+     * @param scope 적재 범위({@code all} 기본 | {@code service-list}). 값 검사와 해석은 {@link PriceLoadGate}가 한다. 여기에도 두는 이유는 범위만 지정해도
+     *     실측 입력으로 묶여 표본 폴더 누락이 기동 실패가 되게 하기 위함이다.
+     */
+    public record Actuals(String snapshotDir, String calcRuleVersion, String scope) {}
 
     /**
      * @param artifact ML {@code forecast-artifact}·{@code forecast-batch} 산출물 JSON

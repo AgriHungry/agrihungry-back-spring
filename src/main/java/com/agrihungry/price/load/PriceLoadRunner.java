@@ -4,6 +4,7 @@ import static com.agrihungry.price.load.PriceLoadException.require;
 
 import com.agrihungry.price.load.PriceLoadProperties.Actuals;
 import com.agrihungry.price.load.PriceLoadProperties.Predictions;
+import com.agrihungry.price.service.ServiceItemList;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
@@ -20,10 +21,18 @@ class PriceLoadRunner implements ApplicationRunner {
     private final ActualLoadService actuals;
     private final PredictionLoadService predictions;
 
-    PriceLoadRunner(PriceLoadProperties properties, ActualLoadService actuals, PredictionLoadService predictions) {
+    /** 실측 적재 범위가 제공 목록일 때의 목록. 전체 범위면 {@code null}. */
+    private final ServiceItemList actualScopeList;
+
+    PriceLoadRunner(
+            PriceLoadProperties properties,
+            ActualLoadService actuals,
+            PredictionLoadService predictions,
+            ServiceItemList actualScopeList) {
         this.properties = properties;
         this.actuals = actuals;
         this.predictions = predictions;
+        this.actualScopeList = actualScopeList;
     }
 
     @Override
@@ -31,7 +40,12 @@ class PriceLoadRunner implements ApplicationRunner {
         Actuals actual = properties.actuals();
         if (actual != null) {
             require(isSet(actual.snapshotDir()), "SNAPSHOT_DIR_NOT_SET");
-            actuals.load(Path.of(actual.snapshotDir()), actual.calcRuleVersion());
+            Path snapshot = Path.of(actual.snapshotDir());
+            if (actualScopeList == null) {
+                actuals.load(snapshot, actual.calcRuleVersion());
+            } else {
+                actuals.load(snapshot, actual.calcRuleVersion(), actualScopeList);
+            }
         }
         Predictions prediction = properties.predictions();
         if (prediction != null) {

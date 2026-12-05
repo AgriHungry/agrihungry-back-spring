@@ -29,7 +29,7 @@ class PriceLoadConfiguration {
             throw new IllegalStateException("app.price.load.report-dir가 필요합니다(적재 성공·거부·실패 기록 폴더).");
         }
         return new PriceLoadJournal(
-                Path.of(properties.reportDir()), gate.dataOrigin().source(), kst(clock));
+                Path.of(properties.reportDir()), gate.dataOrigin().source(), gate.productionApproval(), kst(clock));
     }
 
     @Bean
@@ -52,8 +52,11 @@ class PriceLoadConfiguration {
 
     @Bean
     PriceLoadRunner priceLoadRunner(
-            PriceLoadProperties properties, ActualLoadService actuals, PredictionLoadService predictions) {
-        return new PriceLoadRunner(properties, actuals, predictions);
+            PriceLoadProperties properties,
+            ActualLoadService actuals,
+            PredictionLoadService predictions,
+            PriceLoadGate gate) {
+        return new PriceLoadRunner(properties, actuals, predictions, gate.actualScopeList());
     }
 
     /** {@code DATETIME(6)}에 넣는 시각은 KST 벽시계이며 마이크로초까지다(price.md §2). */

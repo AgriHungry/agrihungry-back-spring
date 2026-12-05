@@ -6,16 +6,22 @@ import com.agrihungry.price.load.ActualSnapshotReader.Day;
 import com.agrihungry.price.load.ActualSnapshotReader.Market;
 import com.agrihungry.price.load.ActualSnapshotReader.Snapshot;
 import com.agrihungry.price.load.PriceCatalogResolver.Ids;
+import com.agrihungry.price.load.PriceLoadInputs.SeriesId;
 import com.agrihungry.price.load.PriceWriteJdbcRepository.ActualRow;
 import com.agrihungry.price.load.PriceWriteJdbcRepository.MarketRow;
+import com.agrihungry.price.service.ServiceItemList;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -28,6 +34,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  *   <li>{@code COLLECTION_FAILED} 행은 새 값으로 갱신한다.
  *   <li>입력에 없는 기존 행은 손대지 않는다.
  * </ul>
+ *
+ * <p>제공 목록 범위({@link #load(Path, String, ServiceItemList)})는 표본 전체를 같은 검사로 읽은 뒤 목록의 활성 조합(지역 코드 × 품목 원천 다섯 값)과 정확히 같은
+ * 계열만 쓴다. 그 밖의 계열은 카탈로그 조회도 시장 등록도 하지 않는다. 기록에는 건너뛴 계열·날짜의 <b>수</b>만 남긴다.
  */
 public class ActualLoadService {
 
@@ -50,9 +59,23 @@ public class ActualLoadService {
         this.clock = clock;
     }
 
+    /** 표본 전체를 적재한다. */
     public Result load(Path snapshotDir, String calcRuleVersion) {
+        return loadScoped(snapshotDir, calcRuleVersion, null);
+    }
+
+    /** 표본 중 제공 목록의 활성 조합에 있는 계열만 적재한다. 그런 계열이 하나도 없으면 {@code NO_SERVICE_LIST_SERIES}로 거부한다. */
+    public Result load(Path snapshotDir, String calcRuleVersion, ServiceItemList list) {
+        return loadScoped(snapshotDir, calcRuleVersion, Objects.requireNonNull(list));
+    }
+
+    private Result loadScoped(Path snapshotDir, String calcRuleVersion, ServiceItemList list) {
         Map<String, Object> declared = new LinkedHashMap<>();
         declared.put("calcRuleVersion", calcRuleVersion);
+        declared.put("scope", list == null ? PriceLoadGate.SCOPE_ALL : PriceLoadGate.SCOPE_SERVICE_LIST);
+        if (list != null) {
+            declared.put("listVersion", list.listVersion());
+        }
         return journal.record("actuals", declared, details -> {
             require(PriceLoadInputs.isLabel(calcRuleVersion, 40), "INVALID_CALC_RULE_VERSION");
             Snapshot snapshot = reader.read(snapshotDir);
@@ -60,7 +83,8 @@ public class ActualLoadService {
             details.put("marketRowsSha256", snapshot.rowsSha256());
             details.put("marketRows", snapshot.rows());
             details.put("days", snapshot.days().size());
-            Result result = transaction.execute(status -> write(snapshot, calcRuleVersion));
+            List<Day> days = list == null ? snapshot.days() : listed(snapshot.days(), list, details);
+            Result result = transaction.execute(status -> write(days, calcRuleVersion));
             details.put("inserted", result.inserted());
             details.put("recovered", result.recovered());
             details.put("unchanged", result.unchanged());
@@ -69,14 +93,46 @@ public class ActualLoadService {
         });
     }
 
-    private Result write(Snapshot snapshot, String calcRuleVersion) {
+    private static List<Day> listed(List<Day> days, ServiceItemList list, Map<String, Object> details) {
+        Set<SeriesId> offered = offered(list);
+        List<Day> selected =
+                days.stream().filter(day -> offered.contains(day.series())).toList();
+        long inSample = days.stream().map(Day::series).distinct().count();
+        long loaded = selected.stream().map(Day::series).distinct().count();
+        details.put("seriesLoaded", loaded);
+        details.put("seriesSkipped", inSample - loaded);
+        details.put("listSeriesNotInSample", offered.size() - loaded);
+        details.put("daysSkipped", days.size() - selected.size());
+        require(loaded > 0, "NO_SERVICE_LIST_SERIES");
+        return selected;
+    }
+
+    private static Set<SeriesId> offered(ServiceItemList list) {
+        Map<Long, ServiceItemList.Item> items =
+                list.items().stream().collect(Collectors.toMap(ServiceItemList.Item::itemId, Function.identity()));
+        return list.combinations().stream()
+                .filter(ServiceItemList.Combination::active)
+                .map(combination -> {
+                    ServiceItemList.Item item = items.get(combination.itemId());
+                    return new SeriesId(
+                            combination.regionCode(),
+                            item.categoryCode(),
+                            item.productCode(),
+                            item.varietyCode(),
+                            item.gradeCode(),
+                            item.unit());
+                })
+                .collect(Collectors.toSet());
+    }
+
+    private Result write(List<Day> days, String calcRuleVersion) {
         LocalDateTime now = LocalDateTime.now(clock);
         PriceCatalogResolver catalog = new PriceCatalogResolver(repository);
         Markets markets = new Markets(now);
         int inserted = 0;
         int recovered = 0;
         int unchanged = 0;
-        for (Day day : snapshot.days()) {
+        for (Day day : days) {
             Ids ids = catalog.resolve(day.series());
             Set<Long> used = new HashSet<>();
             for (Market market : day.markets()) {

@@ -1,0 +1,159 @@
+package com.agrihungry.price.load;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import com.agrihungry.price.load.PriceLoadInputs.SeriesId;
+import com.agrihungry.price.load.PriceWriteJdbcRepository.CatalogRow;
+import com.agrihungry.price.service.ServiceItemList;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.util.List;
+import java.util.Optional;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.mockito.ArgumentCaptor;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/** 실측 적재 범위의 선택과 기록(DB 없음, 저장소는 대역). 실제 DB 결과는 {@code PriceLoadIntegrationTest}. */
+class ActualLoadScopeTest {
+
+    private static final String RULE = "SYNTHETIC_RULE_FOR_TEST";
+
+    @TempDir
+    Path dir;
+
+    private final PriceWriteJdbcRepository repository = mock(PriceWriteJdbcRepository.class);
+    private Path reports;
+    private ActualLoadService actuals;
+
+    @BeforeEach
+    void setUp() {
+        reports = dir.resolve("reports");
+        when(repository.findRegion(anyString())).thenReturn(Optional.of(new CatalogRow(1, true)));
+        when(repository.findItem(any())).thenReturn(Optional.of(new CatalogRow(2, true)));
+        actuals = new ActualLoadService(
+                repository,
+                new TransactionTemplate(mock(PlatformTransactionManager.class)),
+                new PriceLoadJournal(reports, "KAMIS", "TEST-APPROVAL-1", Clock.systemUTC()),
+                Clock.systemUTC());
+    }
+
+    @Test
+    @DisplayName("제공 목록 범위: 목록 계열만 카탈로그·시장·실측에 닿고, 건너뛴 수와 표본에 없는 목록 계열 수를 가격 없이 기록한다")
+    void loadsOnlyListedSeries() {
+        var result =
+                actuals.load(SyntheticFourItemSnapshot.write(dir.resolve("snapshot")), RULE, ServiceItemList.bundled());
+
+        assertThat(result.inserted()).isEqualTo(8);
+        ArgumentCaptor<SeriesId> series = ArgumentCaptor.forClass(SeriesId.class);
+        verify(repository, times(4)).findItem(series.capture());
+        assertThat(series.getAllValues())
+                .extracting(s -> s.region() + "|" + s.product())
+                .containsExactlyInAnyOrder("3211|245", "3211|411", "3214|245", "3214|411");
+        verify(repository, atLeastOnce())
+                .insertMarket(anyLong(), anyString(), eq(SyntheticFourItemSnapshot.SHARED_MARKET), any());
+        verify(repository).insertMarket(anyLong(), isNull(), eq(SyntheticFourItemSnapshot.UNKNOWN_MARKET), any());
+        verify(repository, never())
+                .insertMarket(anyLong(), anyString(), eq(SyntheticFourItemSnapshot.SKIPPED_ONLY_MARKET), any());
+
+        JsonNode report = report();
+        assertThat(report.get("outcome").asString()).isEqualTo("SUCCEEDED");
+        assertThat(report.get("productionApproval").asString()).isEqualTo("TEST-APPROVAL-1");
+        assertThat(report.get("declared").get("scope").asString()).isEqualTo("service-list");
+        assertThat(report.get("declared").get("listVersion").asString()).isEqualTo("service-actual-v1");
+        JsonNode details = report.get("details");
+        assertThat(details.get("days").asInt()).isEqualTo(16);
+        assertThat(details.get("seriesLoaded").asInt()).isEqualTo(4);
+        assertThat(details.get("seriesSkipped").asInt()).isEqualTo(4);
+        assertThat(details.get("listSeriesNotInSample").asInt()).isEqualTo(6);
+        assertThat(details.get("daysSkipped").asInt()).isEqualTo(8);
+        assertThat(report.toString()).doesNotContain("1500", "1200", "1100");
+    }
+
+    @Test
+    @DisplayName("전체 범위(기본)는 표본의 모든 계열을 적재하고 범위 건수를 남기지 않는다")
+    void allScopeLoadsEverySeries() {
+        var result = actuals.load(SyntheticFourItemSnapshot.write(dir.resolve("snapshot")), RULE);
+
+        assertThat(result.inserted()).isEqualTo(16);
+        verify(repository, times(8)).findItem(any());
+        assertThat(report().get("declared").get("scope").asString()).isEqualTo("all");
+        assertThat(report().get("details").has("seriesSkipped")).isFalse();
+    }
+
+    @Test
+    @DisplayName("active=false 조합과 단위·코드가 다른 계열은 목록 범위에 들지 않는다")
+    void inactiveCombinationAndDifferentUnitAreSkipped() {
+        ServiceItemList bundled = ServiceItemList.bundled();
+        List<ServiceItemList.Combination> combinations = List.of(
+                new ServiceItemList.Combination("3211", 101, true),
+                new ServiceItemList.Combination("3214", 101, false),
+                new ServiceItemList.Combination("3214", 102, true));
+        List<ServiceItemList.Item> items = List.of(
+                bundled.items().getFirst(), new ServiceItemList.Item("apple", 102, "400", "411", "05", "04", "1개"));
+        ServiceItemList list = new ServiceItemList(
+                bundled.listVersion(),
+                bundled.effectiveDate(),
+                bundled.approvalStatus(),
+                bundled.evidence(),
+                items,
+                combinations);
+
+        var result = actuals.load(SyntheticFourItemSnapshot.write(dir.resolve("snapshot")), RULE, list);
+
+        assertThat(result.inserted()).isEqualTo(2);
+        JsonNode details = report().get("details");
+        assertThat(details.get("seriesLoaded").asInt()).isEqualTo(1);
+        assertThat(details.get("seriesSkipped").asInt()).isEqualTo(7);
+        assertThat(details.get("listSeriesNotInSample").asInt()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("목록에 있는 계열이 하나도 없으면 DB에 손대지 않고 거부하며 건수를 남긴다")
+    void noListedSeriesIsRejected() {
+        Path snapshot = SyntheticFourItemSnapshot.writeUnofferedOnly(dir.resolve("snapshot"));
+
+        assertThatThrownBy(() -> actuals.load(snapshot, RULE, ServiceItemList.bundled()))
+                .isInstanceOfSatisfying(
+                        PriceLoadException.class, e -> assertThat(e.code()).isEqualTo("NO_SERVICE_LIST_SERIES"));
+
+        verifyNoInteractions(repository);
+        JsonNode report = report();
+        assertThat(report.get("outcome").asString()).isEqualTo("REJECTED");
+        assertThat(report.get("details").get("seriesSkipped").asInt()).isEqualTo(4);
+        assertThat(report.get("details").get("listSeriesNotInSample").asInt()).isEqualTo(10);
+    }
+
+    private JsonNode report() {
+        try (Stream<Path> files = Files.list(reports)) {
+            Path result = files.filter(f -> f.getFileName().toString().endsWith("result.json"))
+                    .findFirst()
+                    .orElseThrow();
+            return JsonMapper.builder().build().readTree(Files.readString(result));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+}

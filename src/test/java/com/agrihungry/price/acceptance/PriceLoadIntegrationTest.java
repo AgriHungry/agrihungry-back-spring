@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
 import com.agrihungry.TestcontainersConfiguration;
+import com.agrihungry.price.ServiceCatalogFixture;
 import com.agrihungry.price.config.PriceReadApiGate;
 import com.agrihungry.price.domain.PriceDataOrigin;
 import com.agrihungry.price.load.ActualLoadService;
@@ -14,6 +15,8 @@ import com.agrihungry.price.load.PredictionLoadService;
 import com.agrihungry.price.load.PredictionLoadService.Outcome;
 import com.agrihungry.price.load.PriceLoadException;
 import com.agrihungry.price.load.PriceLoadGate;
+import com.agrihungry.price.load.SyntheticFourItemSnapshot;
+import com.agrihungry.price.service.ServiceItemList;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -309,6 +312,58 @@ class PriceLoadIntegrationTest extends AbstractFrozenRetailPriceAcceptance {
         assertThat(FrozenRetailSample.digest(apiLines(sample, synthetic.pins))).isEqualTo(synthetic.pins.apiSha256());
     }
 
+    @Test
+    @DisplayName("제공 목록 범위: 네 품목 합성 표본에서 초기 카탈로그의 두 품목만 적재하고 재실행은 무변경, 건너뛴 계열의 시장 행은 없다")
+    void serviceListScopeLoadsOnlyTheInitialCatalogItems() {
+        clean();
+        initialCatalog();
+        Path snapshot = SyntheticFourItemSnapshot.write(dir.resolve("four-items"));
+        // 전체 범위로는 카탈로그에 없는 품목 때문에 입력 전체가 거부된다.
+        assertActualRejected(snapshot, "ITEM_OR_UNIT_NOT_IN_CATALOG");
+        assertThat(count("price_source_market")).isZero();
+        files(REPORTS).forEach(file -> file.toFile().delete());
+
+        assertThat(actuals.load(snapshot, RULE, ServiceItemList.bundled()))
+                .isEqualTo(new ActualLoadService.Result(8, 0, 0, 3));
+
+        assertThat(jdbc.queryForList(
+                        "SELECT DISTINCT CONCAT_WS('|', region_id, item_id) FROM price_daily_actual ORDER BY 1",
+                        String.class))
+                .containsExactly("101|101", "101|102", "102|101", "102|102");
+        assertThat(jdbc.queryForList(
+                        "SELECT CONCAT_WS('|', region_id, market_code_status, source_market_name)"
+                                + " FROM price_source_market ORDER BY region_id, source_market_name",
+                        String.class))
+                .containsExactlyInAnyOrder(
+                        "101|CONFIRMED|" + SyntheticFourItemSnapshot.SHARED_MARKET,
+                        "102|CONFIRMED|" + SyntheticFourItemSnapshot.SHARED_MARKET,
+                        "102|UNKNOWN|" + SyntheticFourItemSnapshot.UNKNOWN_MARKET);
+        // 코드 미확인 시장의 값은 지역 대표값에 들어간다(1000·1200 → 1100).
+        assertThat(jdbc.queryForObject(
+                        "SELECT CONCAT_WS('|', price, valid_market_count) FROM price_daily_actual"
+                                + " WHERE region_id = 102 AND item_id = 101 AND price_date = '2026-11-02'",
+                        String.class))
+                .isEqualTo("1100.0000|2");
+        List<String> before = dump();
+
+        assertThat(actuals.load(snapshot, RULE, ServiceItemList.bundled()))
+                .isEqualTo(new ActualLoadService.Result(0, 0, 8, 0));
+
+        assertThat(dump()).isEqualTo(before);
+        assertThat(reports("result.json"))
+                .hasSize(2)
+                .allSatisfy(r -> assertThat(r.replace(" ", ""))
+                        .contains(
+                                "\"seriesLoaded\":4",
+                                "\"seriesSkipped\":4",
+                                "\"listSeriesNotInSample\":6",
+                                "\"SUCCEEDED\""));
+        assertThat(rejection(() -> actuals.load(snapshot, RULE + "_2", ServiceItemList.bundled()))
+                        .code())
+                .isEqualTo("UNAPPROVED_ACTUAL_CHANGE");
+        assertThat(dump()).isEqualTo(before);
+    }
+
     // ------------------------------------------------------------------ 예측
 
     @Test
@@ -497,6 +552,13 @@ class PriceLoadIntegrationTest extends AbstractFrozenRetailPriceAcceptance {
                         + " AND r.item_id = 3 AND r.region_id = 31 AND r.prediction_interval = 'TEST_DAY')"
                         + " ORDER BY b.base_date DESC, b.generated_at DESC, b.id DESC LIMIT 1",
                 Long.class);
+    }
+
+    /** 이 클래스는 테스트마다 가격 테이블을 비우므로 초기 카탈로그의 식별 값을 다시 넣는다. */
+    private void initialCatalog() {
+        ServiceCatalogFixture.REGIONS.forEach(r -> region(r.id(), r.code(), r.name()));
+        ServiceCatalogFixture.ITEMS.forEach(
+                i -> item(i.id(), i.categoryCode(), i.productCode(), i.varietyCode(), i.unit(), i.productName()));
     }
 
     private void region(long id, String code, String name) {
