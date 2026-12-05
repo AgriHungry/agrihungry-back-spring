@@ -1,12 +1,13 @@
 package com.agrihungry.post.catalog;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
 
 import com.agrihungry.post.config.CommunityConfig;
+import com.agrihungry.price.ServiceCatalogFixture;
 import com.agrihungry.price.config.PriceReadApiGate;
 import com.agrihungry.price.repository.PriceCatalogJdbcRepository;
 import com.agrihungry.price.service.ConfiguredRegionItemAvailability;
+import com.agrihungry.price.service.ServiceListRegionItemAvailability;
 import java.io.IOException;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
@@ -27,9 +28,12 @@ class ItemSourceSelectionTest {
     private static final String ORIGIN = PriceReadApiGate.DATA_ORIGIN_PROPERTY + "=synthetic";
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
-            .withBean(PriceCatalogJdbcRepository.class, () -> mock(PriceCatalogJdbcRepository.class))
+            .withBean(PriceCatalogJdbcRepository.class, ServiceCatalogFixture::repositoryDouble)
             .withUserConfiguration(
-                    PriceReadApiGate.class, ConfiguredRegionItemAvailability.class, CommunityConfig.class);
+                    PriceReadApiGate.class,
+                    ConfiguredRegionItemAvailability.class,
+                    ServiceListRegionItemAvailability.class,
+                    CommunityConfig.class);
 
     @Test
     @DisplayName("기본(값 없음)은 설정 카탈로그이며 app.community.items를 그대로 쓴다")
@@ -100,6 +104,25 @@ class ItemSourceSelectionTest {
     void prodCannotEnable() {
         runner.withPropertyValues("spring.profiles.active=prod", PRICE, READ_API, ORIGIN)
                 .run(context -> assertThat(context).hasFailed());
+    }
+
+    @Test
+    @DisplayName("prod에서 가격 조회 API를 운영 조건대로 켜도 price-catalog는 기동 실패, 설정 카탈로그는 기동")
+    void prodPriceApiDoesNotUnlockPriceCatalog() {
+        String[] production = {
+            "spring.profiles.active=prod",
+            READ_API,
+            PriceReadApiGate.DATA_ORIGIN_PROPERTY + "=kamis",
+            PriceReadApiGate.AVAILABILITY_SOURCE_PROPERTY + "=service-list"
+        };
+        runner.withPropertyValues(production)
+                .run(context -> assertThat(context.getBean(ItemCatalog.class)).isInstanceOf(ConfigItemCatalog.class));
+        runner.withPropertyValues(production)
+                .withPropertyValues(PRICE)
+                .run(context -> assertThat(context)
+                        .getFailure()
+                        .rootCause()
+                        .hasMessageContaining("price-catalog는 prod에서 켤 수 없습니다"));
     }
 
     @Test

@@ -42,12 +42,13 @@ import org.springframework.transaction.annotation.Transactional;
  * 가격 조회(W27 SCRUM-41 실측 I-0~I-3, W32 SCRUM-46 예측 I-4). 읽기 전용이며 한 요청의 조회는 한 읽기 트랜잭션(InnoDB 일관 스냅샷)에서 한다. 그래서 I-2의 기준일과 품목 행, I-3의
  * {@code latest}와 {@code prices}, I-4의 배치와 예측점이 적재 도중 서로 다른 시점을 보지 않는다.
  *
- * <p>{@link PriceReadApiGate}가 켜졌을 때만 빈으로 등록된다(기본 꺼짐, 개발·테스트 전용).
+ * <p>{@link PriceReadApiGate}가 켜졌을 때만 빈으로 등록된다(기본 꺼짐).
  *
  * <p>정해지지 않은 규칙과 이 구현의 임시 선택은 {@code docs/price/price-read-api.md}에 모았다. 요약:
  *
  * <ul>
- *   <li>조합 제공 여부: {@link RegionItemAvailability}(개발·테스트 전용 설정 허용 목록 {@link ConfiguredRegionItemAvailability}).
+ *   <li>조합 제공 여부: {@link RegionItemAvailability}(서비스 목록 {@link ServiceListRegionItemAvailability} 또는 개발·테스트용 {@link
+ *       ConfiguredRegionItemAvailability}).
  *   <li>{@code source}: 행에서 읽는 값이 아니라 {@link PriceReadApiGate#dataOrigin()} 선언(kamis·synthetic)이다.
  *   <li>{@code collectedAt}: 수집 시각을 보장하는 저장 위치가 없어 항상 {@code null}(명세의 "최신 수집 시각이 없으면 null").
  *   <li>I-2 {@code baseDate}: 그 지역의 제공 품목 행 중 가장 최근 날짜(상태 무관). {@code items}는 그 날짜에 행이 있는 품목만 담는다 — 행이 없는 품목을

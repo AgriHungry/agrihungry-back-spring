@@ -3,6 +3,7 @@ package com.agrihungry.price.acceptance;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
+import com.agrihungry.price.ServiceCatalogFixture;
 import com.agrihungry.price.acceptance.FrozenRetailSample.Item;
 import com.agrihungry.price.acceptance.FrozenRetailSample.Pins;
 import com.agrihungry.price.domain.PriceDataOrigin;
@@ -11,6 +12,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -33,12 +36,16 @@ abstract class AbstractFrozenRetailPriceAcceptance {
     @Autowired
     protected JdbcTemplate jdbc;
 
+    /** {@link #accept}가 적재했으면 표본 밖에도 남아 있는 초기 카탈로그 지역(코드 → 이름). */
+    private Map<String, String> initialRegions = Map.of();
+
     private boolean seeded;
 
     @AfterEach
     void removeSeededRows() {
         if (seeded) {
-            FrozenRetailSeeder.deleteAll(jdbc);
+            FrozenRetailSeeder.deleteSeeded(jdbc);
+            FrozenRetailSeeder.requireInitialState(jdbc);
         }
     }
 
@@ -53,8 +60,10 @@ abstract class AbstractFrozenRetailPriceAcceptance {
         assertThat(sample.days.stream().filter(d -> d.price() == null)).hasSize(pins.missingDays());
         assertThat(FrozenRetailSample.digest(sample.aggregateLines())).isEqualTo(pins.aggregateSha256());
 
-        FrozenRetailSeeder.requireEmpty(jdbc);
+        FrozenRetailSeeder.requireInitialState(jdbc);
         seeded = true;
+        initialRegions = ServiceCatalogFixture.REGIONS.stream()
+                .collect(Collectors.toMap(ServiceCatalogFixture.Region::code, ServiceCatalogFixture.Region::name));
         FrozenRetailSeeder.seed(jdbc, sample);
         assertThat(FrozenRetailSample.digest(FrozenRetailSeeder.storedAggregateLines(jdbc)))
                 .as("DB에 저장된 대표값이 표본의 대표값과 같다")
@@ -75,8 +84,11 @@ abstract class AbstractFrozenRetailPriceAcceptance {
         json(get("/api/v1/price-regions"))
                 .forEach(r -> regions.add(
                         r.get("regionCode").asString() + "=" + r.get("name").asString()));
+        // I-0은 활성 지역 전체다: 초기 카탈로그 지역과 표본 지역의 합, 지역코드 오름차순.
+        Map<String, String> expectedRegions = new TreeMap<>(initialRegions);
+        expectedRegions.putAll(sample.regions);
         assertThat(regions)
-                .containsExactlyElementsOf(sample.regions.entrySet().stream()
+                .containsExactlyElementsOf(expectedRegions.entrySet().stream()
                         .map(e -> e.getKey() + "=" + e.getValue())
                         .toList());
 

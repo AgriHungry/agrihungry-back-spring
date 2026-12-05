@@ -1,5 +1,6 @@
 package com.agrihungry.price.acceptance;
 
+import com.agrihungry.price.ServiceCatalogFixture;
 import com.agrihungry.price.acceptance.FrozenRetailSample.Day;
 import com.agrihungry.price.acceptance.FrozenRetailSample.Item;
 import com.agrihungry.price.acceptance.FrozenRetailSample.Market;
@@ -8,72 +9,134 @@ import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.TreeSet;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
  * 검증된 표본을 <b>일회용</b> MySQL(Flyway 가격 스키마)에 넣는다. 인수 테스트와 {@link PriceDemoServer}가 같이 쓰는 테스트 코드이며 서비스 적재기가 아니다.
  *
- * <p>넣는 {@code price_item.id}는 run 카탈로그 순서의 1, 2, …로 이 일회용 DB에서만 뜻이 있다(팀 공통 itemId 아님). 수집 시각은 넣지 않고 {@code collection_ref}는
- * NULL이다. {@code created_at}·{@code updated_at}은 이 적재 시각이다. 시장 관측일은 {@code -} 행 포함 여부가 미결(적재 매핑 A2)이라 NULL로 둔다.
+ * <p>마이그레이션이 넣은 초기 카탈로그({@link ServiceCatalogFixture})는 그대로 쓴다. 표본의 지역코드나 품목 코드·단위가 초기 행과 같으면 그 ID를 쓰고(이름도 같아야
+ * 한다), 나머지만 1부터 새 ID로 넣는다. 새로 넣은 ID는 이 일회용 DB에서만 뜻이 있다. 수집 시각은 넣지 않고 {@code collection_ref}는 NULL이다.
+ * {@code created_at}·{@code updated_at}은 이 적재 시각이다. 시장 관측일은 {@code -} 행 포함 여부가 미결(적재 매핑 A2)이라 NULL로 둔다.
  */
 final class FrozenRetailSeeder {
 
-    private static final List<String> TABLES = List.of(
-            "price_daily_actual_market", "price_daily_actual", "price_source_market", "price_item", "price_region");
+    private static final List<String> DATA_TABLES = List.of(
+            "price_prediction_result",
+            "price_prediction_batch",
+            "price_daily_actual_market",
+            "price_daily_actual",
+            "price_source_market");
 
     private FrozenRetailSeeder() {}
 
-    /** 가격 테이블이 모두 비어 있지 않으면 넣지 않고 멈춘다. */
-    static void requireEmpty(JdbcTemplate jdbc) {
-        for (String table : TABLES) {
+    /** 가격 자료 테이블이 비어 있고 카탈로그가 초기 행 그대로가 아니면 멈춘다. */
+    static void requireInitialState(JdbcTemplate jdbc) {
+        for (String table : DATA_TABLES) {
             FrozenRetailSample.require(
                     jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Long.class) == 0L,
                     "PRICE_TABLE_NOT_EMPTY:" + table);
         }
+        List<String> regions = jdbc.queryForList(
+                "SELECT CONCAT_WS('|', id, source_region_code, name, active) FROM price_region ORDER BY id",
+                String.class);
+        FrozenRetailSample.require(
+                regions.equals(ServiceCatalogFixture.REGIONS.stream()
+                        .map(r -> r.id() + "|" + r.code() + "|" + r.name() + "|1")
+                        .toList()),
+                "PRICE_CATALOG_NOT_INITIAL:price_region");
+        List<String> items = jdbc.queryForList(
+                "SELECT CONCAT_WS('|', id, category_code, product_code, variety_code, grade_code, unit, product_name,"
+                        + " variety_name, grade_name, active) FROM price_item ORDER BY id",
+                String.class);
+        FrozenRetailSample.require(
+                items.equals(ServiceCatalogFixture.ITEMS.stream()
+                        .map(i -> String.join(
+                                "|",
+                                Long.toString(i.id()),
+                                i.categoryCode(),
+                                i.productCode(),
+                                i.varietyCode(),
+                                i.gradeCode(),
+                                i.unit(),
+                                i.productName(),
+                                i.varietyName(),
+                                i.gradeName(),
+                                "1"))
+                        .toList()),
+                "PRICE_CATALOG_NOT_INITIAL:price_item");
     }
 
-    static void deleteAll(JdbcTemplate jdbc) {
-        TABLES.forEach(table -> jdbc.update("DELETE FROM " + table));
+    /** {@link #seed}가 넣은 행만 지워 초기 상태로 되돌린다. */
+    static void deleteSeeded(JdbcTemplate jdbc) {
+        DATA_TABLES.forEach(table -> jdbc.update("DELETE FROM " + table));
+        // 새로 넣은 ID는 1부터라 초기 ID(101~)보다 작다.
+        jdbc.update("DELETE FROM price_item WHERE id < ?", ServiceCatalogFixture.ONION.id());
+        jdbc.update(
+                "DELETE FROM price_region WHERE id < ?",
+                ServiceCatalogFixture.REGIONS.getFirst().id());
     }
 
     static void seed(JdbcTemplate jdbc, FrozenRetailSample sample) {
-        requireEmpty(jdbc);
+        requireInitialState(jdbc);
         Timestamp now = Timestamp.valueOf(LocalDateTime.now(ZoneId.of("Asia/Seoul")));
 
         Map<String, Long> regionIds = new HashMap<>();
-        sample.regions.forEach((code, name) -> {
-            long id = regionIds.size() + 1L;
+        long nextRegion = 1;
+        for (var region : sample.regions.entrySet()) {
+            var initial = ServiceCatalogFixture.REGIONS.stream()
+                    .filter(r -> r.code().equals(region.getKey()))
+                    .findFirst();
+            if (initial.isPresent()) {
+                FrozenRetailSample.require(
+                        initial.get().name().equals(region.getValue()), "INITIAL_REGION_NAME_MISMATCH");
+                regionIds.put(region.getKey(), initial.get().id());
+                continue;
+            }
+            long id = nextRegion++;
             jdbc.update(
                     "INSERT INTO price_region (id, source_region_code, name, active, created_at, updated_at)"
                             + " VALUES (?, ?, ?, TRUE, ?, ?)",
                     id,
-                    code,
-                    name,
+                    region.getKey(),
+                    region.getValue(),
                     now,
                     now);
-            regionIds.put(code, id);
-        });
+            regionIds.put(region.getKey(), id);
+        }
         Map<Item, Long> itemIds = itemIds(sample);
-        itemIds.forEach((item, id) -> jdbc.update(
-                "INSERT INTO price_item (id, category_code, product_code, variety_code, grade_code, unit, product_name,"
-                        + " variety_name, grade_name, active, created_at, updated_at)"
-                        + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, ?, ?)",
-                id,
-                item.categoryCode(),
-                item.productCode(),
-                item.varietyCode(),
-                item.gradeCode(),
-                item.unit(),
-                item.productName(),
-                item.varietyName(),
-                item.gradeName(),
-                now,
-                now));
+        itemIds.forEach((item, id) -> {
+            var initial = initialItem(item);
+            if (initial.isPresent()) {
+                FrozenRetailSample.require(
+                        initial.get().productName().equals(item.productName())
+                                && initial.get().varietyName().equals(item.varietyName())
+                                && initial.get().gradeName().equals(item.gradeName()),
+                        "INITIAL_ITEM_NAME_MISMATCH");
+                return;
+            }
+            jdbc.update(
+                    "INSERT INTO price_item (id, category_code, product_code, variety_code, grade_code, unit,"
+                            + " product_name, variety_name, grade_name, active, created_at, updated_at)"
+                            + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, ?, ?)",
+                    id,
+                    item.categoryCode(),
+                    item.productCode(),
+                    item.varietyCode(),
+                    item.gradeCode(),
+                    item.unit(),
+                    item.productName(),
+                    item.varietyName(),
+                    item.gradeName(),
+                    now,
+                    now);
+        });
 
         Map<Market, Long> marketIds = new LinkedHashMap<>();
         for (Market market : sample.markets) {
@@ -122,10 +185,25 @@ final class FrozenRetailSeeder {
                 links);
     }
 
+    /** 초기 카탈로그에 있는 품목은 그 ID, 나머지는 run 카탈로그 순서로 1부터. */
     static Map<Item, Long> itemIds(FrozenRetailSample sample) {
         Map<Item, Long> ids = new LinkedHashMap<>();
-        sample.items.forEach(item -> ids.put(item, ids.size() + 1L));
+        long next = 1;
+        for (Item item : sample.items) {
+            var initial = initialItem(item);
+            ids.put(item, initial.isPresent() ? initial.get().id() : next++);
+        }
         return ids;
+    }
+
+    private static Optional<ServiceCatalogFixture.Item> initialItem(Item item) {
+        return ServiceCatalogFixture.ITEMS.stream()
+                .filter(i -> i.categoryCode().equals(item.categoryCode())
+                        && i.productCode().equals(item.productCode())
+                        && i.varietyCode().equals(item.varietyCode())
+                        && i.gradeCode().equals(item.gradeCode())
+                        && i.unit().equals(item.unit()))
+                .findFirst();
     }
 
     /** DB에 저장된 대표값을 {@link FrozenRetailSample#aggregateLines()}와 같은 줄로 읽는다. */
@@ -160,10 +238,12 @@ final class FrozenRetailSeeder {
 
     /** 지역 → 표본에 행이 있는 품목. 일회용 허용 목록과 I-1 기대값의 근거이며 운영 제공 목록이 아니다. */
     static List<Item> offeredItems(FrozenRetailSample sample, String regionCode) {
+        Map<Item, Long> ids = itemIds(sample);
         return sample.items.stream()
                 .filter(i -> sample.days.stream()
                         .anyMatch(d ->
                                 d.regionCode().equals(regionCode) && d.item().equals(i)))
+                .sorted(Comparator.comparing(ids::get))
                 .toList();
     }
 }
