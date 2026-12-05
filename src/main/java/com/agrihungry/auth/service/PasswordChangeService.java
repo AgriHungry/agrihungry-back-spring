@@ -105,7 +105,8 @@ public class PasswordChangeService {
         }
     }
 
-    private void verifyCurrent(long memberId, String currentPassword, String hash, String clientIp) {
+    /** 시도 제한을 예약하고 현재 비밀번호를 대조한다. M-6({@link WithdrawalService})도 같은 규칙과 카운터를 쓴다. */
+    void verifyCurrent(long memberId, String currentPassword, String hash, String clientIp) {
         LoginReservation reservation = rateLimiter.reservePasswordCheck(memberId, clientIp);
         // bcrypt는 72바이트 뒤를 비교하지 않으므로 대조 전에 거부한다.
         boolean encodable =

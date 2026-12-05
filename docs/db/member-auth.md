@@ -75,20 +75,33 @@ erDiagram
 
 ### 탈퇴 DB 트랜잭션 (W13, SCRUM-27)
 
-- 코드: `member/service/MemberWithdrawalService.withdraw(memberId)`. 검증: `MemberWithdrawalIntegrationTest`(Testcontainers MySQL 8.4·Redis 7.4). **내부 서비스를 직접 호출한 검증이며 인증된 M-6 검증이 아니다.**
-- **호출 전제(신뢰 경계):** 서비스는 `memberId`만 받는다. 본인 확인(Bearer 세션), 동의(`agreed`), 재인증(비밀번호 또는 일회용 `reauthToken`)은 앞으로 만들 호출자가 끝내야 하며, 요청 본문의 회원 ID를 넘기면 안 된다. 재인증 확인과 탈퇴 커밋 사이에 비밀번호·`auth_version`이 바뀌는 경우는 서비스가 다시 확인하지 않는다.
+- 코드: `member/service/MemberWithdrawalService`. 검증: `MemberWithdrawalIntegrationTest`(Testcontainers MySQL 8.4·Redis 7.4, 이미지 저장소는 메모리 가짜).
+- **호출 전제(신뢰 경계):** 본인 확인(Bearer 세션), 동의(`agreed`), 재인증(비밀번호 또는 일회용 `reauthToken`)은 호출자가 끝내야 하며, 요청 본문의 회원 ID를 넘기면 안 된다. `withdraw(memberId)`는 증명을 확인하지 않는다. 비밀번호로 재인증한 호출자는 `withdraw(memberId, verifiedAuthVersion)`을 쓴다. 매 시도에서 회원 행 `FOR UPDATE` 안에서 `auth_version`을 다시 확인하므로, 대조 뒤의 비밀번호 변경·재설정은 401 `AUTH_UNAUTHORIZED`가 된다.
 - **`Propagation.NEVER`:** 바깥 트랜잭션에서 부르면 `IllegalTransactionStateException`이다. 바깥 트랜잭션에 참여하면 교착 재시도를 할 수 없고, 커밋 전에 이미지 객체를 지우게 된다.
 - **한 트랜잭션:** 회원 행 `FOR UPDATE`·활성 확인(이미 탈퇴면 401 `AUTH_UNAUTHORIZED`) → 프로필 이미지 키·URL 해제와 `profile_image_cleanup` 기록 → `WITHDRAWN` → 활성 `social_account` 해제 → `auth_session_cleanup` 기록 → 이 회원이 누른 `post_like` 삭제 → 팔로우 양방향 삭제. 게시글·댓글과 다른 회원의 좋아요·관계는 남긴다. 상태·소셜 변경은 JDBC다(`Member`가 `profile_image_key`를 매핑하지 않아 엔티티 변경 감지를 섞지 않았다).
 - **교착:** `DeadlockRetryTransaction`으로 전체를 최대 3회 실행한다. 모두 교착이면 예외가 나가고 커밋된 쓰기는 없다. Redis 세션 정리와 이미지 객체 삭제는 커밋 뒤에만 시도하며 실패하면 각 대기열 작업자가 다시 처리한다.
 
-**구현하지 않음 (M-6은 아직 완료가 아니다)**
+**M-6 비밀번호 계정 경로** (`POST /api/v1/members/me/withdrawal`, `auth/service/WithdrawalService`)
+
+| 요청·상태 | 응답 |
+| --- | --- |
+| 인증 없음·불량 | 401 공통 인증 오류 |
+| `agreed`가 JSON `true`가 아님, `password`·`reauthToken` 중 정확히 하나가 아님(`null`은 생략), 문자열 아님·빈 값·1000자 초과 | 400 `INVALID_INPUT` |
+| 비밀번호 불일치(72바이트 초과 포함) | 400 `INVALID_CURRENT_PASSWORD` |
+| 비밀번호 시도 제한 | 429 `TOO_MANY_REQUESTS`+`Retry-After`. M-5와 카운터 공유(회원 5회·IP 30회/15분). API v2 M-6 오류 목록에는 없는 코드다 |
+| 비밀번호 없는 계정이 `password` 전송 | 400 `REAUTH_REQUIRED` |
+| `reauthToken` 전송(어떤 계정이든) | 400 `REAUTH_TOKEN_INVALID`. 발급·검증 경로가 없다 |
+| 대조 중·후 `auth_version` 변경, 이미 탈퇴 | 401 `AUTH_UNAUTHORIZED` |
+| 저장소·트랜잭션 오류(교착 재시도 소진, 커밋 결과 불명 포함) | 503 `AUTH_STATE_UNAVAILABLE`. 커밋 결과 불명을 구분하는 계약 코드는 없다. 커밋됐다면 다시 보낸 요청은 401이다 |
+| 성공 | 204, refresh 쿠키 삭제(발급과 같은 이름·Path·속성), `Cache-Control: no-store`. 오류 응답은 쿠키를 건드리지 않는다 |
+
+**구현하지 않음 (M-6은 비밀번호 계정 경로만 있다)**
 
 | 항목 | 상태 |
 | --- | --- |
-| M-6 컨트롤러·재인증·동의 검증, M-15~M-18, 증명 발급, W10·W11 OAuth | 없음. 이 서비스를 호출하는 운영 코드가 없다 |
+| 소셜 재인증: M-15~M-18, 증명 발급·검증, W10·W11 OAuth | 없음. 비밀번호 없는 계정은 아직 탈퇴할 수 없다 |
 | 제공자 연결 폐기와 재시도 기록 | 없음. `social_account.unlinked_at`은 DB 해제일 뿐이다 |
 | SSE 연결의 즉시 종료 | 없음. 기존 연결의 주기적 재확인에 맡긴다(이 작업에서 검증하지 않음) |
-| 커밋 결과 불명의 응답, 재시도 소진의 응답 | M-6에서 정한다 |
 
 제공자 연결 폐기의 재시도 기록은 API v2 탈퇴 처리가 같은 DB 트랜잭션에 요구하므로, 제공자 연동을 만들 때 이 트랜잭션에 더해야 한다.
 
@@ -369,7 +382,7 @@ Allowlist 방식이다. 세션이 Redis에 없으면 인증을 거부한다. 서
 
 표시가 없는 서술은 위 넷 중 하나로 읽는다. §3.4~§3.7의 처리 순서·SQL 조건·응답 의미·경쟁 분석·정리 방식은 승인 문구를 만족시키려는 **엔지니어링 제안과 그 분석**이며, 승인된 것은 §3.1 표의 ‘승인’ 열뿐이다. ‘…이다’로 쓰여 있어도 제안 문장은 제안이다.
 
-**API v2 (설계 초안; 아래 경로는 구현 아님) 대응**: 비밀번호 변경은 M-5 `PATCH /members/me/password` `{currentPassword,newPassword}`(인증: 본인, 이메일 인증 없음), 재설정은 A-10 `POST /auth/password-reset/codes` `{email}`→202 `{expiresIn}`, A-11 `POST /auth/password-reset/verifications` `{email,code}`→200 `{resetToken,expiresIn}`, A-12 `PATCH /auth/password-reset` `{resetToken,newPassword}`→204(모든 기존 세션 폐기, 이후 다시 로그인)이다. M-5는 `PasswordController`로 구현되었다(§3.4.1). A-10~A-12는 **구현되지 않았으며 운영 중인 API가 아니다**(이 브랜치의 인증·비밀번호 계열 매핑은 `AuthController`의 A-4·A-5·A-6, `MemberController`의 A-1·A-2·A-3, `PasswordController`의 M-5뿐이며, A-7~A-14·M-6·M-15~M-18에 해당하는 매핑은 없다). **전체 로그아웃은 API v2에 번호·경로·본문이 없다**(A-6은 현재 기기만, 모든 기기 차단은 탈퇴(M-6)뿐). 따라서 §3.6의 전체 로그아웃은 승인 요약의 방향만 있고 API 계약은 없다.
+**API v2 대응** (구현 여부는 문단 안의 매핑 목록을 따른다): 비밀번호 변경은 M-5 `PATCH /members/me/password` `{currentPassword,newPassword}`(인증: 본인, 이메일 인증 없음), 재설정은 A-10 `POST /auth/password-reset/codes` `{email}`→202 `{expiresIn}`, A-11 `POST /auth/password-reset/verifications` `{email,code}`→200 `{resetToken,expiresIn}`, A-12 `PATCH /auth/password-reset` `{resetToken,newPassword}`→204(모든 기존 세션 폐기, 이후 다시 로그인)이다. M-5는 `PasswordController`로 구현되었다(§3.4.1). 이 브랜치 소스의 인증·비밀번호 계열 매핑은 `AuthController`의 A-4·A-5·A-6, `MemberController`의 A-1·A-2·A-3, `PasswordController`의 M-5, `PasswordResetController`의 A-10~A-12, `WithdrawalController`의 M-6(**비밀번호 경로만**. `reauthToken`은 항상 거부)이다. A-7~A-9·A-13·A-14·M-15~M-18에 해당하는 매핑은 없고 OAuth 재인증도 없다. 매핑이 있다는 것은 운영 환경의 메일 발송·HTTPS 검증이 끝났다는 뜻이 아니다. 아래 §3.1 표 등에서 재설정을 ‘없음·미구현’으로 적은 서술은 A-10~A-12 구현 전의 기록이다. **전체 로그아웃은 API v2에 번호·경로·본문이 없다**(A-6은 현재 기기만, 모든 기기 차단은 탈퇴(M-6)뿐). 따라서 §3.6의 전체 로그아웃은 승인 요약의 방향만 있고 API 계약은 없다.
 
 ### 3.1 결정 요약과 현재 코드
 
@@ -412,7 +425,7 @@ Allowlist 방식이다. 세션이 Redis에 없으면 인증을 거부한다. 서
 | 이메일 가입 A-3 (**구현됨**) | `POST /members` → 201 | 없음. 가입 단계의 메일 인증은 생략 | 현재 구현과 일치(§1 ‘이메일 가입’) |
 | 비밀번호 재설정 A-10~A-12 (미구현) | A-10 `{email}`→202 `{expiresIn}`(가입 여부와 관계없이 같은 응답), A-11 `{email,code}`→200 `{resetToken,expiresIn}`, A-12 `{resetToken,newPassword}`→204 | 공개 요청. 코드 검증이 **재설정 토큰을 응답으로 돌려준다**(10분, 일회용 소비) | 코드 발송 한도 이메일당 3회/15분·IP당 20회/시간(D04). A-12는 모든 기존 세션을 폐기하고 새 자격 증명은 없음(§3.5) |
 | 소셜 가입 이메일 확인 A-9·A-13·A-14 (A-9 내부 서비스만, HTTP·A-13·A-14 미구현) | A-13 `{email}`→202 `{expiresIn}`, A-14 `{code}`→**204**, A-9는 미검증 시 `EMAIL_VERIFICATION_REQUIRED` | 가입 증명(`signupToken`, 짧은 유효기간 일회용, 로컬 기준안은 별도 HttpOnly 쿠키)으로 인증. A-14는 증명을 새로 돌려주지 않고 **가입 시도에 입력 이메일의 검증 결과를 기록** | 제공자 메일이 없거나 제공자의 검증을 확인할 수 없을 때만 필요. 코드 TTL·실패·재발송 값이 위 승인 값과 같은지, 가입 증명의 TTL이 10분인지는 API v2에 없음 |
-| 소셜 탈퇴 재인증 M-15~M-18, M-6 (미구현) | M-18 → 202 `{expiresIn}`, M-17 → 200 `{reauthToken,expiresIn}` | `reauthToken`: 회원·현재 세션·탈퇴 목적에 묶인 짧은 유효기간 일회용 | TTL·발급·검증 횟수 제한 값 미기재. 승인된 5분/5회/60초가 같은 값인지 API v2에 없음 |
+| 소셜 탈퇴 재인증 M-15~M-18, M-6의 `reauthToken` (미구현. M-6은 비밀번호 경로만 있다) | M-18 → 202 `{expiresIn}`, M-17 → 200 `{reauthToken,expiresIn}` | `reauthToken`: 회원·현재 세션·탈퇴 목적에 묶인 짧은 유효기간 일회용 | TTL·발급·검증 횟수 제한 값 미기재. 승인된 5분/5회/60초가 같은 값인지 API v2에 없음 |
 
 이 표의 ‘10분’·‘6자리·5분·5회·60초’가 A-13·A-14·M-17·M-18에도 같은 값으로 적용되는지는 확정되지 않았다. API v2 §1의 해당 문장은 수치(6자리·5분·5회 실패·60초·재설정 토큰 10분)를 A-10 서술 안에서 ‘D07 사용자 결정’으로 적는다. 15 페이지 D07 행도 같은 수치를 재설정 코드·`resetToken`에 대한 ‘사용자 결정’으로 적고(이전 ‘가안’ 표현은 더 이상 없다), **소셜 인증·재인증에 적용하는 범위는 공동 확인 중**이라고 적는다. 12/2 말미 D07은 ‘재발송 시 이전 코드 무효·재설정 증명 일회용·발급 제한은 A-10 관련 기존 기준 유지’를 적고 실패 횟수의 집계 범위·소비 시점·발송 실패 응답을 공동 확인 대상으로 둔다. 따라서 위 값을 사용자가 정한 것은 재설정(A-10~A-12) 흐름까지이고, 소셜 흐름으로의 확장과 세부 의미는 공동 확인 대상이다(§3.8-18).
 

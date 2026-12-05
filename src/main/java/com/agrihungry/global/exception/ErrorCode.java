@@ -51,6 +51,10 @@ public enum ErrorCode {
     PASSWORD_RESET_OUTCOME_UNKNOWN(HttpStatus.SERVICE_UNAVAILABLE, "비밀번호 재설정 결과를 확인할 수 없습니다. 새 비밀번호로 로그인해 확인해 주세요."),
 
     // 회원
+    /** M-6: 비밀번호가 없는 계정은 소셜 재인증이 필요하다. */
+    REAUTH_REQUIRED(HttpStatus.BAD_REQUEST, "본인 재인증이 필요합니다."),
+    /** M-6: 사용할 수 없는 {@code reauthToken}. 발급 경로(M-15~M-18)가 없는 동안은 모든 값이 해당한다. */
+    REAUTH_TOKEN_INVALID(HttpStatus.BAD_REQUEST, "재인증 정보가 올바르지 않거나 만료되었습니다."),
     TERMS_REQUIRED(HttpStatus.BAD_REQUEST, "필수 약관에 동의해야 가입할 수 있습니다."),
     /** A-3: 가입 문서 버전이 없거나(필수일 때) 승인 버전과 다르다. 코드 이름·상태는 FE 합의 전 잠정이다. */
     TERMS_VERSION_MISMATCH(HttpStatus.BAD_REQUEST, "가입 문서 버전을 확인할 수 없습니다. 가입 화면을 새로고침해 문서를 다시 확인해 주세요."),

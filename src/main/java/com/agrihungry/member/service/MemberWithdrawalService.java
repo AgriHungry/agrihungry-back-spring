@@ -5,12 +5,14 @@ import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.global.transaction.DeadlockRetryTransaction;
 import com.agrihungry.member.repository.FollowJdbcRepository;
+import com.agrihungry.member.repository.MemberPasswordJdbcRepository;
 import com.agrihungry.member.repository.ProfileJdbcRepository;
 import com.agrihungry.member.repository.ProfileJdbcRepository.ProfileImageLock;
 import com.agrihungry.post.repository.PostLikeJdbcRepository;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.OptionalInt;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -19,8 +21,9 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * 회원 탈퇴의 DB 트랜잭션(W13, SCRUM-27). 제공자와 무관한 내부 서비스다.
  *
- * <p><b>호출 전제:</b> 호출자가 본인 재인증(비밀번호 또는 일회용 {@code reauthToken})과 동의를 이미 확인했어야 한다. 이 서비스는 확인하지 않으며, 아직 호출하는
- * 컨트롤러(M-6)가 없다. 제공자 연결 폐기와 그 재시도 기록, SSE 연결의 즉시 종료도 여기에 없다(docs/db/member-auth.md의 ‘탈퇴 DB 트랜잭션’).
+ * <p><b>호출 전제:</b> 호출자가 본인 재인증(비밀번호 또는 일회용 {@code reauthToken})과 동의를 이미 확인했어야 한다. 이 서비스는 증명을 대조하지 않는다. 비밀번호로 재인증한
+ * 호출자(M-6)는 {@link #withdraw(long, int)}로 대조한 {@code auth_version}을 넘겨 잠금 안에서 다시 확인받는다. 제공자 연결 폐기와 그 재시도 기록, SSE 연결의 즉시 종료는 여기에
+ * 없다(docs/db/member-auth.md의 ‘탈퇴 DB 트랜잭션’).
  *
  * <h2>한 트랜잭션</h2>
  *
@@ -45,6 +48,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class MemberWithdrawalService {
 
     private final ProfileJdbcRepository profiles;
+    private final MemberPasswordJdbcRepository passwords;
     private final FollowJdbcRepository follows;
     private final PostLikeJdbcRepository likes;
     private final ProfileImageCleanup cleanup;
@@ -59,16 +63,33 @@ public class MemberWithdrawalService {
      */
     @Transactional(propagation = Propagation.NEVER)
     public void withdraw(long memberId) {
-        String recordedKey = tx.execute("member-withdrawal", () -> withdrawOnce(memberId));
+        run(memberId, OptionalInt.empty());
+    }
+
+    /**
+     * {@link #withdraw(long)}와 같되, 매 시도에서 회원 행을 잠근 뒤 {@code auth_version}이 재인증에 쓴 값과 같은지 확인한다.
+     *
+     * @throws BusinessException 활성 회원이 아니거나 그 사이 버전이 바뀌었으면 {@code AUTH_UNAUTHORIZED}
+     */
+    @Transactional(propagation = Propagation.NEVER)
+    public void withdraw(long memberId, int verifiedAuthVersion) {
+        run(memberId, OptionalInt.of(verifiedAuthVersion));
+    }
+
+    private void run(long memberId, OptionalInt verifiedAuthVersion) {
+        String recordedKey = tx.execute("member-withdrawal", () -> withdrawOnce(memberId, verifiedAuthVersion));
         sessionCleanup.purgeNow(memberId);
         cleanup.deleteNow(recordedKey);
     }
 
     /** 한 시도. DB 쓰기만 한다(재시도되므로 외부 호출을 넣지 않는다). @return 삭제를 기록한 이미지 키, 없으면 {@code null} */
-    private String withdrawOnce(long memberId) {
+    private String withdrawOnce(long memberId, OptionalInt verifiedAuthVersion) {
         ProfileImageLock member = profiles.lockProfileImage(memberId)
                 .filter(ProfileImageLock::active)
                 .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_UNAUTHORIZED));
+        if (verifiedAuthVersion.isPresent() && passwords.lockAuthVersion(memberId) != verifiedAuthVersion.getAsInt()) {
+            throw new BusinessException(ErrorCode.AUTH_UNAUTHORIZED);
+        }
         LocalDateTime now = LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS);
         // 이미지 해제는 활성 회원에만 적용되므로 상태를 바꾸기 전에 한다.
         profiles.updateProfileImage(memberId, null, null, now);
