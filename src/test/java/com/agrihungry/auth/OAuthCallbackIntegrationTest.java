@@ -5,7 +5,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.reset;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
 import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.auth.oauth.OAuthConfig;
@@ -56,7 +58,7 @@ import org.springframework.web.util.UriComponentsBuilder;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
- * W11(SCRUM-25) A-7·A-8 HTTP 흐름을 실제 MySQL·Redis(Testcontainers)와 loopback 가짜 제공자로 검증한다. ID 토큰은 실제 RS256 서명·JWKS 검증을 거친다. 실제 제공자에는
+ * W11(SCRUM-25) A-7·A-8·A-9 HTTP 흐름을 실제 MySQL·Redis(Testcontainers)와 loopback 가짜 제공자로 검증한다. ID 토큰은 실제 RS256 서명·JWKS 검증을 거친다. 실제 제공자에는
  * 접속하지 않으며 아래 자격 증명은 가짜다.
  */
 @Testcontainers(disabledWithoutDocker = true)
@@ -82,6 +84,9 @@ class OAuthCallbackIntegrationTest {
     private static final String SCHEMELESS_ISSUER = "issuer.example.test";
     private static final String FE = "https://app.example.test/oauth/callback?status=";
     private static final String CODE = "fake-authorization-code";
+    private static final String SIGNUP = "/api/v1/auth/oauth2/signup";
+    private static final String ORIGIN = "http://localhost:5173";
+    private static final String BODY = "{\"nickname\":\"newbie1\",\"agreements\":{\"terms\":true,\"privacy\":true}}";
 
     @TestConfiguration(proxyBeanMethods = false)
     static class Providers {
@@ -427,7 +432,235 @@ class OAuthCallbackIntegrationTest {
         assertThat(response.getHeaders("Set-Cookie")).isEmpty();
     }
 
+    // ---- A-9 ----
+
+    @Test
+    @DisplayName("A-8→A-9: 증명 쿠키로 201 가입. A-3과 같은 본문·Location, 증명 쿠키만 지우고 세션은 없다. 본문의 이메일·제공자는 무시한다")
+    void signupAfterNeedProfile(CapturedOutput output) throws Exception {
+        Cookie proof = needProfile("subject-1", "new@example.com");
+
+        MockHttpServletResponse response = send(signup(
+                "{\"nickname\":\"newbie1\",\"email\":\"evil@example.com\",\"provider\":\"NAVER\","
+                        + "\"subject\":\"other\",\"agreements\":{\"terms\":true,\"privacy\":true,\"marketing\":true}}",
+                proof));
+
+        assertThat(response.getStatus()).isEqualTo(201);
+        long id = jdbc.queryForObject("SELECT id FROM member WHERE email = 'new@example.com'", Long.class);
+        assertThat(response.getHeader("Location")).isEqualTo("/api/v1/members/" + id);
+        assertThat(response.getContentAsString())
+                .contains("\"memberId\":" + id, "\"email\":\"new@example.com\"", "\"nickname\":\"newbie1\"")
+                .containsPattern("\"createdAt\":\"[^\"]+\\+09:00\"")
+                .doesNotContain("evil@", "Token", "token");
+        assertThat(response.getHeader("Cache-Control")).contains("no-store");
+        assertThat(response.getHeaders("Set-Cookie"))
+                .singleElement()
+                .asString()
+                .startsWith("signup_proof=;")
+                .contains("Max-Age=0", "HttpOnly", "SameSite=Lax", "Path=/")
+                .doesNotContain("Domain");
+        assertThat(jdbc.queryForMap("SELECT * FROM member WHERE id = ?", id))
+                .containsEntry("password_hash", null)
+                .containsEntry("email_verified_at", null);
+        assertThat(jdbc.queryForMap("SELECT * FROM social_account WHERE member_id = ?", id))
+                .containsEntry("provider", "GOOGLE")
+                .containsEntry("subject", "subject-1")
+                .containsEntry("provider_email", "new@example.com");
+        assertThat(jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM member_signup_consent WHERE member_id = ? AND terms_accepted = 1"
+                                + " AND privacy_accepted = 1 AND marketing_accepted = 1 AND document_version IS NULL",
+                        Long.class,
+                        id))
+                .isEqualTo(1);
+        assertThat(count("social_account")).isEqualTo(1);
+        // 세션·증명·시도 기록이 남지 않는다(A-7 요청 제한 기록 auth:rl:*만 남는다).
+        assertThat(redis.keys("auth:*")).allMatch(key -> key.startsWith("auth:rl:"));
+
+        // Location은 A-3과 같은 공개 프로필 경로다.
+        assertThat(send(get("/api/v1/members/" + id)).getStatus()).isEqualTo(200);
+
+        // 같은 증명은 다시 쓸 수 없다.
+        assertTokenInvalid(send(signup(BODY, proof)));
+        assertThat(count("member")).isEqualTo(1);
+
+        // FE가 이동하는 로그인 화면에서 같은 제공자 로그인은 SUCCESS(refresh 쿠키)다.
+        MockHttpServletResponse login = complete(
+                start("google"), c -> c.claim("email", "new@example.com").claim("email_verified", true));
+        assertRedirect(login, "SUCCESS");
+        assertThat(login.getCookie("refresh_token").getValue()).isNotBlank();
+        assertThat(output.getAll()).doesNotContain(proof.getValue());
+    }
+
+    @Test
+    @DisplayName("A-9: 증명 쿠키 없음·중복·형식 오류·만료는 400 SIGNUP_TOKEN_INVALID이고 쿠키를 건드리지 않는다. 중복이면 어느 값도 쓰지 않는다")
+    void signupRejectsUnusableProof() throws Exception {
+        Cookie proof = needProfile("subject-1", "new@example.com");
+
+        assertTokenInvalid(send(signup(BODY)));
+        assertTokenInvalid(send(signup(BODY, proof, new Cookie("signup_proof", "x".repeat(43)))));
+        assertTokenInvalid(send(signup(BODY, proof, new Cookie("signup_proof", proof.getValue()))));
+        assertTokenInvalid(send(signup(BODY, new Cookie("signup_proof", "not-a-proof"))));
+        // Secure가 아닌 설정에서는 __Host- 이름을 읽지 않는다(이름은 설정 하나로 정해진다).
+        assertTokenInvalid(send(signup(BODY, new Cookie("__Host-signup_proof", proof.getValue()))));
+        assertThat(redis.keys("auth:social-signup:*")).hasSize(1);
+        assertThat(count("member")).isZero();
+
+        clock.advance(SocialSignupProofStore.PROOF_TTL);
+        assertTokenInvalid(send(signup(BODY, proof)));
+        assertThat(count("member")).isZero();
+        assertThat(count("social_account")).isZero();
+    }
+
+    @Test
+    @DisplayName("A-9: 닉네임·약관·문서 버전 오류와 닉네임·이메일 충돌은 증명과 쿠키를 남기고, 고쳐 보내면 같은 증명으로 가입된다")
+    void signupRecoverableErrorsKeepProof() throws Exception {
+        Cookie proof = needProfile("subject-1", "new@example.com");
+        member("someone@example.com", "taken1");
+        String agreed = "\"agreements\":{\"terms\":true,\"privacy\":true}";
+
+        Map<String, String> cases = new LinkedHashMap<>();
+        cases.put("{" + agreed + "}", "INVALID_INPUT");
+        cases.put("{\"nickname\":\"a\"," + agreed + "}", "INVALID_INPUT");
+        cases.put("{\"nickname\":\"bad name!\"," + agreed + "}", "INVALID_INPUT");
+        cases.put("{\"nickname\":\"newbie1\",\"agreements\":{\"terms\":\"true\",\"privacy\":true}}", "INVALID_INPUT");
+        cases.put("{\"nickname\":\"newbie1\"}", "TERMS_REQUIRED");
+        cases.put("{\"nickname\":\"newbie1\",\"agreements\":{\"terms\":true,\"privacy\":false}}", "TERMS_REQUIRED");
+        cases.put(
+                "{\"nickname\":\"newbie1\",\"agreements\":{\"terms\":true,\"privacy\":true,\"documentVersion\":\"v9\"}}",
+                "TERMS_VERSION_MISMATCH");
+        cases.put("{\"nickname\":\"taken1\"," + agreed + "}", "NICKNAME_DUPLICATED");
+        for (Map.Entry<String, String> entry : cases.entrySet()) {
+            MockHttpServletResponse response = send(signup(entry.getKey(), proof));
+
+            assertThat(response.getContentAsString())
+                    .as(entry.getKey())
+                    .contains("\"code\":\"" + entry.getValue() + "\"");
+            assertThat(response.getHeaders("Set-Cookie")).as(entry.getKey()).isEmpty();
+        }
+        assertThat(redis.keys("auth:social-signup:*")).hasSize(1);
+
+        assertThat(send(signup(BODY, proof)).getStatus()).isEqualTo(201);
+        assertThat(count("social_account")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("A-9: 증명 발급 뒤 같은 이메일이 가입하면 409 SOCIAL_EMAIL_CONFLICT이고 자동 연결하지 않는다")
+    void signupEmailConflictDoesNotLink() throws Exception {
+        Cookie proof = needProfile("subject-1", "new@example.com");
+        member("new@example.com", "owner1");
+
+        MockHttpServletResponse response = send(signup(BODY, proof));
+
+        assertProblem(response, 409, "SOCIAL_EMAIL_CONFLICT");
+        assertThat(response.getHeaders("Set-Cookie")).isEmpty();
+        assertThat(count("social_account")).isZero();
+        assertThat(count("member")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("A-9: Origin 없음·불일치·중복은 403, JSON이 아니면 415, 깨진 본문은 400. 어느 것도 증명을 읽거나 쓰지 않는다. POST만 A-9다")
+    void signupRequestGuards() throws Exception {
+        Cookie proof = needProfile("subject-1", "new@example.com");
+
+        List<MockHttpServletRequestBuilder> forbidden = List.of(
+                post(SIGNUP)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(BODY)
+                        .cookie(proof),
+                post(SIGNUP)
+                        .header("Origin", "https://evil.example.test")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(BODY)
+                        .cookie(proof),
+                post(SIGNUP)
+                        .header("Origin", "null")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(BODY)
+                        .cookie(proof),
+                post(SIGNUP)
+                        .header("Origin", ORIGIN, "https://app.example.test")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(BODY)
+                        .cookie(proof));
+        for (MockHttpServletRequestBuilder request : forbidden) {
+            MockHttpServletResponse response = send(request);
+            assertProblem(response, 403, "AUTH_FORBIDDEN");
+            assertThat(response.getHeaders("Set-Cookie")).isEmpty();
+            assertThat(response.getHeader("Access-Control-Allow-Origin")).isNull();
+        }
+
+        for (MediaType type : List.of(MediaType.TEXT_PLAIN, MediaType.APPLICATION_FORM_URLENCODED)) {
+            MockHttpServletResponse response = send(post(SIGNUP)
+                    .header("Origin", ORIGIN)
+                    .contentType(type)
+                    .content(BODY)
+                    .cookie(proof));
+            assertProblem(response, 415, "UNSUPPORTED_MEDIA_TYPE");
+            assertThat(response.getHeaders("Set-Cookie")).isEmpty();
+        }
+        for (String body : List.of("", "{", "[]", "{\"nickname\":\"newbie1\",\"agreements\":[]}")) {
+            MockHttpServletResponse response = send(signup(body, proof));
+            assertProblem(response, 400, "INVALID_INPUT");
+            assertThat(response.getHeaders("Set-Cookie")).isEmpty();
+        }
+
+        assertProblem(
+                send(put(SIGNUP)
+                        .header("Origin", ORIGIN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(BODY)
+                        .cookie(proof)),
+                405,
+                "METHOD_NOT_ALLOWED");
+        // GET은 A-7 경로({provider})로 해석되어 가입하지 않는다.
+        assertProblem(send(get(SIGNUP).cookie(proof)), 400, "UNSUPPORTED_PROVIDER");
+
+        // 허용 origin의 CORS preflight는 자격 증명 요청을 허락한다.
+        MockHttpServletResponse preflight = send(options(SIGNUP)
+                .header("Origin", ORIGIN)
+                .header("Access-Control-Request-Method", "POST")
+                .header("Access-Control-Request-Headers", "content-type"));
+        assertThat(preflight.getStatus()).isEqualTo(200);
+        assertThat(preflight.getHeader("Access-Control-Allow-Origin")).isEqualTo(ORIGIN);
+        assertThat(preflight.getHeader("Access-Control-Allow-Credentials")).isEqualTo("true");
+
+        assertThat(redis.keys("auth:social-signup:*")).hasSize(1);
+        assertThat(count("member")).isZero();
+        assertThat(send(signup(BODY, proof)).getStatus()).isEqualTo(201);
+    }
+
     // ---- 도우미 ----
+
+    /** A-7→A-8로 Google 신규(검증 이메일) 가입 증명 쿠키를 받는다. */
+    private Cookie needProfile(String subject, String email) throws Exception {
+        Flow flow = start("google");
+        JWTClaimsSet.Builder builder = new JWTClaimsSet.Builder(claims(flow, "fake-google-client", subject))
+                .claim("email", email)
+                .claim("email_verified", true);
+        FAKE.respondIdToken(FAKE.sign(builder.build()));
+        MockHttpServletResponse response = callback(flow);
+        assertRedirect(response, "NEED_PROFILE");
+        return response.getCookie("signup_proof");
+    }
+
+    private static MockHttpServletRequestBuilder signup(String body, Cookie... cookies) {
+        MockHttpServletRequestBuilder request = post(SIGNUP)
+                .header("Origin", ORIGIN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body);
+        return cookies.length == 0 ? request : request.cookie(cookies);
+    }
+
+    private static void assertProblem(MockHttpServletResponse response, int status, String code) throws Exception {
+        assertThat(response.getStatus()).isEqualTo(status);
+        assertThat(response.getContentType()).startsWith(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+        assertThat(response.getContentAsString()).contains("\"code\":\"" + code + "\"");
+    }
+
+    private static void assertTokenInvalid(MockHttpServletResponse response) throws Exception {
+        assertProblem(response, 400, "SIGNUP_TOKEN_INVALID");
+        // 쿠키는 201에서만 지운다. 거부 응답이 지우면 같은 브라우저의 다른 흐름이 받은 새 증명까지 지울 수 있다.
+        assertThat(response.getHeaders("Set-Cookie")).isEmpty();
+    }
 
     private record Flow(MockHttpServletResponse response, String provider, Map<String, String> query, Cookie cookie) {}
 

@@ -11,7 +11,10 @@ import com.agrihungry.auth.session.OAuthStateStore.Attempt;
 import com.agrihungry.auth.session.OAuthStateStore.Grant;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
+import com.agrihungry.member.domain.Member;
 import com.agrihungry.member.domain.SocialProvider;
+import com.agrihungry.member.dto.SignupRequest;
+import com.agrihungry.member.service.SocialSignupService;
 import java.net.URI;
 import java.util.Map;
 import java.util.Optional;
@@ -34,6 +37,7 @@ public class OAuthLoginService {
     private final OAuthStateStore states;
     private final SocialLoginService socialLogin;
     private final AuthRateLimiter rateLimiter;
+    private final SocialSignupService socialSignup;
 
     /** 경로의 제공자 이름. 소문자 정확 일치만 받는다. */
     public static SocialProvider provider(String path) {
@@ -105,6 +109,23 @@ public class OAuthLoginService {
                     e.getClass().getSimpleName());
             return new Callback(SocialLoginResult.of(Status.FAILED), consumed);
         }
+    }
+
+    /**
+     * A-9 소셜 최초 가입. 제공자를 모두 껐으면 증명 저장소를 읽기 전에, 증명의 제공자만 껐으면 증명을 소비하기 전에 503 {@code OAUTH_UNAVAILABLE}이다. 나머지
+     * 규칙(일회 소비, 약관·닉네임·이메일 충돌)은 {@link SocialSignupService}를 따른다. 세션은 만들지 않는다.
+     *
+     * @param signupToken 가입 증명 쿠키 값. 없거나 여럿이면 {@code null}
+     */
+    public Member signUp(String signupToken, String nickname, SignupRequest.Agreements agreements) {
+        if (!settings.anyEnabled()) {
+            throw new BusinessException(ErrorCode.OAUTH_UNAVAILABLE);
+        }
+        return socialSignup.signUp(
+                signupToken,
+                nickname,
+                agreements,
+                provider -> settings.client(provider).isPresent());
     }
 
     public String feCallbackUrl() {

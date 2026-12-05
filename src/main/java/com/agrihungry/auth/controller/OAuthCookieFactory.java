@@ -38,7 +38,7 @@ public class OAuthCookieFactory {
         return build(stateName(provider), "", Duration.ZERO);
     }
 
-    /** A-9(HTTP 미구현)가 읽을 이름. */
+    /** A-8이 심고 A-9가 읽는 이름. */
     public String signupProofName() {
         return name(SIGNUP_PROOF);
     }

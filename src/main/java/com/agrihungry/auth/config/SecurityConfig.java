@@ -33,8 +33,8 @@ import org.springframework.web.filter.CorsFilter;
  * <ul>
  *   <li>기본은 모두 허용({@code permitAll})이라 기존 공개 API는 그대로 동작한다. 유효한 Bearer가 있으면 인증 정보({@code AuthenticatedMember})를 채운다(선택 인증).
  *   <li>보호 경로는 컨트롤러·서비스 메서드에 {@code @PreAuthorize("isAuthenticated()")}(필요 시 {@code hasRole})를 붙인다. 거부 시 401·403·503은 ProblemDetail이다.
- *   <li>CSRF 토큰은 쓰지 않는다. 쿠키를 읽는 A-5·A-6은 Origin 정확 일치 + application/json 본문 + SameSite=Lax로 방어한다.
- *   <li>CORS: {@code /api/v1/**}에 설정된 origin만 정확히 허용하고 자격 증명을 허용하며 {@code Retry-After}를 노출한다. A-5·A-6의 Origin 확인은 {@link CorsFilter}보다 앞에서
+ *   <li>CSRF 토큰은 쓰지 않는다. 쿠키를 읽는 A-5·A-6·A-9는 Origin 정확 일치 + application/json 본문 + SameSite=Lax로 방어한다.
+ *   <li>CORS: {@code /api/v1/**}에 설정된 origin만 정확히 허용하고 자격 증명을 허용하며 {@code Retry-After}를 노출한다. A-5·A-6·A-9의 Origin 확인은 {@link CorsFilter}보다 앞에서
  *       실행되어 ProblemDetail 403을 유지한다.
  * </ul>
  *
