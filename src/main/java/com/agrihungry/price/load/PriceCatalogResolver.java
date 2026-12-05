@@ -3,7 +3,8 @@ package com.agrihungry.price.load;
 import static com.agrihungry.price.load.PriceLoadException.require;
 
 import com.agrihungry.price.load.PriceLoadInputs.SeriesId;
-import com.agrihungry.price.load.PriceWriteJdbcRepository.CatalogRow;
+import com.agrihungry.price.load.mapper.PriceWriteMapper;
+import com.agrihungry.price.load.mapper.PriceWriteMapper.CatalogRow;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -15,10 +16,10 @@ final class PriceCatalogResolver {
 
     record Ids(long regionId, long itemId) {}
 
-    private final PriceWriteJdbcRepository repository;
+    private final PriceWriteMapper repository;
     private final Map<SeriesId, Ids> cache = new HashMap<>();
 
-    PriceCatalogResolver(PriceWriteJdbcRepository repository) {
+    PriceCatalogResolver(PriceWriteMapper repository) {
         this.repository = repository;
     }
 

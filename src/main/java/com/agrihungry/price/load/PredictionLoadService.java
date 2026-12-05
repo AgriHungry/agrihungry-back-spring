@@ -3,8 +3,9 @@ package com.agrihungry.price.load;
 import static com.agrihungry.price.load.PriceLoadException.require;
 
 import com.agrihungry.price.load.PriceCatalogResolver.Ids;
-import com.agrihungry.price.load.PriceWriteJdbcRepository.BatchRow;
-import com.agrihungry.price.load.PriceWriteJdbcRepository.ResultRow;
+import com.agrihungry.price.load.mapper.PriceWriteMapper;
+import com.agrihungry.price.load.mapper.PriceWriteMapper.BatchRow;
+import com.agrihungry.price.load.mapper.PriceWriteMapper.ResultRow;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -47,16 +48,13 @@ public class PredictionLoadService {
 
     public record Result(Outcome outcome, long batchId, int results) {}
 
-    private final PriceWriteJdbcRepository repository;
+    private final PriceWriteMapper repository;
     private final TransactionTemplate transaction;
     private final PriceLoadJournal journal;
     private final Clock clock;
 
     PredictionLoadService(
-            PriceWriteJdbcRepository repository,
-            TransactionTemplate transaction,
-            PriceLoadJournal journal,
-            Clock clock) {
+            PriceWriteMapper repository, TransactionTemplate transaction, PriceLoadJournal journal, Clock clock) {
         this.repository = repository;
         this.transaction = transaction;
         this.journal = journal;

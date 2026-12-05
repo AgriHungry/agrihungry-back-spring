@@ -8,7 +8,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 
+import com.agrihungry.global.config.MyBatisConfig;
 import com.agrihungry.price.ServiceCatalogFixture;
+import com.agrihungry.price.load.mapper.PriceWriteMapper;
 import com.agrihungry.price.service.ServiceItemList;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -18,6 +20,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
+import javax.sql.DataSource;
+import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -26,6 +30,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.mybatis.spring.SqlSessionFactoryBean;
 import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.boot.env.YamlPropertySourceLoader;
@@ -34,7 +39,7 @@ import org.springframework.core.env.PropertySource;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.transaction.PlatformTransactionManager;
 
 /** 적재 스위치의 빈 구성·기동 거부·일회성 실행(DB 없음). */
@@ -45,14 +50,29 @@ class PriceLoadGateTest {
     private static final String REPORTS = "app.price.load.report-dir=target/price-load-gate-test";
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
-            .withBean(NamedParameterJdbcTemplate.class, () -> mock(NamedParameterJdbcTemplate.class))
+            .withBean(SqlSessionFactory.class, PriceLoadGateTest::sqlSessionFactory)
             .withBean(PlatformTransactionManager.class, () -> mock(PlatformTransactionManager.class))
             .withBean(Clock.class, Clock::systemUTC)
-            .withUserConfiguration(PriceLoadGate.class, PriceLoadConfiguration.class);
+            .withUserConfiguration(MyBatisConfig.class, PriceLoadGate.class, PriceLoadConfiguration.class);
+
+    /** 실제 {@code @MapperScan}과 저장소의 매퍼 XML을 읽는다. DB에는 연결하지 않는다. */
+    private static SqlSessionFactory sqlSessionFactory() {
+        try {
+            SqlSessionFactoryBean factory = new SqlSessionFactoryBean();
+            factory.setDataSource(mock(DataSource.class));
+            factory.setMapperLocations(
+                    new PathMatchingResourcePatternResolver().getResources("classpath:mapper/**/*.xml"));
+            return factory.getObject();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
     private static void assertNoLoader(org.springframework.boot.test.context.assertj.AssertableApplicationContext c) {
         assertThat(c).hasNotFailed();
-        assertThat(c).doesNotHaveBean(PriceWriteJdbcRepository.class);
+        // 매퍼 빈은 스캔이 스위치와 무관하게 만든다. 부르는 적재 빈이 없다.
+        assertThat(c).hasSingleBean(PriceWriteMapper.class);
+        assertThat(c).doesNotHaveBean(PriceLoadJournal.class);
         assertThat(c).doesNotHaveBean(ActualLoadService.class);
         assertThat(c).doesNotHaveBean(PredictionLoadService.class);
         assertThat(c).doesNotHaveBean(PriceLoadRunner.class);
@@ -141,6 +161,7 @@ class PriceLoadGateTest {
                         "app.price.read-api.data-origin=synthetic")
                 .run(context -> {
                     assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(PriceWriteMapper.class);
                     assertThat(context).hasSingleBean(ActualLoadService.class);
                     assertThat(context).hasSingleBean(PredictionLoadService.class);
                     assertThat(context).hasSingleBean(PriceLoadRunner.class);

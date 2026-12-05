@@ -7,8 +7,9 @@ import com.agrihungry.price.load.ActualSnapshotReader.Market;
 import com.agrihungry.price.load.ActualSnapshotReader.Snapshot;
 import com.agrihungry.price.load.PriceCatalogResolver.Ids;
 import com.agrihungry.price.load.PriceLoadInputs.SeriesId;
-import com.agrihungry.price.load.PriceWriteJdbcRepository.ActualRow;
-import com.agrihungry.price.load.PriceWriteJdbcRepository.MarketRow;
+import com.agrihungry.price.load.mapper.PriceWriteMapper;
+import com.agrihungry.price.load.mapper.PriceWriteMapper.ActualRow;
+import com.agrihungry.price.load.mapper.PriceWriteMapper.MarketRow;
 import com.agrihungry.price.service.ServiceItemList;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -51,16 +52,13 @@ public class ActualLoadService {
     private static final Logger log = LoggerFactory.getLogger(ActualLoadService.class);
 
     private final ActualSnapshotReader reader = new ActualSnapshotReader();
-    private final PriceWriteJdbcRepository repository;
+    private final PriceWriteMapper repository;
     private final TransactionTemplate transaction;
     private final PriceLoadJournal journal;
     private final Clock clock;
 
     ActualLoadService(
-            PriceWriteJdbcRepository repository,
-            TransactionTemplate transaction,
-            PriceLoadJournal journal,
-            Clock clock) {
+            PriceWriteMapper repository, TransactionTemplate transaction, PriceLoadJournal journal, Clock clock) {
         this.repository = repository;
         this.transaction = transaction;
         this.journal = journal;
