@@ -3,8 +3,8 @@ package com.agrihungry.auth.service;
 import com.agrihungry.auth.security.AuthenticatedMember;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
-import com.agrihungry.member.repository.MemberPasswordJdbcRepository;
-import com.agrihungry.member.repository.MemberPasswordJdbcRepository.Credential;
+import com.agrihungry.member.mapper.MemberPasswordMapper;
+import com.agrihungry.member.mapper.MemberPasswordMapper.Credential;
 import com.agrihungry.member.service.MemberWithdrawalService;
 import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
@@ -32,7 +32,7 @@ import org.springframework.transaction.TransactionException;
 @RequiredArgsConstructor
 public class WithdrawalService {
 
-    private final MemberPasswordJdbcRepository passwords;
+    private final MemberPasswordMapper passwords;
     private final PasswordChangeService passwordChecks;
     private final MemberWithdrawalService withdrawals;
 

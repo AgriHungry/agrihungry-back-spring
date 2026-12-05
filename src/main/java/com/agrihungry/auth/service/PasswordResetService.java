@@ -9,8 +9,8 @@ import com.agrihungry.global.config.JpaAuditingConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.member.domain.MemberInputPolicy;
-import com.agrihungry.member.repository.MemberPasswordJdbcRepository;
-import com.agrihungry.member.repository.MemberPasswordJdbcRepository.ResetTarget;
+import com.agrihungry.member.mapper.MemberPasswordMapper;
+import com.agrihungry.member.mapper.MemberPasswordMapper.ResetTarget;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
@@ -54,7 +54,7 @@ public class PasswordResetService {
     private static final int TOKEN_BYTES = 32;
     private static final Pattern TOKEN = Pattern.compile("[A-Za-z0-9_-]{43}");
 
-    private final MemberPasswordJdbcRepository passwords;
+    private final MemberPasswordMapper passwords;
     private final PasswordResetStore store;
     private final PasswordResetDispatcher mail;
     private final AuthRateLimiter rateLimiter;
@@ -65,7 +65,7 @@ public class PasswordResetService {
     private final SecureRandom random = new SecureRandom();
 
     public PasswordResetService(
-            MemberPasswordJdbcRepository passwords,
+            MemberPasswordMapper passwords,
             PasswordResetStore store,
             PasswordResetDispatcher mail,
             AuthRateLimiter rateLimiter,

@@ -1,7 +1,7 @@
 package com.agrihungry.auth.session;
 
-import com.agrihungry.auth.repository.SessionCleanupJdbcRepository;
-import com.agrihungry.auth.repository.SessionCleanupJdbcRepository.Entry;
+import com.agrihungry.auth.mapper.SessionCleanupMapper;
+import com.agrihungry.auth.mapper.SessionCleanupMapper.Entry;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -37,7 +37,7 @@ public class WithdrawnSessionCleanup {
     /** Redis 스크립트 한 번이 지우는 세션 수의 상한. */
     static final int SESSIONS_PER_BATCH = 100;
 
-    private final SessionCleanupJdbcRepository queue;
+    private final SessionCleanupMapper queue;
     private final AuthSessionStore sessions;
     private final TransactionTemplate tx;
     private final Clock clock;

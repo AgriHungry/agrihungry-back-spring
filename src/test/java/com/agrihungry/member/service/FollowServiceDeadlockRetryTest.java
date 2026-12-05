@@ -19,7 +19,8 @@ import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.global.transaction.DeadlockRetryTransaction;
 import com.agrihungry.member.dto.FollowResponses.FollowResult;
-import com.agrihungry.member.repository.FollowJdbcRepository;
+import com.agrihungry.member.mapper.FollowMapper;
+import com.agrihungry.member.repository.FollowReader;
 import com.agrihungry.notification.service.NotificationWriter;
 import java.sql.SQLException;
 import java.sql.SQLTransientConnectionException;
@@ -54,11 +55,13 @@ class FollowServiceDeadlockRetryTest {
     private static final long LOW = 3;
     private static final long HIGH = 9;
 
-    private final FollowJdbcRepository repo = mock(FollowJdbcRepository.class);
+    private final FollowMapper repo = mock(FollowMapper.class);
+    private final FollowReader reader = mock(FollowReader.class);
     private final NotificationWriter notifications = mock(NotificationWriter.class);
     private final PlatformTransactionManager tm = mock(PlatformTransactionManager.class);
     private final FollowService service = new FollowService(
             repo,
+            reader,
             notifications,
             Clock.fixed(Instant.parse("2026-12-02T00:00:00Z"), JpaAuditingConfig.KST),
             new DeadlockRetryTransaction(tm));

@@ -2,8 +2,8 @@ package com.agrihungry.member.service;
 
 import com.agrihungry.image.ProfileImageUrls;
 import com.agrihungry.image.storage.ImageStorage;
-import com.agrihungry.member.repository.ProfileImageCleanupJdbcRepository;
-import com.agrihungry.member.repository.ProfileImageCleanupJdbcRepository.Entry;
+import com.agrihungry.member.mapper.ProfileImageCleanupMapper;
+import com.agrihungry.member.mapper.ProfileImageCleanupMapper.Entry;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -35,7 +35,7 @@ public class ProfileImageCleanup {
     static final Duration LEASE = Duration.ofMinutes(5);
     static final Duration MAX_BACKOFF = Duration.ofHours(6);
 
-    private final ProfileImageCleanupJdbcRepository queue;
+    private final ProfileImageCleanupMapper queue;
     private final ImageStorage storage;
     private final TransactionTemplate tx;
     private final Clock clock;

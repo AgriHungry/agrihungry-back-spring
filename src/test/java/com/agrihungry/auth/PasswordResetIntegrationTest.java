@@ -17,7 +17,7 @@ import com.agrihungry.auth.support.CapturingPasswordResetMailer.Mail;
 import com.agrihungry.auth.support.CapturingPasswordResetMailerConfig;
 import com.agrihungry.auth.support.MutableClock;
 import com.agrihungry.auth.support.MutableClockConfig;
-import com.agrihungry.member.repository.MemberPasswordJdbcRepository;
+import com.agrihungry.member.mapper.MemberPasswordMapper;
 import com.jayway.jsonpath.JsonPath;
 import jakarta.servlet.http.Cookie;
 import java.time.Duration;
@@ -87,7 +87,7 @@ class PasswordResetIntegrationTest {
     private CapturingPasswordResetMailer mailer;
 
     @MockitoSpyBean
-    private MemberPasswordJdbcRepository passwords;
+    private MemberPasswordMapper passwords;
 
     @MockitoSpyBean
     private PlatformTransactionManager transactionManager;

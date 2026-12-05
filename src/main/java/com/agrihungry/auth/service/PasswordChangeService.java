@@ -13,8 +13,8 @@ import com.agrihungry.global.config.JpaAuditingConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.member.domain.MemberInputPolicy;
-import com.agrihungry.member.repository.MemberPasswordJdbcRepository;
-import com.agrihungry.member.repository.MemberPasswordJdbcRepository.Credential;
+import com.agrihungry.member.mapper.MemberPasswordMapper;
+import com.agrihungry.member.mapper.MemberPasswordMapper.Credential;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
@@ -46,7 +46,7 @@ import org.springframework.transaction.support.DefaultTransactionDefinition;
 @Service
 public class PasswordChangeService {
 
-    private final MemberPasswordJdbcRepository passwords;
+    private final MemberPasswordMapper passwords;
     private final PasswordEncoder passwordEncoder;
     private final AuthRateLimiter rateLimiter;
     private final AuthSessionStore sessions;
@@ -57,7 +57,7 @@ public class PasswordChangeService {
     private final Duration refreshTtl;
 
     public PasswordChangeService(
-            MemberPasswordJdbcRepository passwords,
+            MemberPasswordMapper passwords,
             PasswordEncoder passwordEncoder,
             AuthRateLimiter rateLimiter,
             AuthSessionStore sessions,

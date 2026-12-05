@@ -16,8 +16,8 @@ import static org.mockito.Mockito.when;
 import com.agrihungry.image.storage.ImageStorage;
 import com.agrihungry.image.storage.ImageStorageException;
 import com.agrihungry.image.storage.UnconfiguredImageStorage;
-import com.agrihungry.member.repository.ProfileImageCleanupJdbcRepository;
-import com.agrihungry.member.repository.ProfileImageCleanupJdbcRepository.Entry;
+import com.agrihungry.member.mapper.ProfileImageCleanupMapper;
+import com.agrihungry.member.mapper.ProfileImageCleanupMapper.Entry;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -41,7 +41,7 @@ class ProfileImageCleanupTest {
     private static final LocalDateTime NOW = LocalDateTime.now(CLOCK);
     private static final String KEY = "profile-images/1/old.png";
 
-    private final ProfileImageCleanupJdbcRepository queue = mock(ProfileImageCleanupJdbcRepository.class);
+    private final ProfileImageCleanupMapper queue = mock(ProfileImageCleanupMapper.class);
     private final ImageStorage storage = mock(ImageStorage.class);
     private final TransactionTemplate tx = mock(TransactionTemplate.class);
     private final ProfileImageCleanup cleanup = new ProfileImageCleanup(queue, storage, tx, CLOCK);

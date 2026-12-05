@@ -7,19 +7,21 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mockingDetails;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.auth.support.CapturingPasswordResetMailer;
 import com.agrihungry.auth.support.CapturingPasswordResetMailerConfig;
-import com.agrihungry.member.repository.MemberPasswordJdbcRepository;
+import com.agrihungry.member.mapper.MemberPasswordMapper;
 import com.jayway.jsonpath.JsonPath;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.mockito.invocation.InvocationOnMock;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -70,7 +72,7 @@ class PasswordContractAcceptanceIntegrationTest {
     private CapturingPasswordResetMailer mailer;
 
     @MockitoSpyBean
-    private MemberPasswordJdbcRepository passwords;
+    private MemberPasswordMapper passwords;
 
     @MockitoSpyBean
     private PlatformTransactionManager transactionManager;
@@ -162,7 +164,7 @@ class PasswordContractAcceptanceIntegrationTest {
     private void failCommitAfterUpdate(boolean applied) {
         AtomicBoolean updated = new AtomicBoolean();
         doAnswer(invocation -> {
-                    Object rows = invocation.callRealMethod();
+                    Object rows = callMapper(invocation);
                     updated.set(true);
                     return rows;
                 })
@@ -227,5 +229,13 @@ class PasswordContractAcceptanceIntegrationTest {
 
     private static String code(MockHttpServletResponse response) throws Exception {
         return JsonPath.read(response.getContentAsString(), "$.code");
+    }
+
+    /** 매퍼(JDK 프록시)를 spy로 감싸면 추상 메서드의 실제 호출은 기본 응답(위임)으로 한다(docs/db/mybatis.md 11.8). */
+    private static Object callMapper(InvocationOnMock invocation) throws Throwable {
+        return mockingDetails(invocation.getMock())
+                .getMockCreationSettings()
+                .getDefaultAnswer()
+                .answer(invocation);
     }
 }

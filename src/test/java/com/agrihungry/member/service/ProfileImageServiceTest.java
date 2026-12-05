@@ -21,8 +21,8 @@ import com.agrihungry.image.config.ImageDeliveryProperties;
 import com.agrihungry.image.config.ImageProperties;
 import com.agrihungry.image.storage.ImageStorage;
 import com.agrihungry.image.storage.ImageStorageException;
-import com.agrihungry.member.repository.ProfileJdbcRepository;
-import com.agrihungry.member.repository.ProfileJdbcRepository.ProfileImageLock;
+import com.agrihungry.member.mapper.ProfileMapper;
+import com.agrihungry.member.mapper.ProfileMapper.ProfileImageLock;
 import com.agrihungry.post.config.CommunityProperties;
 import java.time.Clock;
 import java.util.ArrayList;
@@ -42,7 +42,7 @@ class ProfileImageServiceTest {
 
     private static final byte[] PNG = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 1};
 
-    private final ProfileJdbcRepository profiles = mock(ProfileJdbcRepository.class);
+    private final ProfileMapper profiles = mock(ProfileMapper.class);
     private final ImageStorage storage = mock(ImageStorage.class);
     private final TransactionTemplate tx = mock(TransactionTemplate.class);
     private final ProfileImageCleanup cleanup = mock(ProfileImageCleanup.class);

@@ -23,9 +23,10 @@ import com.agrihungry.global.response.CursorResponse;
 import com.agrihungry.global.transaction.DeadlockRetryTransaction;
 import com.agrihungry.member.dto.FollowResponses.FollowResult;
 import com.agrihungry.member.dto.FollowResponses.MemberListItem;
-import com.agrihungry.member.repository.FollowJdbcRepository;
-import com.agrihungry.member.repository.FollowJdbcRepository.Direction;
-import com.agrihungry.member.repository.FollowJdbcRepository.MemberRow;
+import com.agrihungry.member.mapper.FollowMapper;
+import com.agrihungry.member.mapper.FollowMapper.Direction;
+import com.agrihungry.member.repository.FollowReader;
+import com.agrihungry.member.repository.FollowReader.MemberRow;
 import com.agrihungry.notification.service.NotificationWriter;
 import java.time.Clock;
 import java.time.Instant;
@@ -59,11 +60,12 @@ class FollowServiceAcceptanceTest {
     private static final long HIGH = 9;
     private static final Instant NOW = Instant.parse("2026-12-02T03:04:05.123456789Z");
 
-    private final FollowJdbcRepository repo = mock(FollowJdbcRepository.class);
+    private final FollowMapper repo = mock(FollowMapper.class);
+    private final FollowReader reader = mock(FollowReader.class);
     private final NotificationWriter notifications = mock(NotificationWriter.class);
     private final PlatformTransactionManager tm = mock(PlatformTransactionManager.class);
     private final FollowService service = new FollowService(
-            repo, notifications, Clock.fixed(NOW, JpaAuditingConfig.KST), new DeadlockRetryTransaction(tm));
+            repo, reader, notifications, Clock.fixed(NOW, JpaAuditingConfig.KST), new DeadlockRetryTransaction(tm));
 
     FollowServiceAcceptanceTest() {
         when(tm.getTransaction(any())).thenAnswer(invocation -> new SimpleTransactionStatus(true));
@@ -75,14 +77,14 @@ class FollowServiceAcceptanceTest {
     @DisplayName("자기 팔로우는 400 CANNOT_FOLLOW_SELF이며 회원 잠금·INSERT·알림을 하지 않는다")
     void follow_self_rejectedBeforeAnyDatabaseAccess() {
         assertCode(() -> service.follow(LOW, LOW), ErrorCode.CANNOT_FOLLOW_SELF);
-        verifyNoInteractions(repo, notifications);
+        verifyNoInteractions(repo, reader, notifications);
     }
 
     @Test
     @DisplayName("자기 해제는 404 NOT_FOLLOWING(구현 선택, follow.md §7.5)이며 DB를 건드리지 않는다")
     void unfollow_self_rejectedBeforeAnyDatabaseAccess() {
         assertCode(() -> service.unfollow(LOW, LOW), ErrorCode.NOT_FOLLOWING);
-        verifyNoInteractions(repo, notifications);
+        verifyNoInteractions(repo, reader, notifications);
     }
 
     // ---------------------------------------------------------------- 잠금 순서
@@ -179,7 +181,7 @@ class FollowServiceAcceptanceTest {
     @DisplayName("게스트는 저장소가 viewerFollows=true를 돌려줘도 isFollowing·isMe가 false다(§0 응답 기본값)")
     void list_guestFlagsAlwaysFalse() {
         when(repo.isActive(LOW)).thenReturn(true);
-        when(repo.page(eq(Direction.FOLLOWERS), eq(LOW), eq(null), eq(null), eq(null), eq(21)))
+        when(reader.page(eq(Direction.FOLLOWERS), eq(LOW), eq(null), eq(null), eq(null), eq(21)))
                 .thenReturn(List.of(row(5, at(0), HIGH, true)));
 
         CursorResponse<MemberListItem> page = service.followers(LOW, null, new CursorParams(null, null));
@@ -195,7 +197,7 @@ class FollowServiceAcceptanceTest {
     @DisplayName("회원 조회자: isFollowing은 저장소 값, isMe는 항목 회원이 조회자 본인일 때만 true다")
     void list_memberFlags() {
         when(repo.isActive(LOW)).thenReturn(true);
-        when(repo.page(eq(Direction.FOLLOWINGS), eq(LOW), eq(HIGH), any(), any(), anyInt()))
+        when(reader.page(eq(Direction.FOLLOWINGS), eq(LOW), eq(HIGH), any(), any(), anyInt()))
                 .thenReturn(List.of(row(6, at(2), HIGH, false), row(5, at(1), 4, true), row(4, at(0), 5, false)));
 
         List<MemberListItem> items =
@@ -219,7 +221,7 @@ class FollowServiceAcceptanceTest {
                 CursorCodec.encode("followers", Long.toString(LOW), new Cursor(at.plusNanos(500), 1)))) {
             assertCode(() -> service.followers(LOW, null, new CursorParams(cursor, 20)), ErrorCode.INVALID_CURSOR);
         }
-        verifyNoInteractions(repo);
+        verifyNoInteractions(repo, reader);
     }
 
     @Test
@@ -228,7 +230,7 @@ class FollowServiceAcceptanceTest {
         when(repo.isActive(LOW)).thenReturn(false);
 
         assertCode(() -> service.followings(LOW, null, new CursorParams(null, 20)), ErrorCode.MEMBER_NOT_FOUND);
-        verify(repo, never()).page(any(), anyLong(), any(), any(), any(), anyInt());
+        verify(reader, never()).page(any(), anyLong(), any(), any(), any(), anyInt());
     }
 
     @Test
@@ -236,7 +238,7 @@ class FollowServiceAcceptanceTest {
     void list_nextCursorRoundTripsExactPosition() {
         LocalDateTime last = LocalDateTime.of(2026, 11, 30, 23, 59, 59, 999_999_000);
         when(repo.isActive(LOW)).thenReturn(true);
-        when(repo.page(eq(Direction.FOLLOWERS), eq(LOW), any(), eq(null), eq(null), eq(3)))
+        when(reader.page(eq(Direction.FOLLOWERS), eq(LOW), any(), eq(null), eq(null), eq(3)))
                 .thenReturn(List.of(
                         row(12, last.plusNanos(1_000), 4, false), row(11, last, 5, false), row(10, last, 6, false)));
 
@@ -248,13 +250,13 @@ class FollowServiceAcceptanceTest {
         assertThat(decoded.createdAt())
                 .isEqualTo(last.atZone(JpaAuditingConfig.KST).toInstant());
 
-        when(repo.page(eq(Direction.FOLLOWERS), eq(LOW), any(), eq(last), eq(11L), eq(3)))
+        when(reader.page(eq(Direction.FOLLOWERS), eq(LOW), any(), eq(last), eq(11L), eq(3)))
                 .thenReturn(List.of(row(10, last, 6, false)));
         CursorResponse<MemberListItem> second = service.followers(LOW, null, new CursorParams(next, 2));
 
         assertThat(second.content()).extracting(MemberListItem::memberId).containsExactly(6L);
         assertThat(second.nextCursor()).isNull();
-        verify(repo).page(Direction.FOLLOWERS, LOW, null, last, 11L, 3);
+        verify(reader).page(Direction.FOLLOWERS, LOW, null, last, 11L, 3);
     }
 
     // ---------------------------------------------------------------- 도우미
