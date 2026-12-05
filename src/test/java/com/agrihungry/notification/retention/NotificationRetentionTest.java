@@ -12,7 +12,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.agrihungry.global.config.JpaAuditingConfig;
-import com.agrihungry.notification.repository.NotificationJdbcRepository;
+import com.agrihungry.notification.mapper.NotificationMapper;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -32,7 +32,7 @@ class NotificationRetentionTest {
 
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 4, 15, 0, 0, 123_456_000);
 
-    private final NotificationJdbcRepository repository = mock(NotificationJdbcRepository.class);
+    private final NotificationMapper repository = mock(NotificationMapper.class);
 
     private NotificationRetention retention(int batchSize, int maxBatches) {
         return new NotificationRetention(

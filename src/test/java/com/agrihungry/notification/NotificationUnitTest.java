@@ -13,9 +13,10 @@ import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.InvalidRequestException;
 import com.agrihungry.notification.controller.NotificationController;
 import com.agrihungry.notification.domain.NotificationType;
-import com.agrihungry.notification.repository.NotificationJdbcRepository;
-import com.agrihungry.notification.repository.NotificationJdbcRepository.NewNotification;
-import com.agrihungry.notification.repository.NotificationJdbcRepository.NotificationRow;
+import com.agrihungry.notification.mapper.NotificationMapper;
+import com.agrihungry.notification.mapper.NotificationMapper.NewNotification;
+import com.agrihungry.notification.repository.NotificationReader;
+import com.agrihungry.notification.repository.NotificationReader.NotificationRow;
 import com.agrihungry.notification.service.NotificationService;
 import com.agrihungry.notification.service.NotificationWriter;
 import com.agrihungry.notification.stream.NotificationsRead;
@@ -40,7 +41,7 @@ class NotificationUnitTest {
 
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 1, 15, 0);
 
-    private final NotificationJdbcRepository repository = mock(NotificationJdbcRepository.class);
+    private final NotificationMapper repository = mock(NotificationMapper.class);
     private final NotificationWriter writer = new NotificationWriter(repository, event -> {});
     private final JsonMapper json = JsonMapper.builder().build();
 
@@ -63,12 +64,12 @@ class NotificationUnitTest {
         writer.commentCreated(2L, 10L, 100L, List.of(), NOW);
         assertThat(captured()).containsExactly(new NewNotification(1L, 2L, NotificationType.COMMENT, 100L, 10L, 100L));
 
-        NotificationJdbcRepository own = mock(NotificationJdbcRepository.class);
+        NotificationMapper own = mock(NotificationMapper.class);
         when(own.activePostAuthorId(10L)).thenReturn(Optional.of(1L));
         new NotificationWriter(own, event -> {}).commentCreated(1L, 10L, 101L, List.of(1L), NOW);
         assertThat(captured(own)).isEmpty();
 
-        NotificationJdbcRepository gone = mock(NotificationJdbcRepository.class);
+        NotificationMapper gone = mock(NotificationMapper.class);
         when(gone.activePostAuthorId(10L)).thenReturn(Optional.empty());
         new NotificationWriter(gone, event -> {}).commentCreated(2L, 10L, 102L, List.of(), NOW);
         assertThat(captured(gone)).isEmpty();
@@ -84,12 +85,12 @@ class NotificationUnitTest {
                         new NewNotification(2L, 1L, NotificationType.FOLLOWING_POST, 50L, 50L, null),
                         new NewNotification(3L, 1L, NotificationType.FOLLOWING_POST, 50L, 50L, null));
 
-        NotificationJdbcRepository follow = mock(NotificationJdbcRepository.class);
+        NotificationMapper follow = mock(NotificationMapper.class);
         new NotificationWriter(follow, event -> {}).followed(1L, 2L, 7L, NOW);
         assertThat(captured(follow))
                 .containsExactly(new NewNotification(2L, 1L, NotificationType.FOLLOW, 7L, null, null));
 
-        NotificationJdbcRepository self = mock(NotificationJdbcRepository.class);
+        NotificationMapper self = mock(NotificationMapper.class);
         new NotificationWriter(self, event -> {}).followed(1L, 1L, 7L, NOW);
         verifyNoInteractions(self);
     }
@@ -190,9 +191,12 @@ class NotificationUnitTest {
     @DisplayName("N-4 기준 시각: 트랜잭션·연결보다 먼저 서버 시계로 한 번 잡아 그 값으로만 처리한다(클라이언트 값 없음)")
     void markAllRead_usesServerReferenceTimeOnce() throws Exception {
         java.time.Instant instant = java.time.Instant.parse("2026-12-04T06:00:00.123456789Z");
-        NotificationJdbcRepository repo = mock(NotificationJdbcRepository.class);
+        NotificationMapper repo = mock(NotificationMapper.class);
         NotificationService service = new NotificationService(
-                repo, java.time.Clock.fixed(instant, com.agrihungry.global.config.JpaAuditingConfig.KST), event -> {});
+                repo,
+                mock(NotificationReader.class),
+                java.time.Clock.fixed(instant, com.agrihungry.global.config.JpaAuditingConfig.KST),
+                event -> {});
         service.markAllRead(7L);
         // KST 15:00:00.123456 — DATETIME(6)에 맞춰 마이크로초로 자른 값.
         verify(repo).markAllRead(7L, LocalDateTime.of(2026, 12, 4, 15, 0, 0, 123_456_000));
@@ -209,12 +213,14 @@ class NotificationUnitTest {
     @Test
     @DisplayName("읽음 신호: N-3·N-4가 실제로 바꾼 회원만 알리고, 변경 0건·없는 알림은 알리지 않는다")
     void readPublishesOnlyWhenChanged() {
-        NotificationJdbcRepository repo = mock(NotificationJdbcRepository.class);
+        NotificationMapper repo = mock(NotificationMapper.class);
         List<Object> published = new ArrayList<>();
-        NotificationService service = new NotificationService(repo, java.time.Clock.systemUTC(), published::add);
+        NotificationReader reader = mock(NotificationReader.class);
+        NotificationService service =
+                new NotificationService(repo, reader, java.time.Clock.systemUTC(), published::add);
         NotificationRow row = new NotificationRow(
                 5L, NotificationType.FOLLOW, 2L, "ACTIVE", "초보농부", null, null, null, false, false, NOW, NOW);
-        when(repo.findOwned(7L, 5L)).thenReturn(Optional.of(row));
+        when(reader.findOwned(7L, 5L)).thenReturn(Optional.of(row));
 
         // 이미 읽은 알림의 반복, 바꿀 것이 없는 N-4.
         service.markRead(7L, 5L);
@@ -274,7 +280,7 @@ class NotificationUnitTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static List<NewNotification> captured(NotificationJdbcRepository repo) {
+    private static List<NewNotification> captured(NotificationMapper repo) {
         ArgumentCaptor<Collection<NewNotification>> captor = ArgumentCaptor.forClass(Collection.class);
         verify(repo).insertAll(captor.capture(), eq(NOW));
         return new ArrayList<>(captor.getValue());

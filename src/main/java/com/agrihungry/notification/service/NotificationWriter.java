@@ -1,8 +1,8 @@
 package com.agrihungry.notification.service;
 
 import com.agrihungry.notification.domain.NotificationType;
-import com.agrihungry.notification.repository.NotificationJdbcRepository;
-import com.agrihungry.notification.repository.NotificationJdbcRepository.NewNotification;
+import com.agrihungry.notification.mapper.NotificationMapper;
+import com.agrihungry.notification.mapper.NotificationMapper.NewNotification;
 import com.agrihungry.notification.stream.NotificationsStored;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -31,7 +31,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class NotificationWriter {
 
-    private final NotificationJdbcRepository notifications;
+    private final NotificationMapper notifications;
     private final ApplicationEventPublisher events;
 
     /** M-12 팔로우 성공. 두 회원은 호출자가 이미 활성으로 잠가 확인했다. */

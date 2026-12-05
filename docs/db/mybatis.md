@@ -46,12 +46,13 @@ Spring Data JPA 저장소(회원·소셜 계정·가입 동의)는 당분간 그
 | 댓글 | `comment.repository.CommentReader.page`·`find` (`CommentRow`) | `CommentMapper.selectPage`·`selectById` (`RawCommentRow`) | `CommentMapper`를 서비스가 직접 쓴다 |
 | 팔로우(3단계) | `member.repository.FollowReader.page` (`MemberRow`) | `FollowMapper.selectPage` (`RawMemberRow`) | `FollowMapper`를 서비스가 직접 쓴다 |
 | 프로필(3단계) | `member.repository.ProfileReader.profile` (`ProfileRow`) | `ProfileMapper.selectProfile` (`RawProfileRow`) | `ProfileMapper`를 서비스가 직접 쓴다 |
+| 알림(4단계) | `notification.repository.NotificationReader.page`·`findOwned` (`NotificationRow`) | `NotificationMapper.selectPage`·`selectOwned` (`RawNotificationRow`, 종류는 문자열로 받아 `…Reader`가 enum으로 바꾼다) | `NotificationMapper`를 서비스·정리 작업이 직접 쓴다 |
 | 회원 검색(3단계) | `member.repository.MemberSearchReader.searchActiveByNicknamePrefix` (`MemberMatch`) | `MemberSearchMapper.selectActiveByNicknamePrefix`(`default`, 이스케이프) (`RawMemberMatch`) | 없음 |
 
 - 기준: 반환 record에 빈이 계산한 값이 들어가면 `…Reader`, 아니면 매퍼다. SQL 앞뒤의 순수 Java(빈 목록, 검색어 이스케이프, 문자열 절단)는 `default` 메서드에 둔다.
 - `…Reader`는 **행 → record 변환만** 한다. SQL·조건·정렬 로직을 두지 않고, 위 표의 조회 말고 다른 메서드를 위임하지 않는다. 빈 `IN` 목록을 막는 확인은 둘 수 있다.
 - `Raw…Row`는 `mapper` 패키지의 매퍼 중첩 record로 두고 `…Reader` 밖에서 쓰지 않는다. 매퍼의 `selectSummaries` 등은 인터페이스라 공개되지만 서비스가 직접 부르지 않는다.
-- 변환은 DB 없는 단위 테스트(`PostReaderTest`, `CommentReaderTest`, `MemberReaderTest`)로 본다: key만 있음, 저장 URL만 있음, 둘 다 없음.
+- 변환은 DB 없는 단위 테스트(`PostReaderTest`, `CommentReaderTest`, `MemberReaderTest`, `NotificationReaderTest`)로 본다: key만 있음, 저장 URL만 있음, 둘 다 없음.
 - 빈을 `TypeHandler`로 등록해 매핑 안에 숨기지 않는다. `String` 같은 흔한 타입의 전역 핸들러가 되면 다른 매퍼의 매핑까지 바뀐다.
 
 ## 3. XML과 애너테이션
@@ -166,6 +167,9 @@ MyBatis, JPA, JdbcTemplate은 **같은 `DataSource`와 같은 `JpaTransactionMan
 - **예외:** `mybatis-spring`이 DB 예외를 Spring `DataAccessException` 계열로 바꾼다. 다만 매핑 오류 등은 `MyBatisSystemException`이 되므로, 특정 예외를 잡던
   저장소를 옮길 때는 그 경로를 테스트로 확인한다.
 
+- **4단계에서 확인한 경로(2026-12-06, 알림):** 알림 매퍼의 쓰기·조회 트랜잭션에도 JPA 호출이 없다. 원천 트랜잭션의 쓰기(팔로우·게시글·댓글)와 알림 저장이
+  모두 매퍼가 됐고 같은 트랜잭션·커넥션이다. `flush()`를 더하지 않았다.
+
 ### 9.1 동기화만 켜진 범위의 매퍼 호출과 커넥션 반환 (3단계, 2026-12-06)
 
 `@Transactional(propagation = NEVER)`(`NOT_SUPPORTED`, 트랜잭션 밖의 `SUPPORTS`도 같다)인 메서드 안에는 **실제 트랜잭션은 없고 트랜잭션 동기화만 켜진다.**
@@ -191,6 +195,17 @@ MyBatis, JPA, JdbcTemplate은 **같은 `DataSource`와 같은 `JpaTransactionMan
 
 그 밖의 매퍼 호출은 실제 트랜잭션 안이거나, 트랜잭션·동기화가 모두 없는 경로(비밀번호 확인, 이미지 읽기·전달, 정리 스케줄러 등)다. `SUPPORTS`·`NOT_SUPPORTED`와
 직접 등록한 동기화는 없고, `AFTER_COMMIT` 리스너(`NotificationStreams`)는 매퍼를 부르지 않는다.
+
+2026-12-06 점검(4단계 알림 매퍼). 동기화만 켜진 범위에서 불리는 경로가 없어 짧은 트랜잭션을 더하지 않았다.
+
+| 호출 경로 | 매퍼 호출 시점의 트랜잭션 |
+| --- | --- |
+| `FollowService.follow` → `NotificationWriter.followed` | 실제 트랜잭션(`DeadlockRetryTransaction`), 작성기는 `MANDATORY` |
+| `PostCommandService.create`·`CommentService.create` → `NotificationWriter` | 실제 트랜잭션(`@Transactional`), `MANDATORY` |
+| `NotificationService.list`·`unreadCount`·`markRead` | 실제 트랜잭션 |
+| `NotificationService.markAllRead`(N-4) | 트랜잭션·동기화 모두 없음(자동 커밋). 호출자는 컨트롤러뿐 |
+| `NotificationRetentionScheduler` → `NotificationRetention` | 트랜잭션·동기화 모두 없음(문장마다 자동 커밋) |
+| `NotificationStreams`의 `AFTER_COMMIT` 리스너 | 매퍼를 부르지 않는다(작업 풀에 신호를 예약한다) |
 
 ## 10. 테스트
 
@@ -255,6 +270,7 @@ executor로 바꾸면 문장 모양이나 영향 행 수·예외가 달라진다
 | 외래 키 위반 | `DataIntegrityViolationException` | 없음 |
 | 유일 키 위반(팔로우 `uk_follow_follower_id_following_id`) | `DuplicateKeyException` | `FollowService` → 409 `ALREADY_FOLLOWING` |
 | 유일 키 위반(닉네임 `uk_member_active_nickname`) | `DuplicateKeyException` | `ProfileService` → 409 `NICKNAME_DUPLICATED` |
+| 유일 키 위반(알림 `uk_notification_source_recipient`) | `DuplicateKeyException` | 없음. 원천 트랜잭션까지 롤백되고 500(`NotificationApiIntegrationTest`) |
 | 커넥션 획득 실패 | `DataAccessException`(하위 타입은 JdbcTemplate과 다르다, 11.10) | 비밀번호 변경·재설정·탈퇴 재인증 → 503 `AUTH_STATE_UNAVAILABLE` |
 
 ### 11.8 테스트에서 매퍼 spy
@@ -278,9 +294,19 @@ executor로 바꾸면 문장 모양이나 영향 행 수·예외가 달라진다
 - 매퍼는 `@Repository`가 아니라서 저장소 안에서 던진 `IllegalStateException`(생성 키 없음)이 JPA 예외 변환을 거치지 않는다. 정상 경로에서는 나지 않는다.
 - `JdbcRepository`를 `@MockitoSpyBean`하던 테스트는 매퍼로 바꾸면 11.8의 위임이 필요하다. `doThrow`처럼 실제 호출이 없는 stub은 그대로다.
 
+### 11.11 컬렉션 삽입·예외 타입 비교·프록시 대역 (4단계: 알림)
+
+- 행마다 다른 값이 **getter가 아닌 메서드**에서 나오면(`NotificationType.sourceType()`) XML에서 필드 리플렉션에 기대지 말고 `default` 메서드가 `@Param`
+  낱개 값으로 넘긴다(`NotificationMapper.insertAll` → `insertRow`).
+- 11.4의 한 행 한 문장 삽입은 중간 행이 실패하면 **뒤 행을 보내지 않는다.** JDBC 배치는 드라이버 설정에 따라 남은 행을 계속 보낼 수 있다. 원자성이 필요한
+  호출은 트랜잭션 안이어야 한다(알림 작성기는 `MANDATORY`).
+- 호출자가 잡지 않는 제약 위반(알림의 외래 키·CHECK)도 타입이 같은지는, 옮기기 전과 같은 SQL의 `NamedParameterJdbcTemplate.batchUpdate`와 매퍼를 한 테스트에서
+  같은 위반으로 실행해 비교한다(`NotificationMapperIntegrationTest.sameExceptionTypesAsJdbcBatch`).
+- 스프링 컨텍스트의 spy 없이 일부 호출만 실패시키는 대역은 `mock(매퍼.class, delegatesTo(실제 빈))`으로 만들고, stub 안에서는 실제 빈을 직접 부른다
+  (`NotificationRetentionIntegrationTest.failureKeepsCommittedBatches`).
+
 ## 12. 다음 단계에서 확인할 것
 
 - 남은 JdbcTemplate 저장소를 옮길 때도 위 10장의 순서(옮기기 전 건수 기록)와 11장을 따른다.
-- 남은 대상은 알림(`NotificationJdbcRepository`) → 가격 적재(`price/load/*`) 순이다. 알림 저장은 팔로우·게시글·댓글의 원천 트랜잭션(`Propagation.MANDATORY`)
-  안에서 실행되므로 11.4(여러 행 삽입)·11.7(중복 키로 원천까지 롤백)을 그대로 옮기고, 목록 조회의 이미지 URL은 2.1 기준을 적용한다.
+- 남은 대상은 가격 적재(`price/load/*`)다. 배치 크기·문장 단위 커밋·적재 프로세스의 실행 방식(웹 앱 밖에서 도는지, 매퍼 스캔이 되는지)을 먼저 확인한다.
 - `INSERT … ON DUPLICATE KEY UPDATE`, 배치 처리, 제약 이름으로 분기하는 예외 처리(`DuplicateKeys`)는 문장과 트랜잭션 경계를 그대로 옮기고 테스트로 확인한다.

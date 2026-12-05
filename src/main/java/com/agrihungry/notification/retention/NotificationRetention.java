@@ -1,6 +1,6 @@
 package com.agrihungry.notification.retention;
 
-import com.agrihungry.notification.repository.NotificationJdbcRepository;
+import com.agrihungry.notification.mapper.NotificationMapper;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -27,13 +27,13 @@ import org.springframework.stereotype.Component;
 @ConditionalOnProperty(prefix = "app.notification.retention", name = "enabled", havingValue = "true")
 public class NotificationRetention {
 
-    private final NotificationJdbcRepository notifications;
+    private final NotificationMapper notifications;
     private final NotificationRetentionProperties properties;
     private final Clock clock;
     private final AtomicBoolean running = new AtomicBoolean();
 
     public NotificationRetention(
-            NotificationJdbcRepository notifications, NotificationRetentionProperties properties, Clock clock) {
+            NotificationMapper notifications, NotificationRetentionProperties properties, Clock clock) {
         this.notifications = notifications;
         this.properties = properties;
         this.clock = clock;
