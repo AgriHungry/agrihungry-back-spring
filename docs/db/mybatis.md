@@ -166,6 +166,32 @@ MyBatis, JPA, JdbcTemplate은 **같은 `DataSource`와 같은 `JpaTransactionMan
 - **예외:** `mybatis-spring`이 DB 예외를 Spring `DataAccessException` 계열로 바꾼다. 다만 매핑 오류 등은 `MyBatisSystemException`이 되므로, 특정 예외를 잡던
   저장소를 옮길 때는 그 경로를 테스트로 확인한다.
 
+### 9.1 동기화만 켜진 범위의 매퍼 호출과 커넥션 반환 (3단계, 2026-12-06)
+
+`@Transactional(propagation = NEVER)`(`NOT_SUPPORTED`, 트랜잭션 밖의 `SUPPORTS`도 같다)인 메서드 안에는 **실제 트랜잭션은 없고 트랜잭션 동기화만 켜진다.**
+이 범위에서 트랜잭션 밖의 매퍼를 부르면 `mybatis-spring`이 `SqlSession`을 스레드에 묶고, 그 세션의 커넥션은 **범위가 끝날 때까지** 풀로 돌아가지 않는다.
+같은 스레드가 이어서 새 트랜잭션을 열면 묶인 세션은 잠시 내려놓지만 커넥션은 그대로라 한 스레드가 풀 커넥션 2개를 잡는다. 동시 요청이 풀 크기만큼이면
+모두가 하나를 쥔 채 두 번째를 기다린다. JdbcTemplate은 문장이 끝나면 참조 수가 0이 되어 새 트랜잭션이 시작될 때 반환했으므로, 저장소를 옮기면서 생긴 차이다.
+
+- **규칙: 동기화만 켜진 범위(또는 거기서 호출될 수 있는 코드)의 매퍼 호출은 `TransactionTemplate`의 짧은 트랜잭션 안에서 한다.** 트랜잭션이 끝나면 커넥션이
+  반환된다. 문장마다 하나씩 감싸면 이전의 자동 커밋과 커밋 단위가 같다.
+- 그 트랜잭션 안에 Redis·객체 저장소 같은 외부 호출을 넣지 않는다.
+- 트랜잭션도 동기화도 없는 호출(`@Transactional`이 없는 서비스, `@Scheduled`)은 문장마다 커넥션을 얻고 반환하므로 감쌀 필요가 없다. 다만 같은 코드를
+  `NEVER` 범위에서도 부르면 감싼다.
+- `NEVER`·`NOT_SUPPORTED`·`SUPPORTS` 메서드를 새로 만들거나 그 안에 호출을 더하면, 호출되는 매퍼 경로를 이 규칙으로 확인한다.
+- 확인 방법: 실제 풀(Hikari MXBean의 활성 수)로 지점마다 세고, 여유 커넥션 1개로 경로가 끝나는지 본다(`MemberWithdrawalConnectionIntegrationTest`). DB 없는 mock
+  `TransactionTemplate`으로는 이 문제가 드러나지 않는다.
+
+2026-12-06 점검(1~3단계 매퍼 전체):
+
+| 동기화만 켜진 범위 | 안에서 부르는 매퍼 | 결과 |
+| --- | --- | --- |
+| `MemberWithdrawalService.withdraw`(둘) → `WithdrawnSessionCleanup.purgeNow` → `ProfileImageCleanup.deleteNow` | 두 정리 대기열 매퍼 | 가져가기 밖의 호출(활성·참조 확인, 항목 삭제·임대 해제·실패 기록)을 짧은 트랜잭션으로 감쌌다. 탈퇴 본문은 `DeadlockRetryTransaction` 안이다 |
+| `SocialSignupService.signUp`(둘) | 없음(JPA 저장소와 Redis) | 해당 없음 |
+
+그 밖의 매퍼 호출은 실제 트랜잭션 안이거나, 트랜잭션·동기화가 모두 없는 경로(비밀번호 확인, 이미지 읽기·전달, 정리 스케줄러 등)다. `SUPPORTS`·`NOT_SUPPORTED`와
+직접 등록한 동기화는 없고, `AFTER_COMMIT` 리스너(`NotificationStreams`)는 매퍼를 부르지 않는다.
+
 ## 10. 테스트
 
 - **매퍼 테스트:** `<도메인>/mapper/<대상>MapperIntegrationTest`(1단계는 `price/mapper/PriceMapperIntegrationTest`). 실제 MySQL(Testcontainers,

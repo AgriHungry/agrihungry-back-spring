@@ -75,13 +75,23 @@ class ProfileImageCleanupTest {
     }
 
     @Test
-    @DisplayName("즉시 삭제: 임대를 커밋한 뒤 트랜잭션 밖에서 객체를 지우고 기록을 없앤다")
+    @DisplayName("즉시 삭제: 임대를 커밋한 뒤 트랜잭션 밖에서 객체를 지우고, 앞뒤의 DB 호출은 각자 짧은 트랜잭션이다")
     void deleteNowClaimsThenDeletes() {
         when(queue.lockDue(KEY, NOW)).thenReturn(Optional.of(new Entry(7L, 1L, KEY, 0)));
 
         cleanup.deleteNow(KEY);
 
-        assertThat(events).containsExactly("begin", "claim", "commit", "delete object", "delete row");
+        assertThat(events)
+                .containsExactly(
+                        "begin",
+                        "claim",
+                        "commit",
+                        "begin",
+                        "commit",
+                        "delete object",
+                        "begin",
+                        "delete row",
+                        "commit");
         verify(queue).claim(7L, NOW.plus(ProfileImageCleanup.LEASE));
     }
 
@@ -181,7 +191,7 @@ class ProfileImageCleanupTest {
 
         verify(queue).recordFailure(7L, "ImageStorageException", NOW.plusMinutes(2));
         verify(queue).delete(8L);
-        verify(tx, times(3)).execute(any());
+        verify(queue, times(3)).lockNextDue(NOW);
     }
 
     @Test

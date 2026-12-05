@@ -10,6 +10,7 @@ import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.Optional;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -116,9 +117,9 @@ public class ProfileImageCleanup {
     private boolean delete(Entry entry) {
         try {
             if (!owned(entry.memberId(), entry.objectKey())
-                    || queue.isReferenced(entry.memberId(), entry.objectKey())) {
+                    || inShortTx(() -> queue.isReferenced(entry.memberId(), entry.objectKey()))) {
                 log.warn("drop cleanup of referenced or unowned profile image. key={}", entry.objectKey());
-                queue.delete(entry.id());
+                runInShortTx(() -> queue.delete(entry.id()));
                 return false;
             }
             storage.delete(entry.objectKey());
@@ -128,7 +129,7 @@ public class ProfileImageCleanup {
             return false;
         }
         try {
-            queue.delete(entry.id());
+            runInShortTx(() -> queue.delete(entry.id()));
         } catch (RuntimeException e) {
             // 객체는 지워졌고 항목은 임대가 끝나면 다시 처리된다(없는 키 삭제는 성공이므로 멱등).
             log.warn("cleanup row removal failed after object delete. id={}", entry.id(), e);
@@ -138,7 +139,8 @@ public class ProfileImageCleanup {
 
     private void recordFailure(Entry entry, RuntimeException failure) {
         try {
-            queue.recordFailure(entry.id(), failure.getClass().getSimpleName(), now().plus(backoff(entry.attempts())));
+            runInShortTx(() -> queue.recordFailure(
+                    entry.id(), failure.getClass().getSimpleName(), now().plus(backoff(entry.attempts()))));
         } catch (RuntimeException e) {
             log.warn("could not record cleanup failure; lease expiry will retry. id={}", entry.id(), e);
         }
@@ -146,6 +148,21 @@ public class ProfileImageCleanup {
 
     private static boolean owned(long memberId, String key) {
         return key.startsWith(ProfileImageUrls.ownedPrefix(memberId));
+    }
+
+    /**
+     * 가져가기 뒤의 DB 호출은 문장마다 짧은 트랜잭션으로 실행한다. 탈퇴({@code NEVER})처럼 동기화만 켜진 범위에서 매퍼를 그대로 부르면 커넥션이 범위가 끝날 때까지 반환되지
+     * 않는다({@code docs/db/mybatis.md} 9.1).
+     */
+    private <T> T inShortTx(Supplier<T> work) {
+        return tx.execute(status -> work.get());
+    }
+
+    private void runInShortTx(Runnable work) {
+        inShortTx(() -> {
+            work.run();
+            return null;
+        });
     }
 
     private LocalDateTime now() {
