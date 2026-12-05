@@ -1,10 +1,10 @@
 package com.agrihungry.post.service;
 
 import com.agrihungry.image.storage.PostImageStorage;
-import com.agrihungry.post.repository.PostImageJdbcRepository;
-import com.agrihungry.post.repository.PostImageJdbcRepository.CleanupClaim;
-import com.agrihungry.post.repository.PostImageJdbcRepository.CleanupReason;
-import com.agrihungry.post.repository.PostJdbcRepository.ImageRow;
+import com.agrihungry.post.mapper.PostImageMapper;
+import com.agrihungry.post.mapper.PostImageMapper.CleanupClaim;
+import com.agrihungry.post.mapper.PostImageMapper.CleanupReason;
+import com.agrihungry.post.mapper.PostMapper.ImageRow;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -35,7 +35,7 @@ public class PostImageMaintenance {
     static final Duration LEASE = Duration.ofMinutes(5);
     static final Duration MAX_BACKOFF = Duration.ofHours(6);
 
-    private final PostImageJdbcRepository images;
+    private final PostImageMapper images;
     private final PostImageStorage storage;
     private final TransactionTemplate tx;
     private final Clock clock;

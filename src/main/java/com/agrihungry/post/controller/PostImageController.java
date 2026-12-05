@@ -4,7 +4,7 @@ import com.agrihungry.auth.security.AuthenticatedMember;
 import com.agrihungry.global.config.JpaAuditingConfig;
 import com.agrihungry.image.ImageResponses;
 import com.agrihungry.post.dto.PostResponses.UploadedImage;
-import com.agrihungry.post.repository.PostJdbcRepository.ImageRow;
+import com.agrihungry.post.mapper.PostMapper.ImageRow;
 import com.agrihungry.post.service.PostImageService;
 import com.agrihungry.post.service.PostImageService.ImageContent;
 import com.agrihungry.post.service.PostImageService.Uploaded;

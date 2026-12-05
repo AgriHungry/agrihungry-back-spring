@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agrihungry.comment.mapper.CommentMapper">
+
+    <resultMap id="memberLock" type="com.agrihungry.comment.mapper.CommentMapper$MemberLock">
+        <constructor>
+            <arg name="role" column="role" javaType="java.lang.String"/>
+            <arg name="status" column="status" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="liveComment" type="com.agrihungry.comment.mapper.CommentMapper$LiveComment">
+        <constructor>
+            <arg name="memberId" column="member_id" javaType="_long"/>
+            <arg name="createdAt" column="created_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="rawCommentRow" type="com.agrihungry.comment.mapper.CommentMapper$RawCommentRow">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="memberId" column="member_id" javaType="_long"/>
+            <arg name="memberStatus" column="status" javaType="java.lang.String"/>
+            <arg name="nickname" column="nickname" javaType="java.lang.String"/>
+            <arg name="profileImageUrl" column="profile_image_url" javaType="java.lang.String"/>
+            <arg name="profileImageKey" column="profile_image_key" javaType="java.lang.String"/>
+            <arg name="content" column="content" javaType="java.lang.String"/>
+            <arg name="deleted" column="deleted" javaType="_boolean"/>
+            <arg name="createdAt" column="created_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="mentionRow" type="com.agrihungry.comment.mapper.CommentMapper$MentionRow">
+        <constructor>
+            <arg name="commentId" column="comment_id" javaType="_long"/>
+            <arg name="memberId" column="member_id" javaType="_long"/>
+            <arg name="memberStatus" column="status" javaType="java.lang.String"/>
+            <arg name="nickname" column="nickname" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="commentSelect">
+        SELECT c.id, c.member_id, m.status, m.nickname, m.profile_image_url, m.profile_image_key, c.content,
+        c.deleted_at IS NOT NULL AS deleted, c.created_at
+        FROM comment c JOIN member m ON m.id = c.member_id
+    </sql>
+
+    <select id="lockMember" resultMap="memberLock">
+        SELECT role, status FROM member WHERE id = #{memberId} FOR SHARE
+    </select>
+
+    <select id="selectLivePostForShare" resultType="java.lang.Long">
+        SELECT id FROM post WHERE id = #{postId} AND deleted_at IS NULL FOR SHARE
+    </select>
+
+    <select id="selectActiveMembersForShare" resultType="java.lang.Long">
+        SELECT id FROM member
+        WHERE id IN <foreach collection="memberIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        AND status = 'ACTIVE' ORDER BY id FOR SHARE
+    </select>
+
+    <insert id="insertCommentRow" useGeneratedKeys="true" keyProperty="comment.id" keyColumn="id">
+        INSERT INTO comment (post_id, member_id, content, created_at, updated_at)
+        VALUES (#{comment.postId}, #{comment.memberId}, #{comment.content}, #{comment.now}, #{comment.now})
+    </insert>
+
+    <insert id="insertMention">
+        INSERT INTO comment_mention (comment_id, mentioned_member_id, created_at)
+        VALUES (#{commentId}, #{memberId}, #{now})
+    </insert>
+
+    <select id="lockLiveComment" resultMap="liveComment">
+        SELECT member_id, created_at FROM comment
+        WHERE id = #{commentId} AND post_id = #{postId} AND deleted_at IS NULL FOR UPDATE
+    </select>
+
+    <update id="softDelete">
+        UPDATE comment SET deleted_at = #{deletedAt}, updated_at = #{deletedAt} WHERE id = #{commentId}
+    </update>
+
+    <select id="selectLivePost" resultType="java.lang.Long">
+        SELECT id FROM post WHERE id = #{postId} AND deleted_at IS NULL
+    </select>
+
+    <select id="count" resultType="_long">
+        SELECT COUNT(*) FROM comment WHERE post_id = #{postId}
+    </select>
+
+    <select id="selectPage" resultMap="rawCommentRow">
+        <include refid="commentSelect"/>
+        WHERE c.post_id = #{postId} ORDER BY c.created_at ASC, c.id ASC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="selectById" resultMap="rawCommentRow">
+        <include refid="commentSelect"/>
+        WHERE c.id = #{commentId}
+    </select>
+
+    <select id="selectMentions" resultMap="mentionRow">
+        SELECT cm.comment_id, m.id AS member_id, m.status, m.nickname FROM comment_mention cm
+        JOIN member m ON m.id = cm.mentioned_member_id
+        WHERE cm.comment_id IN <foreach collection="commentIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY cm.comment_id, cm.id
+    </select>
+</mapper>

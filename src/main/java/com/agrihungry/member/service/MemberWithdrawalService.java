@@ -8,7 +8,7 @@ import com.agrihungry.member.repository.FollowJdbcRepository;
 import com.agrihungry.member.repository.MemberPasswordJdbcRepository;
 import com.agrihungry.member.repository.ProfileJdbcRepository;
 import com.agrihungry.member.repository.ProfileJdbcRepository.ProfileImageLock;
-import com.agrihungry.post.repository.PostLikeJdbcRepository;
+import com.agrihungry.post.mapper.PostLikeMapper;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
@@ -50,7 +50,7 @@ public class MemberWithdrawalService {
     private final ProfileJdbcRepository profiles;
     private final MemberPasswordJdbcRepository passwords;
     private final FollowJdbcRepository follows;
-    private final PostLikeJdbcRepository likes;
+    private final PostLikeMapper likes;
     private final ProfileImageCleanup cleanup;
     private final WithdrawnSessionCleanup sessionCleanup;
     private final DeadlockRetryTransaction tx;

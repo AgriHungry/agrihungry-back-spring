@@ -4,7 +4,7 @@ import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.global.transaction.DeadlockRetryTransaction;
 import com.agrihungry.post.dto.LikeResult;
-import com.agrihungry.post.repository.PostLikeJdbcRepository;
+import com.agrihungry.post.mapper.PostLikeMapper;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
@@ -30,7 +30,7 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class PostLikeService {
 
-    private final PostLikeJdbcRepository likes;
+    private final PostLikeMapper likes;
     private final Clock clock;
     private final DeadlockRetryTransaction tx;
 

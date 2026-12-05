@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.agrihungry.auth.config.AuthProperties;
+import com.agrihungry.post.mapper.PostViewMapper;
 import jakarta.servlet.http.Cookie;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -35,16 +36,13 @@ class PostViewKstBoundaryTest {
     private static final long MEMBER_ID = 11L;
 
     /** 저장소 호출 인자를 기록하는 가짜. DB 없이 서비스의 날짜·식별자 계산만 본다. */
-    private static final class RecordingRepository extends PostViewJdbcRepository {
+    private static final class RecordingRepository implements PostViewMapper {
         final List<Object[]> calls = new ArrayList<>();
         RuntimeException failure;
 
-        RecordingRepository() {
-            super(null);
-        }
-
         @Override
-        void recordOncePerDay(long postId, LocalDate viewDate, Long memberId, byte[] guestHash, LocalDateTime now) {
+        public void recordOncePerDay(
+                long postId, LocalDate viewDate, Long memberId, byte[] guestHash, LocalDateTime now) {
             calls.add(new Object[] {postId, viewDate, memberId, guestHash, now});
             if (failure != null) {
                 throw failure;

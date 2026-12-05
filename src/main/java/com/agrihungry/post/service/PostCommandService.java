@@ -9,11 +9,11 @@ import com.agrihungry.post.domain.PostCreateCommand;
 import com.agrihungry.post.domain.PostPatchCommand;
 import com.agrihungry.post.domain.Viewer;
 import com.agrihungry.post.dto.PostResponses.PostDetail;
-import com.agrihungry.post.repository.PostImageJdbcRepository;
-import com.agrihungry.post.repository.PostImageJdbcRepository.CleanupReason;
-import com.agrihungry.post.repository.PostJdbcRepository;
-import com.agrihungry.post.repository.PostJdbcRepository.ImageRow;
-import com.agrihungry.post.repository.PostJdbcRepository.PostRow;
+import com.agrihungry.post.mapper.PostImageMapper;
+import com.agrihungry.post.mapper.PostImageMapper.CleanupReason;
+import com.agrihungry.post.mapper.PostMapper;
+import com.agrihungry.post.mapper.PostMapper.ImageRow;
+import com.agrihungry.post.mapper.PostMapper.PostRow;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
@@ -39,8 +39,8 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class PostCommandService {
 
-    private final PostJdbcRepository posts;
-    private final PostImageJdbcRepository postImages;
+    private final PostMapper posts;
+    private final PostImageMapper postImages;
     private final PostQueryService queries;
     private final ItemCatalog catalog;
     private final NotificationWriter notifications;
@@ -108,8 +108,8 @@ public class PostCommandService {
 
     /** 회원 행을 잠그고 활성 여부·최신 역할을 읽는다. 탈퇴했거나 없으면 세션이 유효하지 않은 것으로 본다. */
     private Viewer activeActor(long memberId) {
-        PostJdbcRepository.MemberLock lock = posts.lockMember(memberId)
-                .filter(PostJdbcRepository.MemberLock::active)
+        PostMapper.MemberLock lock = posts.lockMember(memberId)
+                .filter(PostMapper.MemberLock::active)
                 .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_UNAUTHORIZED));
         return new Viewer(memberId, MemberRole.valueOf(lock.role()));
     }

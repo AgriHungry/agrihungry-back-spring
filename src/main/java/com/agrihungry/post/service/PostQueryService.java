@@ -19,11 +19,12 @@ import com.agrihungry.post.dto.PostResponses.ItemRef;
 import com.agrihungry.post.dto.PostResponses.PostDetail;
 import com.agrihungry.post.dto.PostResponses.PostRef;
 import com.agrihungry.post.dto.PostResponses.PostSummary;
-import com.agrihungry.post.repository.PostJdbcRepository;
-import com.agrihungry.post.repository.PostJdbcRepository.AuthorRow;
-import com.agrihungry.post.repository.PostJdbcRepository.DetailRow;
-import com.agrihungry.post.repository.PostJdbcRepository.PostLink;
-import com.agrihungry.post.repository.PostJdbcRepository.SummaryRow;
+import com.agrihungry.post.mapper.PostMapper;
+import com.agrihungry.post.mapper.PostMapper.PostLink;
+import com.agrihungry.post.repository.PostReader;
+import com.agrihungry.post.repository.PostReader.AuthorRow;
+import com.agrihungry.post.repository.PostReader.DetailRow;
+import com.agrihungry.post.repository.PostReader.SummaryRow;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -47,7 +48,8 @@ public class PostQueryService {
     static final String WITHDRAWN_NICKNAME = "탈퇴한 회원";
     private static final int EXCERPT_LENGTH = 100;
 
-    private final PostJdbcRepository posts;
+    private final PostMapper posts;
+    private final PostReader reader;
     private final ItemCatalog catalog;
     private final PostImageUrls imageUrls;
 
@@ -71,7 +73,7 @@ public class PostQueryService {
             return List.of();
         }
         Map<Long, SummaryRow> rows =
-                posts.summaries(ids).stream().collect(Collectors.toMap(SummaryRow::id, row -> row));
+                reader.summaries(ids).stream().collect(Collectors.toMap(SummaryRow::id, row -> row));
         Set<Long> itemIds = rows.values().stream()
                 .map(SummaryRow::itemId)
                 .filter(Objects::nonNull)
@@ -88,7 +90,7 @@ public class PostQueryService {
     public PostDetail detail(long postId, Viewer viewer) {
         Long viewerId = viewer == null ? null : viewer.memberId();
         DetailRow row =
-                posts.detail(postId, viewerId).orElseThrow(() -> new BusinessException(ErrorCode.POST_NOT_FOUND));
+                reader.detail(postId, viewerId).orElseThrow(() -> new BusinessException(ErrorCode.POST_NOT_FOUND));
         List<ImageRef> images = posts.images(postId).stream()
                 .map(image -> new ImageRef(image.id(), imageUrls.url(image.id(), image.storage(), image.objectKey())))
                 .toList();

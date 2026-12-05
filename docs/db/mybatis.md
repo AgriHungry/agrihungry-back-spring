@@ -26,13 +26,30 @@ Spring Data JPA 저장소(회원·소셜 계정·가입 동의)는 당분간 그
 | 타입 핸들러 | 그 도메인의 `mapper` 패키지 | `price.mapper.PriceStatusTypeHandler` |
 
 - 매퍼 인터페이스가 저장소다. 매퍼를 감싸기만 하는 `…Repository` 클래스는 두지 않는다. 옮기는 저장소의 `…JdbcRepository` 이름은 `…Mapper`로 바꾸고,
-  **호출자가 보는 메서드 이름·인자·반환 타입·null/Optional 규칙·정렬은 그대로 둔다.** 호출자에서 바뀌는 것은 import와 타입 이름뿐이어야 한다.
+  **호출자가 보는 메서드 이름·인자·반환 타입·null/Optional 규칙·정렬은 그대로 둔다.** 호출자에서 바뀌는 것은 import와 타입 이름뿐이어야 한다(2.1의 예외는
+  의존성 하나가 늘어난다).
 - 스캔은 `global/config/MyBatisConfig`의 `@MapperScan(basePackages = "com.agrihungry.**.mapper", annotationClass = Mapper.class)` 하나다. 새 도메인 패키지를 더해도
   설정은 바꾸지 않는다. `mapper` 패키지 밖의 인터페이스와 JPA 저장소는 등록되지 않는다.
 - SQL 앞뒤에 Java 로직이 필요하면(빈 목록이면 조회하지 않기 등) 계약 이름의 `default` 메서드를 두고, 실제 문장은 `select…`·`insert…`처럼 동사를 앞에 둔
   추상 메서드로 만든다. 인터페이스라 이 메서드도 공개되므로 Javadoc에 "직접 부르지 않는다"를 적는다. `default` 로직이 커지면 서비스로 옮길지 먼저 본다.
 - 기능 스위치로 꺼지는 저장소를 옮길 때는 그 빈 조건을 유지하고, 꺼짐·켜짐의 빈 구성을 실제 `@MapperScan`을 거치는 컨텍스트 테스트로 확인한다(1단계에서는 확인하지
   않았다). 1단계의 세 저장소는 원래 스위치와 무관하게 항상 만들어졌으므로 매퍼도 항상 만들어진다.
+
+### 2.1 예외: 행 매핑에 스프링 빈이 필요한 조회 (2026-12-05 결정, 2단계)
+
+매퍼 인터페이스에는 빈을 주입할 수 없다. **결과 행을 호출자 계약의 record로 만드는 데 스프링 빈이 필요한 조회만** 도메인의 `repository` 패키지에
+`…Reader`(`@Repository`)를 둔다. 지금 그런 빈은 작성자 이미지 URL을 만드는 `ProfileImageUrls` 하나다.
+
+| 도메인 | `…Reader`에 있는 메서드(호출자가 부르는 것) | 매퍼의 원본 열 조회·행 | 그 밖의 모든 메서드 |
+| --- | --- | --- | --- |
+| 게시글 | `post.repository.PostReader.summaries`·`detail` (`SummaryRow`·`DetailRow`·`AuthorRow`) | `PostMapper.selectSummaries`·`selectDetail` (`RawSummaryRow`·`RawDetailRow`) | `PostMapper`를 서비스가 직접 쓴다 |
+| 댓글 | `comment.repository.CommentReader.page`·`find` (`CommentRow`) | `CommentMapper.selectPage`·`selectById` (`RawCommentRow`) | `CommentMapper`를 서비스가 직접 쓴다 |
+
+- 기준: 반환 record에 빈이 계산한 값이 들어가면 `…Reader`, 아니면 매퍼다. SQL 앞뒤의 순수 Java(빈 목록, 검색어 이스케이프, 문자열 절단)는 `default` 메서드에 둔다.
+- `…Reader`는 **행 → record 변환만** 한다. SQL·조건·정렬 로직을 두지 않고, 위 표의 조회 말고 다른 메서드를 위임하지 않는다. 빈 `IN` 목록을 막는 확인은 둘 수 있다.
+- `Raw…Row`는 `mapper` 패키지의 매퍼 중첩 record로 두고 `…Reader` 밖에서 쓰지 않는다. 매퍼의 `selectSummaries` 등은 인터페이스라 공개되지만 서비스가 직접 부르지 않는다.
+- 변환은 DB 없는 단위 테스트(`PostReaderTest`, `CommentReaderTest`)로 본다: key만 있음, 저장 URL만 있음, 둘 다 없음.
+- 빈을 `TypeHandler`로 등록해 매핑 안에 숨기지 않는다. `String` 같은 흔한 타입의 전역 핸들러가 되면 다른 매퍼의 매핑까지 바뀐다.
 
 ## 3. XML과 애너테이션
 
@@ -121,6 +138,10 @@ MyBatis, JPA, JdbcTemplate은 **같은 `DataSource`와 같은 `JpaTransactionMan
   먼저 `flush()`(또는 `saveAndFlush`)를 부른다.
 - **MyBatis의 쓰기:** JPA 영속성 컨텍스트를 갱신하지 않는다. 이미 읽은 엔티티는 낡은 채로 남고, 그 엔티티를 나중에 flush하면 MyBatis의 변경을 덮을 수 있다.
   한 트랜잭션에서 같은 행을 두 방식으로 쓰지 않는다. JPA Auditing(`created_at` 등)과 `@Version`도 MyBatis 쓰기에는 적용되지 않는다.
+- **2단계에서 확인한 실제 경로(2026-12-05):** 게시글·댓글·좋아요·조회 기록과 탈퇴 트랜잭션(`MemberWithdrawalService`)에는 같은 트랜잭션에서 JPA를 호출하는 곳이
+  없다. 회원 상태는 매퍼의 잠금 조회로 읽고, 알림·프로필·팔로우는 JdbcTemplate이다. 따라서 flush를 더하지 않았다. 실제 혼용은 MyBatis 쓰기와 JdbcTemplate
+  쓰기(`PostCommandService.create`의 게시글 INSERT → `NotificationWriter`)이며 같은 커넥션이라 바로 보인다. JPA(`AccessAuthenticator`의 회원 확인)는 이
+  서비스 트랜잭션 밖이다.
 - **예외:** `mybatis-spring`이 DB 예외를 Spring `DataAccessException` 계열로 바꾼다. 다만 매핑 오류 등은 `MyBatisSystemException`이 되므로, 특정 예외를 잡던
   저장소를 옮길 때는 그 경로를 테스트로 확인한다.
 
@@ -135,11 +156,64 @@ MyBatis, JPA, JdbcTemplate은 **같은 `DataSource`와 같은 `JpaTransactionMan
 - **호출자의 단위 테스트**는 매퍼 인터페이스를 Mockito로 대신한다. `mock()`은 `default` 메서드도 대체하므로 계약 메서드를 그대로 stub한다.
 - **저장소를 옮기는 순서:** 옮기기 전에 그 저장소를 쓰는 통합 테스트의 통과 건수를 기록하고, 옮긴 뒤 단언을 바꾸지 않고 같은 건수가 통과하는지 본다.
 
-## 11. 옮길 때 확인할 것(2단계 이후)
+## 11. 쓰기·잠금 매퍼 (2단계: 게시글·댓글)
 
-1단계는 읽기 전용이었다. 쓰기 저장소를 옮길 때는 아래를 따로 확인한다.
+1단계는 읽기 전용이었다. 쓰기 저장소를 옮길 때는 아래를 따른다.
 
-- 생성 키: `useGeneratedKeys`는 값을 파라미터 객체에 **써 넣는다**. record 파라미터에는 쓸 수 없어 가변 파라미터 객체가 필요하다.
-- 영향 행 수: 매퍼의 `int` 반환은 JdbcTemplate처럼 드라이버의 `executeUpdate` 값이다(batch executor 제외). 이 값에 기대는 조건부 갱신은 테스트로 고정한다.
-- `NULL`을 바인딩하는 파라미터는 필요하면 `jdbcType`을 적는다.
-- `SELECT … FOR UPDATE`, `INSERT … ON DUPLICATE KEY UPDATE`, 배치 처리는 문장과 트랜잭션 경계를 그대로 옮기고 동시성 통합 테스트로 확인한다.
+### 11.1 생성 키
+
+`useGeneratedKeys`는 값을 파라미터 객체에 **써 넣는다**. record·`@Param` 낱개 값에는 쓸 수 없으므로 매퍼 인터페이스의 중첩 `final class New…`(불변 필드 +
+`id`만 `@Setter`)를 만들고, 계약 이름의 `default` 메서드가 객체를 만들어 `insert…Row`를 부른 뒤 ID를 돌려준다. XML은
+`useGeneratedKeys="true" keyProperty="<@Param 이름>.id" keyColumn="id"`다. ID가 없으면 `IllegalStateException`이다(옮기기 전과 같다).
+호출자 단위 테스트는 `default` 메서드(`insertPost` 등)를 stub하므로 이 객체를 볼 일이 없다.
+
+### 11.2 영향 행 수
+
+매퍼의 `int` 반환은 JdbcTemplate처럼 드라이버의 `executeUpdate` 값이다(batch executor를 쓰지 않는다). `attachImage`(1/0), `consumeUploadReservation`,
+`PostLikeMapper.delete`가 이 값에 기대며 매퍼 통합 테스트로 고정한다. `INSERT … ON DUPLICATE KEY UPDATE`의 값은 드라이버 설정에 따라 달라 돌려주지 않는다.
+
+### 11.3 NULL 파라미터
+
+nullable 파라미터에는 `jdbcType`을 적는다(`#{itemId,jdbcType=BIGINT}`, `#{guestHash,jdbcType=VARBINARY}`). enum을 문자열 열에 쓸 때는 내장 핸들러가
+`name()`을 바인딩한다(`CleanupReason`).
+
+### 11.4 여러 행 삽입
+
+`insertImages`·`insertMentions`는 `default` 메서드가 **한 행에 INSERT 한 문장**을 순서대로 실행한다. 저장소의 `DB_URL` 예시(`.env.example`,
+`deploy/prod.env.example`)에는 `rewriteBatchedStatements`가 없어 옮기기 전 `batchUpdate`도 서버에는 행마다 INSERT가 갔다. `<foreach>` 다중 VALUES나 batch
+executor로 바꾸면 문장 모양이나 영향 행 수·예외가 달라진다. 원자성은 호출자의 `@Transactional`이 준다.
+
+### 11.5 잠금·원자적 갱신
+
+`FOR SHARE`·`FOR UPDATE`·`SKIP LOCKED`, `attempts = attempts + 1`, `LEAST(…)` upsert는 문장 그대로 옮긴다. 서비스의 트랜잭션 경계와 잠금 순서는 바꾸지 않는다.
+존재 여부만 보는 잠금 조회는 `Long`을 받는 `select…`와 `boolean`을 돌려주는 `default` 메서드로 나눈다.
+
+### 11.6 동적 SQL
+
+- 선택 조건은 `<sql id="filter">` 하나를 `count`와 `pageIds`가 같이 쓴다. 값은 모두 `#{}`다.
+- 검색어는 Java(`PostMapper.escapeLike`, 이스케이프 문자 `!`)에서 와일드카드를 이스케이프한 뒤 `%…%`로 바인딩하고 SQL에 `ESCAPE '!'`를 둔다.
+- 정렬은 `<choose>`가 enum 상수마다 고정 `ORDER BY` 조각을 고른다. `<otherwise>`를 두지 않아 분기가 빠진 새 상수는 다른 정렬로 대신되지 않고 SQL 오류가 난다.
+  새 정렬을 더하면 XML 분기와 `PostMapperIntegrationTest.sortsAndPaging`을 같이 고친다.
+- 다른 매퍼의 `<resultMap>`·`<sql>`은 전체 이름(`com.agrihungry.post.mapper.PostMapper.imageRow`)으로 참조한다.
+
+### 11.7 예외 변환
+
+`mybatis-spring`을 거친 뒤에도 호출자가 잡는 타입은 같다. 매퍼 통합 테스트로 확인한다.
+
+| 상황 | 타입 | 잡는 곳 |
+| --- | --- | --- |
+| 유일 키 위반(좋아요, 이미지 위치, 언급) | `DuplicateKeyException` | `PostLikeService` → 409 `ALREADY_LIKED` |
+| 잠금 대기 초과 | `PessimisticLockingFailureException` 계열 | `PostViewService`(기록만 건너뜀) |
+| 교착(MySQL 1213) | `PessimisticLockingFailureException` 계열, 원인 사슬에 `SQLException` | `DeadlockRetryTransaction`(`PostEngagementCrossCheckIntegrationTest`의 실제 경합) |
+| 외래 키 위반 | `DataIntegrityViolationException` | 없음 |
+
+### 11.8 테스트에서 매퍼 spy
+
+`@MockitoSpyBean`으로 매퍼(JDK 프록시)를 감싸면 추상 메서드에는 `invocation.callRealMethod()`를 쓸 수 없다. 실제 호출은
+`mockingDetails(spy).getMockCreationSettings().getDefaultAnswer().answer(invocation)`로 넘긴다(`PostLikeDeadlockRetryIntegrationTest`).
+
+## 12. 다음 단계에서 확인할 것
+
+- 남은 JdbcTemplate 저장소를 옮길 때도 위 10장의 순서(옮기기 전 건수 기록)와 11장을 따른다.
+- 회원·팔로우·프로필 저장소는 JPA 엔티티(`member`, `social_account`)와 같은 테이블을 쓴다. 9장의 flush·낡은 엔티티 문제를 호출 경로마다 확인한다.
+- `INSERT … ON DUPLICATE KEY UPDATE`, 배치 처리, 제약 이름으로 분기하는 예외 처리(`DuplicateKeys`)는 문장과 트랜잭션 경계를 그대로 옮기고 테스트로 확인한다.
