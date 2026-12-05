@@ -52,8 +52,9 @@ VALUES (901, 102, 101, '2026-01-02 04:00:00.000000', '2026-01-02 04:00:00.000000
 INSERT INTO notification (id, recipient_id, actor_id, type, source_type, source_id, post_id, comment_id, read_at, created_at, updated_at)
 VALUES (1001, 101, 102, 'COMMENT', 'COMMENT', 501, 201, 501, NULL, '2026-01-02 04:00:00.000000', '2026-01-02 04:00:00.000000');
 
+-- 지역 초기 행(V202612051000)과 겹치지 않는 합성 코드를 쓴다.
 INSERT INTO price_region (id, source_region_code, name, active, created_at, updated_at)
-VALUES (11, '3311', '청주', 1, '2026-01-01 00:00:00.000000', '2026-01-01 00:00:00.000000');
+VALUES (11, '9311', '합성지역', 1, '2026-01-01 00:00:00.000000', '2026-01-01 00:00:00.000000');
 
 INSERT INTO price_item (id, category_code, product_code, variety_code, grade_code, unit, product_name, variety_name, grade_name, active, created_at, updated_at)
 VALUES (21, '200', '211', '03', '04', '1포기', '배추', '가을', '상품', 1, '2026-01-01 00:00:00.000000', '2026-01-01 00:00:00.000000');

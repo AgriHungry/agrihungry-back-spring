@@ -62,7 +62,7 @@ app:
     image-base-url: ${COMMUNITY_IMAGE_BASE_URL:}
     # W26 카탈로그 확정 전 품목 설정(app.community.items[n].id/name). 운영 기본은 비어 있다.
     # 품목 출처 app.community.item-source: config(기본, 위 items) | price-catalog(price_item, 가격 조회 I-1이 노출하는 품목만. 잠정).
-    # price-catalog는 app.price.read-api.enabled=true(local·test 전용)가 필요하고 items는 비워야 한다. 아니면 기동 실패.
+    # price-catalog는 local·test 전용이며 app.price.read-api.enabled=true가 필요하고 items는 비워야 한다. 아니면(prod 포함) 기동 실패.
     item-source: config
   image:
     # 이미지 한 장 최대 바이트(확정: 20 MB). [임시] 10^6/2^20 환산은 D11 미결이라 두 해석 모두를 넘지 않는 보수적 값 20,000,000을 둔다.
@@ -136,11 +136,14 @@ app:
     document-version-required: ${SIGNUP_DOCUMENT_VERSION_REQUIRED:false}
   price:
     read-api:
-      # 가격 조회 API(I-0~I-4). 기본 꺼짐(503 PRICE_API_UNAVAILABLE). 지역 × 품목 제공 여부 등 계약 공백이 남아 있어 개발·테스트 전용으로만
-      # true를 허용한다(local·test 프로필, prod 제외 — 아니면 기동 실패). 켜도 계약 공백은 풀리지 않는다. docs/price/price-read-api.md 0장.
+      # 가격 조회 API(I-0~I-4). 기본 꺼짐(503 PRICE_API_UNAVAILABLE). true는 local·test 프로필, 또는 prod 프로필에서 availability.source=service-list
+      # + data-origin=kamis + availability.regions.* 없음 + prediction-interval 없음 + 목록 approval_status=approved일 때만 허용한다(아니면 기동 실패).
+      # 저장소의 목록은 pending이라 지금은 prod에서 켤 수 없다. 켜도 계약 공백은 풀리지 않는다. docs/price/price-read-api.md 0장.
+      # availability.source: config(기본, 설정 주입 허용 목록, 개발·테스트용) | service-list(price/service-actual-list.json).
       # 켜려면 data-origin(kamis|synthetic, 적재한 자료의 출처 선언 = 응답 source)도 함께 줘야 한다. 기본값은 두지 않는다.
       # I-4 예측 조회는 prediction-interval(노출할 price_prediction_result.prediction_interval 라벨 하나, 잠정·ML 확정 대기)도 줘야 동작한다.
-      # 없으면 /price-predictions만 503 PRICE_API_UNAVAILABLE(잠정, ML 확정 대기). 기본값은 두지 않는다. docs/price/price-read-api.md 8장.
+      # 없으면 /price-predictions만 503 PRICE_API_UNAVAILABLE(잠정, ML 확정 대기). prod에서는 지정할 수 없다(기동 실패). 기본값은 두지 않는다.
+      # docs/price/price-read-api.md 8장.
       enabled: false
     load:
       # SCRUM-72 ML 배치 산출물의 검증용 일회성 적재(HTTP 경로 없음). 기본 꺼짐 = 적재 빈이 없다. true는 local·test 프로필에서만 허용하고 prod에서 켜면

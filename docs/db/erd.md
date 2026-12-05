@@ -43,6 +43,7 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | 202612041000 | [create_profile_image_cleanup](../../src/main/resources/db/migration/V202612041000__create_profile_image_cleanup.sql) | `profile_image_cleanup` 생성(FK 없음, `object_key` UNIQUE). 규칙: [profile.md](profile.md) §6 |
 | 202612041500 | [add_notification_created_at_index](../../src/main/resources/db/migration/V202612041500__add_notification_created_at_index.sql) | `notification`에 `idx_notification_created_at_id` (created_at, id) 추가(보관 기간 정리 후보 조회, 데이터 변경 없음). 규칙: [notification.md](notification.md) §9 |
 | 202612041600 | [create_auth_session_cleanup](../../src/main/resources/db/migration/V202612041600__create_auth_session_cleanup.sql) | `auth_session_cleanup` 생성(FK 없음, `member_id` UNIQUE). 규칙: [member-auth.md](member-auth.md) ‘탈퇴 뒤 Redis 세션 정리’ |
+| 202612051000 | [seed_service_price_catalog](../../src/main/resources/db/migration/V202612051000__seed_service_price_catalog.sql) | 스키마 변경 없음. `price_region` 5행·`price_item` 2행 삽입(§1 ‘데이터’는 기준 commit 기준). 규칙: [price.md](price.md) §3.3 |
 
 ## 3. 테이블 목록
 

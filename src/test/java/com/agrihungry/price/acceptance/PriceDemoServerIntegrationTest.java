@@ -10,6 +10,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
@@ -41,7 +42,12 @@ class PriceDemoServerIntegrationTest {
                     .as("테스트 클래스는 컴포넌트 스캔에서 빠진다")
                     .isEmpty();
 
-            assertThat(get(client, server, "/price-regions").size()).isEqualTo(2);
+            // 마이그레이션의 초기 지역 5곳과 합성 지역 2곳. 초기 지역에는 일회용 허용 목록이 없어 품목이 없다.
+            List<String> regions = new ArrayList<>();
+            get(client, server, "/price-regions")
+                    .forEach(r -> regions.add(r.get("regionCode").asString()));
+            assertThat(regions).containsExactly("3211", "3214", "3311", "3511", "3711", "9101", "9102");
+            assertThat(get(client, server, "/items?region=3211").size()).isZero();
             assertThat(get(client, server, "/items?region=9101").size()).isEqualTo(2);
             assertThat(get(client, server, "/items?region=9102").size()).isEqualTo(1);
             assertThat(get(client, server, "/prices/latest?region=9101")

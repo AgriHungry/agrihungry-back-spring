@@ -13,7 +13,8 @@ import org.springframework.stereotype.Repository;
 /**
  * 가격 카탈로그({@code price_region}, {@code price_item}) 읽기. 스키마는 {@code V202612011700__create_price.sql}(SCRUM-65). BE는 읽기만 한다.
  *
- * <p>카탈로그 행은 마이그레이션이 넣지 않으며 지원 범위(W30)도 미정이다. 이 저장소는 저장된 행과 {@code active} 플래그만 그대로 읽는다.
+ * <p>1단계 카탈로그 행은 {@code V202612051000__seed_service_price_catalog.sql}이 넣는다(docs/db/price.md §3.3). 이 저장소는 저장된 행과 {@code active} 플래그만
+ * 그대로 읽는다.
  */
 @Repository
 @RequiredArgsConstructor
@@ -25,6 +26,10 @@ public class PriceCatalogJdbcRepository {
 
     public record ItemRow(
             long id, String productName, String varietyName, String gradeName, String unit, boolean active) {}
+
+    /** 서비스 제공 목록 대조용: itemId의 원천 식별 다섯 값. */
+    public record ItemSourceRow(
+            long id, String categoryCode, String productCode, String varietyCode, String gradeCode, String unit) {}
 
     /** 지원(active) 지역. 순서는 명세에 없어 지역코드 오름차순으로 고정한다(BE 제안). */
     public List<RegionRow> activeRegions() {
@@ -51,6 +56,23 @@ public class PriceCatalogJdbcRepository {
                         "SELECT id, product_name, variety_name, grade_name, unit, active FROM price_item WHERE id = :id",
                         new MapSqlParameterSource("id", itemId),
                         PriceCatalogJdbcRepository::item)
+                .stream()
+                .findFirst();
+    }
+
+    public Optional<ItemSourceRow> findItemSource(long itemId) {
+        return jdbc
+                .query(
+                        "SELECT id, category_code, product_code, variety_code, grade_code, unit FROM price_item"
+                                + " WHERE id = :id",
+                        new MapSqlParameterSource("id", itemId),
+                        (rs, rowNum) -> new ItemSourceRow(
+                                rs.getLong("id"),
+                                rs.getString("category_code"),
+                                rs.getString("product_code"),
+                                rs.getString("variety_code"),
+                                rs.getString("grade_code"),
+                                rs.getString("unit")))
                 .stream()
                 .findFirst();
     }

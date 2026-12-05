@@ -17,8 +17,8 @@ import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
 /**
- * <b>개발·테스트 검증용</b> 지역 × 품목 허용 목록. 설정으로 주입된 조합만 "제공"으로 본다. 운영 목록이 아니며, 팀이 운영 목록의 위치(DB·설정)와 세부 매핑을 확정하기
- * 전까지 {@link RegionItemAvailability} 계약을 검증하기 위한 좁은 구현이다.
+ * <b>개발·테스트 검증용</b> 지역 × 품목 허용 목록. 설정으로 주입된 조합만 "제공"으로 본다. 운영 목록이 아니다. 서비스 목록은 {@link ServiceListRegionItemAvailability}이며
+ * {@value PriceReadApiGate#AVAILABILITY_SOURCE_PROPERTY}가 없거나 {@code config}일 때 이 구현을 쓴다.
  *
  * <p>설정 키: {@value #REGIONS_PROPERTY}{@code .<regionCode>=<itemId>,<itemId>...}. 값은 {@code price_item.id}(공통 숫자 itemId 방향, Notion 승인).
  *
@@ -26,14 +26,18 @@ import org.springframework.stereotype.Component;
  *   <li><b>기본은 빈 목록 = 아무 조합도 제공하지 않는다.</b> 활성 지역 × 활성 품목을 암묵적으로 승인하지 않는다. 저장소의 어떤 설정 파일도 목록을 넣지 않는다(예시는 합성 테스트에서만).
  *   <li>지정 지역은 목록에 있고 <b>활성</b>인 품목만 제공한다. 목록에 없는 지역·품목, 비활성 지역·품목, 카탈로그에 없는 itemId는 제공하지 않는다(조용히 무시).
  *   <li>같은 itemId가 목록에 중복되어도 한 번만 나온다. 결과는 itemId 오름차순.
- *   <li>{@link PriceReadApiGate}가 켜졌을 때(local·test 전용)만 빈으로 등록된다. 운영에서는 이 클래스가 아니라 팀이 정한 표현으로 교체해야 한다.
+ *   <li>{@link PriceReadApiGate}가 켜지고 출처가 {@code config}일 때만 빈으로 등록된다. {@code prod}에서는 게이트가 이 출처를 거부한다.
  * </ul>
  */
 @Component
 @ConditionalOnProperty(name = PriceReadApiGate.ENABLED_PROPERTY, havingValue = "true")
+@ConditionalOnProperty(
+        name = PriceReadApiGate.AVAILABILITY_SOURCE_PROPERTY,
+        havingValue = PriceReadApiGate.SOURCE_CONFIG,
+        matchIfMissing = true)
 public class ConfiguredRegionItemAvailability implements RegionItemAvailability {
 
-    public static final String REGIONS_PROPERTY = "app.price.read-api.availability.regions";
+    public static final String REGIONS_PROPERTY = PriceReadApiGate.CONFIGURED_REGIONS_PROPERTY;
 
     private final PriceCatalogJdbcRepository catalog;
     private final Map<String, Set<Long>> allowed;

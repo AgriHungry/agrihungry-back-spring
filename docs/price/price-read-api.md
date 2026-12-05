@@ -1,56 +1,62 @@
 # 가격 조회 API (SCRUM-41 / W27 실측 I-0~I-3, SCRUM-46 / W32 예측 I-4)
 
 > **상태: 검토용 부분 구현.** 이 문서는 Jira 완료·구현 전체의 교차 승인을 뜻하지 않는다. SCRUM-65(BE·ML 데이터 계약 하위 작업)는 Jira `완료`, 상위 SCRUM-40과
-> SCRUM-41은 `해야 할 일`이었다(2026-12-02 확인 시점, 이후 다시 확인하지 않음). 공통 `price_item` ID, 제공 조합과 I-1 지역 미지정 합집합, BE가 버전 관리하는
-> 초기 제공 목록 등 **일부 방향은 결정됐고**(0.2), **운영 목록·카탈로그 정합·적재·`collectedAt` 근거 저장·운영 프로필 활성화는 미완료**다. 가격 스키마
-> (`V202612011700__create_price.sql`)의 이름·세부와 3.1장의 선택에는 BE 제안이 남아 있다. 이 문서는 구현이 따른 근거, 근거가 없어 고른 **임시 선택(BE 제안)**,
-> 그리고 **막힌 동작**을 나눠 적는다. I-4 예측 조회는 SCRUM-46에서 추가했고 **8장**에 따로 적는다(1~7장의 부분 구현 설명은 I-0~I-3 기준이며, 꺼짐 동작은 I-4도 같다). 이 읽기 API 작업은 기존 가격 마이그레이션을 바꾸지 않았고 새 마이그레이션도 만들지 않았다.
+> SCRUM-41은 `해야 할 일`이었다(2026-12-02 확인 시점, 이후 다시 확인하지 않음). 2026-12-05 SCRUM-41 작업에서 **1단계 카탈로그 초기 데이터, 버전 관리 제공 목록과 그
+> 구현, `prod` 프로필의 명시적 켜기 조건**을 더했다. **제공 목록은 BE 승인 대기(`approval_status=pending`)라 `prod`에서 켤 수 없고**, 서비스 적재 경로·`collectedAt` 근거 저장·운영 설정 반영과 리허설은 **미완료**이며 저장소의 어떤
+> 설정도 API를 켜지 않는다. 가격 스키마(`V202612011700__create_price.sql`)의 이름·세부와 3.1장의 선택에는 BE 제안이 남아 있다. 이 문서는 구현이 따른 근거, 근거가 없어 고른
+> **임시 선택(BE 제안)**, 그리고 **막힌 동작**을 나눠 적는다. I-4 예측 조회는 SCRUM-46에서 추가했고 **8장**에 따로 적는다(1~7장은 I-0~I-3 기준이며, 꺼짐 동작은 I-4도 같다).
 
 - 근거(2026-12-02 읽음): Notion 35 API 명세 v2 §0·§5·§7, 가격 데이터·아키텍처 팀 검토 DB(D17·D18·D19·D33 관련 행, 모두 `결정완료(변경 가능)`), Jira SCRUM-41,
   `docs/db/price.md`(SCRUM-65), ML `docs/price-contract-reconciliation.md`(agrihungry-ml PR #14, merge `ad03d6f`), 이전 준비 문서(`cumulus308/scrum41-price-readiness` `72b0024`).
+  2026-12-05 갱신: D17·`SCRUM-40·41 · 지역별 품목 제공과 I-1 조회` 결정은 작업 지시로 전달받은 내용이고(Notion·Jira를 직접 읽지 않음), 원천 값은 ML
+  `docs/scrum69-actual-catalog-handoff.md`(`origin/docs/SCRUM-69-actual-catalog` `39f99ff`, ML 권고·BE 승인 전)를 읽기 전용으로 대조했다.
   2026-12-03 갱신: 0.2의 Notion 최신 결정은 작업 지시로 전달받은 내용이며 이 갱신에서 Notion·Jira를 직접 읽지 않았다. 코드·테스트 대조는 `401592f` 기준이다.
 - 코드: `src/main/java/com/agrihungry/price/**`, 오류 코드 `REGION_NOT_FOUND`·`ITEM_NOT_AVAILABLE_IN_REGION`·`PRICE_API_UNAVAILABLE`(`ErrorCode`).
 
-## 0. 기본 꺼짐 (개발·테스트 전용 opt-in)
+## 0. 기본 꺼짐 (명시적 opt-in)
 
-I-0~I-4는 **기본으로 꺼져 있다**. 운영 조합 목록의 실제 매핑·선정과 그 목록을 읽는 운영 구현이 아직 없고, 이를 일반 공개 API로 내보내면 검증용 허용 목록이나 임시 선택을 계약처럼
-주장하게 된다. 이 구현(SCRUM-41 승인 방향 반영)은 이전의 "활성 지역 = 모든 활성 품목" 가정(`ActiveCatalogAvailability`)을 **없애고**, 설정으로 주입하는
-개발·테스트 전용 허용 목록 `ConfiguredRegionItemAvailability`로 바꿨다(6장).
+I-0~I-4는 **기본으로 꺼져 있다**. 켜는 곳은 두 가지뿐이다: `local`·`test` 프로필의 개발·테스트, 그리고 아래 조건을 모두 갖춘 `prod` 프로필. 저장소의 어떤 설정 파일도 켜지 않는다.
 
 | 상태 | 설정 | 동작 |
 | --- | --- | --- |
-| 꺼짐(기본) | `app.price.read-api.enabled` 없음 또는 `false`(`application.yml`에 `false`로 명시) | 다섯 경로(I-0~I-4) 모두 파라미터·DB를 보지 않고 **503 `PRICE_API_UNAVAILABLE`** ProblemDetail(`PriceReadApiDisabledController`, OpenAPI 문서에서 숨김). `PriceController`·`PriceQueryService`·`ConfiguredRegionItemAvailability` 빈은 **만들어지지 않는다** |
-| 켜짐(개발·테스트만) | `app.price.read-api.enabled=true` + `local` 또는 `test` 프로필, `prod` 프로필 없음 + `app.price.read-api.data-origin`=`kamis`\|`synthetic`(0.3) | 아래 1~3장의 부분 구현이 그대로 동작한다. I-4는 `prediction-interval`도 있어야 동작하고, 없으면 I-4만 같은 503이다(**잠정, ML 확정 대기**, 8.1) |
-| 기동 실패 | `true`인데 `prod` 프로필이 있거나 `local`·`test`가 없음, 또는 값이 `true`/`false`가 아님(`yes`·`on`·`1` 등), 또는 켜면서 `data-origin`이 없거나 `kamis`·`synthetic`이 아님 | `PriceReadApiGate`가 `IllegalStateException`으로 기동을 막는다(환경 변수 `APP_PRICE_READAPI_ENABLED`로 켜도 같음) |
+| 꺼짐(기본) | `app.price.read-api.enabled` 없음 또는 `false`(`application.yml`에 `false`로 명시) | 다섯 경로(I-0~I-4) 모두 파라미터·DB를 보지 않고 **503 `PRICE_API_UNAVAILABLE`** ProblemDetail(`PriceReadApiDisabledController`, OpenAPI 문서에서 숨김). `PriceController`·`PriceQueryService`·제공 목록 빈은 **만들어지지 않는다** |
+| 켜짐(개발·테스트) | `enabled=true` + `local` 또는 `test` 프로필(`prod` 없음) + `data-origin`=`kamis`\|`synthetic`(0.3). `availability.source`는 `config`(기본) 또는 `service-list`(6장) | 1~3장의 부분 구현이 동작한다. I-4는 `prediction-interval`도 있어야 하고, 없으면 I-4만 같은 503(**잠정, ML 확정 대기**, 8.1) |
+| 켜짐(운영) | `prod` 프로필 + `enabled=true` + `availability.source=service-list` + `data-origin=kamis` + `app.price.read-api.availability.regions.*` 키 없음 + `prediction-interval` 없음·`false` + 제공 목록의 `approval_status=approved`(6.4) | 저장소의 제공 목록으로 I-0~I-3이 동작한다. I-4는 항상 503이다. 저장소의 목록은 지금 `pending`이라 **이 커밋의 `prod`는 켤 수 없다**. 조건을 갖추는 것이 운영 활성화 승인은 아니다(0.1) |
+| 기동 실패 | `true`인데 `prod`·`local`·`test`가 모두 없음 / `prod`에서 위 조건 중 하나라도 어긋남(출처 미지정·`config`, `synthetic`, 설정 주입 목록 키가 값이 비어 있어도 있음, `prediction-interval` 지정, 목록이 `approved`가 아님) / `enabled`가 `true`·`false`가 아님 / 켜면서 `data-origin`이 없거나 `kamis`·`synthetic`이 아님 / `availability.source`가 `config`·`service-list`가 아님 / `service-list`인데 목록 형식 오류 또는 DB 카탈로그 불일치(6.4) | `IllegalStateException`으로 기동을 막는다(환경 변수에도 같다. 표기는 아래) |
 
+- **환경 변수 표기(`PriceReadApiGateTest`가 확인):** `-`를 없앤 `APP_PRICE_READAPI_…`와 밑줄로 바꾼 `APP_PRICE_READ_API_…`(예: `APP_PRICE_READ_API_ENABLED`, `…_DATA_ORIGIN`, `…_PREDICTION_INTERVAL`) 둘 다 켜기·자료 출처·간격 라벨 설정으로 읽힌다. 설정 주입 목록의 지역 키는 다르다: `config` 목록은 `APP_PRICE_READAPI_AVAILABILITY_REGIONS_<코드>`로는 만들어지지만 `APP_PRICE_READ_API_AVAILABILITY_REGIONS_<코드>`만으로는 키가 생기지 않는다. `prod`의 "목록 키 없음" 검사는 **두 표기 모두 거부**한다. 새로 쓸 때는 `APP_PRICE_READAPI_…`를 쓴다.
 - 503·`PRICE_API_UNAVAILABLE`은 기존 `AUTH_STATE_UNAVAILABLE`과 같은 "서비스 사용 불가" 관례(ProblemDetail + `code`)를 따랐다. API v2 §7 확정 코드가 아닌 BE 보호용이며,
   FE가 의존할 계약으로 제안하는 것이 아니다. `Retry-After`는 붙이지 않는다(언제 풀릴지 모름).
-- 운영 설정(`application.yml`·`application-prod.yml`·`application-local.example.yml`)은 켜지 않으며, 이를 `PriceReadApiGateTest`가 확인한다.
-- **켜도 계약은 풀리지 않는다.** 켜진 상태의 응답은 1~3장의 임시 선택(P1~P12)과 막힌 동작(B1~B5)을 그대로 가진다. 개발·테스트에서 부분 구현을 검토하기 위한
-  것이지 지원 범위나 공개 계약을 주장하지 않는다. 지역·품목 데이터는 만들지 않았다(테스트는 합성 값).
+- 저장소의 설정(`application.yml`·`application-prod.yml`·`application-local.example.yml`)은 켜지 않고 `data-origin`·`prediction-interval`·`availability.source`도 지정하지 않으며, 이를 `PriceReadApiGateTest`가 확인한다.
+- **켜도 계약은 풀리지 않는다.** 켜진 상태의 응답은 1~3장의 임시 선택(P1~P12)과 막힌 동작(B1~B5)을 그대로 가진다. 카탈로그 초기 데이터(6.4, `docs/db/price.md` §3.3)는 지역·품목 행만 넣으며 가격 행은 넣지 않는다.
 
-### 0.1 운영 활성화 전제 조건 (모두 필요, 2026-12-03 현재 끝까지 충족된 항목 없음)
+### 0.1 운영 활성화에 남은 것 (2026-12-05 현재)
 
-1. BE가 버전 관리하는 초기 제공 목록(ML은 읽기)의 실제 매핑·목록 선정(SCRUM-44/69, ML R8) → `ConfiguredRegionItemAvailability`를 그 목록을 읽는 구현으로 **교체**(6장). 이 구현의 허용 목록은 운영 목록이 아니다.
-2. 공통 `price_item.id` 기준의 실제 카탈로그 정합·적재와 게시글 카탈로그(`app.community.items`) 이전(B2). ID 방향은 결정됐고 선택형 어댑터는 있지만(7장, 개발·테스트 전용) 정합·이전은 끝나지 않았다.
-3. `collectedAt` 근거의 저장(B1)과 3.1장 선택(P1~P12)의 팀 확인 또는 수정.
-4. 활성화 대상 커밋에서 Docker(Testcontainers MySQL·Redis)로 `PriceApiIntegrationTest`·`PriceApiDefaultOffIntegrationTest` 실행 통과(커밋별 상태는 4장), 실제 적재 데이터로 검증(B5).
-5. 그 뒤 `PriceReadApiGate`의 프로필 제한을 풀거나 스위치를 제거하는 **별도 변경**과 리뷰. 운영 프로필 활성화는 하지 않았다.
+| # | 항목 | 상태 |
+| --- | --- | --- |
+| 1 | BE 버전 관리 제공 목록과 그 구현, 카탈로그 초기 데이터 | **구현됨**(6.4, `docs/db/price.md` §3.3). ML이 읽는 파일도 같다 |
+| 2 | 목록(`service-actual-v1`, 1단계 10조합, 적용일 2026-12-05)의 BE 담당(고경민) 승인 | **BE 승인 대기**(파일 `approval_status=pending`, `prod` 기동 거부) |
+| 3 | `prod` 프로필의 켜기 조건 | **구현됨**(0장 표). 어떤 설정 파일도 켜지 않음 |
+| 4 | 서비스 적재 경로·쓰기 계정·지속 수집 | **없음.** SCRUM-72 적재기는 `local`·`test` 검증용이며 `prod`에서 켤 수 없다. 켜도 실측 행이 없으면 I-2·I-3은 빈 응답이다 |
+| 5 | `collectedAt` 근거의 저장(B1), 3.1장 선택(P1~P12)의 팀 확인 | **미완료** |
+| 6 | KAMIS 이용·재배포·출처 표시 조건 확인(SCRUM-77 문서, ML 인계 8장) | **미확인** |
+| 7 | 운영 설정(env 파일) 반영, 배포 전 카탈로그 충돌 점검(`docs/db/price.md` §3.3), 활성화 대상 커밋의 CI 통과, 실제 적재 자료로의 리허설(B5), FE의 `ITEM_NOT_AVAILABLE_IN_REGION` 처리 확인 | **미완료** |
+| 8 | 게시글 태그(P-1·P-4)의 `price_item` 이전(B2) | **미완료.** `prod`에서는 `app.community.item-source=price-catalog`를 켤 수 없다(7장) |
 
-### 0.2 최신 결정과 미완료 (2026-12-03 전달)
+### 0.2 결정과 이 저장소의 상태
 
 | 주제 | 결정 | 이 저장소의 상태 |
 | --- | --- | --- |
-| itemId | 공통 `price_item` ID | 가격 읽기 API는 `price_item.id`를 쓴다. 게시글은 설정으로 고를 때만 같은 ID를 쓴다(7장, 기본 아님). 실제 카탈로그 정합·적재와 게시글 태그 이전은 **미완료**(B2·B5) |
-| 제공 조합 목록 | BE가 버전 관리하는 초기 제공 목록을 두고 ML이 읽는다 | 운영 목록과 그것을 읽는 구현은 **없음**. 있는 것은 개발·테스트용 설정 허용 목록(6장) |
-| 실제 매핑·목록 선정 | SCRUM-44/69에서 한다 | **미완료** |
-| 수집 manifest | ML이 발급한다 | 수집 실행 기록·`collectedAt` 근거를 BE가 읽을 저장은 **미완료**(B1). manifest 발급 결정만으로 `collection_ref` 형식·저장이 정해진 것으로 읽지 않는다 |
-| 실측 정정 | 근거 검토 이영후(SCRUM-71), 승인 고경민(SCRUM-45) | 서비스 적재기·정정 경로 구현 **없음**(SCRUM-72 검증용 적재기는 정정 입력을 거부)(`docs/db/price.md` §5.5) |
-| 운영 활성화 | — | 운영 프로필 활성화 **미완료**. 기본 꺼짐, `prod` 기동 금지 |
+| itemId | D17 `BE·ML 공통 숫자형 itemId와 카탈로그`: BE `price_item`이 ID 원본, 원천 코드 조합은 유일 키 `(category_code, product_code, variety_code, grade_code, unit)`에 대조(2026-12-05 전달) | 1단계 품목 101·102를 마이그레이션이 넣는다. 게시글은 설정으로 고를 때만 같은 ID를 쓴다(7장, `local`·`test`만) |
+| 제공 조합 목록 | `SCRUM-40·41 · 지역별 품목 제공과 I-1 조회`: 승인된 지역–품목 조합을 BE가 버전 관리하는 초기 데이터로 관리하고 ML이 같은 목록을 읽는다 | `src/main/resources/price/service-actual-list.json`과 읽는 구현(6.4). 목록의 **BE 승인 대기** |
+| 실제 매핑·목록 선정 | ML 권고(2026-12-05): 1단계 양파·사과 후지 × 5지역 | 1단계 값만 반영. 2단계(배추·무)는 범위 밖이며 ID 103·104를 예약만 한다 |
+| 수집 manifest | ML이 발급한다(2026-12-03 전달) | 수집 실행 기록·`collectedAt` 근거를 BE가 읽을 저장은 **미완료**(B1) |
+| 실측 정정 | 근거 검토 이영후(SCRUM-71), 승인 고경민(SCRUM-45)(2026-12-03 전달) | 서비스 적재기·정정 경로 구현 **없음**(`docs/db/price.md` §5.5) |
+| 운영 활성화 | — | 켜기 조건만 구현. 운영에서 **켜지 않았다**(0.1) |
 
 ### 0.3 자료 출처 선언(`source`)과 시연 주의
 
-가격 스키마에는 원천 컬럼이 없어 행에서 출처를 읽을 수 없다. 그래서 API를 켜는 쪽이 적재한 자료가 무엇인지 선언해야 하고(환경 변수 `APP_PRICE_READAPI_DATAORIGIN`), 기본값은 없다(SCRUM-77, BE 제안).
+가격 스키마에는 원천 컬럼이 없어 행에서 출처를 읽을 수 없다. 그래서 API를 켜는 쪽이 적재한 자료가 무엇인지 선언해야 하고(환경 변수 `APP_PRICE_READAPI_DATAORIGIN`(0장의 두 표기)), 기본값은 없다(SCRUM-77, BE 제안).
 
 | 선언 | I-2·I-3 `source` | 뜻 |
 | --- | --- | --- |
@@ -60,12 +66,11 @@ I-0~I-4는 **기본으로 꺼져 있다**. 운영 조합 목록의 실제 매핑
 - **선언일 뿐 검증이 아니다.** 서버는 행의 내용을 확인하지 않으므로 합성 자료에 `kamis`를 선언하면 거짓 표시가 된다. `source`는 수집 증거가 아니다. 실제 표본을 해시로 묶어 `kamis`를 선언하는 경로는 테스트 코드의 시연 서버뿐이다(`docs/verification/SCRUM-77-frozen-retail-price-acceptance.md` 6장).
 - `priceType=RETAIL`·`currency=KRW`는 여전히 `PriceResponses`의 고정 상수다. `source=SYNTHETIC`일 때의 `RETAIL`은 응답 모양일 뿐 실제 소매가가 아니다.
 - 현재 FE live 모드(`agrihungry-front` `dev` `eb5ded5`, `priceContract.js`)는 `source=KAMIS`만 받는다. `synthetic` 서버의 I-2·I-3은 FE에서 "응답을 처리할 수 없습니다" 오류가 된다. 합성 자료로 FE 화면까지 보려면 FE가 `SYNTHETIC`을 합성 표시와 함께 받아야 하며, 그 변경은 FE 초안 PR #33(미병합, 개발 서버 전용)에 있다. 실행 설정은 `docs/verification/SCRUM-77-frozen-retail-price-acceptance.md` 6장.
-- 이 저장소의 BE에는 KAMIS 호출 코드·서비스 적재기가 없고(local·test 전용 검증용 적재 경로만 있음) 마이그레이션은 데이터를 넣지 않는다. `collectedAt`은 항상 `null`이다. 기본 설정에서는 다섯 경로(I-0~I-4)가 503이다.
+- 이 저장소의 BE에는 KAMIS 호출 코드·서비스 적재기가 없고(local·test 전용 검증용 적재 경로만 있음) 마이그레이션은 가격 행을 넣지 않는다(지역·품목 카탈로그 행만). `collectedAt`은 항상 `null`이다. 기본 설정에서는 다섯 경로(I-0~I-4)가 503이다.
 
 ## 1. 경로
 
-모두 공개(게스트 허용). 잘못된 Bearer가 와도 공개 경로라 200이다(기존 `BearerAuthenticationFilter` 동작). **아래 내용은 0장 스위치를 켠 개발·테스트
-환경에서만 적용된다.** 기본(꺼짐)에서는 다섯 경로(I-0~I-4) 모두 503 `PRICE_API_UNAVAILABLE`이다.
+모두 공개(게스트 허용). 잘못된 Bearer가 와도 공개 경로라 200이다(기존 `BearerAuthenticationFilter` 동작). **아래 내용은 0장 스위치를 켠 환경에서만 적용된다.** 기본(꺼짐)에서는 다섯 경로(I-0~I-4) 모두 503 `PRICE_API_UNAVAILABLE`이다.
 
 | # | 경로 | 응답 |
 | --- | --- | --- |
@@ -96,7 +101,7 @@ I-0~I-4는 **기본으로 꺼져 있다**. 운영 조합 목록의 실제 매핑
 
 | # | 공백 | 이 구현의 선택 | 바꿀 곳 |
 | --- | --- | --- | --- |
-| P1 | 지역 × 품목 제공 여부(ML 대조 R8): 스키마에 조합 테이블이 없고 `active` 플래그만 있음. 운영 표현은 BE 버전 관리 초기 제공 목록으로 결정됐으나 미구현(0.2) | 그 전까지 **설정으로 주입한 허용 목록만 제공**(`ConfiguredRegionItemAvailability`, 개발·테스트 전용, 6장). 기본은 빈 목록이라 아무 조합도 제공하지 않는다. 활성 지역 × 활성 품목을 암묵 승인하지 않는다 | `RegionItemAvailability` 구현 교체 |
+| P1 | 지역 × 품목 제공 여부(ML 대조 R8): 스키마에 조합 테이블이 없고 `active` 플래그만 있음 | BE 버전 관리 목록 파일(`service-list`, 6.4) 또는 개발·테스트용 설정 허용 목록(`config`, 기본, 6.1). 어느 쪽이든 목록 밖 조합은 제공하지 않으며 활성 지역 × 활성 품목을 암묵 승인하지 않는다 | `RegionItemAvailability` 구현 |
 | P2 | 비활성 지역·품목 | 비활성 지역 = `REGION_NOT_FOUND`, 비활성 품목 = `ITEM_NOT_FOUND`(서비스 미지원과 같게 취급) | `PriceQueryService` |
 | P3 | I-2 `baseDate` 정의(준비 문서 #4) | 그 지역 **제공 품목 행 중 가장 최근 `price_date`**(상태 무관, 수집 실패 행 포함). `items`는 **그날 행이 있는 품목만**. 그날 행이 없는 품목은 빼고 `MISSING`으로 채우지 않는다(D19). I-2 항목에는 날짜 필드가 없어 다른 날짜 행을 섞지 않는다 | `PriceQueryService.latest` |
 | P4 | `changeAmount` 기준(#5) | **표시된 두 정수의 차이**(화면 숫자와 맞도록). 소수 차이를 반올림하는 방식과 x.5 경계에서 1원 다를 수 있다 | `PriceDisplay.compare` |
@@ -114,10 +119,10 @@ I-0~I-4는 **기본으로 꺼져 있다**. 운영 조합 목록의 실제 매핑
 | # | 명세 동작 | 막힌 이유 | 현재 응답 | 풀리려면 |
 | --- | --- | --- | --- | --- |
 | B1 | I-2·I-3 `collectedAt` = 최신 수집 시각 | 수집 시각 근거를 저장하는 곳이 없다. 수집 manifest는 ML 발급으로 결정됐지만(0.2) 수집 실행 기록 테이블이 없고(price.md §8 #5, ML R3), 실측 행의 `created_at`·`updated_at`은 정정(W3) 때 바뀌는 행 시각이라 수집 시각이 아니다 | 항상 `collectedAt:null`(명세의 "최신 수집 시각이 없으면 null") | `collectedAt` 근거(수집 실행 기록 또는 행 단위 수집 시각)의 정의·저장·적재 |
-| B2 | 합집합 itemId와 게시글 태그 정합 | 공통 `price_item` ID는 결정됐지만 게시글 태그(P-1·P-4)의 **기본** 출처는 `app.community.items`다. 선택형 어댑터(7장)는 개발·테스트에서만 켤 수 있고, 기존 게시글의 ID 이전은 하지 않았다 | 기본 설정: 게시글 태그와의 일치는 보장되지 않음. `app.community.item-source=price-catalog`(7장): I-1 합집합과 같은 품목(잠정) | 최종 공통 품목 ID·제공 목록(SCRUM-44/69), 기존 `post.item_id` 이전, 운영 활성화 |
-| B3 | 운영 조합 목록 | BE 버전 관리 초기 제공 목록(ML 읽기)으로 결정됐지만 실제 매핑·목록 선정(SCRUM-44/69)과 목록·읽기 구현이 없다. 스키마에는 조합 저장소가 없다 | 기본 빈 목록 → 활성 지역·활성 품목의 지정 조합은 I-3에서 `ITEM_NOT_AVAILABLE_IN_REGION`, I-1 `[]`. 검증은 합성 허용 목록으로만 | 목록 선정 후 `RegionItemAvailability` 교체(6.3) |
+| B2 | 합집합 itemId와 게시글 태그 정합 | 게시글 태그(P-1·P-4)의 **기본** 출처는 `app.community.items`다. 선택형 어댑터(7장)는 `local`·`test`에서만 켤 수 있고, 기존 게시글의 ID 이전은 하지 않았다 | 기본 설정: 게시글 태그와의 일치는 보장되지 않음. `app.community.item-source=price-catalog`(7장): I-1 합집합과 같은 품목(잠정) | 기존 `post.item_id` 대조·이전, 운영 전환 결정 |
+| B3 | 운영 조합 목록 | **목록과 읽는 구현은 있다**(6.4, `service-actual-v1`, 1단계 10조합). BE 승인 대기이며 2단계(배추·무)는 없다 | `service-list`: 1단계 10조합. `config`(기본)에 목록을 주지 않으면 제공 조합 없음(I-3 `ITEM_NOT_AVAILABLE_IN_REGION`, I-1 `[]`) | BE 승인(`approval_status=approved`로 바꾸는 커밋). 2단계는 ML 진입 조건 확인과 별도 승인 |
 | B4 | `CLOSED`·`NO_TRADE` 상태 | D19: 근거 없이 만들지 않음. 저장소 CHECK도 거부 | 나오지 않음 | 휴장·미거래 판정 근거가 생기고 스키마가 바뀌어야 함 |
-| B5 | 실제 데이터로 검증 | 카탈로그·실측 데이터가 없다(마이그레이션은 데이터를 넣지 않음, 실제 목록 선정 SCRUM-44/69 미완료) | 서비스 데이터 없음. 고정 소매 표본의 일회용 DB 인수 재현만 별도로 있음(docs/verification/SCRUM-77-frozen-retail-price-acceptance.md) | 목록 선정·카탈로그 등록·적재기와 실제 적재 |
+| B5 | 실제 데이터로 검증 | 카탈로그는 1단계 행만 있고 **실측 데이터가 없다**(서비스 적재 경로 없음) | 서비스 실측 없음. 고정 소매 표본의 일회용 DB 인수 재현만 별도로 있음(docs/verification/SCRUM-77-frozen-retail-price-acceptance.md) | 서비스 적재기와 실제 적재, 그 자료로의 리허설 |
 
 ### 3.3 FE mock과의 알려진 차이 (준비 문서 #8·#9 그대로, 이 작업에서 FE를 고치지 않음)
 
@@ -132,13 +137,16 @@ I-0~I-4는 **기본으로 꺼져 있다**. 운영 조합 목록의 실제 매핑
 | `price/controller/PriceRequestParserTest` | 불필요 | 필수·형식·`from>to`·4년 한도·필드별 오류 |
 | `price/service/PriceQueryServiceTest` | 불필요 | 오류 우선순위, `ITEM_NOT_AVAILABLE_IN_REGION` 경로, 지원하지만 관측 없음 vs 미지원, I-1 합집합(중복 제거·정렬·빈 경우), latest MISSING이면 비교 없음, 이력 없는 I-2, `collectedAt` null |
 | `price/service/ConfiguredRegionItemAvailabilityTest` | 불필요 | 기본 빈 목록 무제공, 지역별로 다른 목록, 미설정·비활성 지역·비활성 품목·카탈로그에 없는 itemId 무시, 중복 itemId, 설정 키 바인딩 |
-| `price/config/PriceReadApiGateTest` | 불필요 | 기본·`false`면 조회 빈·`ConfiguredRegionItemAvailability` 없음, `local`·`test`+`true`만 등록, `prod`·프로필 없음·모호한 값은 기동 실패, 배포 설정이 켜지 않음 |
+| `price/config/PriceReadApiGateTest` | 불필요 | 기본·`false`면 조회 빈·제공 목록 빈 없음, `local`·`test`의 두 출처, `prod`는 `service-list`+`kamis`+설정 주입 목록 없음+간격 라벨 없음+`approved` 목록(테스트용 주입)만 허용(환경 변수 두 표기 포함), `local`·`test`는 `pending` 허용, 그 밖의 프로필·모호한 값·알 수 없는 출처는 기동 실패, 배포 설정이 켜지 않음 |
+| `price/service/ServiceItemListTest`·`ServiceListRegionItemAvailabilityTest` | 불필요 | 목록 파일의 값·10조합·`pending` 고정, 중복·형식 오류(승인 상태 값 포함) 거부, DB 카탈로그 불일치 시 실패, 6장 제공 동작 |
+| `price/ServiceCatalogMigrationTest` | **필요** | 같은 지역코드·품목 코드·ID가 이미 있으면 초기 데이터 마이그레이션이 실패하고 기존 행 불변, `repair` 뒤 재적용, ID 없이 넣은 행은 1000부터 |
+| `price/PriceServiceListIntegrationTest` | **필요** | `prod`(+`test`) 프로필·`service-list`·테스트용 `approved` 목록 전체 앱: 초기 카탈로그의 정확한 값·ID, 합성 실측으로 I-0~I-3, 목록 밖 404, I-4 503, 게시글 품목은 설정 카탈로그 |
 | `price/controller/PriceReadApiDisabledWebMvcTest` | 불필요 | 기본·명시적 `false`에서 다섯 경로(정상·누락·형식 오류 파라미터 모두) 503 `PRICE_API_UNAVAILABLE`, 서비스 호출 없음 |
 | `price/controller/PriceControllerWebMvcTest` | 불필요 | (명시적 `true`) 경로·ProblemDetail·JSON 모양, `region` 생략 시 합집합 위임(문자열 regionCode, 정수 가격, null 키 존재), 꺼짐 컨트롤러 미등록 |
 | `price/PriceApiDefaultOffIntegrationTest` | **필요** | 스위치 없는 전체 앱·보안 체인에서 다섯 경로 503, 지역 행이 있어도 노출 없음 |
 | `price/PriceApiIntegrationTest` | **필요**(Testcontainers MySQL 8.4·Redis 7.4) | (명시적 `true`) 합성 카탈로그·실측·합성 허용 목록으로 I-0~I-3 끝까지: 활성 필터, 합집합·지역별 목록, 미지원 조합 404, D19 행 없음, D33 건너뛰기, 단위가 다른 item 비교 안 함, 양끝 포함, latest 기간 무관, 빈 조합, 오류 코드, 공개 경로 잘못된 Bearer |
 | `price/acceptance/FrozenRetailSampleTest`·`PriceDemoServerDataTest` | 불필요 | 표본 검증의 거부 조건, 시연 서버의 자료 선택(합성은 `SYNTHETIC`만, 고정 해시와 다른 파일 거부) |
-| `price/acceptance/SyntheticPriceAcceptanceIntegrationTest`·`PriceDemoServerIntegrationTest` | **필요** | 합성 표본의 적재 → I-0~I-3 대조, loopback 시연 서버의 HTTP 응답·컨테이너 정리 |
+| `price/acceptance/SyntheticPriceAcceptanceIntegrationTest`·`InitialCatalogPriceAcceptanceIntegrationTest`·`PriceDemoServerIntegrationTest` | **필요** | 합성 표본의 적재 → I-0~I-3 대조(초기 카탈로그 지역·품목을 다시 쓰는 경로 포함), loopback 시연 서버의 HTTP 응답·컨테이너 정리 |
 | `price/acceptance/RealSamplePriceAcceptanceIntegrationTest` | **필요** + 표본 경로 | 실제 고정 표본(opt-in). CI에서는 skipped |
 
 Docker가 없으면 통합 테스트는 실패가 아니라 **skipped**다(`disabledWithoutDocker`).
@@ -174,13 +182,20 @@ PR #16 브랜치(기준 `11ebe5c`)에 origin/dev `497c52e`(SCRUM-64·SCRUM-37 �
   I-1 합집합(B2), `collectedAt`(B1)은 미해결이었다.
 - 그 병합의 검증 결과는 이 문서가 아니라 커밋·작업 보고에 적었다. Docker가 필요한 통합 테스트는 그 작업 환경에서 skipped였고 CI 실행이 필요했다(이후 CI 결과는 4.1).
 
-## 6. 지역 × 품목 제공 규칙 검증용 구현 (SCRUM-41, 개발·테스트 전용)
+## 6. 지역 × 품목 제공 규칙 (SCRUM-41)
 
 경민님이 Notion에서 승인한 방향: 공통 숫자 itemId/ML 매핑, 승인된 지역·품목 조합과 지역 미지정 합집합, 수집 시각 근거가 없으면 `null`, `collection_ref` 변경만으로 실측을 정정하지 않음.
-이후 최신 결정(0.2)으로 운영 목록은 **BE가 버전 관리하는 초기 제공 목록을 ML이 읽는** 방식이 됐다. **실제 매핑·목록 선정(SCRUM-44/69)과 그 목록의 구현은 미완료다.**
-아래는 그 전까지 `RegionItemAvailability` 계약을 검증하는 좁은 구현이다.
 
-### 6.1 규칙 (`ConfiguredRegionItemAvailability`)
+출처는 `app.price.read-api.availability.source`로 고른다.
+
+| 값 | 구현 | 쓰는 곳 |
+| --- | --- | --- |
+| `config`(**기본**, 없으면 이것) | `ConfiguredRegionItemAvailability`: 설정으로 주입한 허용 목록 | 개발·테스트. `prod`에서는 거부 |
+| `service-list` | `ServiceListRegionItemAvailability`: 저장소의 버전 관리 목록(6.4) | 운영(0장 조건, 목록 `approved`), 개발·테스트에서도 선택 가능(`pending`도 허용) |
+
+기본을 `config`로 둔 이유: 기존 `local`·`test` 구성·테스트·시연 서버가 설정 허용 목록을 쓰며 그대로 동작해야 하고, 운영은 `service-list`를 **명시**해야만 켜진다(출처를 빠뜨리면 기동 실패).
+
+### 6.1 제공 규칙 (두 출처 공통)
 
 | 입력 | 결과 |
 | --- | --- |
@@ -188,13 +203,14 @@ PR #16 브랜치(기준 `11ebe5c`)에 origin/dev `497c52e`(SCRUM-64·SCRUM-37 �
 | 지역 미지정(I-1) | 활성 지역들 각각의 제공 품목의 합집합, 중복 없이 itemId 오름차순. 아무 지역도 제공하지 않으면 `[]` |
 | 지원 조합인데 실측 행 없음 | I-3 200 `latest:null, prices:[]`, I-2 `baseDate:null, items:[]`(기존 계약 그대로) |
 | 미지원 조합(활성 지역·활성 품목이지만 목록에 없음) | 404 `ITEM_NOT_AVAILABLE_IN_REGION` |
-| 미설정 지역, 비활성 지역·품목, 카탈로그에 없는 itemId | 제공하지 않음(비활성·미존재는 기존대로 `REGION_NOT_FOUND`·`ITEM_NOT_FOUND`가 먼저). 목록에 있어도 조용히 무시 |
-| 설정 없음(기본) | **아무 조합도 제공하지 않는다.** 활성 지역 × 활성 품목을 암묵 승인하지 않는다 |
+| 비활성·미존재 지역·품목 | 기존대로 `REGION_NOT_FOUND`·`ITEM_NOT_FOUND`가 먼저. 비활성 지역·품목은 목록에 있어도 제공하지 않는다 |
+| `config`에 설정 없음(기본) | **아무 조합도 제공하지 않는다** |
 
-- 설정 키: `app.price.read-api.availability.regions.<regionCode>` = 쉼표로 구분한 `price_item.id`. 저장소의 어떤 설정 파일(`application*.yml`)도 목록을 넣지 않으며, 운영 목록을 만들지 않았다.
-- 게이트: 기본 비활성, `local`·`test` 전용, `prod` 금지(0장). 이 빈은 게이트가 켜진 경우에만 등록된다.
+- I-0은 제공 목록이 아니라 **활성 지역**을 반환한다.
 - `collectedAt`은 확인된 수집 시각 출처가 없으므로 계속 `null`이다. `created_at`·`updated_at`·`collection_ref`로 대체하지 않는다.
-- 팀이 보게 할 구성 예(**합성 값, 합성 테스트에서만 사용**, 운영 값 아님):
+- 계절·공백기라는 이유로 `active`를 끄거나 목록에서 빼면 과거 실측까지 404가 된다(ML 인계 5장 권고: 그렇게 하지 않음).
+
+설정 허용 목록(`config`)의 키는 `app.price.read-api.availability.regions.<regionCode>` = 쉼표로 구분한 `price_item.id`다. 목록에 있어도 카탈로그에 없는 itemId·미설정 지역은 조용히 제공하지 않는다(`config`만의 동작). 저장소의 설정 파일은 이 목록을 넣지 않는다. `service-list`를 고르면 이 키는 읽지 않는다(`prod`에서는 키가 있으면 기동 실패).
 
 ```yaml
 # 테스트 전용 예. 지역·품목 id는 합성이다.
@@ -203,17 +219,54 @@ app.price.read-api.availability.regions:
   "9003": [1]      # 지역 9003은 품목 1만 제공 → 지역 미지정 합집합은 [1, 2]
 ```
 
-### 6.2 이 변경이 하지 않은 것
+### 6.2 SCRUM-41이 바꾸지 않은 것
 
-DB 스키마·마이그레이션, 쓰기 정책, 실측 정정 경로, 적재기, 게시글 카탈로그 이전, 운영 목록·ML 매핑 값, KAMIS 호출은 건드리지 않았다(게시글의 선택형 어댑터는 이후 7장에서 추가).
+적재 경로(`PriceLoadGate`는 계속 `local`·`test` 전용), 실측 정정 경로, I-4 규칙, 게시글 품목 출처의 운영 사용, `collectedAt`, 2단계 품목, 응답 모양·오류 코드, KAMIS 호출.
 
-### 6.3 남은 결정·작업 (2026-12-03 기준, 결정된 것은 0.2)
+### 6.3 남은 결정·작업
 
-1. BE 버전 관리 초기 제공 목록의 실제 매핑·선정(SCRUM-44/69). 목록의 구체 표현과 BE·ML이 읽는 구현, 변경 절차는 이 저장소에 없다.
-2. 공통 `price_item` ID와 ML 품목 매핑의 구체 값, 실제 카탈로그 정합·적재, 게시글 `app.community.items`의 이전 시점(B2·B5).
-3. 수집 시각(`collectedAt`) 근거의 정의·저장(B1). 근거가 생기기 전에는 `null`.
-4. `collection_ref` 변경만으로 실측을 정정하지 않는다는 방향과 정정 검토·승인 담당(SCRUM-71·45)을 적재기 쓰기 정책·구현으로 옮기는 일(ML 쪽 계약).
-5. 지원 범위(W30)와 `ITEM_NOT_AVAILABLE_IN_REGION`을 FE가 어떻게 처리할지.
+1. 목록 `service-actual-v1`의 BE 승인(0.1). 승인되면 별도 커밋으로 파일의 `approval_status`를 `approved`로 바꾸고 `ServiceItemListTest`의 `pending` 고정과 이 문서를 함께 고친다.
+2. 2단계(배추·무) 진입 조건 확인과 별도 승인. ID 103·104는 예약만 했다.
+3. 수집 시각(`collectedAt`) 근거의 정의·저장(B1).
+4. 서비스 적재 경로와 `calc_rule_version`, 정정 경로(SCRUM-71·45).
+5. 게시글 `app.community.items`의 이전 시점(B2)과 FE의 `ITEM_NOT_AVAILABLE_IN_REGION` 처리.
+
+### 6.4 서비스 제공 목록 파일 (**BE 승인 대기**)
+
+`src/main/resources/price/service-actual-list.json`. 앱은 클래스패스에서 읽고 ML은 저장소의 같은 파일을 읽는다. 경로는 설정으로 바꾸지 않는다(목록 변경 = 커밋 + 배포).
+
+- **형식을 JSON으로 고른 이유:** ML(Python)은 표준 라이브러리로, BE는 이미 있는 Jackson으로 읽어 새 의존성이 없다. ML 저장소의 카탈로그 설정도 JSON이다. 필드 이름은 DB 열·ML 인계 문서와 같은 snake_case다. 주석을 못 쓰므로 근거·승인 상태를 필드로 둔다.
+
+| 필드 | 뜻 |
+| --- | --- |
+| `list_version` | 목록 버전. 조합·값이 바뀌면 올린다 |
+| `effective_date` | 적용일(KST). 기록 값이며 앱은 이 날짜로 켜고 끄지 않는다 |
+| `approval_status` | `pending` 또는 `approved`(그 밖의 값·대소문자 다름은 형식 오류). `prod`는 `approved`만 켤 수 있고 아니면 목록 버전·상태를 알리며 기동 실패. `local`·`test`는 둘 다 읽는다. 지금 파일은 `pending` |
+| `evidence` | 검증 근거(사람용) |
+| `items[]` | `ref`(참조 이름, ID 아님), `item_id`(`price_item.id`), `category_code`, `product_code`, `variety_code`, `grade_code`, `unit` |
+| `combinations[]` | `source_region_code`, `item_id`, `active`(`false`면 제공하지 않음) |
+
+- **읽기 규칙:** 필드는 정확히 위 집합이어야 한다. 모르는·빠진·중복 키, 타입 불일치, 앞뒤 공백, 빈 목록, 중복 `item_id`·`ref`·원천 값, 중복 조합, `items`에 없는 `item_id`, 조합이 없는 품목, 정해지지 않은 `approval_status`는 모두 기동 실패다.
+- **DB 대조(기동 시):** 각 `item_id`의 원천 다섯 값이 `price_item`과 정확히(대소문자·공백·앞자리 0 포함) 같아야 하고, 모든 `source_region_code`가 `price_region`에 있어야 한다. 아니면 기동 실패. 품목·지역 **이름**과 `active` 플래그는 대조하지 않는다(`active`는 요청마다 읽는다). 기동 뒤의 DB 변경은 다시 대조하지 않는다.
+
+**ML 대응표 (`service-actual-v1`, 적용일 2026-12-05, BE 승인 대기)**
+
+| 참조 이름(ID 아님) | `itemId` | 원천 `category/product/variety/grade`, `unit` | 이름 | 단계 |
+| --- | --- | --- | --- | --- |
+| onion | **101** | `200/245/00/04`, `1kg` | 양파 / 양파 / 상품 | 1단계 |
+| apple | **102** | `400/411/05/04`, `10개` | 사과 / 후지 / 상품 | 1단계 |
+| cabbage | 103 (예약, 행 없음) | — | — | 2단계, 미승인 |
+| radish | 104 (예약, 행 없음) | — | — | 2단계, 미승인 |
+
+| `source_region_code` | 이름 | 제공 `itemId` |
+| --- | --- | --- |
+| `3211` | 춘천 | 101, 102 |
+| `3214` | 강릉 | 101, 102 |
+| `3311` | 청주 | 101, 102 |
+| `3511` | 전주 | 101, 102 |
+| `3711` | 포항 | 101, 102 |
+
+ID를 101부터 잡은 이유: 일회용 검증 DB가 쓰던 1~4와 구분한다(ML 인계 7장: 1~4를 운영에 쓰지 않음). 지역의 DB `id`(101~105)는 내부 값이며 API·ML은 `source_region_code`로 찾는다.
 
 ## 7. 게시글 품목을 가격 카탈로그에 맞추는 선택 (SCRUM-41, **잠정**)
 
@@ -222,12 +275,12 @@ DB 스키마·마이그레이션, 쓰기 정책, 실측 정정 경로, 적재기
 | `config`(기본) | `app.community.items` 설정(`ConfigItemCatalog`). 이전과 같다 |
 | `price-catalog` | `price_item`(`PriceItemCatalog`) |
 
-- **품목 집합(잠정):** 문서에 게시글 품목 범위의 결정이 없어 가장 좁게 I-1(지역 미지정)이 노출하는 집합과 같게 뒀다. 활성 품목이며 활성 지역 하나 이상이 `RegionItemAvailability`로 제공하는 것이다. 비활성·목록 밖·비활성 지역에만 있는·없는 `itemId`는 쓰기에서 404 `ITEM_NOT_FOUND`다. 허용 목록이 비어 있으면 어떤 품목도 달 수 없다. 최종 공통 품목 ID·제공 목록은 SCRUM-44/69에서 **정해지지 않았다**.
+- **품목 집합(잠정):** 문서에 게시글 품목 범위의 결정이 없어 가장 좁게 I-1(지역 미지정)이 노출하는 집합과 같게 뒀다. 활성 품목이며 활성 지역 하나 이상이 `RegionItemAvailability`로 제공하는 것이다. 비활성·목록 밖·비활성 지역에만 있는·없는 `itemId`는 쓰기에서 404 `ITEM_NOT_FOUND`다. `config` 허용 목록이 비어 있으면 어떤 품목도 달 수 없다.
 - **이름:** `price_item.product_name`(I-1 `name`). 품종·등급·단위만 다른 품목은 게시글에서 같은 이름이다.
 - **이미 저장된 글:** 집합에서 빠진 `item_id`는 `item: null`로 내려가고 저장 값과 `?itemId=` 필터는 그대로다. `itemId`를 다시 명시한 수정은 404다. 설정 품목 ID로 쓴 기존 글은 옮기지 않는다. 같은 숫자의 `price_item`이 있으면 **다른 품목 이름이 붙을 수 있으므로** 기존 글이 있는 DB에서 전환하려면 먼저 ID를 대조해야 한다.
 - **조회:** 목록은 품목 `IN` 한 번과 활성 지역 조회 한 번. 캐시 없음.
-- **켜는 조건:** `app.price.read-api.enabled=true`가 필요해 0장 게이트를 그대로 따른다(`local`·`test` 전용, `prod` 불가). 환경 변수는 `APP_COMMUNITY_ITEMSOURCE`.
-- **기동 실패:** 알 수 없는 값(빈 값·대소문자 다름 포함), `price-catalog`와 `app.community.items`를 함께 지정, 가격 조회 API가 꺼진 `price-catalog`.
+- **켜는 조건:** `local`·`test` 프로필에서 `app.price.read-api.enabled=true`가 필요하다. **`prod`에서는 조회 API를 운영 조건대로 켜도 `price-catalog`는 기동 실패**다(`CommunityConfig`, 기존 `post.item_id` 대조 전). 환경 변수는 `APP_COMMUNITY_ITEMSOURCE`.
+- **기동 실패:** 알 수 없는 값(빈 값·대소문자 다름 포함), `price-catalog`와 `app.community.items`를 함께 지정, 가격 조회 API가 꺼진 `price-catalog`, `prod`의 `price-catalog`.
 - **테스트(합성 값):** `post/catalog/ItemSourceSelectionTest`·`PriceItemCatalogTest`(Docker 불필요), `post/PostPriceCatalogIntegrationTest`(Testcontainers).
 
 ## 8. I-4 예측 시계열 조회 (SCRUM-46 / W32, **검토용 부분 구현, 잠정**)
@@ -246,9 +299,9 @@ DB 스키마·마이그레이션, 쓰기 정책, 실측 정정 경로, 적재기
 | `enabled=true`(0장 조건), `app.price.read-api.prediction-interval` 없음·`false` | **503 `PRICE_API_UNAVAILABLE`**(파라미터·DB 미조회, **잠정, ML 확정 대기**, Q1) | 동작 |
 | `enabled=true` + `prediction-interval=<라벨>` | 동작 | 동작 |
 | `enabled=true` + 라벨이 빈 값·앞뒤 공백·20자 초과·제어 문자 | 기동 실패 | 기동 실패 |
-| `prod` 프로필에서 `enabled=true` | 기동 실패(0장 그대로) | 기동 실패 |
+| `prod` 프로필에서 `enabled=true` | **켤 수 없다.** 라벨이 없거나 `false`면 503, 라벨을 주면 기동 실패(라벨이 ML 확정 전 잠정) | 0장 운영 조건에 따른다 |
 
-- 환경 변수는 `APP_PRICE_READAPI_PREDICTIONINTERVAL`. 기본값은 없고 저장소의 설정 파일은 지정하지 않는다.
+- 환경 변수는 `APP_PRICE_READAPI_PREDICTIONINTERVAL`(0장의 두 표기). 기본값은 없고 저장소의 설정 파일은 지정하지 않는다.
 - 라벨 미지정을 기동 실패로 하지 않은 이유: 이미 `enabled=true`로 I-0~I-3만 쓰는 개발·테스트·시연 구성이 있고, 라벨 값은 ML에서 정해지지 않았다. `available:false`로 답하지 않는 이유: 설정 누락이 "예측 미생성"으로 보이면 안 된다.
 
 ### 8.2 구현된 동작
@@ -308,7 +361,7 @@ DB 스키마·마이그레이션, 쓰기 정책, 실측 정정 경로, 적재기
 | 예측구간 `lowerBound`·`upperBound` | 검증된 구간 산출 없음 | `null` |
 | 검증된 `interval` 값·주별 제공 | D21·D22 미정 | 설정 라벨(8.1) |
 | 일별 향후 1년 | ML 검증 horizon 최대 28일 | 적재된 점만 |
-| 운영 제공 | 0.1의 전제 조건, 서비스 적재기 없음(SCRUM-72는 local·test 검증용) | `prod`에서 켤 수 없음 |
+| 운영 제공 | 0.1의 남은 항목, 서비스 적재기 없음(SCRUM-72는 local·test 검증용), 검증된 라벨 없음 | 운영 설정은 라벨을 주지 않으므로 503 |
 
 ### 8.5 인덱스
 

@@ -30,12 +30,13 @@ import org.testcontainers.junit.jupiter.Testcontainers;
         properties = {
             PriceReadApiGate.ENABLED_PROPERTY + "=true",
             PriceReadApiGate.DATA_ORIGIN_PROPERTY + "=kamis",
-            // 일회용 DB 전용 허용 목록: 표본의 5개 지역 × 4개 품목. 운영·팀 승인 목록이 아니다.
-            "app.price.read-api.availability.regions.3211=1,2,3,4",
-            "app.price.read-api.availability.regions.3214=1,2,3,4",
-            "app.price.read-api.availability.regions.3311=1,2,3,4",
-            "app.price.read-api.availability.regions.3511=1,2,3,4",
-            "app.price.read-api.availability.regions.3711=1,2,3,4"
+            // 일회용 DB 전용 허용 목록: 표본의 5개 지역 × 4개 품목. 양파·사과는 초기 카탈로그의 101·102, 1·2는 표본의 나머지 두 품목(이 DB에서만 뜻이 있음).
+            // 운영·팀 승인 목록이 아니다.
+            "app.price.read-api.availability.regions.3211=1,2,101,102",
+            "app.price.read-api.availability.regions.3214=1,2,101,102",
+            "app.price.read-api.availability.regions.3311=1,2,101,102",
+            "app.price.read-api.availability.regions.3511=1,2,101,102",
+            "app.price.read-api.availability.regions.3711=1,2,101,102"
         })
 class RealSamplePriceAcceptanceIntegrationTest extends AbstractFrozenRetailPriceAcceptance {
 

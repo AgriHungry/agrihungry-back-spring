@@ -35,7 +35,7 @@
 `src/test/java/com/agrihungry/price/acceptance/`. 서비스 적재기가 아니며 `main` 코드·스키마·설정은 바꾸지 않았다.
 
 1. `FrozenRetailSample`: 2장의 해시·원천 선언·행·코드 대조를 다시 하고(하나라도 다르면 거부) ML `REGION_MEDIAN_V1_PROVISIONAL`과 같은 대표값을 만든다. 요청 manifest 120개의 확인(`action`·HTTP 상태·결과 코드·요청 시각)은 이 작업에서 한 번 한 것이며 이 클래스는 다시 보지 않는다(그 파일들은 표본 manifest의 해시 대상이 아니다).
-2. 빈 일회용 MySQL(Flyway)에 지역·품목·원천 시장·실측·사용 시장을 넣는다. 가격 테이블이 비어 있지 않으면 중단한다.
+2. 새 일회용 MySQL(Flyway)에 지역·품목·원천 시장·실측·사용 시장을 넣는다. 가격 자료 테이블이 비어 있지 않거나 카탈로그가 초기 행 그대로가 아니면 중단한다. (2026-12-05 SCRUM-41부터 마이그레이션이 지역 5·품목 2행을 넣으며, 같은 지역·품목은 그 ID(양파 101·사과 102)를 다시 쓰고 나머지만 1부터 넣는다. 이 문서의 실행 기록은 변경 전의 id 1~4 기준이고, 변경 뒤 실제 표본으로는 다시 실행하지 않았다.)
 3. DB를 다시 읽어 대표값 대조 해시를 확인한다. 적재 코드는 `FrozenRetailSeeder`이며 6장의 시연 서버와 같이 쓴다.
 4. test 프로필에서 가격 API를 켜고(`data-origin`: 실제 표본 `kamis`, 합성 `synthetic` — 응답 `source`도 대조) 일회용 허용 목록(5×4)으로 I-0·I-1을 대조한 뒤, I-2·I-3 응답 전체(일별 상태·표시가, 최신값의 직전 거래가 비교)의 대조 해시를 확인한다. `collectedAt`은 `null`이어야 한다.
 
@@ -90,7 +90,7 @@ Remove-Item Env:PRICE_ACCEPTANCE_SNAPSHOT_DIR, Env:PRICE_ACCEPTANCE_RUN_DIR
 
 - 새 MySQL 8.4·Redis 7.4 컨테이너를 만들고(라벨 `com.agrihungry.price-demo.run=<실행 id>`, 호스트 포트는 `127.0.0.1`에만, MySQL 비밀번호는 실행마다 생성) Flyway 적용 → 표본 검증·적재 → 저장 행 대조 뒤 BE를 `127.0.0.1:18080`(`PRICE_DEMO_PORT`)에 연다. 접속 정보는 `@ServiceConnection`이라 셸의 `DB_URL` 등 기존 설정이 쓰이지 않는다.
 - 자료와 `source` 선언은 묶여 있다. 표본 경로 환경 변수가 없으면 합성 자료·`SYNTHETIC`, 둘 다 있으면 `Pins.REAL_SAMPLES`(이 표본 `SCRUM39`, 2026-12-04 최근 표본 `SCRUM77_20261204`) 중 `manifest.json` 해시가 같은 표본만·`KAMIS`. 하나만 있거나 해시가 다르면 기동하지 않는다.
-- 허용 목록과 `itemId`는 이 실행에서만 뜻이 있다. 게시글 품목(`app.community.items`)은 설정하지 않는다(B2). I-4 예측 경로는 없다.
+- 허용 목록, 그리고 초기 카탈로그(101·102)에 없는 품목의 `itemId`는 이 실행에서만 뜻이 있다. 합성 자료의 I-0에는 초기 지역 5곳(품목 없음)도 나온다. 게시글 품목(`app.community.items`)은 설정하지 않는다(B2). I-4 예측 경로는 없다.
 
 두 모드는 BE의 자료와 FE의 설정이 짝이어야 한다. FE는 한 모드에서 한 가지 `source`만 받는다.
 

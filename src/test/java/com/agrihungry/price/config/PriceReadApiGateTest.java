@@ -3,26 +3,39 @@ package com.agrihungry.price.config;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
+import com.agrihungry.price.ServiceCatalogFixture;
 import com.agrihungry.price.controller.PriceController;
 import com.agrihungry.price.controller.PricePredictionController;
 import com.agrihungry.price.controller.PricePredictionDisabledController;
 import com.agrihungry.price.controller.PriceReadApiDisabledController;
 import com.agrihungry.price.repository.PriceActualJdbcRepository;
 import com.agrihungry.price.repository.PriceCatalogJdbcRepository;
+import com.agrihungry.price.repository.PriceCatalogJdbcRepository.ItemRow;
+import com.agrihungry.price.repository.PriceCatalogJdbcRepository.RegionRow;
 import com.agrihungry.price.repository.PricePredictionJdbcRepository;
 import com.agrihungry.price.service.ConfiguredRegionItemAvailability;
 import com.agrihungry.price.service.PriceQueryService;
 import com.agrihungry.price.service.RegionItemAvailability;
+import com.agrihungry.price.service.ServiceItemList;
+import com.agrihungry.price.service.ServiceListRegionItemAvailability;
 import java.io.IOException;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.core.env.PropertySource;
+import org.springframework.core.env.StandardEnvironment;
+import org.springframework.core.env.SystemEnvironmentPropertySource;
 import org.springframework.core.io.ClassPathResource;
 
 /**
@@ -32,12 +45,13 @@ import org.springframework.core.io.ClassPathResource;
 class PriceReadApiGateTest {
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
-            .withBean(PriceCatalogJdbcRepository.class, () -> mock(PriceCatalogJdbcRepository.class))
+            .withBean(PriceCatalogJdbcRepository.class, ServiceCatalogFixture::repositoryDouble)
             .withBean(PriceActualJdbcRepository.class, () -> mock(PriceActualJdbcRepository.class))
             .withBean(PricePredictionJdbcRepository.class, () -> mock(PricePredictionJdbcRepository.class))
             .withUserConfiguration(
                     PriceReadApiGate.class,
                     ConfiguredRegionItemAvailability.class,
+                    ServiceListRegionItemAvailability.class,
                     PriceQueryService.class,
                     PriceController.class,
                     PricePredictionController.class,
@@ -109,6 +123,244 @@ class PriceReadApiGateTest {
     void enabledWithoutProfile_fails() {
         runner.withPropertyValues(PriceReadApiGate.ENABLED_PROPERTY + "=true")
                 .run(context -> assertThat(context).hasFailed());
+    }
+
+    private static final String ON = PriceReadApiGate.ENABLED_PROPERTY + "=true";
+    private static final String SERVICE_LIST = PriceReadApiGate.AVAILABILITY_SOURCE_PROPERTY + "=service-list";
+    private static final String KAMIS = PriceReadApiGate.DATA_ORIGIN_PROPERTY + "=kamis";
+
+    @ParameterizedTest
+    @ValueSource(strings = {"prod", "prod,staging"})
+    @DisplayName("prod는 service-list + kamis + 설정 주입 목록 없음일 때 켜지고 서비스 목록 구현 하나가 등록된다")
+    void productionEnabled(String profiles) {
+        approved()
+                .withPropertyValues("spring.profiles.active=" + profiles, ON, SERVICE_LIST, KAMIS)
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(PriceController.class);
+                    assertThat(context).hasSingleBean(PriceQueryService.class);
+                    assertThat(context.getBean(RegionItemAvailability.class))
+                            .isInstanceOf(ServiceListRegionItemAvailability.class);
+                    assertThat(context).doesNotHaveBean(PriceReadApiDisabledController.class);
+                    // prod는 라벨을 줄 수 없으므로 I-4는 503이다.
+                    assertThat(context).doesNotHaveBean(PricePredictionController.class);
+                    assertThat(context).hasSingleBean(PricePredictionDisabledController.class);
+                });
+    }
+
+    /** 저장소의 목록은 {@code pending}이므로 {@code prod}가 켜지는 경로는 테스트용 승인 목록을 넣어 본다. */
+    private ApplicationContextRunner approved() {
+        return runner.withBean(ServiceItemList.class, ServiceCatalogFixture::approvedList);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"prod", "prod,local", "test,prod"})
+    @DisplayName("prod는 저장소의 pending 목록으로 켤 수 없고 메시지에 목록 버전과 상태가 있다")
+    void productionRefusesPendingList(String profiles) {
+        runner.withPropertyValues("spring.profiles.active=" + profiles, ON, SERVICE_LIST, KAMIS)
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .rootCause()
+                            .isInstanceOf(IllegalStateException.class)
+                            .hasMessageContaining("approval_status=approved")
+                            .hasMessageContaining("service-actual-v1")
+                            .hasMessageContaining("상태 pending");
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"test", "local"})
+    @DisplayName("local·test는 pending 목록으로도 service-list를 켠다")
+    void developmentAcceptsPendingList(String profile) {
+        runner.withBean(
+                        ServiceItemList.class,
+                        () -> ServiceCatalogFixture.withStatus(ServiceItemList.ApprovalStatus.PENDING))
+                .withPropertyValues("spring.profiles.active=" + profile, ON, SERVICE_LIST, KAMIS)
+                .run(context -> assertThat(context.getBean(RegionItemAvailability.class))
+                        .isInstanceOf(ServiceListRegionItemAvailability.class));
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "app.price.read-api.prediction-interval",
+                "APP_PRICE_READAPI_PREDICTIONINTERVAL",
+                "APP_PRICE_READ_API_PREDICTION_INTERVAL"
+            })
+    @DisplayName("prod는 승인 목록이어도 I-4 간격 라벨을 주면(환경 변수 두 표기 포함) 기동 실패")
+    void productionRefusesPredictionInterval(String key) {
+        ApplicationContextRunner production =
+                approved().withPropertyValues("spring.profiles.active=prod", ON, SERVICE_LIST, KAMIS);
+        ApplicationContextRunner labelled = key.startsWith("APP_")
+                ? environmentVariables(production, Map.of(key, "TEST_DAY"))
+                : production.withPropertyValues(key + "=TEST_DAY");
+        labelled.run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure())
+                    .rootCause()
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining(PriceReadApiGate.PREDICTION_INTERVAL_PROPERTY)
+                    .hasMessageContaining("지정할 수 없습니다");
+        });
+    }
+
+    @Test
+    @DisplayName("prod에서 라벨 false는 미지정이라 기동하고 I-4는 503이다")
+    void productionIntervalFalseIsUnset() {
+        approved()
+                .withPropertyValues(
+                        "spring.profiles.active=prod",
+                        ON,
+                        SERVICE_LIST,
+                        KAMIS,
+                        PriceReadApiGate.PREDICTION_INTERVAL_PROPERTY + "=false")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(PricePredictionDisabledController.class);
+                    assertThat(context).doesNotHaveBean(PricePredictionController.class);
+                });
+    }
+
+    static Stream<Arguments> productionRefusals() {
+        String config = PriceReadApiGate.AVAILABILITY_SOURCE_PROPERTY + "=config";
+        String synthetic = PriceReadApiGate.DATA_ORIGIN_PROPERTY + "=synthetic";
+        String regions = PriceReadApiGate.CONFIGURED_REGIONS_PROPERTY;
+        return Stream.of(
+                Arguments.of("출처 미지정(기본 config)", new String[] {ON, KAMIS}, "=service-list"),
+                Arguments.of("출처 config", new String[] {ON, KAMIS, config}, "=service-list"),
+                Arguments.of("synthetic", new String[] {ON, SERVICE_LIST, synthetic}, "=kamis"),
+                Arguments.of("자료 출처 없음", new String[] {ON, SERVICE_LIST}, PriceReadApiGate.DATA_ORIGIN_PROPERTY),
+                Arguments.of("설정 주입 목록", new String[] {ON, SERVICE_LIST, KAMIS, regions + ".3211=101"}, regions),
+                Arguments.of("값이 빈 지역 키", new String[] {ON, SERVICE_LIST, KAMIS, regions + ".3211="}, regions),
+                Arguments.of("배열 형태", new String[] {ON, SERVICE_LIST, KAMIS, regions + ".3211[0]=101"}, regions),
+                Arguments.of("접두어 자체", new String[] {ON, SERVICE_LIST, KAMIS, regions + "=101"}, regions));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("productionRefusals")
+    @DisplayName("prod에서 조건이 하나라도 어긋나면 기동 실패")
+    void productionRefused(String name, String[] properties, String message) {
+        approved()
+                .withPropertyValues("spring.profiles.active=prod")
+                .withPropertyValues(properties)
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .rootCause()
+                            .isInstanceOf(IllegalStateException.class)
+                            .hasMessageContaining(message);
+                });
+    }
+
+    /**
+     * OS 환경 변수를 주어진 값만으로 바꾸고, {@code SpringApplication}처럼 구성 속성 소스를 붙인다. 이 소스가 있어야 {@code getProperty}도 앱과 같은 환경 변수 이름
+     * 규칙으로 읽는다.
+     */
+    private static ApplicationContextRunner environmentVariables(
+            ApplicationContextRunner base, Map<String, Object> variables) {
+        return base.withInitializer(context -> {
+            context.getEnvironment()
+                    .getPropertySources()
+                    .replace(
+                            StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+                            new SystemEnvironmentPropertySource(
+                                    StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME, variables));
+            ConfigurationPropertySources.attach(context.getEnvironment());
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"APP_PRICE_READAPI", "APP_PRICE_READ_API"})
+    @DisplayName("환경 변수로 준 설정 주입 목록은 두 표기 모두 prod에서 거부한다")
+    void productionRefusesRegionsFromEnvironmentVariable(String prefix) {
+        environmentVariables(approved(), Map.of(prefix + "_AVAILABILITY_REGIONS_3211", "101"))
+                .withPropertyValues("spring.profiles.active=prod", ON, SERVICE_LIST, KAMIS)
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .rootCause()
+                            .hasMessageContaining(PriceReadApiGate.CONFIGURED_REGIONS_PROPERTY);
+                });
+    }
+
+    @ParameterizedTest
+    @CsvSource({"APP_PRICE_READAPI, _DATAORIGIN, true", "APP_PRICE_READ_API, _DATA_ORIGIN, false"})
+    @DisplayName("켜기와 자료 출처는 두 표기 모두 읽히고, 설정 주입 목록의 지역 키는 붙임 표기만 읽힌다")
+    void environmentVariableSpellingsConfigure(String prefix, String origin, boolean regionsRead) {
+        environmentVariables(
+                        runner,
+                        Map.of(
+                                prefix + "_ENABLED", "true",
+                                prefix + origin, "synthetic",
+                                prefix + "_AVAILABILITY_REGIONS_3211", "101"))
+                .withPropertyValues("spring.profiles.active=test")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(PriceController.class);
+                    assertThat(context).doesNotHaveBean(PriceReadApiDisabledController.class);
+                    assertThat(context.getBean(RegionItemAvailability.class)
+                                    .isAvailable(
+                                            new RegionRow(101, "3211", "춘천", true),
+                                            new ItemRow(101, "양파", "양파", "상품", "1kg", true)))
+                            .isEqualTo(regionsRead);
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"APP_PRICE_READAPI", "APP_PRICE_READ_API"})
+    @DisplayName("두 표기의 환경 변수만으로 prod 운영 조건을 갖출 수 있고 승인 목록이면 기동한다")
+    void environmentVariableSpellingsEnableProduction(String prefix) {
+        String origin = prefix.equals("APP_PRICE_READAPI") ? "_DATAORIGIN" : "_DATA_ORIGIN";
+        environmentVariables(
+                        approved(),
+                        Map.of(
+                                prefix + "_ENABLED", "true",
+                                prefix + origin, "kamis",
+                                prefix + "_AVAILABILITY_SOURCE", "service-list"))
+                .withPropertyValues("spring.profiles.active=prod")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(PriceController.class);
+                    assertThat(context.getBean(RegionItemAvailability.class))
+                            .isInstanceOf(ServiceListRegionItemAvailability.class);
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"staging", "default"})
+    @DisplayName("운영 조건을 갖춰도 prod·local·test가 아니면 기동 실패")
+    void serviceListOutsideAllowedProfiles_fails(String profiles) {
+        runner.withPropertyValues("spring.profiles.active=" + profiles, ON, SERVICE_LIST, KAMIS)
+                .run(context -> assertThat(context).hasFailed());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"test", "local"})
+    @DisplayName("local·test는 기본이 config이고 service-list를 고를 수 있다")
+    void developmentSources(String profile) {
+        String synthetic = PriceReadApiGate.DATA_ORIGIN_PROPERTY + "=synthetic";
+        runner.withPropertyValues("spring.profiles.active=" + profile, ON, synthetic)
+                .run(context -> assertThat(context.getBean(RegionItemAvailability.class))
+                        .isInstanceOf(ConfiguredRegionItemAvailability.class));
+        runner.withPropertyValues("spring.profiles.active=" + profile, ON, synthetic, SERVICE_LIST)
+                .run(context -> assertThat(context.getBean(RegionItemAvailability.class))
+                        .isInstanceOf(ServiceListRegionItemAvailability.class));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "Service-List", "CONFIG", "service_list", "db"})
+    @DisplayName("알 수 없는 제공 목록 출처는 켤 때 기동 실패, 꺼져 있으면 읽지 않는다")
+    void unknownSource(String value) {
+        String source = PriceReadApiGate.AVAILABILITY_SOURCE_PROPERTY + "=" + value;
+        runner.withPropertyValues("spring.profiles.active=test", ON, KAMIS, source)
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .hasStackTraceContaining(PriceReadApiGate.AVAILABILITY_SOURCE_PROPERTY);
+                });
+        runner.withPropertyValues("spring.profiles.active=prod", source)
+                .run(context -> assertThat(context).hasNotFailed());
     }
 
     @ParameterizedTest
@@ -242,6 +494,9 @@ class PriceReadApiGateTest {
                         .as(file)
                         .isNull();
                 assertThat(source.getProperty(PriceReadApiGate.PREDICTION_INTERVAL_PROPERTY))
+                        .as(file)
+                        .isNull();
+                assertThat(source.getProperty(PriceReadApiGate.AVAILABILITY_SOURCE_PROPERTY))
                         .as(file)
                         .isNull();
             }
