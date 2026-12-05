@@ -8,18 +8,19 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
-import com.agrihungry.auth.repository.SessionCleanupJdbcRepository;
+import com.agrihungry.auth.mapper.SessionCleanupMapper;
 import com.agrihungry.auth.session.AuthSessionStore;
 import com.agrihungry.auth.session.WithdrawnSessionCleanup;
 import com.agrihungry.auth.support.RedisFaultProxy;
 import com.agrihungry.auth.support.RedisFaultProxy.Fault;
-import com.agrihungry.member.repository.FollowJdbcRepository;
+import com.agrihungry.member.mapper.FollowMapper;
 import com.agrihungry.member.service.MemberWithdrawalService;
 import com.jayway.jsonpath.JsonPath;
 import jakarta.servlet.http.Cookie;
@@ -40,6 +41,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.invocation.InvocationOnMock;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -102,10 +104,10 @@ class WithdrawnSessionCleanupIntegrationTest {
     private AuthSessionStore sessions;
 
     @MockitoSpyBean
-    private SessionCleanupJdbcRepository queue;
+    private SessionCleanupMapper queue;
 
     @MockitoSpyBean
-    private FollowJdbcRepository follows;
+    private FollowMapper follows;
 
     private long alice;
     private long bob;
@@ -174,7 +176,7 @@ class WithdrawnSessionCleanupIntegrationTest {
     void laterFailureRollsBackJobAndWithdrawal() throws Exception {
         Tokens tokens = login("alice@example.com");
         doAnswer(invocation -> {
-                    invocation.callRealMethod();
+                    callMapper(invocation);
                     throw new IllegalStateException("injected failure");
                 })
                 .when(follows)
@@ -191,7 +193,7 @@ class WithdrawnSessionCleanupIntegrationTest {
     void jobInsertFailureRollsBackWithdrawal() throws Exception {
         Tokens tokens = login("alice@example.com");
         doAnswer(invocation -> {
-                    invocation.callRealMethod();
+                    callMapper(invocation);
                     throw new IllegalStateException("injected enqueue failure");
                 })
                 .when(queue)
@@ -518,5 +520,13 @@ class WithdrawnSessionCleanupIntegrationTest {
                 Thread.sleep(100);
             }
         }
+    }
+
+    /** 매퍼(JDK 프록시)를 spy로 감싸면 추상 메서드의 실제 호출은 기본 응답(위임)으로 한다(docs/db/mybatis.md 11.8). */
+    private static Object callMapper(InvocationOnMock invocation) throws Throwable {
+        return mockingDetails(invocation.getMock())
+                .getMockCreationSettings()
+                .getDefaultAnswer()
+                .answer(invocation);
     }
 }

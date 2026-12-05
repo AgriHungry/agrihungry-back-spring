@@ -20,9 +20,10 @@ import com.agrihungry.global.response.PageParams;
 import com.agrihungry.global.response.PageResponse;
 import com.agrihungry.member.dto.ProfileResponses.MyProfile;
 import com.agrihungry.member.dto.ProfileResponses.PublicProfile;
-import com.agrihungry.member.repository.ProfileJdbcRepository;
-import com.agrihungry.member.repository.ProfileJdbcRepository.MemberLock;
-import com.agrihungry.member.repository.ProfileJdbcRepository.ProfileRow;
+import com.agrihungry.member.mapper.ProfileMapper;
+import com.agrihungry.member.mapper.ProfileMapper.MemberLock;
+import com.agrihungry.member.repository.ProfileReader;
+import com.agrihungry.member.repository.ProfileReader.ProfileRow;
 import com.agrihungry.member.service.ProfileService.ProfileUpdate;
 import com.agrihungry.post.dto.PostResponses.PostSummary;
 import com.agrihungry.post.service.PostQueryService;
@@ -59,11 +60,12 @@ class ProfileServiceAcceptanceTest {
     /** KST 2026-11-21 00:30 = UTC 2026-11-20 15:30. KST 날짜와 UTC 날짜가 달라야 시간대 오류를 잡는다. */
     private static final LocalDateTime JOINED_KST = LocalDateTime.of(2026, 11, 21, 0, 30);
 
-    private final ProfileJdbcRepository repo = mock(ProfileJdbcRepository.class);
+    private final ProfileMapper repo = mock(ProfileMapper.class);
+    private final ProfileReader reader = mock(ProfileReader.class);
     private final PostQueryService postQueries = mock(PostQueryService.class);
     private final LikedPostsAccessPolicy policy = new LikedPostsAccessPolicy();
     private final ProfileService service =
-            new ProfileService(repo, postQueries, policy, Clock.fixed(NOW, JpaAuditingConfig.KST));
+            new ProfileService(repo, reader, postQueries, policy, Clock.fixed(NOW, JpaAuditingConfig.KST));
     private final JsonMapper json = JsonMapper.builder().build();
 
     // ---------------------------------------------------------------- 노출 필드
@@ -71,7 +73,7 @@ class ProfileServiceAcceptanceTest {
     @Test
     @DisplayName("공개 응답(M-7) 직렬화 키는 API v2 목록과 정확히 같고 이메일·소셜·권한·비밀번호 여부·가입 시각이 없다")
     void publicProfile_serializedKeysExactlyMatchSpec() {
-        when(repo.profile(OWNER, null)).thenReturn(Optional.of(row("ACTIVE", false)));
+        when(reader.profile(OWNER, null)).thenReturn(Optional.of(row("ACTIVE", false)));
 
         Map<String, Object> body = asMap(service.publicProfile(OWNER, null));
 
@@ -95,7 +97,7 @@ class ProfileServiceAcceptanceTest {
     @Test
     @DisplayName("본인 응답(M-1) 직렬화 키는 API v2 예시와 정확히 같고 isMe·isFollowing·joinedAt이 없다")
     void myProfile_serializedKeysExactlyMatchSpec() {
-        when(repo.profile(OWNER, null)).thenReturn(Optional.of(row("ACTIVE", false)));
+        when(reader.profile(OWNER, null)).thenReturn(Optional.of(row("ACTIVE", false)));
         when(repo.linkedProviders(OWNER)).thenReturn(List.of("GOOGLE"));
 
         Map<String, Object> body = asMap(service.myProfile(OWNER));
@@ -122,7 +124,7 @@ class ProfileServiceAcceptanceTest {
     @Test
     @DisplayName("D32: M-1과 M-7은 같은 저장소 행의 네 통계를 그대로 옮긴다")
     void stats_identicalBetweenOwnerAndPublic() {
-        when(repo.profile(eq(OWNER), any())).thenReturn(Optional.of(row("ACTIVE", false)));
+        when(reader.profile(eq(OWNER), any())).thenReturn(Optional.of(row("ACTIVE", false)));
 
         MyProfile mine = service.myProfile(OWNER);
         PublicProfile pub = service.publicProfile(OWNER, VIEWER);
@@ -135,7 +137,7 @@ class ProfileServiceAcceptanceTest {
     @Test
     @DisplayName("가입 시각: M-1 createdAt은 +09:00 오프셋, M-7 joinedAt은 KST 날짜(UTC 날짜가 아님)")
     void joinedDate_isKst() {
-        when(repo.profile(eq(OWNER), any())).thenReturn(Optional.of(row("ACTIVE", false)));
+        when(reader.profile(eq(OWNER), any())).thenReturn(Optional.of(row("ACTIVE", false)));
 
         assertThat(service.myProfile(OWNER).createdAt()).isEqualTo("2026-11-21T00:30:00+09:00");
         assertThat(service.publicProfile(OWNER, null).joinedAt()).isEqualTo("2026-11-21");
@@ -146,9 +148,9 @@ class ProfileServiceAcceptanceTest {
     @Test
     @DisplayName("isFollowing: 회원 조회자는 저장소 값, 게스트·본인은 저장소 값과 무관하게 false")
     void viewerFlags() {
-        when(repo.profile(OWNER, VIEWER)).thenReturn(Optional.of(row("ACTIVE", true)));
-        when(repo.profile(OWNER, null)).thenReturn(Optional.of(row("ACTIVE", true)));
-        when(repo.profile(OWNER, OWNER)).thenReturn(Optional.of(row("ACTIVE", true)));
+        when(reader.profile(OWNER, VIEWER)).thenReturn(Optional.of(row("ACTIVE", true)));
+        when(reader.profile(OWNER, null)).thenReturn(Optional.of(row("ACTIVE", true)));
+        when(reader.profile(OWNER, OWNER)).thenReturn(Optional.of(row("ACTIVE", true)));
 
         PublicProfile member = service.publicProfile(OWNER, VIEWER);
         assertThat(member.me()).isFalse();
@@ -168,8 +170,8 @@ class ProfileServiceAcceptanceTest {
     @Test
     @DisplayName("탈퇴·미존재 회원: M-7·M-8은 404 MEMBER_NOT_FOUND이고 M-8은 글을 읽지 않는다")
     void inactiveOrMissing_publicPathsAreNotFound() {
-        when(repo.profile(eq(OWNER), any())).thenReturn(Optional.of(row("WITHDRAWN", false)));
-        when(repo.profile(eq(99L), any())).thenReturn(Optional.empty());
+        when(reader.profile(eq(OWNER), any())).thenReturn(Optional.of(row("WITHDRAWN", false)));
+        when(reader.profile(eq(99L), any())).thenReturn(Optional.empty());
         when(repo.isActive(anyLong())).thenReturn(false);
 
         assertCode(() -> service.publicProfile(OWNER, VIEWER), ErrorCode.MEMBER_NOT_FOUND);
@@ -183,7 +185,7 @@ class ProfileServiceAcceptanceTest {
     @Test
     @DisplayName("본인 경로: 비활성 회원의 M-1·M-2는 401이고 M-2는 닉네임·자기소개를 쓰지 않는다")
     void inactiveSelf_isUnauthorizedAndWritesNothing() {
-        when(repo.profile(eq(OWNER), any())).thenReturn(Optional.of(row("WITHDRAWN", false)));
+        when(reader.profile(eq(OWNER), any())).thenReturn(Optional.of(row("WITHDRAWN", false)));
         when(repo.lockForUpdate(OWNER)).thenReturn(Optional.of(new MemberLock("WITHDRAWN", "owner1")));
 
         assertCode(() -> service.myProfile(OWNER), ErrorCode.AUTH_UNAUTHORIZED);
@@ -199,7 +201,7 @@ class ProfileServiceAcceptanceTest {
     void likedPosts_accessCheckedBeforeAnyRead() {
         assertCode(() -> service.likedPosts(OWNER, VIEWER, new PageParams(1, 20)), ErrorCode.AUTH_FORBIDDEN);
         assertCode(() -> service.likedPosts(OWNER, null, new PageParams(1, 20)), ErrorCode.AUTH_UNAUTHORIZED);
-        verifyNoInteractions(repo, postQueries);
+        verifyNoInteractions(repo, reader, postQueries);
     }
 
     @Test

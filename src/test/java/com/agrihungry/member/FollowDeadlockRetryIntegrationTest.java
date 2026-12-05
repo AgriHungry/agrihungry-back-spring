@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -13,7 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.global.config.JpaAuditingConfig;
-import com.agrihungry.member.repository.FollowJdbcRepository;
+import com.agrihungry.member.mapper.FollowMapper;
 import com.jayway.jsonpath.JsonPath;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
@@ -26,6 +27,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.invocation.InvocationOnMock;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -74,7 +76,7 @@ class FollowDeadlockRetryIntegrationTest {
     private StringRedisTemplate redis;
 
     @MockitoSpyBean
-    private FollowJdbcRepository follows;
+    private FollowMapper follows;
 
     private final LocalDateTime base =
             LocalDateTime.now(JpaAuditingConfig.KST).minusDays(3).truncatedTo(ChronoUnit.SECONDS);
@@ -125,7 +127,7 @@ class FollowDeadlockRetryIntegrationTest {
         AtomicInteger counts = new AtomicInteger();
         doAnswer(invocation -> {
                     // 이 시점에는 이번 시도의 관계와 FOLLOW 알림이 같은 트랜잭션 안에 있다.
-                    Object real = invocation.callRealMethod();
+                    Object real = callMapper(invocation);
                     if (counts.incrementAndGet() == 1) {
                         throw deadlock();
                     }
@@ -156,7 +158,7 @@ class FollowDeadlockRetryIntegrationTest {
     @DisplayName("팔로우가 매번 교착이면 3회 뒤 500이고 관계·FOLLOW 알림이 하나도 남지 않는다(201을 주장하지 않음)")
     void follow_deadlockEveryAttempt_500AndNothingCommitted() throws Exception {
         doAnswer(invocation -> {
-                    invocation.callRealMethod();
+                    callMapper(invocation);
                     throw deadlock();
                 })
                 .when(follows)
@@ -177,7 +179,7 @@ class FollowDeadlockRetryIntegrationTest {
         relation();
         AtomicInteger deletes = new AtomicInteger();
         doAnswer(invocation -> {
-                    Object real = invocation.callRealMethod();
+                    Object real = callMapper(invocation);
                     if (deletes.incrementAndGet() == 1) {
                         assertThat(real).isEqualTo(1);
                         throw deadlock();
@@ -199,7 +201,7 @@ class FollowDeadlockRetryIntegrationTest {
     void unfollow_deadlockEveryAttempt_500AndRowKept() throws Exception {
         relation();
         doAnswer(invocation -> {
-                    invocation.callRealMethod();
+                    callMapper(invocation);
                     throw deadlock();
                 })
                 .when(follows)
@@ -269,5 +271,13 @@ class FollowDeadlockRetryIntegrationTest {
                 .usingGeneratedKeyColumns("id")
                 .executeAndReturnKey(row)
                 .longValue();
+    }
+
+    /** 매퍼(JDK 프록시)를 spy로 감싸면 추상 메서드의 실제 호출은 기본 응답(위임)으로 한다(docs/db/mybatis.md 11.8). */
+    private static Object callMapper(InvocationOnMock invocation) throws Throwable {
+        return mockingDetails(invocation.getMock())
+                .getMockCreationSettings()
+                .getDefaultAnswer()
+                .answer(invocation);
     }
 }

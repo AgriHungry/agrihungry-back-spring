@@ -10,9 +10,10 @@ import com.agrihungry.global.response.CursorResponse;
 import com.agrihungry.global.transaction.DeadlockRetryTransaction;
 import com.agrihungry.member.dto.FollowResponses.FollowResult;
 import com.agrihungry.member.dto.FollowResponses.MemberListItem;
-import com.agrihungry.member.repository.FollowJdbcRepository;
-import com.agrihungry.member.repository.FollowJdbcRepository.Direction;
-import com.agrihungry.member.repository.FollowJdbcRepository.MemberRow;
+import com.agrihungry.member.mapper.FollowMapper;
+import com.agrihungry.member.mapper.FollowMapper.Direction;
+import com.agrihungry.member.repository.FollowReader;
+import com.agrihungry.member.repository.FollowReader.MemberRow;
 import com.agrihungry.notification.service.NotificationWriter;
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -73,7 +74,8 @@ public class FollowService {
 
     private static final String ACTIVE = "ACTIVE";
 
-    private final FollowJdbcRepository follows;
+    private final FollowMapper follows;
+    private final FollowReader reader;
     private final NotificationWriter notifications;
     private final Clock clock;
     private final DeadlockRetryTransaction tx;
@@ -100,7 +102,7 @@ public class FollowService {
             throw new BusinessException(ErrorCode.MEMBER_NOT_FOUND);
         }
         int size = params.size();
-        List<MemberRow> fetched = follows.page(
+        List<MemberRow> fetched = reader.page(
                 direction, memberId, viewerId, afterCreatedAt, cursor == null ? null : cursor.id(), size + 1);
         return CursorResponse.of(fetched, size, listType, scope, FollowService::cursorOf)
                 .map(row -> new MemberListItem(

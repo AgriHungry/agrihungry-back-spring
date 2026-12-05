@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -21,9 +22,9 @@ import com.agrihungry.auth.ratelimit.AuthRateLimiter;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.member.ProfileImageApiIntegrationTest.RecordingImageStorage;
-import com.agrihungry.member.repository.FollowJdbcRepository;
-import com.agrihungry.member.repository.MemberPasswordJdbcRepository;
-import com.agrihungry.member.repository.ProfileJdbcRepository;
+import com.agrihungry.member.mapper.FollowMapper;
+import com.agrihungry.member.mapper.MemberPasswordMapper;
+import com.agrihungry.member.mapper.ProfileMapper;
 import com.agrihungry.member.service.MemberWithdrawalService;
 import com.agrihungry.member.service.ProfileImageCleanup;
 import com.jayway.jsonpath.JsonPath;
@@ -47,6 +48,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.invocation.InvocationOnMock;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -109,13 +111,13 @@ class MemberWithdrawalIntegrationTest {
     private TransactionTemplate tx;
 
     @MockitoSpyBean
-    private FollowJdbcRepository follows;
+    private FollowMapper follows;
 
     @MockitoSpyBean
-    private ProfileJdbcRepository profiles;
+    private ProfileMapper profiles;
 
     @MockitoSpyBean
-    private MemberPasswordJdbcRepository passwords;
+    private MemberPasswordMapper passwords;
 
     private final LocalDateTime base = LocalDateTime.of(2026, 11, 20, 9, 0);
 
@@ -254,7 +256,7 @@ class MemberWithdrawalIntegrationTest {
         follow(alice, bob);
         follow(bob, alice);
         doAnswer(invocation -> {
-                    invocation.callRealMethod();
+                    callMapper(invocation);
                     throw new IllegalStateException("injected failure");
                 })
                 .when(follows)
@@ -279,7 +281,7 @@ class MemberWithdrawalIntegrationTest {
         follow(alice, bob);
         follow(bob, alice);
         doAnswer(invocation -> {
-                    invocation.callRealMethod();
+                    callMapper(invocation);
                     throw new CannotAcquireLockException(
                             "injected deadlock", new SQLException("Deadlock found", "40001", 1213));
                 })
@@ -385,7 +387,7 @@ class MemberWithdrawalIntegrationTest {
         CountDownLatch deleted = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         doAnswer(invocation -> {
-                    invocation.callRealMethod();
+                    callMapper(invocation);
                     deleted.countDown();
                     await(release);
                     return null;
@@ -427,7 +429,7 @@ class MemberWithdrawalIntegrationTest {
         AtomicInteger attempts = new AtomicInteger();
         doAnswer(invocation -> {
                     attempts.incrementAndGet();
-                    invocation.callRealMethod();
+                    callMapper(invocation);
                     ownFollowingsDeleted.countDown();
                     await(ownFollowingsDeleted);
                     return null;
@@ -647,7 +649,7 @@ class MemberWithdrawalIntegrationTest {
         String token = login("alice@example.com");
         AtomicInteger attempts = new AtomicInteger();
         doAnswer(invocation -> {
-                    Object locked = invocation.callRealMethod();
+                    Object locked = callMapper(invocation);
                     if (attempts.incrementAndGet() == 2) {
                         // 두 번째 시도의 트랜잭션 안에서 버전을 올려, 첫 시도 뒤에 바뀐 상황을 만든다(거부되면 함께 롤백된다).
                         jdbc.update("UPDATE member SET auth_version = auth_version + 1 WHERE id = ?", alice);
@@ -657,7 +659,7 @@ class MemberWithdrawalIntegrationTest {
                 .when(profiles)
                 .lockProfileImage(alice);
         doAnswer(invocation -> {
-                    invocation.callRealMethod();
+                    callMapper(invocation);
                     throw deadlock();
                 })
                 .when(follows)
@@ -678,7 +680,7 @@ class MemberWithdrawalIntegrationTest {
         String key = prepareUntouched();
         String token = login("alice@example.com");
         doAnswer(invocation -> {
-                    invocation.callRealMethod();
+                    callMapper(invocation);
                     throw deadlock();
                 })
                 .when(follows)
@@ -885,5 +887,13 @@ class MemberWithdrawalIntegrationTest {
             org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder request, String token)
             throws Exception {
         return mockMvc.perform(request.header("Authorization", "Bearer " + token));
+    }
+
+    /** 매퍼(JDK 프록시)를 spy로 감싸면 추상 메서드의 실제 호출은 기본 응답(위임)으로 한다(docs/db/mybatis.md 11.8). */
+    private static Object callMapper(InvocationOnMock invocation) throws Throwable {
+        return mockingDetails(invocation.getMock())
+                .getMockCreationSettings()
+                .getDefaultAnswer()
+                .answer(invocation);
     }
 }

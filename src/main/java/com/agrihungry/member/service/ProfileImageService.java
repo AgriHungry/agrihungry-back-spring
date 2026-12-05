@@ -7,8 +7,8 @@ import com.agrihungry.image.ImageUploadValidator.ValidatedImage;
 import com.agrihungry.image.ProfileImageUrls;
 import com.agrihungry.image.storage.ImageStorage;
 import com.agrihungry.image.storage.ImageStorageException;
-import com.agrihungry.member.repository.ProfileJdbcRepository;
-import com.agrihungry.member.repository.ProfileJdbcRepository.ProfileImageLock;
+import com.agrihungry.member.mapper.ProfileMapper;
+import com.agrihungry.member.mapper.ProfileMapper.ProfileImageLock;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
@@ -50,7 +50,7 @@ import org.springframework.web.multipart.MultipartFile;
 @RequiredArgsConstructor
 public class ProfileImageService {
 
-    private final ProfileJdbcRepository profiles;
+    private final ProfileMapper profiles;
     private final ImageUploadValidator validator;
     private final ImageStorage storage;
     private final ProfileImageUrls urls;

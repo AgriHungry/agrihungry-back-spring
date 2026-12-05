@@ -4,10 +4,10 @@ import com.agrihungry.auth.session.WithdrawnSessionCleanup;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.global.transaction.DeadlockRetryTransaction;
-import com.agrihungry.member.repository.FollowJdbcRepository;
-import com.agrihungry.member.repository.MemberPasswordJdbcRepository;
-import com.agrihungry.member.repository.ProfileJdbcRepository;
-import com.agrihungry.member.repository.ProfileJdbcRepository.ProfileImageLock;
+import com.agrihungry.member.mapper.FollowMapper;
+import com.agrihungry.member.mapper.MemberPasswordMapper;
+import com.agrihungry.member.mapper.ProfileMapper;
+import com.agrihungry.member.mapper.ProfileMapper.ProfileImageLock;
 import com.agrihungry.post.mapper.PostLikeMapper;
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -47,9 +47,9 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class MemberWithdrawalService {
 
-    private final ProfileJdbcRepository profiles;
-    private final MemberPasswordJdbcRepository passwords;
-    private final FollowJdbcRepository follows;
+    private final ProfileMapper profiles;
+    private final MemberPasswordMapper passwords;
+    private final FollowMapper follows;
     private final PostLikeMapper likes;
     private final ProfileImageCleanup cleanup;
     private final WithdrawnSessionCleanup sessionCleanup;

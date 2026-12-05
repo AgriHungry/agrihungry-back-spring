@@ -2,8 +2,8 @@ package com.agrihungry.member.controller;
 
 import com.agrihungry.global.exception.FieldErrorDetail;
 import com.agrihungry.global.exception.InvalidRequestException;
-import com.agrihungry.member.repository.MemberSearchJdbcRepository;
-import com.agrihungry.member.repository.MemberSearchJdbcRepository.MemberMatch;
+import com.agrihungry.member.repository.MemberSearchReader;
+import com.agrihungry.member.repository.MemberSearchReader.MemberMatch;
 import java.util.ArrayList;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -34,7 +34,7 @@ public class MemberSearchController {
     static final int DEFAULT_SIZE = 10;
     static final int MAX_SIZE = 10;
 
-    private final MemberSearchJdbcRepository members;
+    private final MemberSearchReader members;
 
     public record MemberSearchItem(long memberId, String nickname, String profileImageUrl) {}
 

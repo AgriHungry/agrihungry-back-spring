@@ -5,7 +5,7 @@ import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.image.ProfileImageUrls;
 import com.agrihungry.image.PublicImageReader;
 import com.agrihungry.image.PublicImageReader.Opened;
-import com.agrihungry.member.repository.ProfileJdbcRepository;
+import com.agrihungry.member.mapper.ProfileMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -17,7 +17,7 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class ProfileImageDeliveryService {
 
-    private final ProfileJdbcRepository profiles;
+    private final ProfileMapper profiles;
     private final ProfileImageUrls urls;
     private final PublicImageReader reader;
 

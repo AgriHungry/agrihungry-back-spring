@@ -44,11 +44,14 @@ Spring Data JPA 저장소(회원·소셜 계정·가입 동의)는 당분간 그
 | --- | --- | --- | --- |
 | 게시글 | `post.repository.PostReader.summaries`·`detail` (`SummaryRow`·`DetailRow`·`AuthorRow`) | `PostMapper.selectSummaries`·`selectDetail` (`RawSummaryRow`·`RawDetailRow`) | `PostMapper`를 서비스가 직접 쓴다 |
 | 댓글 | `comment.repository.CommentReader.page`·`find` (`CommentRow`) | `CommentMapper.selectPage`·`selectById` (`RawCommentRow`) | `CommentMapper`를 서비스가 직접 쓴다 |
+| 팔로우(3단계) | `member.repository.FollowReader.page` (`MemberRow`) | `FollowMapper.selectPage` (`RawMemberRow`) | `FollowMapper`를 서비스가 직접 쓴다 |
+| 프로필(3단계) | `member.repository.ProfileReader.profile` (`ProfileRow`) | `ProfileMapper.selectProfile` (`RawProfileRow`) | `ProfileMapper`를 서비스가 직접 쓴다 |
+| 회원 검색(3단계) | `member.repository.MemberSearchReader.searchActiveByNicknamePrefix` (`MemberMatch`) | `MemberSearchMapper.selectActiveByNicknamePrefix`(`default`, 이스케이프) (`RawMemberMatch`) | 없음 |
 
 - 기준: 반환 record에 빈이 계산한 값이 들어가면 `…Reader`, 아니면 매퍼다. SQL 앞뒤의 순수 Java(빈 목록, 검색어 이스케이프, 문자열 절단)는 `default` 메서드에 둔다.
 - `…Reader`는 **행 → record 변환만** 한다. SQL·조건·정렬 로직을 두지 않고, 위 표의 조회 말고 다른 메서드를 위임하지 않는다. 빈 `IN` 목록을 막는 확인은 둘 수 있다.
 - `Raw…Row`는 `mapper` 패키지의 매퍼 중첩 record로 두고 `…Reader` 밖에서 쓰지 않는다. 매퍼의 `selectSummaries` 등은 인터페이스라 공개되지만 서비스가 직접 부르지 않는다.
-- 변환은 DB 없는 단위 테스트(`PostReaderTest`, `CommentReaderTest`)로 본다: key만 있음, 저장 URL만 있음, 둘 다 없음.
+- 변환은 DB 없는 단위 테스트(`PostReaderTest`, `CommentReaderTest`, `MemberReaderTest`)로 본다: key만 있음, 저장 URL만 있음, 둘 다 없음.
 - 빈을 `TypeHandler`로 등록해 매핑 안에 숨기지 않는다. `String` 같은 흔한 타입의 전역 핸들러가 되면 다른 매퍼의 매핑까지 바뀐다.
 
 ## 3. XML과 애너테이션
@@ -142,6 +145,24 @@ MyBatis, JPA, JdbcTemplate은 **같은 `DataSource`와 같은 `JpaTransactionMan
   없다. 회원 상태는 매퍼의 잠금 조회로 읽고, 알림·프로필·팔로우는 JdbcTemplate이다. 따라서 flush를 더하지 않았다. 실제 혼용은 MyBatis 쓰기와 JdbcTemplate
   쓰기(`PostCommandService.create`의 게시글 INSERT → `NotificationWriter`)이며 같은 커넥션이라 바로 보인다. JPA(`AccessAuthenticator`의 회원 확인)는 이
   서비스 트랜잭션 밖이다.
+- **3단계에서 확인한 경로(2026-12-06, 회원·팔로우·프로필·세션 정리):** `member`·`social_account`는 JPA 엔티티와 같이 쓰는 테이블이지만, 아래 트랜잭션
+  어디에도 JPA 호출(엔티티 조회·변경·save)이 없다. 따라서 매퍼 SQL보다 앞선 미반영 변경도, 매퍼가 바꾼 행을 나중에 낡은 엔티티로 덮을 경로도 없고,
+  `flush()`를 더하지 않았다. JdbcTemplate일 때와 자동 flush 시점이 달라지는 경로는 없다.
+
+| 경로(트랜잭션) | 매퍼 SQL | 같은 트랜잭션의 JPA |
+| --- | --- | --- |
+| `FollowService.followers`·`followings`(`readOnly`) | `isActive`, 목록 | 없음 |
+| `FollowService.follow`·`unfollow`(`DeadlockRetryTransaction`) | 회원 `FOR SHARE`, 관계 INSERT·DELETE, 팔로워 수. 알림은 JdbcTemplate(`NotificationWriter`) | 없음 |
+| `ProfileService`의 조회(`readOnly`) | 프로필·소셜 제공자·글 ID, 게시글 요약(2단계 매퍼) | 없음 |
+| `ProfileService.update`(`@Transactional`) | 회원 `FOR UPDATE`, 닉네임 확인·갱신, 자기소개 갱신, 같은 트랜잭션의 재조회 | 없음 |
+| `ProfileImageService.replace`·`detach`(`TransactionTemplate`) | 회원 `FOR UPDATE`, 이미지 갱신, 삭제 대기열 기록 | 없음 |
+| `MemberWithdrawalService`의 한 시도 | 회원 잠금 → 이미지 해제·기록 → `WITHDRAWN`·소셜 해제 → 세션 정리 기록 → 좋아요·팔로우 삭제 | 없음(`Member.withdraw`를 부르지 않는다) |
+| `PasswordChangeService`·`PasswordResetService`의 커밋(`REQUIRES_NEW`) | 조건부 비밀번호 UPDATE 하나 | 없음 |
+| `ProfileImageCleanup`·`WithdrawnSessionCleanup`의 가져가기(`TransactionTemplate`) | 대기열 잠금·임대 | 없음 |
+
+  JPA가 `member`를 읽는 곳(`AccessAuthenticator`·`AuthService`·`SocialLoginService`)은 위 트랜잭션 밖이고 `spring.jpa.open-in-view: false`라 읽은 엔티티는
+  분리되며 저장하지 않는다. `member`를 JPA로 쓰는 곳(`MemberService.signUp`, `SocialSignupService`)은 3단계 매퍼를 부르지 않는다. 이 트랜잭션에 JPA 호출을
+  더하려면 위의 flush·낡은 엔티티 규칙을 먼저 적용한다.
 - **예외:** `mybatis-spring`이 DB 예외를 Spring `DataAccessException` 계열로 바꾼다. 다만 매핑 오류 등은 `MyBatisSystemException`이 되므로, 특정 예외를 잡던
   저장소를 옮길 때는 그 경로를 테스트로 확인한다.
 
@@ -206,14 +227,34 @@ executor로 바꾸면 문장 모양이나 영향 행 수·예외가 달라진다
 | 잠금 대기 초과 | `PessimisticLockingFailureException` 계열 | `PostViewService`(기록만 건너뜀) |
 | 교착(MySQL 1213) | `PessimisticLockingFailureException` 계열, 원인 사슬에 `SQLException` | `DeadlockRetryTransaction`(`PostEngagementCrossCheckIntegrationTest`의 실제 경합) |
 | 외래 키 위반 | `DataIntegrityViolationException` | 없음 |
+| 유일 키 위반(팔로우 `uk_follow_follower_id_following_id`) | `DuplicateKeyException` | `FollowService` → 409 `ALREADY_FOLLOWING` |
+| 유일 키 위반(닉네임 `uk_member_active_nickname`) | `DuplicateKeyException` | `ProfileService` → 409 `NICKNAME_DUPLICATED` |
+| 커넥션 획득 실패 | `DataAccessException`(하위 타입은 JdbcTemplate과 다르다, 11.10) | 비밀번호 변경·재설정·탈퇴 재인증 → 503 `AUTH_STATE_UNAVAILABLE` |
 
 ### 11.8 테스트에서 매퍼 spy
 
 `@MockitoSpyBean`으로 매퍼(JDK 프록시)를 감싸면 추상 메서드에는 `invocation.callRealMethod()`를 쓸 수 없다. 실제 호출은
 `mockingDetails(spy).getMockCreationSettings().getDefaultAnswer().answer(invocation)`로 넘긴다(`PostLikeDeadlockRetryIntegrationTest`).
 
+### 11.9 상수 조건과 존재·필수 단일 행 (3단계)
+
+- 호출 인자에 따라 바뀌지 않는 상태 값(`'ACTIVE'`, `'WITHDRAWN'`)은 파라미터로 넘기지 않고 XML에 리터럴로 적는다. 계약 메서드가 추상 메서드로 남아 감싸는
+  `default`가 필요 없다.
+- `queryForList("SELECT 1 …")`로 존재를 보던 메서드는 `Integer`를 받는 `select…`와 `boolean` `default` 메서드로 나눈다(11.5와 같은 방식).
+- 행이 반드시 있어야 하는 `queryForObject`를 원시형으로 바로 선언하지 않는다. 행이 없으면 `DataAccessException`이 아닌 `BindingException`이 난다.
+  `Integer`로 받고 `default` 메서드가 `EmptyResultDataAccessException`을 던진다(`MemberPasswordMapper.lockAuthVersion`).
+- 컬럼 이름이 방향에 따라 바뀌는 목록은 `<choose>`가 고정 컬럼 이름을 고른다(`FollowMapper.selectPage`의 `Direction`, `<otherwise>` 없음).
+
+### 11.10 저장소 애너테이션이 사라지며 달라지는 것 (3단계)
+
+- 커넥션을 얻지 못하면 JdbcTemplate은 `CannotGetJdbcConnectionException`, 매퍼는 `MyBatisSystemException` 계열이다. 둘 다 `DataAccessException`이고
+  호출자는 그 타입으로 잡는다(`MapperConnectionFailureTest`). 하위 타입으로 분기하는 코드를 새로 만들지 않는다.
+- 매퍼는 `@Repository`가 아니라서 저장소 안에서 던진 `IllegalStateException`(생성 키 없음)이 JPA 예외 변환을 거치지 않는다. 정상 경로에서는 나지 않는다.
+- `JdbcRepository`를 `@MockitoSpyBean`하던 테스트는 매퍼로 바꾸면 11.8의 위임이 필요하다. `doThrow`처럼 실제 호출이 없는 stub은 그대로다.
+
 ## 12. 다음 단계에서 확인할 것
 
 - 남은 JdbcTemplate 저장소를 옮길 때도 위 10장의 순서(옮기기 전 건수 기록)와 11장을 따른다.
-- 회원·팔로우·프로필 저장소는 JPA 엔티티(`member`, `social_account`)와 같은 테이블을 쓴다. 9장의 flush·낡은 엔티티 문제를 호출 경로마다 확인한다.
+- 남은 대상은 알림(`NotificationJdbcRepository`) → 가격 적재(`price/load/*`) 순이다. 알림 저장은 팔로우·게시글·댓글의 원천 트랜잭션(`Propagation.MANDATORY`)
+  안에서 실행되므로 11.4(여러 행 삽입)·11.7(중복 키로 원천까지 롤백)을 그대로 옮기고, 목록 조회의 이미지 URL은 2.1 기준을 적용한다.
 - `INSERT … ON DUPLICATE KEY UPDATE`, 배치 처리, 제약 이름으로 분기하는 예외 처리(`DuplicateKeys`)는 문장과 트랜잭션 경계를 그대로 옮기고 테스트로 확인한다.
