@@ -56,7 +56,7 @@ class PriceLoadConfiguration {
             ActualLoadService actuals,
             PredictionLoadService predictions,
             PriceLoadGate gate) {
-        return new PriceLoadRunner(properties, actuals, predictions, gate.actualScopeList());
+        return new PriceLoadRunner(properties, actuals, predictions, gate.actualScopeList(), gate.production());
     }
 
     /** {@code DATETIME(6)}에 넣는 시각은 KST 벽시계이며 마이크로초까지다(price.md §2). */

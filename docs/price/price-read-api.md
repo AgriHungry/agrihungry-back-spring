@@ -229,7 +229,7 @@ app.price.read-api.availability.regions:
 1. ~~목록 `service-actual-v1`의 BE 승인~~ → 2026-12-05 승인(0.1). 운영 적재·운영 설정 반영·리허설은 미완료다.
 2. 2단계(배추·무) 진입 조건 확인과 별도 승인. ID 103·104는 예약만 했다.
 3. 수집 시각(`collectedAt`) 근거의 정의·저장(B1).
-4. 지속 서비스 적재 경로와 `calc_rule_version` 서비스 이름, 정정 경로(SCRUM-71·45). 운영 실측 일회성 적재 경로는 SCRUM-72(실행 전).
+4. 지속 서비스 적재 경로, 정정 경로(SCRUM-71·45). `calc_rule_version` 서비스 이름은 2026-12-05 `REGION_MEDIAN_V1`로 결정(실행 설정). 운영 실측 일회성 적재 경로는 SCRUM-72(실행 전).
 5. 게시글 `app.community.items`의 이전 시점(B2)과 FE의 `ITEM_NOT_AVAILABLE_IN_REGION` 처리.
 
 ### 6.4 서비스 제공 목록 파일 (**2026-12-05 BE 승인**)

@@ -49,6 +49,9 @@ public class PriceLoadGate {
 
     private static final int MAX_APPROVAL_LENGTH = 64;
 
+    /** {@code prod}에서 켰으면 {@code true}. */
+    private final boolean production;
+
     /** 꺼져 있으면 {@code null}. */
     private final PriceDataOrigin dataOrigin;
 
@@ -63,8 +66,9 @@ public class PriceLoadGate {
         PriceDataOrigin declared = null;
         ServiceItemList list = null;
         String approval = null;
+        boolean production = false;
         if (isTrue(environment, ENABLED_PROPERTY)) {
-            boolean production = environment.matchesProfiles("prod");
+            production = environment.matchesProfiles("prod");
             if (!production && !environment.acceptsProfiles(Profiles.of("local", "test"))) {
                 throw new IllegalStateException(
                         ENABLED_PROPERTY + "=true는 local·test 프로필 또는 운영 조건을 갖춘 prod 프로필에서만 허용합니다.");
@@ -99,6 +103,7 @@ public class PriceLoadGate {
                         DATA_ORIGIN_PROPERTY + "와 " + PriceReadApiGate.DATA_ORIGIN_PROPERTY + " 선언이 다릅니다.");
             }
         }
+        this.production = production;
         this.dataOrigin = declared;
         this.actualScopeList = list;
         this.productionApproval = approval;
@@ -141,6 +146,10 @@ public class PriceLoadGate {
 
     private static IllegalStateException productionRefusal(String condition) {
         return new IllegalStateException("prod에서 " + ENABLED_PROPERTY + "=true의 조건이 맞지 않습니다: " + condition + ".");
+    }
+
+    boolean production() {
+        return production;
     }
 
     ServiceItemList actualScopeList() {

@@ -163,7 +163,7 @@ SELECT COUNT(*) FROM price_item
 | `price` | DECIMAL(14,4) | Y | 그날 유효 시장 가격의 **정확한 중앙값**(짝수 개면 가운데 두 값의 평균, 반올림 없음). `TRADED`만 값 있음, 양수 |
 | `valid_market_count` | SMALLINT UNSIGNED | N | 중앙값에 쓴 유효 시장 수 |
 | `missing_market_count` | SMALLINT UNSIGNED | N | 그날 원천 가격이 `-`인 시장 수 |
-| `calc_rule_version` | VARCHAR(40) as_cs | N | 대표값 산출 규칙 버전(ML 발급). 표시 규칙 버전과 별개. 값 자체는 미정(ML 실험의 `REGION_MEDIAN_V1_PROVISIONAL`은 실험용 이름) |
+| `calc_rule_version` | VARCHAR(40) as_cs | N | 대표값 산출 규칙 버전(ML 발급). 표시 규칙 버전과 별개. 서비스 이름은 `REGION_MEDIAN_V1`(2026-12-05 사용자 결정, 적재 때 실행 설정으로 주며 코드 기본값 없음). ML 실험의 `REGION_MEDIAN_V1_PROVISIONAL`은 실험용 이름 |
 | `collection_ref` | VARCHAR(128) as_cs | Y | 근거 수집 실행·시도 식별자. 발급 주체·형식은 미결(#5·#20). `COLLECTION_FAILED`는 필수, 다른 상태는 선택 |
 
 - 유일 키: `(region_id, item_id, price_date)`. I-3 기간 조회와 D33 "직전 유효 거래가" 조회가 이 키의 범위 스캔이다.
@@ -339,7 +339,7 @@ BE 앱 계정은 가격 테이블에 SELECT면 충분하다(이 이슈 범위에
 | 1 | 테이블·컬럼·인덱스·상태 문자열·계정 이름, 7장 권한 세부 | BE 제안 | BE·ML 공동 검토 |
 | 2 | 지원 지역·품목·간격(카탈로그 데이터), 카탈로그 등록 수단. (1단계 지역 5·품목 2는 §3.3 초기 데이터, 목록은 2026-12-05 BE 승인. 2단계·간격은 미정) | 1단계 초기 행, `active` 플래그 | BE·ML |
 | 3 | `prediction_interval` 허용 값, 주별 날짜 기준 | 문자열, 값 CHECK 없음 | D21·D22 |
-| 4 | `calc_rule_version` 값(`COLLECTION_FAILED` 행 포함), 표시(HALF_UP) 규칙 버전 저장 위치 | 산출 규칙 버전만 저장. 표시 규칙은 API 계층 | D18 |
+| 4 | `COLLECTION_FAILED` 행의 `calc_rule_version` 값, 표시(HALF_UP) 규칙 버전 저장 위치. (서비스 산출 규칙 이름은 2026-12-05 `REGION_MEDIAN_V1`로 결정, §5.1) | 산출 규칙 버전만 저장. 표시 규칙은 API 계층 | D18 |
 | 5 | 수집 실행 기록 테이블(재시도·실패·원본 연결), `collection_ref`·`correction_id` 형식. (수집 manifest ML 발급은 결정) | 문자열 참조만. 실행 테이블 없음, 정정 기록은 감사 산출물(§5.5) | D19·D23 |
 | 6 | ~~"최신 정상 배치"의 정렬~~ | → W7 | — |
 | 7 | 시장 이름 변경·재등장 검토 기록 절차·테이블 | 없음(병합 금지만 강제) | D17 |

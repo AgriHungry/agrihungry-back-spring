@@ -14,6 +14,9 @@ import org.springframework.boot.ApplicationRunner;
 /**
  * 기동할 때 설정에 지정한 입력을 한 번 적재한다(실측 → 예측 순). 실패하면 예외로 기동이 실패한다. 일정 실행·HTTP 경로는 없다. 둘 다 지정하지 않으면 아무것도 하지 않아
  * 서비스 빈을 내부 호출에만 쓸 수 있다.
+ *
+ * <p>{@code prod}에서는 예측 입력이 바인딩돼 있으면 아무것도 적재하지 않고 {@code PREDICTIONS_NOT_ALLOWED_IN_PRODUCTION}으로 실패한다.
+ * {@link PriceLoadGate}의 설정 키 검사와 별개의 두 번째 방어다.
  */
 class PriceLoadRunner implements ApplicationRunner {
 
@@ -24,19 +27,24 @@ class PriceLoadRunner implements ApplicationRunner {
     /** 실측 적재 범위가 제공 목록일 때의 목록. 전체 범위면 {@code null}. */
     private final ServiceItemList actualScopeList;
 
+    private final boolean production;
+
     PriceLoadRunner(
             PriceLoadProperties properties,
             ActualLoadService actuals,
             PredictionLoadService predictions,
-            ServiceItemList actualScopeList) {
+            ServiceItemList actualScopeList,
+            boolean production) {
         this.properties = properties;
         this.actuals = actuals;
         this.predictions = predictions;
         this.actualScopeList = actualScopeList;
+        this.production = production;
     }
 
     @Override
     public void run(ApplicationArguments args) {
+        require(!production || properties.predictions() == null, "PREDICTIONS_NOT_ALLOWED_IN_PRODUCTION");
         Actuals actual = properties.actuals();
         if (actual != null) {
             require(isSet(actual.snapshotDir()), "SNAPSHOT_DIR_NOT_SET");

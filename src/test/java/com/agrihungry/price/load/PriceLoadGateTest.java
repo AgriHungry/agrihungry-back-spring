@@ -152,7 +152,7 @@ class PriceLoadGateTest {
     void runnerUsesOnlyDeclaredInputs() {
         ActualLoadService actuals = mock(ActualLoadService.class);
         PredictionLoadService predictions = mock(PredictionLoadService.class);
-        new PriceLoadRunner(new PriceLoadProperties("r", null, null), actuals, predictions, null)
+        new PriceLoadRunner(new PriceLoadProperties("r", null, null), actuals, predictions, null, false)
                 .run(new DefaultApplicationArguments());
         verifyNoInteractions(actuals, predictions);
 
@@ -164,7 +164,8 @@ class PriceLoadGateTest {
                                         "artifact.json", "key", "model", "2026-11-07T09:00:00", Map.of(1, "D1"))),
                         actuals,
                         predictions,
-                        null)
+                        null,
+                        false)
                 .run(new DefaultApplicationArguments());
 
         verify(actuals).load(Path.of("snapshot"), "RULE");
@@ -208,6 +209,7 @@ class PriceLoadGateTest {
             PriceLoadGate gate = context.getBean(PriceLoadGate.class);
             assertThat(gate.actualScopeList()).isEqualTo(ServiceItemList.bundled());
             assertThat(gate.productionApproval()).isEqualTo("TEST-APPROVAL-1");
+            assertThat(gate.production()).isTrue();
         });
     }
 
@@ -334,6 +336,7 @@ class PriceLoadGateTest {
         development.run(context -> {
             assertThat(context).hasNotFailed();
             assertThat(context.getBean(PriceLoadGate.class).actualScopeList()).isNull();
+            assertThat(context.getBean(PriceLoadGate.class).production()).isFalse();
             assertThat(context.getBean(PriceLoadGate.class).productionApproval())
                     .isNull();
         });
@@ -369,7 +372,8 @@ class PriceLoadGateTest {
                                 "r", new PriceLoadProperties.Actuals("snapshot", "RULE", "service-list"), null),
                         actuals,
                         predictions,
-                        list)
+                        list,
+                        true)
                 .run(new DefaultApplicationArguments());
         verify(actuals).load(Path.of("snapshot"), "RULE", list);
         verifyNoMoreInteractions(actuals);
@@ -379,10 +383,34 @@ class PriceLoadGateTest {
                 new PriceLoadProperties("r", new PriceLoadProperties.Actuals(null, "RULE", "service-list"), null),
                 actuals,
                 predictions,
-                list);
+                list,
+                true);
         assertThatThrownBy(() -> missing.run(new DefaultApplicationArguments()))
                 .isInstanceOfSatisfying(
                         PriceLoadException.class, e -> assertThat(e.code()).isEqualTo("SNAPSHOT_DIR_NOT_SET"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("prod의 runner는 게이트를 지나온 예측 입력이 있으면 실측도 적재하지 않고 실패한다")
+    void productionRunnerRefusesBoundPredictions(boolean withActuals) {
+        ActualLoadService actuals = mock(ActualLoadService.class);
+        PredictionLoadService predictions = mock(PredictionLoadService.class);
+        PriceLoadRunner refused = new PriceLoadRunner(
+                new PriceLoadProperties(
+                        "r",
+                        withActuals ? new PriceLoadProperties.Actuals("snapshot", "RULE", "service-list") : null,
+                        new PriceLoadProperties.Predictions(null, null, null, null, null)),
+                actuals,
+                predictions,
+                ServiceItemList.bundled(),
+                true);
+
+        assertThatThrownBy(() -> refused.run(new DefaultApplicationArguments()))
+                .isInstanceOfSatisfying(
+                        PriceLoadException.class,
+                        e -> assertThat(e.code()).isEqualTo("PREDICTIONS_NOT_ALLOWED_IN_PRODUCTION"));
+        verifyNoInteractions(actuals, predictions);
     }
 
     private static ApplicationContextRunner environmentVariables(

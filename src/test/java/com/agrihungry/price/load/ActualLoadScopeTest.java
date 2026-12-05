@@ -15,6 +15,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.agrihungry.price.load.PriceLoadInputs.SeriesId;
 import com.agrihungry.price.load.PriceWriteJdbcRepository.CatalogRow;
 import com.agrihungry.price.service.ServiceItemList;
@@ -26,11 +30,13 @@ import java.time.Clock;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
+import org.slf4j.LoggerFactory;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
@@ -48,8 +54,18 @@ class ActualLoadScopeTest {
     private Path reports;
     private ActualLoadService actuals;
 
+    private final Logger serviceLogger = (Logger) LoggerFactory.getLogger(ActualLoadService.class);
+    private final ListAppender<ILoggingEvent> logged = new ListAppender<>();
+
+    @AfterEach
+    void detachLog() {
+        serviceLogger.detachAppender(logged);
+    }
+
     @BeforeEach
     void setUp() {
+        logged.start();
+        serviceLogger.addAppender(logged);
         reports = dir.resolve("reports");
         when(repository.findRegion(anyString())).thenReturn(Optional.of(new CatalogRow(1, true)));
         when(repository.findItem(any())).thenReturn(Optional.of(new CatalogRow(2, true)));
@@ -89,7 +105,87 @@ class ActualLoadScopeTest {
         assertThat(details.get("seriesSkipped").asInt()).isEqualTo(4);
         assertThat(details.get("listSeriesNotInSample").asInt()).isEqualTo(6);
         assertThat(details.get("daysSkipped").asInt()).isEqualTo(8);
+        assertThat(missing(details))
+                .containsExactly("3311|101", "3311|102", "3511|101", "3511|102", "3711|101", "3711|102");
         assertThat(report.toString()).doesNotContain("1500", "1200", "1100");
+        assertThat(logged.list)
+                .filteredOn(event -> event.getLevel() == Level.WARN)
+                .singleElement()
+                .extracting(ILoggingEvent::getFormattedMessage)
+                .asString()
+                .contains("6건", "regionCode=3311, itemId=101", "regionCode=3711, itemId=102")
+                .doesNotContain("1500", "1200", "1100");
+    }
+
+    @Test
+    @DisplayName("목록의 활성 조합이 모두 표본에 있으면 WARN과 누락 목록을 남기지 않는다")
+    void completeSampleHasNoWarning() {
+        ServiceItemList bundled = ServiceItemList.bundled();
+        ServiceItemList list = withContent(
+                bundled,
+                bundled.items(),
+                List.of(
+                        new ServiceItemList.Combination("3211", 101, true),
+                        new ServiceItemList.Combination("3311", 101, false)));
+
+        actuals.load(SyntheticFourItemSnapshot.write(dir.resolve("snapshot")), RULE, list);
+
+        JsonNode details = report().get("details");
+        assertThat(details.get("listSeriesNotInSample").asInt()).isZero();
+        assertThat(details.has("missingListSeries")).isFalse();
+        assertThat(logged.list).noneMatch(event -> event.getLevel() == Level.WARN);
+    }
+
+    @Test
+    @DisplayName("조합의 itemId가 items에 없으면 이름 있는 코드로 거부하고 DB에 손대지 않는다")
+    void unknownItemIdIsRejected() {
+        ServiceItemList bundled = ServiceItemList.bundled();
+        assertListRejected(
+                withContent(bundled, bundled.items(), List.of(new ServiceItemList.Combination("3211", 999, true))),
+                "SERVICE_LIST_UNKNOWN_ITEM_ID",
+                "itemId=999");
+    }
+
+    @Test
+    @DisplayName("items의 itemId가 중복이면 이름 있는 코드로 거부하고 DB에 손대지 않는다")
+    void duplicateItemIdIsRejected() {
+        ServiceItemList bundled = ServiceItemList.bundled();
+        assertListRejected(
+                withContent(
+                        bundled,
+                        List.of(
+                                bundled.items().getFirst(),
+                                new ServiceItemList.Item("apple", 101, "400", "411", "05", "04", "10개")),
+                        List.of(new ServiceItemList.Combination("3211", 101, true))),
+                "SERVICE_LIST_DUPLICATE_ITEM_ID",
+                "itemId=101");
+    }
+
+    private void assertListRejected(ServiceItemList list, String code, String location) {
+        Path snapshot = SyntheticFourItemSnapshot.write(dir.resolve("snapshot"));
+
+        assertThatThrownBy(() -> actuals.load(snapshot, RULE, list))
+                .isInstanceOfSatisfying(PriceLoadException.class, e -> {
+                    assertThat(e.code()).isEqualTo(code);
+                    assertThat(e.location()).isEqualTo(location);
+                });
+
+        verifyNoInteractions(repository);
+        assertThat(report().get("outcome").asString()).isEqualTo("REJECTED");
+        assertThat(report().get("errorCode").asString()).isEqualTo(code);
+    }
+
+    private static ServiceItemList withContent(
+            ServiceItemList base, List<ServiceItemList.Item> items, List<ServiceItemList.Combination> combinations) {
+        return new ServiceItemList(
+                base.listVersion(), base.effectiveDate(), base.approvalStatus(), base.evidence(), items, combinations);
+    }
+
+    private static List<String> missing(JsonNode details) {
+        return details.get("missingListSeries")
+                .valueStream()
+                .map(s -> s.get("regionCode").asString() + "|" + s.get("itemId").asLong())
+                .toList();
     }
 
     @Test
@@ -128,6 +224,7 @@ class ActualLoadScopeTest {
         assertThat(details.get("seriesLoaded").asInt()).isEqualTo(1);
         assertThat(details.get("seriesSkipped").asInt()).isEqualTo(7);
         assertThat(details.get("listSeriesNotInSample").asInt()).isEqualTo(1);
+        assertThat(missing(details)).containsExactly("3214|102");
     }
 
     @Test
