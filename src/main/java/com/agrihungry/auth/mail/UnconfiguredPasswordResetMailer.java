@@ -15,4 +15,9 @@ public class UnconfiguredPasswordResetMailer implements PasswordResetMailer {
     public void send(String email, String code) {
         throw new IllegalStateException("password reset mail is not configured");
     }
+
+    @Override
+    public void sendSocialSignupCode(String email, String code) {
+        throw new IllegalStateException("code mail is not configured");
+    }
 }

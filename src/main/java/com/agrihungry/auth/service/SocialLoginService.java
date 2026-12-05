@@ -16,7 +16,8 @@ import org.springframework.stereotype.Service;
  * <ol>
  *   <li>식별 값이 쓸 수 없는 형태면 {@code FAILED}.
  *   <li>활성 {@code (provider, subject)} 연결이 있으면 그 회원의 새 세션({@code SUCCESS}). 이메일은 보지 않는다.
- *   <li>이메일이 없거나, 검증을 확인할 수 없거나, 가입 이메일 형식이 아니면 {@code NEED_EMAIL_VERIFICATION}.
+ *   <li>이메일이 없거나, 검증을 확인할 수 없거나, 가입 이메일 형식이 아니면 {@code NEED_EMAIL_VERIFICATION}. A-13·A-14가 켜져 있을 때만 확인 대기
+ *       증명을 발급한다(제공자 이메일은 쓰지 않는다).
  *   <li>같은 이메일의 활성 회원이 있으면 {@code EMAIL_CONFLICT}. <b>자동으로 연결하지 않는다.</b>
  *   <li>그 밖에는 일회용 가입 증명을 발급한다({@code NEED_PROFILE}).
  * </ol>
@@ -36,6 +37,7 @@ public class SocialLoginService {
     private final MemberRepository members;
     private final AuthService authService;
     private final SocialSignupProofStore signupProofs;
+    private final SocialSignupEmailService signupEmail;
 
     public SocialLoginResult handle(VerifiedProviderIdentity identity) {
         if (identity == null
@@ -50,7 +52,7 @@ public class SocialLoginService {
             return logIn(linked.get());
         }
         if (!identity.emailVerified() || !MemberInputPolicy.isValidEmail(identity.email())) {
-            return SocialLoginResult.of(Status.NEED_EMAIL_VERIFICATION);
+            return needEmailVerification(identity);
         }
         String email = MemberInputPolicy.normalizeEmail(identity.email());
         if (members.countActiveByEmail(email) > 0) {
@@ -58,6 +60,18 @@ public class SocialLoginService {
         }
         String signupToken = signupProofs.issue(identity.provider(), identity.subject(), email);
         return new SocialLoginResult(Status.NEED_PROFILE, null, signupToken);
+    }
+
+    /**
+     * A-13·A-14가 켜져 있으면 확인 대기 증명을 발급한다. 제공자가 준 이메일(미검증)은 증명에 넣지 않으며, 같은 이메일 계정 여부도 보지 않는다(충돌은 A-9가 확인한
+     * 주소로 판정한다). 꺼져 있으면 증명 없이 끝난다.
+     */
+    private SocialLoginResult needEmailVerification(VerifiedProviderIdentity identity) {
+        if (!signupEmail.isEnabled()) {
+            return SocialLoginResult.of(Status.NEED_EMAIL_VERIFICATION);
+        }
+        String signupToken = signupProofs.issuePendingEmail(identity.provider(), identity.subject());
+        return new SocialLoginResult(Status.NEED_EMAIL_VERIFICATION, null, signupToken);
     }
 
     private SocialLoginResult logIn(Member member) {
@@ -84,7 +98,7 @@ public class SocialLoginService {
      * 분기 결과. 토큰 원문은 호출자(콜백)가 쿠키로만 내보내고 리다이렉트 URL에는 {@code status}만 넣는다.
      *
      * @param session {@code SUCCESS}일 때만 있다
-     * @param signupToken {@code NEED_PROFILE}일 때만 있는 가입 증명 원문
+     * @param signupToken {@code NEED_PROFILE}, 또는 A-13·A-14가 켜진 {@code NEED_EMAIL_VERIFICATION}일 때만 있는 가입 증명 원문
      */
     public record SocialLoginResult(Status status, TokenIssue session, String signupToken) {
 

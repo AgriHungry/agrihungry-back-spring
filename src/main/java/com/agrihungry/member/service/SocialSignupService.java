@@ -55,7 +55,8 @@ public class SocialSignupService {
     /**
      * 정상 반환은 커밋됐다는 뜻이다. 바깥 트랜잭션 안에서는 증명 소비 뒤의 커밋을 보장할 수 없어 호출을 거부한다.
      *
-     * @throws BusinessException {@code SIGNUP_TOKEN_INVALID}(없음·만료·사용됨, 이미 연결된 식별자), {@code INVALID_INPUT}(닉네임 형식),
+     * @throws BusinessException {@code SIGNUP_TOKEN_INVALID}(없음·만료·사용됨, 이미 연결된 식별자), {@code EMAIL_VERIFICATION_REQUIRED}(확인
+     *     대기 증명인데 A-14 전, 증명을 소비하지 않는다), {@code INVALID_INPUT}(닉네임 형식),
      *     {@code TERMS_REQUIRED}, {@code TERMS_VERSION_MISMATCH}, {@code SOCIAL_EMAIL_CONFLICT}, {@code NICKNAME_DUPLICATED},
      *     {@code AUTH_STATE_UNAVAILABLE}(증명 저장소 장애)
      */
@@ -78,6 +79,9 @@ public class SocialSignupService {
         if (!providerEnabled.test(pending.provider())) {
             throw new BusinessException(ErrorCode.OAUTH_UNAVAILABLE);
         }
+        if (!pending.emailVerified()) {
+            throw new BusinessException(ErrorCode.EMAIL_VERIFICATION_REQUIRED);
+        }
         if (nickname == null || !nickname.matches(MemberInputPolicy.NICKNAME_REGEX)) {
             throw new InvalidRequestException("nickname", MemberInputPolicy.NICKNAME_MESSAGE);
         }
@@ -98,6 +102,10 @@ public class SocialSignupService {
         }
 
         Proof proof = proofs.consume(signupToken).orElseThrow(SocialSignupService::invalidProof);
+        if (!proof.emailVerified()) {
+            // 저장소는 확인 전 증명을 지우지 않는다. 확인 결과는 되돌아가지 않으므로 정상 흐름에서는 오지 않는다.
+            throw new BusinessException(ErrorCode.EMAIL_VERIFICATION_REQUIRED);
+        }
         try {
             return tx.execute(
                     "social-signup", () -> create(proof, nickname, agreements.marketingAccepted(), documentVersion));
@@ -114,7 +122,8 @@ public class SocialSignupService {
                 .member(member)
                 .provider(proof.provider())
                 .subject(proof.subject())
-                .providerEmail(proof.email())
+                // A-14로 확인한 주소는 제공자가 준 값이 아니다. 확인 대기 증명은 제공자 이메일을 저장하지 않는다.
+                .providerEmail(proof.emailCheck() ? null : proof.email())
                 .build());
         consents.save(MemberSignupConsent.accepted(member, marketing, documentVersion, LocalDateTime.now(clock)));
         return member;

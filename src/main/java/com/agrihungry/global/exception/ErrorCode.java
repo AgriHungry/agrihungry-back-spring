@@ -73,6 +73,14 @@ public enum ErrorCode {
     SIGNUP_TOKEN_INVALID(HttpStatus.BAD_REQUEST, "가입 정보가 올바르지 않거나 만료되었습니다. 소셜 로그인부터 다시 해 주세요."),
     /** 같은 이메일의 활성 계정이 있다. 자동으로 연결하지 않는다. */
     SOCIAL_EMAIL_CONFLICT(HttpStatus.CONFLICT, "같은 이메일의 계정이 있습니다. 기존 로그인 방식을 이용해 주세요."),
+    /** A-9: 이메일 확인이 필요한 가입 시도(A-8 {@code NEED_EMAIL_VERIFICATION})인데 A-14를 마치지 않았다. 코드 이름은 API v2, 400은 잠정이다. */
+    EMAIL_VERIFICATION_REQUIRED(HttpStatus.BAD_REQUEST, "이메일 인증을 먼저 완료해 주세요."),
+    /** A-14: 틀림·무효·발급 없음. 실패 한도 소진은 429 {@code TOO_MANY_REQUESTS}다. 코드 이름은 API v2, 400은 잠정이다. */
+    EMAIL_CODE_INVALID(HttpStatus.BAD_REQUEST, "인증 코드가 올바르지 않습니다."),
+    /** A-14: 유효 시간이 지난 코드. 코드 이름은 API v2, 400은 잠정이다. */
+    EMAIL_CODE_EXPIRED(HttpStatus.BAD_REQUEST, "인증 코드가 만료되었습니다. 새 코드를 요청해 주세요."),
+    /** A-13·A-14가 꺼져 있다(기본값) 또는 발송 수단이 없다. API v2 §7 확정 코드가 아니라 BE 보호용 코드다(잠정). */
+    SIGNUP_EMAIL_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "이메일 인증 가입을 지금은 사용할 수 없습니다."),
 
     // 팔로우(W23·W24, M-10~M-13)
     CANNOT_FOLLOW_SELF(HttpStatus.BAD_REQUEST, "자기 자신은 팔로우할 수 없습니다."),

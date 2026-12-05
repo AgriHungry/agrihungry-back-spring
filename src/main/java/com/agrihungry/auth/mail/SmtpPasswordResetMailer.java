@@ -1,6 +1,7 @@
 package com.agrihungry.auth.mail;
 
 import com.agrihungry.auth.session.PasswordResetStore;
+import com.agrihungry.auth.session.SocialSignupProofStore;
 import jakarta.mail.Address;
 import jakarta.mail.AuthenticationFailedException;
 import jakarta.mail.Message;
@@ -41,6 +42,12 @@ import org.eclipse.angus.mail.smtp.SMTPTransport;
 public class SmtpPasswordResetMailer implements PasswordResetMailer {
 
     static final String SUBJECT = "[AgriHungry] 비밀번호 재설정 코드";
+    static final String SIGNUP_SUBJECT = "[AgriHungry] 회원가입 이메일 인증 코드";
+
+    /** 로그의 용도 표시. 주소·코드는 넣지 않는다. */
+    private static final String RESET_LOG = "password reset mail";
+
+    private static final String SIGNUP_LOG = "social signup mail";
 
     /** SMTP AUTH 성공 응답 코드(RFC 4954). */
     private static final int AUTH_SUCCEEDED = 235;
@@ -75,19 +82,29 @@ public class SmtpPasswordResetMailer implements PasswordResetMailer {
 
     @Override
     public void send(String email, String code) {
+        deliver(RESET_LOG, email, SUBJECT, body(code));
+    }
+
+    /** 가입 전용 제목·본문. 재설정 문구를 쓰지 않는다. 전송·실패 분류는 재설정 메일과 같다. */
+    @Override
+    public void sendSocialSignupCode(String email, String code) {
+        deliver(SIGNUP_LOG, email, SIGNUP_SUBJECT, signupBody(code));
+    }
+
+    private void deliver(String purpose, String email, String subject, String text) {
         MimeMessage message;
         InternetAddress recipient;
         try {
             recipient = new InternetAddress(email, true);
-            message = message(recipient, code);
+            message = message(recipient, subject, text);
         } catch (MessagingException e) {
-            throw notDelivered("compose", e);
+            throw notDelivered(purpose, "compose", e);
         }
         Transport transport;
         try {
             transport = openTransport();
         } catch (MessagingException e) {
-            throw notDelivered("connect", e);
+            throw notDelivered(purpose, "connect", e);
         }
         boolean ready = false;
         try {
@@ -95,11 +112,11 @@ public class SmtpPasswordResetMailer implements PasswordResetMailer {
             requireAuthenticated(transport);
             ready = true;
         } catch (MessagingException e) {
-            throw notDelivered("connect", e);
+            throw notDelivered(purpose, "connect", e);
         } finally {
             // 연결·TLS·인증 도중 실패해도 열렸을 수 있는 소켓을 닫는다. 결과(미전달)는 닫기 성패와 무관하다.
             if (!ready) {
-                closeQuietly(transport);
+                closeQuietly(purpose, transport);
             }
         }
         try {
@@ -110,13 +127,13 @@ public class SmtpPasswordResetMailer implements PasswordResetMailer {
             int reply = replyCode(e);
             boolean sentToSome = e.getValidSentAddresses() != null && e.getValidSentAddresses().length > 0;
             if (reply >= 400 && reply <= 599 && !sentToSome) {
-                throw notDelivered("send", e);
+                throw notDelivered(purpose, "send", e);
             }
-            throw outcomeUnknown("send", e);
+            throw outcomeUnknown(purpose, "send", e);
         } catch (MessagingException e) {
-            throw outcomeUnknown("send", e);
+            throw outcomeUnknown(purpose, "send", e);
         } finally {
-            closeQuietly(transport);
+            closeQuietly(purpose, transport);
         }
     }
 
@@ -137,15 +154,29 @@ public class SmtpPasswordResetMailer implements PasswordResetMailer {
         }
     }
 
-    private MimeMessage message(InternetAddress recipient, String code) throws MessagingException {
+    private MimeMessage message(InternetAddress recipient, String subject, String text) throws MessagingException {
         MimeMessage message = new MimeMessage(session);
         message.setFrom(from);
         message.setRecipient(Message.RecipientType.TO, recipient);
-        message.setSubject(SUBJECT, StandardCharsets.UTF_8.name());
+        message.setSubject(subject, StandardCharsets.UTF_8.name());
         message.setSentDate(new Date());
-        message.setText(body(code), StandardCharsets.UTF_8.name());
+        message.setText(text, StandardCharsets.UTF_8.name());
         message.saveChanges();
         return message;
+    }
+
+    static String signupBody(String code) {
+        return """
+                AgriHungry 소셜 회원가입 이메일 인증 코드입니다.
+
+                %s
+
+                가입 화면에 이 코드를 입력하면 이메일 인증이 완료됩니다.
+                이 코드는 최대 %d분 동안 유효하며 한 번만 사용할 수 있습니다.
+                가입 진행 시간(%d분)이 먼저 끝나면 코드도 함께 만료되니, 그때는 소셜 로그인부터 다시 해 주세요.
+                가입을 요청하지 않았다면 이 메일을 무시하세요. 계정은 만들어지지 않습니다.
+                """.formatted(
+                code, SocialSignupProofStore.CODE_TTL.toMinutes(), SocialSignupProofStore.PROOF_TTL.toMinutes());
     }
 
     static String body(String code) {
@@ -191,22 +222,22 @@ public class SmtpPasswordResetMailer implements PasswordResetMailer {
         return props;
     }
 
-    private static void closeQuietly(Transport transport) {
+    private static void closeQuietly(String purpose, Transport transport) {
         try {
             transport.close();
         } catch (MessagingException | RuntimeException e) {
             // 전송 결과는 이미 정해졌다. QUIT·닫기 실패는 발송 성패를 바꾸지 않는다.
-            log.warn("password reset mail close failed. cause={}", rootCause(e));
+            log.warn("{} close failed. cause={}", purpose, rootCause(e));
         }
     }
 
-    private static NotDeliveredException notDelivered(String stage, MessagingException e) {
-        log.error("password reset mail rejected. stage={} cause={} reply={}", stage, rootCause(e), replyCode(e));
+    private static NotDeliveredException notDelivered(String purpose, String stage, MessagingException e) {
+        log.error("{} rejected. stage={} cause={} reply={}", purpose, stage, rootCause(e), replyCode(e));
         return new NotDeliveredException();
     }
 
-    private static DeliveryOutcomeUnknownException outcomeUnknown(String stage, MessagingException e) {
-        log.error("password reset mail outcome unknown. stage={} cause={} reply={}", stage, rootCause(e), replyCode(e));
+    private static DeliveryOutcomeUnknownException outcomeUnknown(String purpose, String stage, MessagingException e) {
+        log.error("{} outcome unknown. stage={} cause={} reply={}", purpose, stage, rootCause(e), replyCode(e));
         return new DeliveryOutcomeUnknownException();
     }
 

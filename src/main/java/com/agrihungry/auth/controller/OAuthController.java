@@ -1,10 +1,14 @@
 package com.agrihungry.auth.controller;
 
+import com.agrihungry.auth.dto.PasswordResetCodeResponse;
+import com.agrihungry.auth.dto.SignupEmailCodeRequest;
+import com.agrihungry.auth.dto.SignupEmailVerificationRequest;
 import com.agrihungry.auth.ratelimit.ClientIpResolver;
 import com.agrihungry.auth.service.AuthService.TokenIssue;
 import com.agrihungry.auth.service.OAuthLoginService;
 import com.agrihungry.auth.service.OAuthLoginService.Callback;
 import com.agrihungry.auth.service.OAuthLoginService.Start;
+import com.agrihungry.auth.service.SocialSignupEmailService;
 import com.agrihungry.member.domain.Member;
 import com.agrihungry.member.domain.SocialProvider;
 import com.agrihungry.member.dto.SignupResponse;
@@ -30,7 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.util.UriComponentsBuilder;
 
 /**
- * A-7 소셜 로그인 시작, A-8 콜백, A-9 소셜 최초 가입. 콜백의 FE 이동 주소는 설정값 하나이고 query에는 {@code status}만 넣는다. 토큰·가입 증명은 쿠키로만
+ * A-7 소셜 로그인 시작, A-8 콜백, A-9 소셜 최초 가입, A-13·A-14 가입 이메일 확인. 콜백의 FE 이동 주소는 설정값 하나이고 query에는 {@code status}만 넣는다. 토큰·가입 증명은 쿠키로만
  * 보낸다.
  */
 @RestController
@@ -42,6 +46,7 @@ public class OAuthController {
     private final OAuthCookieFactory cookies;
     private final RefreshCookieFactory refreshCookies;
     private final ClientIpResolver ipResolver;
+    private final SocialSignupEmailService signupEmail;
 
     @GetMapping("/{provider}")
     public ResponseEntity<Void> start(@PathVariable("provider") String path, HttpServletRequest http) {
@@ -99,6 +104,28 @@ public class OAuthController {
                 .header(HttpHeaders.SET_COOKIE, cookies.clearSignupProof().toString())
                 .cacheControl(CacheControl.noStore())
                 .body(SignupResponse.from(member));
+    }
+
+    /**
+     * A-13 소셜 가입 이메일 확인 코드 발송. 증명은 A-8이 심은 HttpOnly 쿠키에서만 읽고 Origin은 A-9와 같은 필터가 먼저 확인한다. 202
+     * {@code {expiresIn}}(코드의 실제 남은 초: 최대 300, 증명 만료로 잘림)이며 쿠키를 바꾸지 않는다. 메일은 응답 뒤에 나간다.
+     */
+    @PostMapping(value = "/signup-email/codes", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<PasswordResetCodeResponse> requestSignupEmailCode(
+            @Valid @RequestBody SignupEmailCodeRequest request, HttpServletRequest http) {
+        long expiresIn = signupEmail.requestCode(
+                singleCookie(http, cookies.signupProofName()), request.email(), ipResolver.resolve(http));
+        return ResponseEntity.status(HttpStatus.ACCEPTED)
+                .cacheControl(CacheControl.noStore())
+                .body(new PasswordResetCodeResponse(expiresIn));
+    }
+
+    /** A-14. 204이며 새 증명·토큰·쿠키를 주지 않는다. 같은 증명 쿠키로 A-9를 호출한다. */
+    @PostMapping(value = "/signup-email/verifications", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<Void> verifySignupEmail(
+            @Valid @RequestBody SignupEmailVerificationRequest request, HttpServletRequest http) {
+        signupEmail.verifyCode(singleCookie(http, cookies.signupProofName()), request.code());
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 
     /** 콜백 URL에는 인가 코드가 있으므로 응답 저장과 Referer 전달을 막는다. */

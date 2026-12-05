@@ -628,6 +628,39 @@ class OAuthCallbackIntegrationTest {
         assertThat(send(signup(BODY, proof)).getStatus()).isEqualTo(201);
     }
 
+    // ---- A-13·A-14: 기본 꺼짐(켠 흐름은 SocialSignupEmailIntegrationTest) ----
+
+    @Test
+    @DisplayName("A-13·A-14 기본 꺼짐: 503 SIGNUP_EMAIL_UNAVAILABLE이고 증명·쿠키·코드를 바꾸지 않는다. NEED_EMAIL_VERIFICATION은 증명이 없다")
+    void signupEmailDisabledByDefault() throws Exception {
+        Cookie proof = needProfile("subject-1", "new@example.com");
+        Map<String, String> calls = Map.of(
+                "/api/v1/auth/oauth2/signup-email/codes", "{\"email\":\"a@example.com\"}",
+                "/api/v1/auth/oauth2/signup-email/verifications", "{\"code\":\"123456\"}");
+        for (Map.Entry<String, String> call : calls.entrySet()) {
+            MockHttpServletResponse response = send(post(call.getKey())
+                    .header("Origin", ORIGIN)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(call.getValue())
+                    .cookie(proof));
+            assertProblem(response, 503, "SIGNUP_EMAIL_UNAVAILABLE");
+            assertThat(response.getHeaders("Set-Cookie")).isEmpty();
+        }
+        assertThat(redis.keys("auth:social-signup:*")).hasSize(1);
+        assertThat(redis.keys("auth:rl:signup-email:*")).isEmpty();
+        assertThat(send(signup(BODY, proof)).getStatus()).isEqualTo(201);
+
+        // 방금 가입으로 연결된 subject-1이 아닌 새 식별자여야 NEED_EMAIL_VERIFICATION이다(연결된 식별자는 SUCCESS).
+        MockHttpServletResponse unverified = complete(
+                start("google"),
+                c -> c.subject("unverified-new-subject")
+                        .claim("email", "x@example.com")
+                        .claim("email_verified", false));
+        assertRedirect(unverified, "NEED_EMAIL_VERIFICATION");
+        assertThat(unverified.getCookie("signup_proof").getMaxAge()).isZero();
+        assertThat(redis.keys("auth:social-signup:*")).isEmpty();
+    }
+
     // ---- 도우미 ----
 
     /** A-7→A-8로 Google 신규(검증 이메일) 가입 증명 쿠키를 받는다. */

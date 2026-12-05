@@ -103,6 +103,31 @@ class SmtpPasswordResetMailerTest {
     }
 
     @Test
+    @DisplayName("A-13 가입 확인 메일: 같은 TLS·인증 경로로 보내되 제목·본문은 가입 전용이며 재설정 문구가 없다")
+    void signupCodeUsesSignupCopy(CapturedOutput output) throws Exception {
+        receiver = start(Mode.STARTTLS, loopback);
+
+        mailer(Security.STARTTLS, loopback.clientSocketFactory()).sendSocialSignupCode(RECIPIENT, CODE);
+
+        Received mail = receiver.await(5000);
+        assertThat(mail).isNotNull();
+        assertThat(mail.recipients()).containsExactly(RECIPIENT);
+        assertThat(mail.authUser()).isEqualTo(USERNAME);
+        assertThat(receiver.events()).containsSubsequence("STARTTLS", "TLS", "AUTH", "MAIL", "RCPT", "DATA");
+        MimeMessage message = parse(mail);
+        assertThat(message.getSubject())
+                .isEqualTo(SmtpPasswordResetMailer.SIGNUP_SUBJECT)
+                .isNotEqualTo(SmtpPasswordResetMailer.SUBJECT)
+                .doesNotContain(CODE, "비밀번호");
+        String body = (String) message.getContent();
+        assertThat(body)
+                .containsPattern("(?m)^" + CODE + "\\r?$")
+                .contains("회원가입", "5분")
+                .doesNotContain("비밀번호", "재설정");
+        assertSecretsAbsent(output);
+    }
+
+    @Test
     @DisplayName("SSL(암묵적 TLS): 처음부터 TLS로 연결해 발송한다")
     void implicitTlsDelivers(CapturedOutput output) throws Exception {
         receiver = start(Mode.IMPLICIT_TLS, loopback);
