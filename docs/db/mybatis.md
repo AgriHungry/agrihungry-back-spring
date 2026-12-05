@@ -207,6 +207,18 @@ MyBatis, JPA, JdbcTemplate은 **같은 `DataSource`와 같은 `JpaTransactionMan
 | `NotificationRetentionScheduler` → `NotificationRetention` | 트랜잭션·동기화 모두 없음(문장마다 자동 커밋) |
 | `NotificationStreams`의 `AFTER_COMMIT` 리스너 | 매퍼를 부르지 않는다(작업 풀에 신호를 예약한다) |
 
+2026-12-06 점검(5단계 가격 적재 매퍼). 해당 경로가 없어 짧은 트랜잭션을 더하지 않았다. 적재 서비스에는 `@Transactional`이 없고 호출자는 `PriceLoadRunner`
+(`ApplicationRunner`)뿐이다.
+
+| 호출 경로 | 매퍼 호출 시점의 트랜잭션 |
+| --- | --- |
+| `ActualLoadService`의 쓰기 전체 | 실제 트랜잭션 하나(`TransactionTemplate`) |
+| `PredictionLoadService`의 `findBatch`, 재실행 비교(`results`와 카탈로그 조회), `markFailed`의 재조회 | 트랜잭션·동기화 모두 없음(문장마다 자동 커밋). 이 뒤에 여는 트랜잭션에 커넥션을 넘겨 들고 가지 않는다 |
+| `PredictionLoadService`의 T1·T2·T3 | 각각 실제 트랜잭션(`TransactionTemplate`) |
+
+여유 커넥션 하나로 실측 적재와 예측 생성·재실행·실패 표시가 끝나는 것을 `PriceLoadIntegrationTest.loadPathsNeedOneConnection`이 고정한다. 적재 서비스를
+`NEVER` 같은 범위에서 부르는 코드를 만들면 이 점검을 다시 한다.
+
 ## 10. 테스트
 
 - **매퍼 테스트:** `<도메인>/mapper/<대상>MapperIntegrationTest`(1단계는 `price/mapper/PriceMapperIntegrationTest`). 실제 MySQL(Testcontainers,
@@ -305,8 +317,27 @@ executor로 바꾸면 문장 모양이나 영향 행 수·예외가 달라진다
 - 스프링 컨텍스트의 spy 없이 일부 호출만 실패시키는 대역은 `mock(매퍼.class, delegatesTo(실제 빈))`으로 만들고, stub 안에서는 실제 빈을 직접 부른다
   (`NotificationRetentionIntegrationTest.failureKeepsCommittedBatches`).
 
-## 12. 다음 단계에서 확인할 것
+### 11.12 조건부 기능의 매퍼·전용 매퍼·하위 패키지 (5단계: 가격 적재)
 
-- 남은 JdbcTemplate 저장소를 옮길 때도 위 10장의 순서(옮기기 전 건수 기록)와 11장을 따른다.
-- 남은 대상은 가격 적재(`price/load/*`)다. 배치 크기·문장 단위 커밋·적재 프로세스의 실행 방식(웹 앱 밖에서 도는지, 매퍼 스캔이 되는지)을 먼저 확인한다.
-- `INSERT … ON DUPLICATE KEY UPDATE`, 배치 처리, 제약 이름으로 분기하는 예외 처리(`DuplicateKeys`)는 문장과 트랜잭션 경계를 그대로 옮기고 테스트로 확인한다.
+- **실행 방식:** 적재기는 별도 프로세스가 아니라 웹 앱이 기동하면서 같은 컨텍스트에서 돈다(`app.price.load.enabled=true`,
+  `deploy/compose.price-load.yaml`). 따라서 매퍼 스캔이 그대로 적용된다.
+- **스위치와 매퍼 빈:** `price.load.mapper.PriceWriteMapper` 빈은 스위치가 꺼져 있어도 항상 만들어진다. 스캔이 `MyBatisConfig` 하나이고 스캔 등록에는 기능별
+  조건을 붙일 수 없기 때문이다. 매퍼는 상태가 없고 부르기 전에는 SQL을 실행하지 않는다. 꺼짐에서 만들지 않는 것은 부르는 쪽(적재 서비스·러너·저널,
+  `PriceLoadConfiguration`)이며, 실제 `@MapperScan`을 거치는 `PriceLoadGateTest`(DB 없음)와 `PriceWriteMapperIntegrationTest.defaultOffContext`가 본다.
+- **하위 패키지:** 한 도메인 안의 닫힌 기능이 자기 SQL을 가지면 `com.agrihungry.<도메인>.<기능>.mapper`에 둔다(스캔 규칙 `com.agrihungry.**.mapper`에 맞는다).
+  XML은 2장대로 `mapper/<도메인>/`이다.
+- **전용 의도:** 옮기기 전 `PriceWriteJdbcRepository`는 package-private였다. 매퍼는 다른 패키지(`price.load`)에서 불러야 해 공개 인터페이스가 된다.
+  `PriceWriteMapperUsageTest`가 main에서 `com.agrihungry.price.load.mapper`를 참조하는 파일이 `price/load` 아래뿐인지 본다. 쓰기 SQL이 있으므로 조회
+  API에서 쓰지 않는다.
+- **호출자의 package-private 타입을 인자로 받기:** 매퍼 패키지에서 보이지 않는 입력 record(`SeriesId`, `Day`)를 공개하지 않고, 매퍼가 필요한 값만 중첩
+  인터페이스(`ItemKey`, `DailyValue`)로 선언하고 그 record가 구현한다. 호출 코드는 그대로이고 매퍼는 `price.load`를 참조하지 않는다. 계약 메서드(`default`)가
+  값을 꺼내 `@Param`으로 넘긴다.
+- **예외 클래스가 기록에 남는 곳:** 적재 기록의 `DB_ERROR` 위치는 예외의 단순 클래스 이름이다. 유일 키·외래 키·CHECK·길이 초과는 JdbcTemplate과 같은 클래스인
+  것을 `PriceWriteMapperIntegrationTest.sameExceptionTypesAsJdbcTemplate`이 비교한다(통합 테스트의 임시 CHECK 위반은 `UncategorizedSQLException`).
+  **다른 것은 커넥션 획득 실패다:** 트랜잭션 밖 호출(`findBatch` 등)에서 위치가 `CannotGetJdbcConnectionException`에서 `MyBatisSystemException`으로
+  바뀐다(코드 `DB_ERROR`는 같다, 11.10). 트랜잭션 시작 실패는 `TransactionException`이라 바뀌지 않는다.
+
+## 12. 남은 것
+
+- 5단계(가격 적재)까지 옮겨 main에 JdbcTemplate 사용처가 없다. 테스트의 픽스처·검증은 JdbcTemplate을 계속 쓴다(10장).
+- 새 SQL 저장소는 이 문서를 따라 매퍼로 만든다.

@@ -17,11 +17,14 @@ import com.agrihungry.price.load.PriceLoadException;
 import com.agrihungry.price.load.PriceLoadGate;
 import com.agrihungry.price.load.SyntheticFourItemSnapshot;
 import com.agrihungry.price.service.ServiceItemList;
+import com.zaxxer.hikari.HikariDataSource;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -29,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -93,6 +97,9 @@ class PriceLoadIntegrationTest extends AbstractFrozenRetailPriceAcceptance {
 
     @Autowired
     private PredictionLoadService predictions;
+
+    @Autowired
+    private DataSource dataSource;
 
     @TempDir
     Path dir;
@@ -494,6 +501,45 @@ class PriceLoadIntegrationTest extends AbstractFrozenRetailPriceAcceptance {
                         "left-running|RUNNING|2026-11-07|test-model||0");
         assertThat(count("price_prediction_result")).isZero();
         assertThat(latestSucceededBatch()).isEmpty();
+    }
+
+    // ------------------------------------------------------------------ 커넥션
+
+    @Test
+    @DisplayName("적재 경로는 커넥션 하나로 끝난다: 풀의 나머지를 모두 잡아도 실측·예측 생성·재실행·실패 표시가 된다(mybatis.md 9.1)")
+    void loadPathsNeedOneConnection() throws SQLException {
+        HikariDataSource pool = dataSource.unwrap(HikariDataSource.class);
+        List<Connection> held = new ArrayList<>();
+        try {
+            for (int i = 1; i < pool.getMaximumPoolSize(); i++) {
+                held.add(pool.getConnection());
+            }
+            assertThat(actuals.load(MlSyntheticOutputs.snapshot(), RULE).inserted())
+                    .isEqualTo(4);
+            assertThat(predictions
+                            .load(MlSyntheticOutputs.artifact(), request("test-batch-1", GENERATED))
+                            .outcome())
+                    .isEqualTo(Outcome.CREATED);
+            assertThat(predictions
+                            .load(MlSyntheticOutputs.artifact(), request("test-batch-1", GENERATED))
+                            .outcome())
+                    .isEqualTo(Outcome.UNCHANGED);
+            assertThat(rejection(() -> predictions.load(
+                                    MlSyntheticOutputs.artifact(),
+                                    new PredictionLoadService.Request(
+                                            "test-batch-2", "test-model", GENERATED, Map.of(1, "TEST_DAY"))))
+                            .code())
+                    .isEqualTo("INTERVAL_NOT_DECLARED");
+            assertThat(pool.getHikariPoolMXBean().getActiveConnections()).isEqualTo(held.size());
+        } finally {
+            for (Connection connection : held) {
+                connection.close();
+            }
+        }
+        assertThat(batches())
+                .containsExactly(
+                        "test-batch-1|SUCCEEDED|2026-11-07|test-model|2026-11-07 09:30:00.123456|4",
+                        "test-batch-2|FAILED|2026-11-07|test-model||0");
     }
 
     // ------------------------------------------------------------------ 보조

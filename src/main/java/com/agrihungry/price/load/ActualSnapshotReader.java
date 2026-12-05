@@ -4,6 +4,7 @@ import static com.agrihungry.price.load.PriceLoadException.require;
 import static com.agrihungry.price.load.PriceLoadInputs.text;
 
 import com.agrihungry.price.load.PriceLoadInputs.SeriesId;
+import com.agrihungry.price.load.mapper.PriceWriteMapper;
 import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.time.LocalDate;
@@ -64,9 +65,11 @@ class ActualSnapshotReader {
     record Market(String name, String code) {}
 
     /** {@code price}가 {@code null}이면 MISSING. {@code markets}는 중앙값에 쓴 유효 시장. */
-    record Day(SeriesId series, LocalDate date, BigDecimal price, List<Market> markets, int dashCount) {
+    record Day(SeriesId series, LocalDate date, BigDecimal price, List<Market> markets, int dashCount)
+            implements PriceWriteMapper.DailyValue {
 
-        String status() {
+        @Override
+        public String status() {
             return price != null ? "TRADED" : "MISSING";
         }
 

@@ -20,7 +20,8 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.agrihungry.price.load.PriceLoadInputs.SeriesId;
-import com.agrihungry.price.load.PriceWriteJdbcRepository.CatalogRow;
+import com.agrihungry.price.load.mapper.PriceWriteMapper;
+import com.agrihungry.price.load.mapper.PriceWriteMapper.CatalogRow;
 import com.agrihungry.price.service.ServiceItemList;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -50,7 +51,7 @@ class ActualLoadScopeTest {
     @TempDir
     Path dir;
 
-    private final PriceWriteJdbcRepository repository = mock(PriceWriteJdbcRepository.class);
+    private final PriceWriteMapper repository = mock(PriceWriteMapper.class);
     private Path reports;
     private ActualLoadService actuals;
 

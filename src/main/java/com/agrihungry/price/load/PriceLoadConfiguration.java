@@ -1,6 +1,7 @@
 package com.agrihungry.price.load;
 
 import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.price.load.mapper.PriceWriteMapper;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
@@ -8,20 +9,17 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** 적재 빈은 {@code app.price.load.enabled=true}일 때만 만든다. 프로필·값 검사는 {@link PriceLoadGate}가 한다. */
+/**
+ * 적재 빈은 {@code app.price.load.enabled=true}일 때만 만든다. 프로필·값 검사는 {@link PriceLoadGate}가 한다. SQL을 가진 {@link PriceWriteMapper} 빈은 매퍼 스캔이
+ * 스위치와 무관하게 만들며, 꺼져 있으면 부르는 빈이 없다.
+ */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = PriceLoadGate.ENABLED_PROPERTY, havingValue = "true")
 @EnableConfigurationProperties(PriceLoadProperties.class)
 class PriceLoadConfiguration {
-
-    @Bean
-    PriceWriteJdbcRepository priceWriteJdbcRepository(NamedParameterJdbcTemplate jdbc) {
-        return new PriceWriteJdbcRepository(jdbc);
-    }
 
     @Bean
     PriceLoadJournal priceLoadJournal(PriceLoadProperties properties, PriceLoadGate gate, Clock clock) {
@@ -34,7 +32,7 @@ class PriceLoadConfiguration {
 
     @Bean
     ActualLoadService actualLoadService(
-            PriceWriteJdbcRepository repository,
+            PriceWriteMapper repository,
             PlatformTransactionManager transactionManager,
             PriceLoadJournal journal,
             Clock clock) {
@@ -43,7 +41,7 @@ class PriceLoadConfiguration {
 
     @Bean
     PredictionLoadService predictionLoadService(
-            PriceWriteJdbcRepository repository,
+            PriceWriteMapper repository,
             PlatformTransactionManager transactionManager,
             PriceLoadJournal journal,
             Clock clock) {

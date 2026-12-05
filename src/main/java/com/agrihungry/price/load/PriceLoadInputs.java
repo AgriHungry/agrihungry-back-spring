@@ -2,6 +2,7 @@ package com.agrihungry.price.load;
 
 import static com.agrihungry.price.load.PriceLoadException.require;
 
+import com.agrihungry.price.load.mapper.PriceWriteMapper;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -113,7 +114,8 @@ final class PriceLoadInputs {
                 && value.codePoints().noneMatch(Character::isISOControl);
     }
 
-    record SeriesId(String region, String category, String product, String variety, String grade, String unit) {
+    record SeriesId(String region, String category, String product, String variety, String grade, String unit)
+            implements PriceWriteMapper.ItemKey {
 
         /** 오류 위치. 단위는 자유 문자열이라 옮기지 않는다. */
         String location() {
