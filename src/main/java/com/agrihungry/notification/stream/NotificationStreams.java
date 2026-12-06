@@ -3,6 +3,7 @@ package com.agrihungry.notification.stream;
 import com.agrihungry.auth.security.AuthenticatedMember;
 import com.agrihungry.auth.service.AccessAuthenticator;
 import com.agrihungry.auth.token.AccessTokenService.VerifiedAccessToken;
+import com.agrihungry.global.config.ConditionalOnServiceInstance;
 import com.agrihungry.global.exception.RateLimitExceededException;
 import java.io.IOException;
 import java.time.Clock;
@@ -47,6 +48,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
  */
 @Slf4j
 @Component
+@ConditionalOnServiceInstance
 @EnableConfigurationProperties(NotificationStreamProperties.class)
 public class NotificationStreams implements SmartLifecycle {
 

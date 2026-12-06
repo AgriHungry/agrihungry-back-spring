@@ -1,6 +1,7 @@
 package com.agrihungry.notification.controller;
 
 import com.agrihungry.auth.security.AuthenticatedMember;
+import com.agrihungry.global.config.ConditionalOnServiceInstance;
 import com.agrihungry.notification.stream.NotificationStreams;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
@@ -17,6 +18,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
  * N-5 알림 변경 신호 스트림. 인증은 다른 API와 같은 {@code Authorization: Bearer}만 받는다(쿼리 파라미터 자격 증명 없음). 계약은
  * {@code docs/db/notification.md} §8.
  */
+@ConditionalOnServiceInstance
 @RestController
 @RequestMapping("/api/v1/notifications")
 @RequiredArgsConstructor

@@ -8,7 +8,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * {@link WithdrawnSessionCleanup}의 재시도를 주기적으로 실행한다. {@code app.auth.session-cleanup.enabled=false}면 빈이 없다(테스트, 복원본·복제본). 커밋 직후의 즉시
- * 시도는 이 설정과 무관하다. 간격은 ISO-8601 기간이다. 스케줄링은 {@link com.agrihungry.image.config.PostImageConfig}의 {@code @EnableScheduling}이 켠다.
+ * 시도는 이 설정과 무관하다. 간격은 ISO-8601 기간이다. 스케줄링은 {@link com.agrihungry.global.config.SchedulingConfig}의 {@code @EnableScheduling}이 켠다.
  */
 @Slf4j
 @Component

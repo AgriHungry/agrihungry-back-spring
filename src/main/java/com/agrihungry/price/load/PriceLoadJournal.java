@@ -96,9 +96,9 @@ class PriceLoadJournal {
         }
         String type = e.getClass().getSimpleName();
         if (e instanceof DataAccessException || e instanceof TransactionException) {
-            return new PriceLoadException("DB_ERROR", type);
+            return PriceLoadException.failure("DB_ERROR", type);
         }
-        return new PriceLoadException("UNEXPECTED_ERROR", type);
+        return PriceLoadException.failure("UNEXPECTED_ERROR", type);
     }
 
     private void finish(String loadId, Map<String, Object> entry, Map<String, Object> details) {

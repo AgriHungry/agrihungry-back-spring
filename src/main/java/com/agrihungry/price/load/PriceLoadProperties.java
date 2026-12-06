@@ -4,7 +4,7 @@ import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
- * 일회성 적재 실행의 입력({@code app.price.load.*}). <b>어떤 값에도 기본값이 없다.</b> 배치 키·모델 버전·생성 시각·간격 이름은 팀 규칙이 정해지지 않았고
+ * 적재 실행의 입력({@code app.price.load.*}). <b>어떤 값에도 기본값이 없다.</b> 배치 키·모델 버전·생성 시각·간격 이름은 팀 규칙이 정해지지 않았고
  * 서비스에 쓸 값이 ML 산출물에 없어 실행하는 쪽이 명시한다. 산출 규칙 버전도 실행하는 쪽이 준다(서비스 이름은 {@code docs/db/price.md} §5.1).
  *
  * @param reportDir 적재 기록(성공·거부·실패)을 남길 폴더

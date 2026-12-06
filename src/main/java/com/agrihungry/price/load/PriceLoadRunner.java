@@ -29,23 +29,38 @@ class PriceLoadRunner implements ApplicationRunner {
 
     private final boolean production;
 
+    /** 적재만 하고 종료하는 실행(SCRUM-80). 적재할 입력이 하나도 없으면 아무것도 안 하고 성공(종료 코드 0)으로 끝나지 않게 거부한다. */
+    private final boolean runOnce;
+
     PriceLoadRunner(
             PriceLoadProperties properties,
             ActualLoadService actuals,
             PredictionLoadService predictions,
             ServiceItemList actualScopeList,
             boolean production) {
+        this(properties, actuals, predictions, actualScopeList, production, false);
+    }
+
+    PriceLoadRunner(
+            PriceLoadProperties properties,
+            ActualLoadService actuals,
+            PredictionLoadService predictions,
+            ServiceItemList actualScopeList,
+            boolean production,
+            boolean runOnce) {
         this.properties = properties;
         this.actuals = actuals;
         this.predictions = predictions;
         this.actualScopeList = actualScopeList;
         this.production = production;
+        this.runOnce = runOnce;
     }
 
     @Override
     public void run(ApplicationArguments args) {
         require(!production || properties.predictions() == null, "PREDICTIONS_NOT_ALLOWED_IN_PRODUCTION");
         Actuals actual = properties.actuals();
+        require(!runOnce || actual != null || properties.predictions() != null, "NOTHING_TO_LOAD");
         if (actual != null) {
             require(isSet(actual.snapshotDir()), "SNAPSHOT_DIR_NOT_SET");
             Path snapshot = Path.of(actual.snapshotDir());
