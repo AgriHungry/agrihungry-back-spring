@@ -7,6 +7,7 @@ import com.agrihungry.AgrihungryApplication;
 import com.agrihungry.TestClassExclusion;
 import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.notification.stream.NotificationStreams;
+import com.agrihungry.price.load.PriceLoadReportAssertions;
 import com.agrihungry.price.load.SyntheticFourItemSnapshot;
 import com.zaxxer.hikari.HikariDataSource;
 import java.io.IOException;
@@ -133,7 +134,7 @@ class PriceLoadRunOnceIntegrationTest {
                 .isEqualTo(8);
         assertThat(results()).singleElement().satisfies(r -> {
             assertThat(r).contains("\"outcome\" : \"SUCCEEDED\"", "TEST-APPROVAL-1");
-            assertThat(r).doesNotContain("1500", "1100");
+            PriceLoadReportAssertions.assertNoPriceValues(r, "1500", "1100");
         });
         List<String> before = dump();
 

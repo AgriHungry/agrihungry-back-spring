@@ -324,7 +324,7 @@ class PriceLoadRunOnceTest {
         JsonNode report = report();
         assertThat(report.get("outcome").asString()).isEqualTo("SUCCEEDED");
         assertThat(report.get("kind").asString()).isEqualTo("actuals");
-        assertThat(report.toString()).doesNotContain("1500", "1200", "1100");
+        PriceLoadReportAssertions.assertNoPriceValues(report, "1500", "1200", "1100");
         assertThat(reportFiles("started.json")).hasSize(1);
     }
 
