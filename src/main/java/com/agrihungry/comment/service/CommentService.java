@@ -24,6 +24,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageImpl;
@@ -32,7 +33,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 댓글·언급(W20, R-1~R-3). 댓글은 1단계이며 {@code createdAt ASC, commentId ASC}로 정렬한다.
+ * 댓글·언급(W20, R-1~R-4). 댓글은 1단계이며 {@code createdAt ASC, commentId ASC}로 정렬한다.
  *
  * <ul>
  *   <li>삭제·없는 게시글의 댓글 목록·작성·삭제는 404 {@code POST_NOT_FOUND}(게시글 하위 접근 404).
@@ -104,6 +105,48 @@ public class CommentService {
         comments.softDelete(commentId, now.isBefore(comment.createdAt()) ? comment.createdAt() : now);
     }
 
+    /**
+     * R-4. 작성자 본인만 수정한다(ADMIN도 불가). 잠금 순서: 작성 회원 → 게시글 → 댓글 → 언급 회원. 언급 목록은 통째로 바꾸고, 본문·언급이 모두 그대로면 {@code updated_at}을
+     * 바꾸지 않아 수정됨 표시가 생기지 않는다(게시글 P-5와 같은 규칙). 새로 추가된 언급에만 알림을 저장한다.
+     */
+    @Transactional
+    public CommentResponse update(
+            long memberId, long postId, long commentId, String content, List<Long> mentionMemberIds) {
+        Viewer actor = activeActor(memberId);
+        if (!comments.lockLivePost(postId)) {
+            throw new BusinessException(ErrorCode.POST_NOT_FOUND);
+        }
+        LiveComment comment = comments.lockLiveComment(postId, commentId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.COMMENT_NOT_FOUND));
+        if (comment.memberId() != memberId) {
+            throw new BusinessException(ErrorCode.AUTH_FORBIDDEN);
+        }
+        if (!mentionMemberIds.isEmpty()
+                && new HashSet<>(comments.lockActiveMembers(mentionMemberIds)).size() != mentionMemberIds.size()) {
+            throw new BusinessException(ErrorCode.MEMBER_NOT_FOUND);
+        }
+        List<Long> previous = comments.selectMentionedMemberIds(commentId);
+        if (!content.equals(comment.content()) || !mentionMemberIds.equals(previous)) {
+            LocalDateTime now = now();
+            // updated_at > created_at이 수정 여부의 기준이므로 시계가 뒤처져도 이전 값보다 반드시 커야 한다.
+            LocalDateTime floor =
+                    comment.updatedAt().isAfter(comment.createdAt()) ? comment.updatedAt() : comment.createdAt();
+            LocalDateTime editedAt = now.isAfter(floor) ? now : floor.plus(1, ChronoUnit.MICROS);
+            comments.updateContent(commentId, content, editedAt);
+            if (!mentionMemberIds.equals(previous)) {
+                comments.deleteMentions(commentId);
+                comments.insertMentions(commentId, mentionMemberIds, editedAt);
+            }
+            Set<Long> existing = new HashSet<>(previous);
+            List<Long> added = mentionMemberIds.stream()
+                    .filter(id -> !existing.contains(id))
+                    .toList();
+            notifications.commentEdited(memberId, postId, commentId, added, editedAt);
+        }
+        CommentRow row = reader.find(commentId).orElseThrow();
+        return toResponses(List.of(row), actor).get(0);
+    }
+
     private List<CommentResponse> toResponses(List<CommentRow> rows, Viewer viewer) {
         List<Long> liveIds =
                 rows.stream().filter(row -> !row.deleted()).map(CommentRow::id).toList();
@@ -115,7 +158,17 @@ public class CommentService {
                 .map(row -> {
                     if (row.deleted()) {
                         return new CommentResponse(
-                                row.id(), null, null, List.of(), true, false, false, kst(row.createdAt()));
+                                row.id(),
+                                null,
+                                null,
+                                List.of(),
+                                true,
+                                false,
+                                false,
+                                kst(row.createdAt()),
+                                false,
+                                false,
+                                kst(row.createdAt()));
                     }
                     boolean withdrawn = !"ACTIVE".equals(row.memberStatus());
                     boolean mine = viewer != null && !withdrawn && viewer.memberId() == row.memberId();
@@ -132,7 +185,10 @@ public class CommentService {
                             false,
                             mine,
                             mine || admin,
-                            kst(row.createdAt()));
+                            kst(row.createdAt()),
+                            mine,
+                            row.updatedAt().isAfter(row.createdAt()),
+                            kst(row.updatedAt()));
                 })
                 .toList();
     }

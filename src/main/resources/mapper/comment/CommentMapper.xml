@@ -12,7 +12,9 @@
     <resultMap id="liveComment" type="com.agrihungry.comment.mapper.CommentMapper$LiveComment">
         <constructor>
             <arg name="memberId" column="member_id" javaType="_long"/>
+            <arg name="content" column="content" javaType="java.lang.String"/>
             <arg name="createdAt" column="created_at" javaType="java.time.LocalDateTime"/>
+            <arg name="updatedAt" column="updated_at" javaType="java.time.LocalDateTime"/>
         </constructor>
     </resultMap>
 
@@ -27,6 +29,7 @@
             <arg name="content" column="content" javaType="java.lang.String"/>
             <arg name="deleted" column="deleted" javaType="_boolean"/>
             <arg name="createdAt" column="created_at" javaType="java.time.LocalDateTime"/>
+            <arg name="updatedAt" column="updated_at" javaType="java.time.LocalDateTime"/>
         </constructor>
     </resultMap>
 
@@ -41,7 +44,7 @@
 
     <sql id="commentSelect">
         SELECT c.id, c.member_id, m.status, m.nickname, m.profile_image_url, m.profile_image_key, c.content,
-        c.deleted_at IS NOT NULL AS deleted, c.created_at
+        c.deleted_at IS NOT NULL AS deleted, c.created_at, c.updated_at
         FROM comment c JOIN member m ON m.id = c.member_id
     </sql>
 
@@ -70,13 +73,25 @@
     </insert>
 
     <select id="lockLiveComment" resultMap="liveComment">
-        SELECT member_id, created_at FROM comment
+        SELECT member_id, content, created_at, updated_at FROM comment
         WHERE id = #{commentId} AND post_id = #{postId} AND deleted_at IS NULL FOR UPDATE
     </select>
 
     <update id="softDelete">
         UPDATE comment SET deleted_at = #{deletedAt}, updated_at = #{deletedAt} WHERE id = #{commentId}
     </update>
+
+    <update id="updateContent">
+        UPDATE comment SET content = #{content}, updated_at = #{updatedAt} WHERE id = #{commentId}
+    </update>
+
+    <select id="selectMentionedMemberIds" resultType="java.lang.Long">
+        SELECT mentioned_member_id FROM comment_mention WHERE comment_id = #{commentId} ORDER BY id
+    </select>
+
+    <delete id="deleteMentions">
+        DELETE FROM comment_mention WHERE comment_id = #{commentId}
+    </delete>
 
     <select id="selectLivePost" resultType="java.lang.Long">
         SELECT id FROM post WHERE id = #{postId} AND deleted_at IS NULL

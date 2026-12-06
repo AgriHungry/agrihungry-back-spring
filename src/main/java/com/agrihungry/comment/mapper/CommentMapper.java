@@ -14,7 +14,7 @@ import org.apache.ibatis.annotations.Param;
  * 댓글·언급 SQL(W20). 스키마는 W15({@code V202612010910})의 {@code comment}·{@code comment_mention}을 그대로 쓴다. SQL은
  * {@code mapper/comment/CommentMapper.xml}.
  *
- * <p>잠금 조회는 서비스가 연 쓰기 트랜잭션 안에서만 호출한다. 잠금 순서는 항상 작성 회원 → 게시글 → 언급 회원(ID 오름차순) → 댓글이다. 게시글 삭제(P-6)도 회원 → 게시글
+ * <p>잠금 조회는 서비스가 연 쓰기 트랜잭션 안에서만 호출한다. 잠금 순서는 작성 회원 → 게시글 → (R-3·R-4) 댓글 → (R-2·R-4) 언급 회원(ID 오름차순)이다. 게시글 삭제(P-6)도 회원 → 게시글
  * 순서로 잠그므로 교착 없이 직렬화된다.
  *
  * <p>댓글 목록·단건 조회는 작성자 이미지 URL을 만드는 데 스프링 빈이 필요해 {@link com.agrihungry.comment.repository.CommentReader}가 부른다
@@ -29,7 +29,7 @@ public interface CommentMapper {
         }
     }
 
-    record LiveComment(long memberId, LocalDateTime createdAt) {}
+    record LiveComment(long memberId, String content, LocalDateTime createdAt, LocalDateTime updatedAt) {}
 
     record MentionRow(long commentId, long memberId, String memberStatus, String nickname) {}
 
@@ -43,7 +43,8 @@ public interface CommentMapper {
             String profileImageKey,
             String content,
             boolean deleted,
-            LocalDateTime createdAt) {}
+            LocalDateTime createdAt,
+            LocalDateTime updatedAt) {}
 
     /** {@link #insertComment}의 파라미터. {@code useGeneratedKeys}가 {@code id}를 써 넣는다. */
     @Getter
@@ -114,6 +115,18 @@ public interface CommentMapper {
 
     /** 이 게시글에 속한, 삭제되지 않은 댓글을 배타 잠금으로 읽는다. 다른 게시글의 댓글 ID는 비어 있다. */
     Optional<LiveComment> lockLiveComment(@Param("postId") long postId, @Param("commentId") long commentId);
+
+    /** R-4. 본문과 {@code updated_at}만 바꾼다. {@code updated_at > created_at}이면 수정된 댓글이다(작성 시 두 값은 같다). */
+    void updateContent(
+            @Param("commentId") long commentId,
+            @Param("content") String content,
+            @Param("updatedAt") LocalDateTime updatedAt);
+
+    /** R-4. 현재 언급 회원 ID를 저장 순서({@code comment_mention.id})대로 읽는다. 댓글 행을 잠근 뒤에 부른다. */
+    List<Long> selectMentionedMemberIds(@Param("commentId") long commentId);
+
+    /** R-4. 언급을 통째로 바꾸기 전에 지운다. 호출자가 {@link #insertMentions}로 요청 순서대로 다시 넣는다. */
+    void deleteMentions(@Param("commentId") long commentId);
 
     /** 행·본문·언급 행은 그대로 두고 삭제 시각만 채운다. */
     void softDelete(@Param("commentId") long commentId, @Param("deletedAt") LocalDateTime deletedAt);

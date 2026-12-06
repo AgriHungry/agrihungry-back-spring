@@ -29,7 +29,8 @@ public class CommentReader {
             String profileImageUrl,
             String content,
             boolean deleted,
-            LocalDateTime createdAt) {}
+            LocalDateTime createdAt,
+            LocalDateTime updatedAt) {}
 
     /** 오래된순({@code created_at ASC, id ASC}). */
     public List<CommentRow> page(long postId, int limit, long offset) {
@@ -51,6 +52,7 @@ public class CommentReader {
                 profileImages.read(row.memberId(), row.profileImageKey(), row.profileImageUrl()),
                 row.content(),
                 row.deleted(),
-                row.createdAt());
+                row.createdAt(),
+                row.updatedAt());
     }
 }

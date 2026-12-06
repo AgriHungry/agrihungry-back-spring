@@ -130,7 +130,7 @@ class CommentMapperIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT content FROM comment WHERE id = ?", String.class, first))
                 .isEqualTo(content);
         assertThat(comments.selectById(first))
-                .contains(new RawCommentRow(first, writer, "ACTIVE", "c-writer", null, null, content, false, AT));
+                .contains(new RawCommentRow(first, writer, "ACTIVE", "c-writer", null, null, content, false, AT, AT));
 
         jdbc.update("UPDATE member SET profile_image_url = 'u', profile_image_key = 'k' WHERE id = ?", writer);
         assertThat(comments.selectById(first)).hasValueSatisfying(row -> {
@@ -162,7 +162,7 @@ class CommentMapperIntegrationTest {
     @DisplayName("삭제: 잠금 조회는 같은 게시글의 살아 있는 댓글만, 삭제는 시각만 채운다")
     void softDelete() {
         long id = comments.insertComment(post, writer, "본문", AT);
-        assertThat(comments.lockLiveComment(post, id)).contains(new LiveComment(writer, AT));
+        assertThat(comments.lockLiveComment(post, id)).contains(new LiveComment(writer, "본문", AT, AT));
         assertThat(comments.lockLiveComment(deletedPost, id)).isEmpty();
 
         comments.softDelete(id, AT.plusSeconds(1));

@@ -6,6 +6,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -54,7 +55,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
- * W20 댓글(R-1~R-3)·닉네임 검색(M-14)을 실제 MySQL·Redis와 W08 로그인으로 검증한다. 각 테스트는 전후로 커뮤니티·팔로우·회원 데이터를 비워 다른 스키마 테스트에 영향을 주지
+ * W20 댓글(R-1~R-4)·닉네임 검색(M-14)을 실제 MySQL·Redis와 W08 로그인으로 검증한다. 각 테스트는 전후로 커뮤니티·팔로우·회원 데이터를 비워 다른 스키마 테스트에 영향을 주지
  * 않는다.
  */
 @Testcontainers(disabledWithoutDocker = true)
@@ -207,9 +208,16 @@ class CommentApiIntegrationTest {
                 .andExpect(jsonPath("$.content[1].mentions").isEmpty())
                 .andExpect(jsonPath("$.content[1].isMine").value(false))
                 .andExpect(jsonPath("$.content[1].canDelete").value(false))
-                .andExpect(jsonPath("$.content[1].createdAt").value(kst(base.plusMinutes(1))));
+                .andExpect(jsonPath("$.content[1].createdAt").value(kst(base.plusMinutes(1))))
+                .andExpect(jsonPath("$.content[1].canEdit").value(false))
+                .andExpect(jsonPath("$.content[1].edited").value(false))
+                // 삭제 시각(base+2분)을 드러내지 않고 createdAt과 같다.
+                .andExpect(jsonPath("$.content[1].updatedAt").value(kst(base.plusMinutes(1))));
         fetch(comments(postId), adminToken)
-                .andExpect(jsonPath("$.content[1].canDelete").value(false));
+                .andExpect(jsonPath("$.content[1].canDelete").value(false))
+                .andExpect(jsonPath("$.content[1].canEdit").value(false));
+        fetch(comments(postId), authorToken) // 삭제 전 작성자였던 회원이 아니어도, 삭제 자리는 누구에게나 수정 불가
+                .andExpect(jsonPath("$.content[1].canEdit").value(false));
         fetch("/api/v1/posts/" + postId, null)
                 .andExpect(jsonPath("$.commentCount").value(1));
     }
@@ -227,16 +235,24 @@ class CommentApiIntegrationTest {
                 .andExpect(jsonPath("$.content[0].author.withdrawn").value(false))
                 .andExpect(jsonPath("$.content[0].mentions").isArray())
                 .andExpect(jsonPath("$.content[0].mentions").isEmpty())
-                .andExpect(jsonPath("$.content[0].deleted").value(false));
+                .andExpect(jsonPath("$.content[0].deleted").value(false))
+                .andExpect(jsonPath("$.content[0].canEdit").value(false)) // 비회원
+                .andExpect(jsonPath("$.content[0].edited").value(false))
+                .andExpect(jsonPath("$.content[0].updatedAt").value(kst(base)));
         fetch(comments(postId), otherToken)
                 .andExpect(jsonPath("$.content[0].isMine").value(true))
-                .andExpect(jsonPath("$.content[0].canDelete").value(true));
+                .andExpect(jsonPath("$.content[0].canDelete").value(true))
+                .andExpect(jsonPath("$.content[0].canEdit").value(true))
+                .andExpect(jsonPath("$.content[0].edited").value(false))
+                .andExpect(jsonPath("$.content[0].updatedAt").value(kst(base)));
         fetch(comments(postId), authorToken) // 게시글 작성자라도 남의 댓글은 지울 수 없다.
                 .andExpect(jsonPath("$.content[0].isMine").value(false))
-                .andExpect(jsonPath("$.content[0].canDelete").value(false));
-        fetch(comments(postId), adminToken)
+                .andExpect(jsonPath("$.content[0].canDelete").value(false))
+                .andExpect(jsonPath("$.content[0].canEdit").value(false));
+        fetch(comments(postId), adminToken) // ADMIN은 삭제만 가능하고 수정은 불가
                 .andExpect(jsonPath("$.content[0].isMine").value(false))
-                .andExpect(jsonPath("$.content[0].canDelete").value(true));
+                .andExpect(jsonPath("$.content[0].canDelete").value(true))
+                .andExpect(jsonPath("$.content[0].canEdit").value(false));
     }
 
     @Test
@@ -299,10 +315,14 @@ class CommentApiIntegrationTest {
                 .andExpect(jsonPath("$.isMine").value(true))
                 .andExpect(jsonPath("$.canDelete").value(true))
                 .andExpect(jsonPath("$.createdAt").value(containsString("+09:00")))
+                .andExpect(jsonPath("$.canEdit").value(true))
+                .andExpect(jsonPath("$.edited").value(false))
+                .andExpect(jsonPath("$.updatedAt").value(containsString("+09:00")))
                 .andReturn()
                 .getResponse()
                 .getContentAsString();
         long commentId = ((Number) JsonPath.read(body, "$.commentId")).longValue();
+        assertThat((String) JsonPath.read(body, "$.updatedAt")).isEqualTo(JsonPath.read(body, "$.createdAt"));
         fetch(comments(postId), otherToken)
                 .andExpect(jsonPath("$.content[0].commentId").value(commentId))
                 .andExpect(jsonPath("$.content[0].mentions[*].memberId", contains((int) admin, (int) author)));
@@ -489,6 +509,283 @@ class CommentApiIntegrationTest {
     }
 
     // =====================================================================================
+    // R-4 수정
+    // =====================================================================================
+
+    @Test
+    @DisplayName(
+            "수정: 200·수정된 댓글(본문 LF 정규화, edited true, updatedAt이 createdAt보다 뒤, canEdit true)이고 createdAt은 그대로이며 이어지는 GET과 같다")
+    void update_success() throws Exception {
+        long c = comment(postId, other, "원래 본문", base, null);
+        mention(c, author);
+
+        String body = edit(c, otherToken, "{\"content\":\"고친\\r\\n본문\",\"mentionMemberIds\":[%d]}".formatted(admin))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "private, no-store"))
+                .andExpect(header().string("Vary", "Authorization"))
+                .andExpect(jsonPath("$.commentId").value(c))
+                .andExpect(jsonPath("$.content").value("고친\n본문"))
+                .andExpect(jsonPath("$.mentions[*].memberId", contains((int) admin)))
+                .andExpect(jsonPath("$.author.memberId").value(other))
+                .andExpect(jsonPath("$.deleted").value(false))
+                .andExpect(jsonPath("$.isMine").value(true))
+                .andExpect(jsonPath("$.canDelete").value(true))
+                .andExpect(jsonPath("$.canEdit").value(true))
+                .andExpect(jsonPath("$.edited").value(true))
+                .andExpect(jsonPath("$.createdAt").value(kst(base)))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        LocalDateTime updated =
+                jdbc.queryForObject("SELECT updated_at FROM comment WHERE id = ?", LocalDateTime.class, c);
+        assertThat(updated).isAfter(base);
+        assertThat((String) JsonPath.read(body, "$.updatedAt")).isEqualTo(kst(updated));
+        assertThat(jdbc.queryForObject("SELECT created_at FROM comment WHERE id = ?", LocalDateTime.class, c))
+                .isEqualTo(base);
+        fetch(comments(postId), otherToken)
+                .andExpect(jsonPath("$.content[0].content").value("고친\n본문"))
+                .andExpect(jsonPath("$.content[0].edited").value(true))
+                .andExpect(jsonPath("$.content[0].updatedAt").value(kst(updated)))
+                .andExpect(jsonPath("$.content[0].canEdit").value(true));
+        fetch(comments(postId), authorToken)
+                .andExpect(jsonPath("$.content[0].edited").value(true))
+                .andExpect(jsonPath("$.content[0].canEdit").value(false));
+    }
+
+    @Test
+    @DisplayName("수정: 본문·언급이 모두 같으면 200이지만 updated_at을 바꾸지 않아 edited가 false이고 알림도 없다. 언급 순서만 달라도 변경이다")
+    void update_noChange() throws Exception {
+        long c = comment(postId, other, "그대로", base, null);
+        mention(c, author);
+        mention(c, admin);
+
+        edit(c, otherToken, "{\"content\":\"그대로\",\"mentionMemberIds\":[%d,%d,%d]}".formatted(author, admin, author))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.edited").value(false))
+                .andExpect(jsonPath("$.updatedAt").value(kst(base)))
+                .andExpect(jsonPath("$.mentions[*].memberId", contains((int) author, (int) admin)));
+        assertThat(jdbc.queryForObject("SELECT updated_at FROM comment WHERE id = ?", LocalDateTime.class, c))
+                .isEqualTo(base);
+        assertThat(count("notification")).isZero();
+
+        // CRLF가 LF로 정규화된 뒤 같으면 변경 없음이다.
+        long multi = comment(postId, other, "가\n나", base.plusMinutes(1), null);
+        edit(multi, otherToken, "{\"content\":\"가\\r\\n나\"}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.edited").value(false));
+
+        edit(c, otherToken, "{\"content\":\"그대로\",\"mentionMemberIds\":[%d,%d]}".formatted(admin, author))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.edited").value(true))
+                .andExpect(jsonPath("$.mentions[*].memberId", contains((int) admin, (int) author)));
+        assertThat(count("notification")).isZero(); // 순서만 바뀐 것은 새 언급이 아니다
+    }
+
+    @Test
+    @DisplayName("수정: 타인(게시글 작성자 포함)·ADMIN은 403 AUTH_FORBIDDEN이고 아무것도 바뀌지 않는다. ADMIN의 삭제는 여전히 가능하다")
+    void update_onlyAuthor() throws Exception {
+        long c = comment(postId, other, "내 댓글", base, null);
+        for (String token : List.of(authorToken, adminToken)) {
+            edit(c, token, "{\"content\":\"가로채기\",\"mentionMemberIds\":[%d]}".formatted(author))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("AUTH_FORBIDDEN"));
+        }
+        assertThat(jdbc.queryForObject("SELECT content FROM comment WHERE id = ?", String.class, c))
+                .isEqualTo("내 댓글");
+        assertThat(jdbc.queryForObject("SELECT updated_at FROM comment WHERE id = ?", LocalDateTime.class, c))
+                .isEqualTo(base);
+        assertThat(count("comment_mention")).isZero();
+        assertThat(count("notification")).isZero();
+
+        send(delete(comments(postId) + "/" + c), adminToken, null).andExpect(status().isNoContent());
+    }
+
+    @Test
+    @DisplayName("수정: 비로그인 401, 탈퇴한 작성자의 토큰은 401이며 서비스도 DB의 회원 상태를 확인한다")
+    void update_auth() throws Exception {
+        long c = comment(postId, other, "내 댓글", base, null);
+        edit(c, null, "{\"content\":\"비회원\"}")
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("AUTH_UNAUTHORIZED"));
+
+        jdbc.update("UPDATE member SET status = 'WITHDRAWN', withdrawn_at = ? WHERE id = ?", base, other);
+        edit(c, otherToken, "{\"content\":\"탈퇴 뒤\"}")
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("AUTH_UNAUTHORIZED"));
+        assertCode(() -> commentService.update(other, postId, c, "탈퇴 뒤", List.of()), ErrorCode.AUTH_UNAUTHORIZED);
+        assertCode(() -> commentService.update(999_999L, postId, c, "없음", List.of()), ErrorCode.AUTH_UNAUTHORIZED);
+        assertThat(jdbc.queryForObject("SELECT content FROM comment WHERE id = ?", String.class, c))
+                .isEqualTo("내 댓글");
+    }
+
+    @Test
+    @DisplayName("수정: 삭제·없는 게시글은 404 POST_NOT_FOUND가 댓글·권한 판단보다 먼저다")
+    void update_postNotFound() throws Exception {
+        long deletedPost = insertPost(author, base, base.plusMinutes(1));
+        long orphan = comment(deletedPost, other, "삭제된 글의 댓글", base.plusMinutes(1), null);
+        for (String token : List.of(otherToken, authorToken)) {
+            edit(deletedPost, orphan, token, "{\"content\":\"수정\"}")
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value("POST_NOT_FOUND"));
+        }
+        edit(999_999L, orphan, otherToken, "{\"content\":\"수정\"}")
+                .andExpect(jsonPath("$.code").value("POST_NOT_FOUND"));
+        assertThat(jdbc.queryForObject("SELECT content FROM comment WHERE id = ?", String.class, orphan))
+                .isEqualTo("삭제된 글의 댓글");
+    }
+
+    @Test
+    @DisplayName("수정: 없는·삭제된 댓글과 다른 글의 댓글은 404 COMMENT_NOT_FOUND이고 권한 판단보다 먼저다")
+    void update_commentNotFound() throws Exception {
+        long gone = comment(postId, other, "삭제됨", base, base.plusMinutes(1));
+        long otherPost = insertPost(author, base, null);
+        long elsewhere = comment(otherPost, other, "다른 글 댓글", base, null);
+        for (long id : List.of(gone, elsewhere, 999_999L)) {
+            edit(id, otherToken, "{\"content\":\"수정\"}")
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value("COMMENT_NOT_FOUND"));
+        }
+        edit(gone, authorToken, "{\"content\":\"수정\"}") // 남의 삭제 댓글도 403이 아니라 404
+                .andExpect(jsonPath("$.code").value("COMMENT_NOT_FOUND"));
+        assertThat(jdbc.queryForObject("SELECT content FROM comment WHERE id = ?", String.class, gone))
+                .isEqualTo("삭제됨");
+        assertThat(jdbc.queryForObject("SELECT deleted_at FROM comment WHERE id = ?", LocalDateTime.class, gone))
+                .isEqualTo(base.plusMinutes(1));
+    }
+
+    @Test
+    @DisplayName("수정: 본문 규칙은 R-2와 같다(공백만·NUL·501자·잘못된 언급 형식은 400, 500자는 허용). 검증 오류가 404·403보다 먼저다")
+    void update_validation() throws Exception {
+        long c = comment(postId, other, "원래", base, null);
+        String max = "가".repeat(500);
+        for (String bad : List.of(
+                "{}",
+                "{\"content\":null}",
+                "{\"content\":\"\"}",
+                "{\"content\":\" \\n\\u3000\\t\"}",
+                "{\"content\":\"a\\u0000b\"}",
+                "{\"content\":\"\\ud800\"}",
+                "{\"content\":123}",
+                "{\"content\":\"" + max + "a\"}",
+                "{\"content\":\"ok\",\"mentionMemberIds\":5}",
+                "{\"content\":\"ok\",\"mentionMemberIds\":[0]}",
+                "{\"content\":\"ok\",\"mentionMemberIds\":[\"1\"]}",
+                "[]")) {
+            edit(c, otherToken, bad)
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("INVALID_INPUT"));
+        }
+        edit(999_999L, c, authorToken, "{\"content\":\" \"}").andExpect(status().isBadRequest());
+        edit(999_999L, otherToken, "{\"content\":\" \"}").andExpect(status().isBadRequest());
+        assertThat(jdbc.queryForObject("SELECT content FROM comment WHERE id = ?", String.class, c))
+                .isEqualTo("원래");
+
+        edit(c, otherToken, "{\"content\":\"" + max + "\"}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.edited").value(true));
+        assertThat(jdbc.queryForObject("SELECT CHAR_LENGTH(content) FROM comment WHERE id = ?", Integer.class, c))
+                .isEqualTo(500);
+    }
+
+    @Test
+    @DisplayName("수정: 언급은 통째로 바뀐다(추가·제거·순서·중복 제거), 생략·빈 배열은 모두 지우며 자기 언급도 허용한다")
+    void update_mentionReplace() throws Exception {
+        long c = comment(postId, other, "본문", base, null);
+        mention(c, author);
+        mention(c, admin);
+
+        edit(
+                        c,
+                        otherToken,
+                        "{\"content\":\"본문\",\"mentionMemberIds\":[%d,%d,%d,%d]}"
+                                .formatted(other, admin, other, author))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.mentions[*].memberId", contains((int) other, (int) admin, (int) author)));
+        assertThat(mentionIds(c)).containsExactly(other, admin, author);
+
+        edit(c, otherToken, "{\"content\":\"본문\",\"mentionMemberIds\":[%d]}".formatted(author))
+                .andExpect(jsonPath("$.mentions[*].memberId", contains((int) author)));
+        assertThat(mentionIds(c)).containsExactly(author);
+
+        edit(c, otherToken, "{\"content\":\"본문\",\"mentionMemberIds\":[]}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.mentions").isEmpty())
+                .andExpect(jsonPath("$.edited").value(true));
+        assertThat(mentionIds(c)).isEmpty();
+
+        mention(c, admin);
+        edit(c, otherToken, "{\"content\":\"본문\"}") // 생략은 모두 지움
+                .andExpect(jsonPath("$.mentions").isEmpty());
+        edit(c, otherToken, "{\"content\":\"본문\",\"mentionMemberIds\":null}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.edited").value(true)); // 앞선 요청이 바꾼 이력은 유지
+        assertThat(mentionIds(c)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("수정: 언급에 미존재·탈퇴 회원이 하나라도 있으면 404 MEMBER_NOT_FOUND이고 본문·언급·updated_at·알림이 그대로다")
+    void update_mentionTargets() throws Exception {
+        long gone = member("gone@example.com", "gone111", "USER", "WITHDRAWN", null);
+        long c = comment(postId, other, "원래", base, null);
+        mention(c, author);
+
+        for (String ids : List.of("[%d,%d]".formatted(admin, gone), "[%d,999999]".formatted(admin))) {
+            edit(c, otherToken, "{\"content\":\"바뀌면 안 됨\",\"mentionMemberIds\":" + ids + "}")
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value("MEMBER_NOT_FOUND"));
+        }
+        assertThat(jdbc.queryForObject("SELECT content FROM comment WHERE id = ?", String.class, c))
+                .isEqualTo("원래");
+        assertThat(jdbc.queryForObject("SELECT updated_at FROM comment WHERE id = ?", LocalDateTime.class, c))
+                .isEqualTo(base);
+        assertThat(mentionIds(c)).containsExactly(author);
+        assertThat(count("notification")).isZero();
+    }
+
+    @Test
+    @DisplayName("수정 알림: 새로 추가된 언급에만 MENTION, 수정자 자신·기존 언급·글 작성자는 제외, 뺀 언급의 기존 알림은 유지, 뺐다 다시 넣어도 중복 없이 성공한다")
+    void update_notifications() throws Exception {
+        long third = member("third@example.com", "third11", "USER", "ACTIVE", null);
+        // 작성으로 COMMENT(글 작성자)·MENTION(third) 알림이 생긴다.
+        long c = createdCommentId(send(
+                        post(comments(postId)),
+                        otherToken,
+                        "{\"content\":\"처음\",\"mentionMemberIds\":[%d]}".formatted(third))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString());
+        assertThat(notifications(c)).containsExactly(author + ":COMMENT", third + ":MENTION");
+
+        // 자기 자신·기존 언급(third)·글 작성자(author)·새 언급(admin)
+        edit(
+                        c,
+                        otherToken,
+                        "{\"content\":\"수정\",\"mentionMemberIds\":[%d,%d,%d,%d]}"
+                                .formatted(third, admin, other, author))
+                .andExpect(status().isOk());
+        assertThat(notifications(c)).containsExactly(author + ":COMMENT", third + ":MENTION", admin + ":MENTION");
+        assertThat(jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM notification WHERE comment_id = ? AND actor_id = ? AND post_id = ?",
+                        Long.class,
+                        c,
+                        other,
+                        postId))
+                .isEqualTo(3);
+
+        // admin을 뺀다: 기존 알림은 그대로
+        edit(c, otherToken, "{\"content\":\"수정\",\"mentionMemberIds\":[%d]}".formatted(third))
+                .andExpect(status().isOk());
+        assertThat(notifications(c)).containsExactly(author + ":COMMENT", third + ":MENTION", admin + ":MENTION");
+
+        // 다시 넣는다: 같은 댓글·수신자 알림이 이미 있으므로 새로 만들지 않고 수정은 성공한다
+        edit(c, otherToken, "{\"content\":\"수정\",\"mentionMemberIds\":[%d,%d]}".formatted(third, admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.mentions[*].memberId", contains((int) third, (int) admin)));
+        assertThat(notifications(c)).containsExactly(author + ":COMMENT", third + ":MENTION", admin + ":MENTION");
+    }
+
+    // =====================================================================================
     // 동시성
     // =====================================================================================
 
@@ -672,6 +969,33 @@ class CommentApiIntegrationTest {
         } catch (BusinessException e) {
             assertThat(e.getErrorCode()).isEqualTo(expected);
         }
+    }
+
+    private ResultActions edit(long commentId, String token, String body) throws Exception {
+        return edit(postId, commentId, token, body);
+    }
+
+    private ResultActions edit(long onPost, long commentId, String token, String body) throws Exception {
+        return send(patch(comments(onPost) + "/" + commentId), token, body);
+    }
+
+    private List<Long> mentionIds(long commentId) {
+        return jdbc.queryForList(
+                "SELECT mentioned_member_id FROM comment_mention WHERE comment_id = ? ORDER BY id",
+                Long.class,
+                commentId);
+    }
+
+    /** 이 댓글을 원천으로 한 알림을 "수신자:종류"로 수신자 ID 순으로 돌려준다. */
+    private List<String> notifications(long commentId) {
+        return jdbc.queryForList(
+                "SELECT CONCAT(recipient_id, ':', type) FROM notification WHERE comment_id = ? ORDER BY recipient_id",
+                String.class,
+                commentId);
+    }
+
+    private static long createdCommentId(String body) {
+        return ((Number) JsonPath.read(body, "$.commentId")).longValue();
     }
 
     private static String comments(long postId) {
