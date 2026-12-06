@@ -46,6 +46,27 @@ class NotificationUnitTest {
     private final JsonMapper json = JsonMapper.builder().build();
 
     @Test
+    @DisplayName("댓글 수정: 새 언급에만 MENTION, 수정자·글 작성자·이미 알림을 받은 회원은 제외하고, 추가된 언급이 없으면 아무것도 저장하지 않는다")
+    void commentEdited_onlyNewMentions() {
+        when(repository.commentNotificationRecipientIds(101L)).thenReturn(List.of(9L, 4L));
+        when(repository.activePostAuthorId(10L)).thenReturn(Optional.of(3L));
+
+        writer.commentEdited(1L, 10L, 101L, List.of(1L, 2L, 3L, 4L, 5L, 2L), NOW);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Collection<NewNotification>> saved = ArgumentCaptor.forClass(Collection.class);
+        verify(repository).insertAll(saved.capture(), eq(NOW));
+        assertThat(saved.getValue())
+                .containsExactly(
+                        new NewNotification(2L, 1L, NotificationType.MENTION, 101L, 10L, 101L),
+                        new NewNotification(5L, 1L, NotificationType.MENTION, 101L, 10L, 101L));
+
+        NotificationMapper none = mock(NotificationMapper.class);
+        new NotificationWriter(none, event -> {}).commentEdited(1L, 10L, 101L, List.of(), NOW);
+        verifyNoInteractions(none);
+    }
+
+    @Test
     @DisplayName("댓글: 작성자가 언급되면 MENTION 한 건, 다른 언급 회원은 MENTION, 자기 자신은 제외")
     void comment_mentionWinsOverComment() {
         when(repository.activePostAuthorId(10L)).thenReturn(Optional.of(1L));

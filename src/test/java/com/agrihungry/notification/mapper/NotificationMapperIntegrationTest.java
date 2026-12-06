@@ -95,7 +95,7 @@ class NotificationMapperIntegrationTest {
         assertThat(Arrays.stream(NotificationMapper.class.getDeclaredMethods())
                         .filter(method -> !method.isDefault() && !method.isSynthetic()))
                 .extracting(Method::getName)
-                .hasSize(10)
+                .hasSize(11)
                 .allSatisfy(name -> assertThat(sqlSessionFactory
                                 .getConfiguration()
                                 .hasStatement(NotificationMapper.class.getName() + "." + name))

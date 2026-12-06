@@ -44,6 +44,10 @@
         WHERE p.id = #{postId}
     </select>
 
+    <select id="commentNotificationRecipientIds" resultType="java.lang.Long">
+        SELECT recipient_id FROM notification WHERE source_type = 'COMMENT' AND source_id = #{commentId}
+    </select>
+
     <insert id="insertRow">
         INSERT INTO notification (recipient_id, actor_id, type, source_type, source_id, post_id, comment_id,
         created_at, updated_at)

@@ -6,9 +6,11 @@ import com.agrihungry.notification.mapper.NotificationMapper.NewNotification;
 import com.agrihungry.notification.stream.NotificationsStored;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
@@ -76,6 +78,30 @@ public class NotificationWriter {
                 .ifPresent(author -> recipients.putIfAbsent(author, NotificationType.COMMENT));
         List<NewNotification> batch = recipients.entrySet().stream()
                 .map(e -> new NewNotification(e.getKey(), commenterId, e.getValue(), commentId, postId, commentId))
+                .toList();
+        store(batch, now);
+    }
+
+    /**
+     * R-4 댓글 수정. 이번 수정으로 새로 추가된 언급 회원에게만 MENTION을 저장한다. 수정자 자신, 글 작성자, 이 댓글로 이미 알림을 받은 회원은 제외한다.
+     *
+     * <p>같은 댓글·같은 수신자는 {@code uk_notification_source_recipient}로 한 건뿐이다. 그래서 언급을 뺐다가 다시 넣어도(기존 알림이 남아 있으므로) 새 알림을 만들지
+     * 않는다. 건너뛰지 않고 INSERT하면 유일 키 위반으로 수정 전체가 롤백된다. 빠진 언급의 기존 알림은 건드리지 않는다.
+     *
+     * @param addedMentionIds 이전 언급에 없던, 활성 확인이 끝난 회원(요청 순서)
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void commentEdited(
+            long editorId, long postId, long commentId, List<Long> addedMentionIds, LocalDateTime now) {
+        if (addedMentionIds.isEmpty()) {
+            return;
+        }
+        Set<Long> skip = new HashSet<>(notifications.commentNotificationRecipientIds(commentId));
+        skip.add(editorId);
+        notifications.activePostAuthorId(postId).ifPresent(skip::add);
+        List<NewNotification> batch = addedMentionIds.stream()
+                .filter(skip::add)
+                .map(id -> new NewNotification(id, editorId, NotificationType.MENTION, commentId, postId, commentId))
                 .toList();
         store(batch, now);
     }

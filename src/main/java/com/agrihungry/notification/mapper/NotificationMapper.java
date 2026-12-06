@@ -49,6 +49,12 @@ public interface NotificationMapper {
     /** 게시글 작성자가 활성 회원이면 그 ID(COMMENT 수신자). 잠금 없음. */
     Optional<Long> activePostAuthorId(@Param("postId") long postId);
 
+    /**
+     * 이 댓글을 원천으로 이미 알림(COMMENT·MENTION)을 받은 회원 ID. {@code uk_notification_source_recipient}가 같은 댓글·수신자 조합을 한 건으로 제한하므로,
+     * 수정(R-4)이 새 언급 알림을 넣기 전에 걸러내는 데 쓴다. 호출자가 댓글 행을 잠근 트랜잭션 안에서 부른다.
+     */
+    List<Long> commentNotificationRecipientIds(@Param("commentId") long commentId);
+
     // ---------------------------------------------------------------- 쓰기
 
     /**

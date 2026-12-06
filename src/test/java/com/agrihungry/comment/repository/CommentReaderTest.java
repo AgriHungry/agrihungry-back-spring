@@ -39,10 +39,11 @@ class CommentReaderTest {
     }
 
     private void assertRow(String key, String stored, String expected) {
-        RawCommentRow raw = new RawCommentRow(1, 7, "ACTIVE", "닉", stored, key, "본문", true, CREATED);
+        RawCommentRow raw =
+                new RawCommentRow(1, 7, "ACTIVE", "닉", stored, key, "본문", true, CREATED, CREATED.plusSeconds(1));
         when(mapper.selectPage(3, 20, 40)).thenReturn(List.of(raw));
         when(mapper.selectById(1)).thenReturn(Optional.of(raw));
-        CommentRow row = new CommentRow(1, 7, "ACTIVE", "닉", expected, "본문", true, CREATED);
+        CommentRow row = new CommentRow(1, 7, "ACTIVE", "닉", expected, "본문", true, CREATED, CREATED.plusSeconds(1));
 
         assertThat(reader.page(3, 20, 40)).containsExactly(row);
         assertThat(reader.find(1)).contains(row);
