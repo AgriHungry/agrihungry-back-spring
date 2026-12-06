@@ -77,6 +77,9 @@ class PriceLoadRunOnceIntegrationTest {
         jdbc.update("DELETE FROM price_source_market");
     }
 
+    /** run()이 직접 등록하는 test-classes의 제외 필터 빈. 테스트 클래스 경로 단언에서 이 이름 하나만 예외다. */
+    private static final String TEST_CLASS_EXCLUSION_BEAN = "runOnceTestClassExclusion";
+
     private static final String APPROVAL = "app.price.load.production-approval=TEST-APPROVAL-1";
 
     private List<String> arguments(Path snapshot, boolean withApproval) {
@@ -106,8 +109,8 @@ class PriceLoadRunOnceIntegrationTest {
         // @ServiceConnection,
         // 실패하는 runner 설정 등)이 스캔에 섞이지 않게 초기화 단계에서 제외 필터를 등록한다. 접속은 인자(arguments)로만 정해진다.
         return new SpringApplicationBuilder(AgrihungryApplication.class)
-                .initializers(context -> context.getBeanFactory()
-                        .registerSingleton("runOnceTestClassExclusion", new TestClassExclusion()))
+                .initializers(context ->
+                        context.getBeanFactory().registerSingleton(TEST_CLASS_EXCLUSION_BEAN, new TestClassExclusion()))
                 .listeners(event -> {
                     if (event instanceof ExitCodeEvent exit) {
                         exitCodes.add(exit.getExitCode());
@@ -288,6 +291,7 @@ class PriceLoadRunOnceIntegrationTest {
         assertThat(redisFactory.getPort()).isEqualTo(redis.getMappedPort(6379));
         assertThat(context.getBeansOfType(GenericContainer.class)).isEmpty();
         assertThat(context.getBeanFactory().getBeanNamesForType(Object.class, true, false))
+                .filteredOn(name -> !TEST_CLASS_EXCLUSION_BEAN.equals(name))
                 .noneMatch(name -> context.getType(name) != null
                         && context.getType(name).getProtectionDomain().getCodeSource() != null
                         && context.getType(name)
