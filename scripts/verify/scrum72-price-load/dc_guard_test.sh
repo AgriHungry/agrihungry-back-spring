@@ -64,6 +64,7 @@ allowed --profile p -f compose.price-load.yaml config --quiet
 allowed ps
 allowed -f compose.price-load.yaml up -d app
 allowed -f compose.price-load-once.yaml run --rm price-load
+allowed -f compose.price-load-once.yaml run --rm --no-deps price-load
 allowed -f compose.price-load-once.yaml config --quiet
 allowed up -d app
 allowed logs app

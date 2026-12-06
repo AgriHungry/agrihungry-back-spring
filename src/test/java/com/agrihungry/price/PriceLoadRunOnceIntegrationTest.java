@@ -4,17 +4,22 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.agrihungry.AgrihungryApplication;
+import com.agrihungry.TestClassExclusion;
 import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.notification.stream.NotificationStreams;
 import com.agrihungry.price.load.SyntheticFourItemSnapshot;
+import com.zaxxer.hikari.HikariDataSource;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -30,6 +35,8 @@ import org.springframework.boot.tomcat.TomcatWebServer;
 import org.springframework.boot.web.server.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.redis.connection.RedisConnectionFactory;
+import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor;
 import org.springframework.test.context.ActiveProfiles;
@@ -94,7 +101,12 @@ class PriceLoadRunOnceIntegrationTest {
 
     /** 새 프로세스에 해당하는 전체 앱을 띄워 적재까지 마친 컨텍스트를 돌려준다(종료는 부르는 쪽). */
     private ConfigurableApplicationContext run(List<String> args, List<Integer> exitCodes) {
+        // 테스트 프레임워크 컨텍스트가 아니라 TestTypeExcludeFilter가 없다: test-classes의 설정(TestcontainersConfiguration의
+        // @ServiceConnection,
+        // 실패하는 runner 설정 등)이 스캔에 섞이지 않게 초기화 단계에서 제외 필터를 등록한다. 접속은 인자(arguments)로만 정해진다.
         return new SpringApplicationBuilder(AgrihungryApplication.class)
+                .initializers(context -> context.getBeanFactory()
+                        .registerSingleton("runOnceTestClassExclusion", new TestClassExclusion()))
                 .listeners(event -> {
                     if (event instanceof ExitCodeEvent exit) {
                         exitCodes.add(exit.getExitCode());
@@ -105,7 +117,7 @@ class PriceLoadRunOnceIntegrationTest {
 
     @Test
     @DisplayName("성공 → 종료 코드 0, result.json SUCCEEDED. 같은 입력 재실행 → 0, 아무 행도 바뀌지 않음. 서비스용 일은 없고 Flyway는 이력을 바꾸지 않는다")
-    void succeedsAndRerunChangesNothing() {
+    void succeedsAndRerunChangesNothing() throws SQLException {
         Path snapshot = SyntheticFourItemSnapshot.write(work.resolve("snapshot"));
         long migrations = jdbc.queryForObject("SELECT COUNT(*) FROM flyway_schema_history", Long.class);
         String migrationState = jdbc.queryForObject(
@@ -114,6 +126,7 @@ class PriceLoadRunOnceIntegrationTest {
 
         try (ConfigurableApplicationContext first = run(arguments(snapshot, true), new ArrayList<>())) {
             assertServiceWorkAbsent(first);
+            assertConnectedToPreparedInfrastructure(first);
             assertThat(SpringApplication.exit(first)).isZero();
         }
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM price_daily_actual", Long.class))
@@ -193,16 +206,95 @@ class PriceLoadRunOnceIntegrationTest {
         assertThat(Files.exists(work.resolve("reports"))).isFalse();
     }
 
+    @Test
+    @DisplayName("미적용 마이그레이션이 있는 DB → Flyway 검증에서 기동 실패: DB에 쓰지 않고 기록도 없다")
+    void unappliedMigrationFailsBeforeAnyWrite() {
+        Path snapshot = SyntheticFourItemSnapshot.write(work.resolve("snapshot"));
+        Map<String, Object> last =
+                jdbc.queryForMap("SELECT * FROM flyway_schema_history ORDER BY installed_rank DESC LIMIT 1");
+        List<String> before;
+        jdbc.update("DELETE FROM flyway_schema_history WHERE installed_rank = ?", last.get("installed_rank"));
+        try {
+            before = dump();
+            assertThatThrownBy(() ->
+                            run(arguments(snapshot, true), new ArrayList<>()).close())
+                    .isInstanceOf(RuntimeException.class)
+                    .hasStackTraceContaining("FlywayValidateException");
+            assertThat(dump()).isEqualTo(before);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM price_daily_actual", Long.class))
+                    .isZero();
+            assertThat(Files.exists(work.resolve("reports"))).isFalse();
+        } finally {
+            jdbc.update(
+                    "INSERT INTO flyway_schema_history (installed_rank, version, description, type, script, checksum,"
+                            + " installed_by, installed_on, execution_time, success) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    last.get("installed_rank"),
+                    last.get("version"),
+                    last.get("description"),
+                    last.get("type"),
+                    last.get("script"),
+                    last.get("checksum"),
+                    last.get("installed_by"),
+                    last.get("installed_on"),
+                    last.get("execution_time"),
+                    last.get("success"));
+        }
+    }
+
+    @Test
+    @DisplayName("적용 이력의 체크섬이 다른 DB → Flyway 검증에서 기동 실패: DB에 쓰지 않고 기록도 없다")
+    void checksumMismatchFailsBeforeAnyWrite() {
+        Path snapshot = SyntheticFourItemSnapshot.write(work.resolve("snapshot"));
+        Integer rank = jdbc.queryForObject("SELECT MAX(installed_rank) FROM flyway_schema_history", Integer.class);
+        Integer original = jdbc.queryForObject(
+                "SELECT checksum FROM flyway_schema_history WHERE installed_rank = ?", Integer.class, rank);
+        jdbc.update("UPDATE flyway_schema_history SET checksum = ? WHERE installed_rank = ?", original + 1, rank);
+        try {
+            List<String> before = dump();
+            assertThatThrownBy(() ->
+                            run(arguments(snapshot, true), new ArrayList<>()).close())
+                    .isInstanceOf(RuntimeException.class)
+                    .hasStackTraceContaining("FlywayValidateException");
+            assertThat(dump()).isEqualTo(before);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM price_daily_actual", Long.class))
+                    .isZero();
+            assertThat(Files.exists(work.resolve("reports"))).isFalse();
+        } finally {
+            jdbc.update("UPDATE flyway_schema_history SET checksum = ? WHERE installed_rank = ?", original, rank);
+        }
+    }
+
     /** HTTP 포트·{@code @Scheduled}·SSE가 없고 Flyway는 검증 전략이다. */
     private static void assertServiceWorkAbsent(ConfigurableApplicationContext context) {
         TomcatWebServer web = (TomcatWebServer) ((ServletWebServerApplicationContext) context).getWebServer();
-        assertThat(web.getTomcat().getConnector().getState().isAvailable())
-                .as("HTTP 수신 소켓이 시작되지 않았다")
-                .isFalse();
+        // Boot 4.2는 server.port=-1이어도 Connector 수명 주기 상태가 STARTED이므로 상태가 아니라 실제 수신 포트로 판정한다.
+        assertThat(web.getPort()).as("HTTP 수신 포트가 열리지 않았다").isNotPositive();
         assertThat(context.getBeansOfType(ScheduledAnnotationBeanPostProcessor.class))
                 .isEmpty();
         assertThat(context.getBeansOfType(NotificationStreams.class)).isEmpty();
         assertThat(context.getBeansOfType(FlywayMigrationStrategy.class)).hasSize(1);
+    }
+
+    /** 안쪽 앱이 테스트가 준비한 컨테이너에 붙었고 test-classes의 설정이 섞이지 않았다. */
+    private void assertConnectedToPreparedInfrastructure(ConfigurableApplicationContext context) throws SQLException {
+        assertThat(context.getBean(DataSource.class)
+                        .unwrap(HikariDataSource.class)
+                        .getJdbcUrl())
+                .isEqualTo(mysql.getJdbcUrl());
+        LettuceConnectionFactory redisFactory =
+                (LettuceConnectionFactory) context.getBean(RedisConnectionFactory.class);
+        assertThat(redisFactory.getHostName()).isEqualTo(redis.getHost());
+        assertThat(redisFactory.getPort()).isEqualTo(redis.getMappedPort(6379));
+        assertThat(context.getBeansOfType(GenericContainer.class)).isEmpty();
+        assertThat(context.getBeanFactory().getBeanNamesForType(Object.class, true, false))
+                .noneMatch(name -> context.getType(name) != null
+                        && context.getType(name).getProtectionDomain().getCodeSource() != null
+                        && context.getType(name)
+                                .getProtectionDomain()
+                                .getCodeSource()
+                                .getLocation()
+                                .getPath()
+                                .contains("test-classes"));
     }
 
     private List<String> results() {

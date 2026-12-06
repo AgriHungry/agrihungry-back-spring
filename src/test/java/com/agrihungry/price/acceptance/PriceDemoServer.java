@@ -1,6 +1,7 @@
 package com.agrihungry.price.acceptance;
 
 import com.agrihungry.AgrihungryApplication;
+import com.agrihungry.TestClassExclusion;
 import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.price.acceptance.FrozenRetailSample.Day;
 import com.agrihungry.price.acceptance.FrozenRetailSample.Item;
@@ -27,14 +28,11 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.springframework.boot.SpringApplication;
-import org.springframework.boot.context.TypeExcludeFilter;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.env.Environment;
-import org.springframework.core.type.classreading.MetadataReader;
-import org.springframework.core.type.classreading.MetadataReaderFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.mysql.MySQLContainer;
@@ -267,43 +265,6 @@ public final class PriceDemoServer implements AutoCloseable {
             container.withCreateContainerCmdModifier(command -> Objects.requireNonNull(command.getHostConfig())
                     .withPortBindings(new PortBinding(Ports.Binding.bindIp(LOOPBACK), new ExposedPort(port))));
             return container;
-        }
-    }
-
-    /**
-     * 테스트 클래스패스에서 앱을 띄우면 컴포넌트 스캔이 테스트용 컨트롤러·설정(예: 인증 시험 경로, 가짜 메일 발송)까지 잡는다. 테스트 출력 디렉터리의 클래스를 스캔에서
-     * 뺀다. {@link Containers}는 직접 등록하므로 영향이 없다.
-     */
-    static final class TestClassExclusion extends TypeExcludeFilter {
-
-        private final Path testClasses = testClassesDirectory();
-
-        @Override
-        public boolean match(MetadataReader reader, MetadataReaderFactory factory) throws IOException {
-            var resource = reader.getResource();
-            return resource.isFile() && resource.getFile().toPath().startsWith(testClasses);
-        }
-
-        @Override
-        public boolean equals(Object other) {
-            return other instanceof TestClassExclusion;
-        }
-
-        @Override
-        public int hashCode() {
-            return TestClassExclusion.class.hashCode();
-        }
-
-        private static Path testClassesDirectory() {
-            try {
-                return Path.of(PriceDemoServer.class
-                        .getProtectionDomain()
-                        .getCodeSource()
-                        .getLocation()
-                        .toURI());
-            } catch (java.net.URISyntaxException e) {
-                throw new IllegalStateException(e);
-            }
         }
     }
 }

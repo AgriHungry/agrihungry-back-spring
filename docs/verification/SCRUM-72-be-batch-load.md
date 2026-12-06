@@ -340,23 +340,25 @@ DB 오류는 테스트가 임시 CHECK 제약을 걸어 일으켰다. `spotless:
 
   | 서비스용 일 | 막는 방법 |
   |---|---|
-  | HTTP 포트 | `PriceLoadRunOnceEnvironment`(`spring.factories`)가 `server.port`·`management.server.port`를 `-1`로 둔다(설정 파일·환경 변수보다 앞). Boot는 웹 서버를 시작하지 않고 포트를 바인딩하지 않는다. 웹 컨텍스트와 빈은 서비스와 같게 만들어진다(웹 없는 컨텍스트로 띄우면 보안·MVC 설정이 같은 방식으로 뜨는지 확인할 수 없어 택하지 않았다) |
+  | HTTP 포트 | `PriceLoadRunOnceEnvironment`(`spring.factories`)가 `server.port`·`management.server.port`를 `-1`로 둔다(설정 파일·환경 변수보다 앞). Boot는 수신 포트를 열어 두지 않는다(Tomcat Connector 객체의 수명 주기 상태는 `STARTED`로 보일 수 있으나 `getPort()`가 -1이며 소켓은 바인딩되지 않는다). 웹 컨텍스트와 빈은 서비스와 같게 만들어진다(웹 없는 컨텍스트로 띄우면 보안·MVC 설정이 같은 방식으로 뜨는지 확인할 수 없어 택하지 않았다) |
   | `@Scheduled` 정리 작업(세션·프로필 이미지·게시글 이미지·알림 보관) | `@EnableScheduling`을 `PostImageConfig`에서 `SchedulingConfig`로 옮기고 `@ConditionalOnServiceInstance`를 붙였다. 서비스에서는 이전과 같고, 이 모드에서는 스케줄 후처리기가 없어 어떤 `@Scheduled`도 실행되지 않는다(스케줄러 빈은 만들어지지만 호출되지 않는다) |
   | SSE 알림 스트림 | `NotificationStreams`와 `NotificationStreamController`에 `@ConditionalOnServiceInstance`. 두 빈이 없다 |
   | DB 마이그레이션(Flyway) | **검증만**(`Flyway.validate()`). 끄는 대신 검증을 택한 이유: 서비스 `app`이 스키마를 관리하므로 이 프로세스가 바꾸면 안 되고, 검증하면 서비스 `app`보다 이미지가 앞서거나 뒤처져 적용되지 않은 마이그레이션이 있거나 이력의 체크섬이 다를 때 DB에 쓰기 전에 기동이 실패한다. JPA `ddl-auto=validate`도 그대로다 |
 
-- **남는 것**: 비밀번호 재설정 메일 실행기(`PasswordResetDispatcher`)의 유휴 스레드 풀, Redis 연결(지연 생성), Hibernate·Hikari 풀 등 평소 앱과 같은 인프라 빈은 만들어진다. 요청이나 도메인 이벤트가 없어 일을 하지 않는다. 알림 발행은 도메인 서비스 호출이 있어야 일어나며 적재 경로에는 없다. 새로 추가되는 `@Scheduled`는 `@EnableScheduling`이 없어 자동으로 막히지만 `@Scheduled`가 아닌 새 백그라운드 일(`SmartLifecycle`·자체 스레드)은 `@ConditionalOnServiceInstance`를 직접 붙여야 한다.
+- **남는 것**: 비밀번호 재설정 메일 실행기(`PasswordResetDispatcher`)의 유휴 스레드 풀, Redis 연결(**지연 생성이라 Redis 장애는 기동 실패(1)로 드러나지 않을 수 있다**. 적재 경로가 Redis를 쓰지 않으면 Redis가 죽어 있어도 0으로 끝날 수 있다), Hibernate·Hikari 풀 등 평소 앱과 같은 인프라 빈은 만들어진다. 요청이나 도메인 이벤트가 없어 일을 하지 않는다. 알림 발행은 도메인 서비스 호출이 있어야 일어나며 적재 경로에는 없다. 새로 추가되는 `@Scheduled`는 `@EnableScheduling`이 없어 자동으로 막히지만 `@Scheduled`가 아닌 새 백그라운드 일(`SmartLifecycle`·자체 스레드)은 `@ConditionalOnServiceInstance`를 직접 붙여야 한다.
 
 ### 9.2 종료 코드
 
 | 종료 코드 | 뜻 | `result.json` | 비고 |
 |---|---|---|---|
 | `0` | 성공 | `outcome=SUCCEEDED` | 같은 입력 재실행도 0(`unchanged`만 늘고 행은 바뀌지 않음) |
-| `1` | 기동 실패·게이트 거부 | 없음 | 5.1 조건 위반, `exit-after-load=true`인데 `enabled`가 아님, 설정 오류, DB·Redis 접속 실패, Flyway 검증 실패(적용되지 않은 마이그레이션·체크섬 불일치), 스키마 검증 실패. DB에 쓰지 않았다 |
+| `1` | 기동 실패·게이트 거부 | 없음 | 5.1 조건 위반, `exit-after-load=true`인데 `enabled`가 아님, 설정 오류, DB 접속 실패(Redis는 지연 생성이라 해당 안 될 수 있다, 9.1), Flyway 검증 실패(적용되지 않은 마이그레이션·체크섬 불일치), 스키마 검증 실패. DB에 쓰지 않았다 |
 | `2` | 입력 거부 | `outcome=REJECTED`, `errorCode` | 빈 표본(`EMPTY_SNAPSHOT`), 값이 다른 재입력(`UNAPPROVED_ACTUAL_CHANGE`), 형식·체크섬 오류 등. 입력 전체가 롤백됐다. runner 단계 거부(`SNAPSHOT_DIR_NOT_SET`·`NOTHING_TO_LOAD`·`PREDICTIONS_NOT_ALLOWED_IN_PRODUCTION`)는 `started.json` 없이 2다 |
 | `3` | 실행 실패 | `outcome=FAILED`, `errorCode=DB_ERROR`·`UNEXPECTED_ERROR` | DB 오류, 예상 못 한 오류. 커밋 여부가 불확실하면 `started.json`만 남을 수 있다 |
 
 `REPORT_UNWRITABLE`(기록 폴더에 못 씀)은 종료 코드 2이며 DB에 손대지 않았고 `result.json`도 없다. 컨테이너가 OOM으로 죽으면 Docker의 종료 코드(137 등)가 나오며 `started.json`만 남을 수 있다 — 0이 아니면 모두 실패로 본다.
+
+**힙 부족과 호출자 판정:** 이미지 `JAVA_OPTS`에 `-XX:+ExitOnOutOfMemoryError`가 있다(`Dockerfile`). 힙이 모자라면 JVM이 `OutOfMemoryError`로 종료해 종료 코드가 3일 수 있고, 이때는 `result.json` 없이 `started.json`만 남는다(컨테이너 메모리 한도 초과는 OOM killer로 137). 그래서 호출자는 종료 코드만 보지 않고 **`result.json`의 존재와 `outcome`을 함께 확인**해야 한다(코드 0이어도 `outcome=SUCCEEDED`인 `result.json`이 이번 실행의 것인지 확인).
 
 ### 9.3 환경 변수
 
@@ -375,11 +377,13 @@ export PRICE_LOAD_REPORT_HOST_DIR=/srv/agrihungry-price-load/reports
 export PRICE_LOAD_CALC_RULE_VERSION=REGION_MEDIAN_V1
 export PRICE_LOAD_PRODUCTION_APPROVAL=<승인 날짜나 식별자>
 bash dc.sh -f compose.price-load-once.yaml config --quiet    # --quiet 없이 쓰지 않는다(비밀 출력)
-bash dc.sh -f compose.price-load-once.yaml run --rm price-load; echo "exit=$?"
+bash dc.sh -f compose.price-load-once.yaml run --rm --no-deps price-load; echo "exit=$?"
 unset PRICE_LOAD_SNAPSHOT_HOST_DIR PRICE_LOAD_REPORT_HOST_DIR PRICE_LOAD_CALC_RULE_VERSION PRICE_LOAD_PRODUCTION_APPROVAL
 ```
 
 - `run --rm`은 컨테이너의 종료 코드를 그대로 돌려주고 컨테이너를 지운다. `up`을 쓰지 않는다. `app`은 다시 만들어지지 않으므로 되돌릴 설정이 없다.
+- `--no-deps`를 반드시 붙인다. `price-load`에는 `depends_on`을 두지 않았다(`run`은 의존 서비스를 설정이 바뀐 경우 다시 만들어 서비스 중인 MySQL·Redis를 재시작할 수 있어서). 대신 MySQL·Redis가 떠 있지 않으면 DB 접속 실패로 종료 코드 1(적재 없음)이 된다.
+- **동시 실행을 막는 장치가 없다.** 이미 실행 중인 `price-load`나 같은 기록 폴더를 쓰는 다른 적재가 있는지 호출자가 확인하고 겹쳐 실행하지 않는다.
 - 이 절차는 `app`이 이미 이 커밋의 이미지로 떠서 스키마를 마이그레이션한 뒤에 한다(Flyway 검증, 9.1).
 - 결과는 종료 코드와 기록 폴더의 `*.result.json`으로 판정한다(9.5).
 
