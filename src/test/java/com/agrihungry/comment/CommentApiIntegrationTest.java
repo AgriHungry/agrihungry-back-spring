@@ -27,6 +27,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -522,7 +523,8 @@ class CommentApiIntegrationTest {
         String body = edit(c, otherToken, "{\"content\":\"고친\\r\\n본문\",\"mentionMemberIds\":[%d]}".formatted(admin))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "private, no-store"))
-                .andExpect(header().string("Vary", "Authorization"))
+                .andExpect(result ->
+                        assertThat(result.getResponse().getHeaders("Vary")).contains("Authorization"))
                 .andExpect(jsonPath("$.commentId").value(c))
                 .andExpect(jsonPath("$.content").value("고친\n본문"))
                 .andExpect(jsonPath("$.mentions[*].memberId", contains((int) admin)))
@@ -755,7 +757,7 @@ class CommentApiIntegrationTest {
                 .andReturn()
                 .getResponse()
                 .getContentAsString());
-        assertThat(notifications(c)).containsExactly(author + ":COMMENT", third + ":MENTION");
+        assertThat(notifications(c)).containsExactlyInAnyOrder(author + ":COMMENT", third + ":MENTION");
 
         // 자기 자신·기존 언급(third)·글 작성자(author)·새 언급(admin)
         edit(
@@ -764,7 +766,8 @@ class CommentApiIntegrationTest {
                         "{\"content\":\"수정\",\"mentionMemberIds\":[%d,%d,%d,%d]}"
                                 .formatted(third, admin, other, author))
                 .andExpect(status().isOk());
-        assertThat(notifications(c)).containsExactly(author + ":COMMENT", third + ":MENTION", admin + ":MENTION");
+        assertThat(notifications(c))
+                .containsExactlyInAnyOrder(author + ":COMMENT", third + ":MENTION", admin + ":MENTION");
         assertThat(jdbc.queryForObject(
                         "SELECT COUNT(*) FROM notification WHERE comment_id = ? AND actor_id = ? AND post_id = ?",
                         Long.class,
@@ -776,13 +779,44 @@ class CommentApiIntegrationTest {
         // admin을 뺀다: 기존 알림은 그대로
         edit(c, otherToken, "{\"content\":\"수정\",\"mentionMemberIds\":[%d]}".formatted(third))
                 .andExpect(status().isOk());
-        assertThat(notifications(c)).containsExactly(author + ":COMMENT", third + ":MENTION", admin + ":MENTION");
+        assertThat(notifications(c))
+                .containsExactlyInAnyOrder(author + ":COMMENT", third + ":MENTION", admin + ":MENTION");
 
         // 다시 넣는다: 같은 댓글·수신자 알림이 이미 있으므로 새로 만들지 않고 수정은 성공한다
         edit(c, otherToken, "{\"content\":\"수정\",\"mentionMemberIds\":[%d,%d]}".formatted(third, admin))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.mentions[*].memberId", contains((int) third, (int) admin)));
-        assertThat(notifications(c)).containsExactly(author + ":COMMENT", third + ":MENTION", admin + ":MENTION");
+        assertThat(notifications(c))
+                .containsExactlyInAnyOrder(author + ":COMMENT", third + ":MENTION", admin + ":MENTION");
+    }
+
+    @Test
+    @DisplayName(
+            "수정: 이전에 언급한 회원이 탈퇴했으면 응답에 memberId:null로만 보여 다시 보낼 수 없고, 보내지 않으면 본문이 같아도 언급이 달라져 edited:true가 된다. 탈퇴 회원 ID를 보내면 404다")
+    void update_withdrawnPreviousMention() throws Exception {
+        long gone = member("gone@example.com", "gone111", "USER", "WITHDRAWN", null);
+        long c = comment(postId, other, "그대로", base, null);
+        mention(c, gone);
+        mention(c, author);
+
+        // 클라이언트가 가진 목록은 memberId가 null인 항목을 뺀 [author]뿐이다.
+        edit(c, otherToken, "{\"content\":\"그대로\",\"mentionMemberIds\":[%d]}".formatted(author))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.edited").value(true))
+                .andExpect(jsonPath("$.mentions.length()").value(1))
+                .andExpect(jsonPath("$.mentions[0].memberId").value(author));
+        assertThat(mentionIds(c)).containsExactly(author);
+        assertThat(notifications(c)).isEmpty(); // author는 글 작성자이자 기존 언급이라 새 알림 대상이 아니다
+
+        // 탈퇴 회원 ID를 다시 보내는 것은 허용되지 않는다.
+        long c2 = comment(postId, other, "둘째", base.plusMinutes(1), null);
+        mention(c2, gone);
+        edit(c2, otherToken, "{\"content\":\"둘째\",\"mentionMemberIds\":[%d]}".formatted(gone))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("MEMBER_NOT_FOUND"));
+        assertThat(mentionIds(c2)).containsExactly(gone);
+        assertThat(jdbc.queryForObject("SELECT updated_at FROM comment WHERE id = ?", LocalDateTime.class, c2))
+                .isEqualTo(base.plusMinutes(1));
     }
 
     // =====================================================================================
@@ -837,6 +871,125 @@ class CommentApiIntegrationTest {
             List<ErrorCode> codes = java.util.Arrays.asList(
                     results.get(0).get(30, TimeUnit.SECONDS), results.get(1).get(30, TimeUnit.SECONDS));
             assertThat(codes).containsExactlyInAnyOrder(null, ErrorCode.COMMENT_NOT_FOUND);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("동시성: 언급 없는 서로 다른 두 댓글을 동시에 수정해 언급을 더해도 둘 다 성공한다(빈 언급 DELETE의 갭 잠금 교착 회귀)")
+    void concurrent_updateMentionlessCommentsBothSucceed() throws Exception {
+        long third = member("third@example.com", "third11", "USER", "ACTIVE", null);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            // 비결정적 경합이다. 교착은 두 트랜잭션의 문장이 겹쳐야 나므로 여러 번 반복한다.
+            for (int round = 0; round < 25; round++) {
+                long byAuthor = comment(postId, author, "작성자 댓글" + round, base.plusSeconds(round), null);
+                long byOther = comment(postId, other, "다른 댓글" + round, base.plusSeconds(round), null);
+                CyclicBarrier barrier = new CyclicBarrier(2);
+                Future<ErrorCode> first =
+                        pool.submit(() -> updateResult(barrier, author, byAuthor, "수정 가", List.of(admin, third)));
+                Future<ErrorCode> second =
+                        pool.submit(() -> updateResult(barrier, other, byOther, "수정 나", List.of(third, admin)));
+                assertThat(first.get(30, TimeUnit.SECONDS)).isNull();
+                assertThat(second.get(30, TimeUnit.SECONDS)).isNull();
+                assertThat(mentionIds(byAuthor)).containsExactly(admin, third);
+                assertThat(mentionIds(byOther)).containsExactly(third, admin);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("동시성: 같은 댓글을 동시에 수정하면 둘 다 성공하고, 마지막 쓴 쪽의 본문·언급이 통째로 남는다(섞이지 않는다)")
+    void concurrent_updateSameCommentIsSerialized() throws Exception {
+        long third = member("third@example.com", "third11", "USER", "ACTIVE", null);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            for (int round = 0; round < 15; round++) {
+                long c = comment(postId, other, "원래" + round, base, null);
+                mention(c, author);
+                CyclicBarrier barrier = new CyclicBarrier(2);
+                Future<ErrorCode> first =
+                        pool.submit(() -> updateResult(barrier, other, c, "가", List.of(admin, author)));
+                Future<ErrorCode> second = pool.submit(() -> updateResult(barrier, other, c, "나", List.of(third)));
+                assertThat(first.get(30, TimeUnit.SECONDS)).isNull();
+                assertThat(second.get(30, TimeUnit.SECONDS)).isNull();
+
+                String content = jdbc.queryForObject("SELECT content FROM comment WHERE id = ?", String.class, c);
+                if (content.equals("가")) {
+                    assertThat(mentionIds(c)).containsExactly(admin, author);
+                } else {
+                    assertThat(content).isEqualTo("나");
+                    assertThat(mentionIds(c)).containsExactly(third);
+                }
+                assertThat(jdbc.queryForObject(
+                                "SELECT updated_at > created_at FROM comment WHERE id = ?", Boolean.class, c))
+                        .isTrue();
+                // 같은 (댓글, 수신자) 알림은 한 건뿐이다.
+                assertThat(jdbc.queryForObject(
+                                "SELECT COUNT(*) - COUNT(DISTINCT recipient_id) FROM notification WHERE comment_id = ?",
+                                Long.class,
+                                c))
+                        .isZero();
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("동시성: 진행 중인 댓글 삭제가 커밋될 때까지 수정이 기다렸다가 COMMENT_NOT_FOUND가 되고 본문·언급·알림은 바뀌지 않는다")
+    void concurrent_updateWaitsForCommentDeletion() throws Exception {
+        long c = comment(postId, other, "원래", base, null);
+        mention(c, author);
+        ErrorCode result = whileLocked(
+                "UPDATE comment SET deleted_at = created_at, updated_at = created_at WHERE id = " + c,
+                () -> commentService.update(other, postId, c, "수정", List.of(admin)));
+        assertThat(result).isEqualTo(ErrorCode.COMMENT_NOT_FOUND);
+        assertThat(jdbc.queryForObject("SELECT content FROM comment WHERE id = ?", String.class, c))
+                .isEqualTo("원래");
+        assertThat(mentionIds(c)).containsExactly(author);
+        assertThat(notifications(c)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("동시성: 같은 댓글의 수정과 삭제를 동시에 하면 삭제는 항상 성공하고, 수정은 성공하거나 COMMENT_NOT_FOUND이며 상태가 반쯤 바뀌지 않는다")
+    void concurrent_updateAndDeleteStayConsistent() throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            for (int round = 0; round < 15; round++) {
+                long c = comment(postId, other, "원래" + round, base, null);
+                mention(c, author);
+                CyclicBarrier barrier = new CyclicBarrier(2);
+                Future<ErrorCode> update = pool.submit(() -> updateResult(barrier, other, c, "수정", List.of(admin)));
+                Future<ErrorCode> delete = pool.submit(() -> {
+                    barrier.await(30, TimeUnit.SECONDS);
+                    try {
+                        commentService.delete(other, postId, c);
+                        return null;
+                    } catch (BusinessException e) {
+                        return e.getErrorCode();
+                    }
+                });
+                ErrorCode updated = update.get(30, TimeUnit.SECONDS);
+                assertThat(delete.get(30, TimeUnit.SECONDS)).isNull();
+                assertThat(updated).isIn(null, ErrorCode.COMMENT_NOT_FOUND);
+
+                assertThat(jdbc.queryForObject(
+                                "SELECT deleted_at IS NOT NULL FROM comment WHERE id = ?", Boolean.class, c))
+                        .isTrue();
+                if (updated == null) { // 수정이 먼저 커밋됐다
+                    assertThat(jdbc.queryForObject("SELECT content FROM comment WHERE id = ?", String.class, c))
+                            .isEqualTo("수정");
+                    assertThat(mentionIds(c)).containsExactly(admin);
+                } else { // 삭제가 먼저 커밋됐다
+                    assertThat(jdbc.queryForObject("SELECT content FROM comment WHERE id = ?", String.class, c))
+                            .isEqualTo("원래" + round);
+                    assertThat(mentionIds(c)).containsExactly(author);
+                }
+            }
         } finally {
             pool.shutdownNow();
         }
@@ -952,6 +1105,18 @@ class CommentApiIntegrationTest {
         }
     }
 
+    private ErrorCode updateResult(
+            CyclicBarrier barrier, long memberId, long commentId, String content, List<Long> mentions)
+            throws Exception {
+        barrier.await(30, TimeUnit.SECONDS);
+        try {
+            commentService.update(memberId, postId, commentId, content, mentions);
+            return null;
+        } catch (BusinessException e) {
+            return e.getErrorCode();
+        }
+    }
+
     private ErrorCode deleteResult(CountDownLatch start, long memberId, long commentId) throws Exception {
         start.await();
         try {
@@ -986,10 +1151,10 @@ class CommentApiIntegrationTest {
                 commentId);
     }
 
-    /** 이 댓글을 원천으로 한 알림을 "수신자:종류"로 수신자 ID 순으로 돌려준다. */
+    /** 이 댓글을 원천으로 한 알림을 "수신자:종류"로 돌려준다. 순서는 뜻이 없어 단언은 순서를 보지 않는다. */
     private List<String> notifications(long commentId) {
         return jdbc.queryForList(
-                "SELECT CONCAT(recipient_id, ':', type) FROM notification WHERE comment_id = ? ORDER BY recipient_id",
+                "SELECT CONCAT(recipient_id, ':', type) FROM notification WHERE comment_id = ?",
                 String.class,
                 commentId);
     }

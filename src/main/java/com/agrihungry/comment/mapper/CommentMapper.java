@@ -125,8 +125,11 @@ public interface CommentMapper {
     /** R-4. 현재 언급 회원 ID를 저장 순서({@code comment_mention.id})대로 읽는다. 댓글 행을 잠근 뒤에 부른다. */
     List<Long> selectMentionedMemberIds(@Param("commentId") long commentId);
 
-    /** R-4. 언급을 통째로 바꾸기 전에 지운다. 호출자가 {@link #insertMentions}로 요청 순서대로 다시 넣는다. */
-    void deleteMentions(@Param("commentId") long commentId);
+    /**
+     * R-4. 언급 한 행을 (comment_id, mentioned_member_id) 유일 키로 지운다. 존재하는 행에만 부른다(없는 키를 지우면 갭 잠금이 걸린다). 댓글의 언급을 조건 하나로 한꺼번에 지우는 SQL은
+     * 두지 않는다.
+     */
+    void deleteMention(@Param("commentId") long commentId, @Param("memberId") long memberId);
 
     /** 행·본문·언급 행은 그대로 두고 삭제 시각만 채운다. */
     void softDelete(@Param("commentId") long commentId, @Param("deletedAt") LocalDateTime deletedAt);

@@ -89,8 +89,8 @@
         SELECT mentioned_member_id FROM comment_mention WHERE comment_id = #{commentId} ORDER BY id
     </select>
 
-    <delete id="deleteMentions">
-        DELETE FROM comment_mention WHERE comment_id = #{commentId}
+    <delete id="deleteMention">
+        DELETE FROM comment_mention WHERE comment_id = #{commentId} AND mentioned_member_id = #{memberId}
     </delete>
 
     <select id="selectLivePost" resultType="java.lang.Long">

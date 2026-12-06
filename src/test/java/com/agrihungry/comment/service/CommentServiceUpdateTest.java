@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -63,7 +64,8 @@ class CommentServiceUpdateTest {
         service(CREATED.plusDays(1)).update(7L, 3L, 5L, "본문", List.of(8L, 9L));
 
         verify(comments, never()).updateContent(anyLong(), any(), any());
-        verify(comments, never()).deleteMentions(anyLong());
+        verify(comments, never()).deleteMention(anyLong(), anyLong());
+        verify(comments, never()).insertMentions(anyLong(), any(), any());
         verify(notifications, never()).commentEdited(anyLong(), anyLong(), anyLong(), any(), any());
     }
 
@@ -83,7 +85,8 @@ class CommentServiceUpdateTest {
         order.verify(comments).lockActiveMembers(List.of(9L, 10L));
         LocalDateTime edited = CREATED.plus(1, ChronoUnit.MICROS);
         verify(comments).updateContent(5L, "바뀜", edited);
-        verify(comments).deleteMentions(5L);
+        verify(comments).deleteMention(5L, 8L);
+        verify(comments).deleteMention(5L, 9L);
         verify(comments).insertMentions(5L, List.of(9L, 10L), edited);
         verify(notifications).commentEdited(7L, 3L, 5L, List.of(10L), edited);
     }
@@ -99,5 +102,43 @@ class CommentServiceUpdateTest {
                         e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.AUTH_FORBIDDEN));
         verify(comments, never()).lockActiveMembers(any());
         verify(comments, never()).updateContent(anyLong(), any(), any());
+    }
+
+    @Test
+    @DisplayName("언급 반영은 앞쪽이 같은 만큼 남기고 뒤쪽만 유일 키로 지운 뒤 나머지를 이어 넣는다(요청 순서 유지)")
+    void mentionsKeepCommonPrefix() {
+        stub("USER", 7L, CREATED);
+        when(comments.lockActiveMembers(List.of(8L, 10L, 11L))).thenReturn(List.of(8L, 10L, 11L));
+
+        service(CREATED.plusDays(1)).update(7L, 3L, 5L, "본문", List.of(8L, 10L, 11L));
+
+        verify(comments).deleteMention(5L, 9L);
+        verify(comments, never()).deleteMention(5L, 8L);
+        verify(comments).insertMentions(eq(5L), eq(List.of(10L, 11L)), any());
+    }
+
+    @Test
+    @DisplayName("이전 언급이 없으면 삭제를 부르지 않는다(갭 잠금 교착 방지)")
+    void noPreviousMentionsNeverDeletes() {
+        stub("USER", 7L, CREATED);
+        when(comments.selectMentionedMemberIds(5L)).thenReturn(List.of());
+        when(comments.lockActiveMembers(List.of(9L))).thenReturn(List.of(9L));
+
+        service(CREATED.plusDays(1)).update(7L, 3L, 5L, "본문", List.of(9L));
+
+        verify(comments, never()).deleteMention(anyLong(), anyLong());
+        verify(comments).insertMentions(eq(5L), eq(List.of(9L)), any());
+    }
+
+    @Test
+    @DisplayName("언급을 모두 빼면 이전 행만 유일 키로 지우고 삽입은 없다")
+    void clearingMentionsOnlyDeletesExistingRows() {
+        stub("USER", 7L, CREATED);
+
+        service(CREATED.plusDays(1)).update(7L, 3L, 5L, "본문", List.of());
+
+        verify(comments).deleteMention(5L, 8L);
+        verify(comments).deleteMention(5L, 9L);
+        verify(comments, never()).insertMentions(anyLong(), any(), any());
     }
 }

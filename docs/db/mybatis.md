@@ -201,7 +201,7 @@ MyBatis, JPA, JdbcTemplate은 **같은 `DataSource`와 같은 `JpaTransactionMan
 | 호출 경로 | 매퍼 호출 시점의 트랜잭션 |
 | --- | --- |
 | `FollowService.follow` → `NotificationWriter.followed` | 실제 트랜잭션(`DeadlockRetryTransaction`), 작성기는 `MANDATORY` |
-| `PostCommandService.create`·`CommentService.create` → `NotificationWriter` | 실제 트랜잭션(`@Transactional`), `MANDATORY` |
+| `PostCommandService.create`·`CommentService.create`·`CommentService.update`(R-4, `commentEdited`) → `NotificationWriter` | 실제 트랜잭션(`@Transactional`), `MANDATORY` |
 | `NotificationService.list`·`unreadCount`·`markRead` | 실제 트랜잭션 |
 | `NotificationService.markAllRead`(N-4) | 트랜잭션·동기화 모두 없음(자동 커밋). 호출자는 컨트롤러뿐 |
 | `NotificationRetentionScheduler` → `NotificationRetention` | 트랜잭션·동기화 모두 없음(문장마다 자동 커밋) |
