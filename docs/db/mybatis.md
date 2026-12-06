@@ -191,7 +191,7 @@ MyBatis, JPA, JdbcTemplate은 **같은 `DataSource`와 같은 `JpaTransactionMan
 | 동기화만 켜진 범위 | 안에서 부르는 매퍼 | 결과 |
 | --- | --- | --- |
 | `MemberWithdrawalService.withdraw`(둘) → `WithdrawnSessionCleanup.purgeNow` → `ProfileImageCleanup.deleteNow` | 두 정리 대기열 매퍼 | 가져가기 밖의 호출(활성·참조 확인, 항목 삭제·임대 해제·실패 기록)을 짧은 트랜잭션으로 감쌌다. 탈퇴 본문은 `DeadlockRetryTransaction` 안이다 |
-| `SocialSignupService.signUp`(둘) | 없음(JPA 저장소와 Redis) | 해당 없음 |
+| `SocialSignupService.signUp`(둘) | 없음(JPA 저장소와 Redis) | 매퍼는 없지만 **JPA 저장소만 써도 같은 문제가 난다**(2026-12-06 실측: `@Query` 저장소 조회가 EntityManager 커넥션을 범위 끝까지 쥐고, Hibernate `DELAYED_ACQUISITION_AND_HOLD`, 쓰기 트랜잭션에서 2개). 트랜잭션 밖 조회 3개를 짧은 `TransactionTemplate` 트랜잭션으로 감싸 1개가 됐다. `SocialSignupConnectionIntegrationTest` |
 
 그 밖의 매퍼 호출은 실제 트랜잭션 안이거나, 트랜잭션·동기화가 모두 없는 경로(비밀번호 확인, 이미지 읽기·전달, 정리 스케줄러 등)다. `SUPPORTS`·`NOT_SUPPORTED`와
 직접 등록한 동기화는 없고, `AFTER_COMMIT` 리스너(`NotificationStreams`)는 매퍼를 부르지 않는다.
