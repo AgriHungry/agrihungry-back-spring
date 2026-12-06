@@ -24,6 +24,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 소셜 최초 가입(A-9, W11)의 내부 서비스. 계정에 들어갈 제공자·subject·이메일은 요청이 아니라 가입 증명에서만 온다. HTTP 진입점은
@@ -50,6 +51,7 @@ public class SocialSignupService {
     private final MemberSignupConsentRepository consents;
     private final SignupConsentProperties consentProperties;
     private final DeadlockRetryTransaction tx;
+    private final TransactionTemplate reads;
     private final Clock clock;
 
     /**
@@ -89,15 +91,20 @@ public class SocialSignupService {
             throw new BusinessException(ErrorCode.TERMS_REQUIRED);
         }
         String documentVersion = consentProperties.verify(agreements.documentVersion());
-        // 증명 발급 뒤에 같은 식별자나 이메일로 가입이 끝났을 수 있다.
-        if (members.findByActiveSocialIdentity(pending.provider().name(), pending.subject())
-                .isPresent()) {
+        // 증명 발급 뒤에 같은 식별자나 이메일로 가입이 끝났을 수 있다. 트랜잭션 없이 동기화만 켜진 범위에서 저장소를 부르면 EntityManager의 커넥션이 범위가 끝날 때까지
+        // 풀로 돌아가지 않아 쓰기 트랜잭션이 두 번째를 잡는다(docs/db/mybatis.md 9.1). 짧은 트랜잭션으로 감싸 반환한다. Redis 호출은 넣지 않는다.
+        Existing existing = reads.execute(status -> new Existing(
+                members.findByActiveSocialIdentity(pending.provider().name(), pending.subject())
+                        .isPresent(),
+                members.countActiveByEmail(pending.email()) > 0,
+                members.countActiveByNickname(nickname) > 0));
+        if (existing.identity()) {
             throw invalidProof();
         }
-        if (members.countActiveByEmail(pending.email()) > 0) {
+        if (existing.email()) {
             throw new BusinessException(ErrorCode.SOCIAL_EMAIL_CONFLICT);
         }
-        if (members.countActiveByNickname(nickname) > 0) {
+        if (existing.nickname()) {
             throw new BusinessException(ErrorCode.NICKNAME_DUPLICATED);
         }
 
@@ -139,6 +146,9 @@ public class SocialSignupService {
             default -> e;
         };
     }
+
+    /** 사전 검사 결과. 조회 3개를 한 짧은 트랜잭션에서 읽고 판단은 트랜잭션 밖에서 한다. */
+    private record Existing(boolean identity, boolean email, boolean nickname) {}
 
     private static BusinessException invalidProof() {
         return new BusinessException(ErrorCode.SIGNUP_TOKEN_INVALID);
