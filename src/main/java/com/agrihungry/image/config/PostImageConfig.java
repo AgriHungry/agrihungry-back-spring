@@ -12,7 +12,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
-import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
  * 비공개 게시글 이미지 저장소 선택({@code app.post-image.storage}). 기본 {@code none}. {@code local}은 local 프로필 전용이다. {@code r2}가 프로필
@@ -21,7 +20,6 @@ import org.springframework.scheduling.annotation.EnableScheduling;
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(PostImageProperties.class)
-@EnableScheduling
 public class PostImageConfig {
 
     @Bean

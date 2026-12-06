@@ -1,9 +1,10 @@
-# SCRUM-72 BE: ML 배치 산출물의 적재 경로(검증용 + 운영 일회성 실측)
+# SCRUM-72 BE: ML 배치 산출물의 적재 경로(검증용 + 운영 실측 적재)
 
 - 확인일: 2026-12-04
 - 범위: ML 오프라인 배치 산출물(실측 고정 표본, 예측 산출물)을 BE 가격 스키마에 쓰는 **검증용** 경로(`com.agrihungry.price.load`)와 그 테스트.
 - 서비스 적재(지속 수집)가 아니다. 운영 DB 적재, 실제 ML 산출물·KAMIS 자료로의 적재 실행, 운영 설정 반영은 하지 않았다.
 - 2026-12-05 추가: `prod`에서 **실측만 한 번** 적재할 수 있는 좁은 경로와 제공 목록 적재 범위(5.1·5.2·8장). 사용자(고경민)가 같은 날 이 경로를 승인했다. 아래 1~4·6.1~6.3장은 2026-12-04 기록이다.
+- 2026-12-06 추가(SCRUM-80): 서비스를 끄지 않고 **적재만 하고 스스로 끝나는** 실행 방식 `app.price.load.exit-after-load=true`와 일회성 컨테이너 `compose.price-load-once.yaml`(9장, 권장). 게이트 조건·적재 규칙은 바뀌지 않았다. 예약 실행·수집·알림은 이 문서의 범위가 아니다.
 - 새 마이그레이션 없음. 공개 HTTP 경로 없음. 합성 데이터만 사용했다.
 
 ## 1. 따른 계약
@@ -130,10 +131,10 @@ app:
 ```
 
 - 기동할 때 지정한 입력을 한 번 적재한다(실측 → 예측). `actuals`·`predictions`를 생략하면 아무것도 적재하지 않는다.
-- 적재가 실패하면 기동이 실패한다. 성공하면 애플리케이션은 계속 떠 있다.
+- 적재가 실패하면 기동이 실패한다. 성공하면 애플리케이션은 계속 떠 있다. `app.price.load.exit-after-load=true`(9장)이면 적재 뒤 프로세스가 스스로 끝나고 서비스용 일은 하지 않는다. 이 값이 꺼져 있으면(기본) 동작은 이전과 같다.
 - 카탈로그(`price_region`·`price_item`)는 먼저 있어야 한다.
 
-### 5.1 `prod`의 켜기 조건 (실측 일회성 적재)
+### 5.1 `prod`의 켜기 조건 (운영 실측 적재)
 
 `prod` 프로필이 있으면(`prod,test` 등 포함) 아래를 **모두** 만족해야 한다. 하나라도 어기면 기동 실패이며 메시지에 어긴 조건을 적는다(`PriceLoadGate`).
 
@@ -146,6 +147,8 @@ app:
 | `app.price.load.production-approval` | 운영 적재를 승인한 날짜나 식별자. 앞뒤 공백 없는 1~64자, `true`·`false` 제외 | `local`용 설정이 실수로 `prod`에 실려 켜지는 것을 막는다. 적재 기록의 `productionApproval`에 남는다. 값의 진위는 앱이 확인하지 않는다 |
 
 `local`·`test`는 이 값들을 요구하지 않으며 `production-approval`을 읽지 않는다.
+
+**게이트는 적재 횟수를 세지 않는다.** 위 조건이 맞으면 몇 번이든 기동 때마다 적재한다("일회성"은 코드가 강제하는 성질이 아니다). 같은 입력의 재적재는 무변경이고 값이 다른 입력은 `UNAPPROVED_ACTUAL_CHANGE`로 거부되지만(4.2), 반복 실행 자체는 운영 절차(승인 값 지정, `result.json` 확인, 예약 실행의 판정)로 통제한다.
 
 ### 5.2 실측 적재 범위 (`app.price.load.actuals.scope`)
 
@@ -176,7 +179,7 @@ app:
 |---|---|---|---|---|
 | `ActualSnapshotReaderTest` | 없음 | 25 | 통과 | ML 표본 집계, 짝수 중앙값·UNKNOWN 시장, 행·manifest 거부 코드, CSV |
 | `ForecastArtifactTest` | 없음 | 25 | 통과 | ML 산출물 읽기, W5 경계, 다른 모양 거부 |
-| `PriceLoadGateTest` | 없음 | 17 | 통과 | 배포 설정에서 `prod`·`local`·`test` 모두 적재 빈 없음, `prod`에서 켜면 기동 실패, 필수 선언, 일회성 runner |
+| `PriceLoadGateTest` | 없음 | 17 | 통과 | 배포 설정에서 `prod`·`local`·`test` 모두 적재 빈 없음, `prod`에서 켜면 기동 실패, 필수 선언, 지정한 입력만 적재하는 runner |
 | `PriceLoadIntegrationTest` | MySQL·Redis | 11 | 통과 | 아래 |
 
 통합 테스트 11건: 실측 최초 적재와 동일 재실행(전체 행 불변) / I-0~I-3 조회 / 정정 입력 거부(전체 불변, 기록·로그에 가격 없음) / `COLLECTION_FAILED` 갱신 / 카탈로그·단위·비활성·시장명 거부 / 실측 중간 DB 오류 롤백 후 재시도 성공 / 고정 표본 인수 도구의 대표값·API 해시 대조 / 예측 생성·동일 재실행·내용 충돌 / 거부 값 하나로 배치 `FAILED`·이전 정상 배치 유지·새 키 성공 / 결과 INSERT 중 DB 오류로 부분 결과 없음 / 카탈로그·간격 실패와 남은 `RUNNING`·지원하지 않는 산출물.
@@ -190,7 +193,7 @@ DB 오류는 테스트가 임시 CHECK 제약을 걸어 일으켰다. `spotless:
 - 실제 ML 산출물, KAMIS 표본, 운영·공유 DB에서의 실행. 최소 권한 DB 계정으로의 실행.
 - 동시 실행, 대량 입력, 성능.
 
-### 6.4 운영 일회성 적재 경로 (로컬, 2026-12-05, 합성 입력)
+### 6.4 운영 실측 적재 경로 (로컬, 2026-12-05, 합성 입력)
 
 | 실행 | 결과 |
 |---|---|
@@ -234,15 +237,17 @@ DB 오류는 테스트가 임시 CHECK 제약을 걸어 일으켰다. `spotless:
 | 예측이 전혀 없는 실행, 예측 구간(하한·상한) | 거부 |
 | 동시 적재 | 유일 키 외의 설계 없음. 겹치면 한쪽이 `DB_ERROR`·`BATCH_KEY_IN_USE`로 실패할 수 있으며 검증하지 않음 |
 | T2 커밋 결과가 불명확한 오류 | 기록은 실패인데 배치는 `SUCCEEDED`일 수 있음. 기록의 `batchStatus`(DB 재조회)를 확인 |
-| 운영 적재 | `prod`는 5.1 조건의 실측 일회성 적재만(8장). 예측 적재·지속 수집·정정은 불가. **실행한 적 없음** |
+| 운영 적재 | `prod`는 5.1 조건의 실측 적재만(8·9장). 예측 적재·지속 수집·정정은 불가. 같은 입력의 반복 적재는 막지 않는다(5.1). **실행한 적 없음** |
 
-## 8. 운영(`prod`) 일회성 실측 적재 절차
+## 8. 운영(`prod`) 실측 적재 절차 — app 재생성 방식(권장하지 않음)
+
+> **서비스 `app`을 다시 만드는 이 방식은 적재하는 동안 API가 내려간다.** 서비스를 끄지 않는 9장의 일회성 컨테이너 방식을 권장한다. 이 장은 `compose.price-load.yaml`을 쓰는 방식의 기록이며 파일은 지우지 않았다.
 
 **아직 어떤 서버에서도 실행하지 않았다.** 아래 명령은 `docker compose config`의 정적 해석만 확인했고(가짜 값), 운영 호스트의 백업·마운트 권한·적재는 미검증이다. 운영 호스트의 `deploy/`에서 담당자가 실행한다.
 
 ### 8.1 시작 전에 알아야 할 것
 
-- 적재는 **서비스 중인 app 컨테이너가 기동하면서** 한다. 실패하면 기동이 실패하고, 이 계층은 app의 `restart`를 `"no"`로 두므로 **app이 멈춘 채로 있다.** 다시 시도하지 않으며 설정을 되돌릴 때(8.3-5)까지 **API 전체가 내려가 있다.** 같은 이미지·표본·규칙 버전으로 격리 환경에서 먼저 확인하고 점검 시간에 한다.
+- 적재는 **서비스 중인 app 컨테이너가 기동하면서** 한다(그래서 성공해도 프로세스가 계속 떠 있고 끝났는지는 기록 파일로만 안다). 실패하면 기동이 실패하고, 이 계층은 app의 `restart`를 `"no"`로 두므로 **app이 멈춘 채로 있다.** 다시 시도하지 않으며 설정을 되돌릴 때(8.3-5)까지 **API 전체가 내려가 있다.** 같은 이미지·표본·규칙 버전으로 격리 환경에서 먼저 확인하고 점검 시간에 한다.
 - 서비스 `calc_rule_version`은 `REGION_MEDIAN_V1`이다(2026-12-05 사용자 결정). 코드 기본값이 아니라 실행 설정(`PRICE_LOAD_CALC_RULE_VERSION`)으로 준다. 여기서 넣은 값이 행에 남고, 같은 날짜를 다른 값으로 다시 적재하면 `UNAPPROVED_ACTUAL_CHANGE`로 거부된다. 승인된 정정 경로가 없어 되돌리는 방법은 DB 복원뿐이다.
 - `collectedAt`은 저장하지 않는다(조회 응답 `null`). KAMIS 이용·재배포·출처 표시 조건은 확인되지 않았다.
 - 적재는 조회 API를 켜지 않는다. 노출은 별도 결정이며 설정은 `docs/price/price-read-api.md` 0장이다.
@@ -322,3 +327,84 @@ DB 오류는 테스트가 임시 CHECK 제약을 걸어 일으켰다. `spotless:
 | 입력·계약 거부, DB 오류 | 실측·시장·연결 **전부 롤백**(Flyway가 적용한 카탈로그는 그대로) | `result.json`의 `REJECTED`·`FAILED`와 오류 코드·위치. 앱 기동 실패(app이 멈춘 채로 있고 API 중단) | 되돌린 뒤 원인 확인. 같은 입력 재시도 가능 |
 | 프로세스 중단(메모리 부족 등) | 커밋 전이면 롤백, 커밋 뒤면 전부 반영 | `started.json`만 남을 수 있음. app은 다시 시작하지 않음(API 중단) | 되돌린 뒤 `price_daily_actual` 건수를 직접 확인. 같은 입력 재실행은 무변경 |
 | 성공했지만 잘못된 자료를 넣음 | 반영됨 | | 정정·삭제 경로 없음. 8.3-2의 백업으로 복원(복원 이후의 다른 쓰기도 함께 사라진다) |
+
+## 9. 적재만 하고 종료하는 실행 (`exit-after-load`, SCRUM-80, 권장)
+
+서비스 `app`은 그대로 두고, **같은 이미지·같은 `prod.env`·같은 게이트·같은 적재 서비스·같은 기록**(`started.json`/`result.json`)으로 한 번 적재한 뒤 스스로 끝나는 별도 컨테이너를 띄운다. 적재가 끝나면 종료 코드로 성공·실패를 알 수 있다. **아직 어떤 서버에서도 실행하지 않았다**(9.6).
+
+### 9.1 켜는 법과 동작
+
+- 설정 `app.price.load.exit-after-load`(환경 변수 `APP_PRICE_LOAD_EXITAFTERLOAD`). 기본 `false`이며 꺼져 있으면 지금까지의 동작과 같다. `true`는 `app.price.load.enabled=true`와 함께만 허용한다(아니면 기동 실패. 적재 없이 성공으로 끝나는 것을 막는다). 게이트 조건(5.1)은 그대로이며 이 값은 조건을 바꾸지 않는다.
+- 켜면 `actuals`·`predictions`가 둘 다 없을 때 아무것도 안 하고 성공하지 않고 `NOTHING_TO_LOAD`로 거부한다.
+- **서비스 인스턴스 노릇을 하지 않는다.**
+
+  | 서비스용 일 | 막는 방법 |
+  |---|---|
+  | HTTP 포트 | `PriceLoadRunOnceEnvironment`(`spring.factories`)가 `server.port`·`management.server.port`를 `-1`로 둔다(설정 파일·환경 변수보다 앞). Boot는 수신 포트를 열어 두지 않는다(Tomcat Connector 객체의 수명 주기 상태는 `STARTED`로 보일 수 있으나 `getPort()`가 -1이며 소켓은 바인딩되지 않는다). 웹 컨텍스트와 빈은 서비스와 같게 만들어진다(웹 없는 컨텍스트로 띄우면 보안·MVC 설정이 같은 방식으로 뜨는지 확인할 수 없어 택하지 않았다) |
+  | `@Scheduled` 정리 작업(세션·프로필 이미지·게시글 이미지·알림 보관) | `@EnableScheduling`을 `PostImageConfig`에서 `SchedulingConfig`로 옮기고 `@ConditionalOnServiceInstance`를 붙였다. 서비스에서는 이전과 같고, 이 모드에서는 스케줄 후처리기가 없어 어떤 `@Scheduled`도 실행되지 않는다(스케줄러 빈은 만들어지지만 호출되지 않는다) |
+  | SSE 알림 스트림 | `NotificationStreams`와 `NotificationStreamController`에 `@ConditionalOnServiceInstance`. 두 빈이 없다 |
+  | DB 마이그레이션(Flyway) | **검증만**(`Flyway.validate()`). 끄는 대신 검증을 택한 이유: 서비스 `app`이 스키마를 관리하므로 이 프로세스가 바꾸면 안 되고, 검증하면 서비스 `app`보다 이미지가 앞서거나 뒤처져 적용되지 않은 마이그레이션이 있거나 이력의 체크섬이 다를 때 DB에 쓰기 전에 기동이 실패한다. JPA `ddl-auto=validate`도 그대로다 |
+
+- **남는 것**: 비밀번호 재설정 메일 실행기(`PasswordResetDispatcher`)의 유휴 스레드 풀, Redis 연결(**지연 생성이라 Redis 장애는 기동 실패(1)로 드러나지 않을 수 있다**. 적재 경로가 Redis를 쓰지 않으면 Redis가 죽어 있어도 0으로 끝날 수 있다), Hibernate·Hikari 풀 등 평소 앱과 같은 인프라 빈은 만들어진다. 요청이나 도메인 이벤트가 없어 일을 하지 않는다. 알림 발행은 도메인 서비스 호출이 있어야 일어나며 적재 경로에는 없다. 새로 추가되는 `@Scheduled`는 `@EnableScheduling`이 없어 자동으로 막히지만 `@Scheduled`가 아닌 새 백그라운드 일(`SmartLifecycle`·자체 스레드)은 `@ConditionalOnServiceInstance`를 직접 붙여야 한다.
+
+### 9.2 종료 코드
+
+| 종료 코드 | 뜻 | `result.json` | 비고 |
+|---|---|---|---|
+| `0` | 성공 | `outcome=SUCCEEDED` | 같은 입력 재실행도 0(`unchanged`만 늘고 행은 바뀌지 않음) |
+| `1` | 기동 실패·게이트 거부 | 없음 | 5.1 조건 위반, `exit-after-load=true`인데 `enabled`가 아님, 설정 오류, DB 접속 실패(Redis는 지연 생성이라 해당 안 될 수 있다, 9.1), Flyway 검증 실패(적용되지 않은 마이그레이션·체크섬 불일치), 스키마 검증 실패. DB에 쓰지 않았다 |
+| `2` | 입력 거부 | `outcome=REJECTED`, `errorCode` | 빈 표본(`EMPTY_SNAPSHOT`), 값이 다른 재입력(`UNAPPROVED_ACTUAL_CHANGE`), 형식·체크섬 오류 등. 입력 전체가 롤백됐다. runner 단계 거부(`SNAPSHOT_DIR_NOT_SET`·`NOTHING_TO_LOAD`·`PREDICTIONS_NOT_ALLOWED_IN_PRODUCTION`)는 `started.json` 없이 2다 |
+| `3` | 실행 실패 | `outcome=FAILED`, `errorCode=DB_ERROR`·`UNEXPECTED_ERROR` | DB 오류, 예상 못 한 오류. 커밋 여부가 불확실하면 `started.json`만 남을 수 있다 |
+
+`REPORT_UNWRITABLE`(기록 폴더에 못 씀)은 종료 코드 2이며 DB에 손대지 않았고 `result.json`도 없다. 컨테이너가 OOM으로 죽으면 Docker의 종료 코드(137 등)가 나오며 `started.json`만 남을 수 있다 — 0이 아니면 모두 실패로 본다.
+
+**힙 부족과 호출자 판정:** 이미지 `JAVA_OPTS`에 `-XX:+ExitOnOutOfMemoryError`가 있다(`Dockerfile`). 힙이 모자라면 JVM이 `OutOfMemoryError`로 종료해 종료 코드가 3일 수 있고, 이때는 `result.json` 없이 `started.json`만 남는다(컨테이너 메모리 한도 초과는 OOM killer로 137). 그래서 호출자는 종료 코드만 보지 않고 **`result.json`의 존재와 `outcome`을 함께 확인**해야 한다(코드 0이어도 `outcome=SUCCEEDED`인 `result.json`이 이번 실행의 것인지 확인).
+
+### 9.3 환경 변수
+
+`compose.price-load-once.yaml`의 서비스 `price-load`가 컨테이너에 넣는 값(`prod`·DB·Redis·JWT 등 평소 값은 `prod.env` 그대로). 8.2와 같고 `APP_PRICE_LOAD_EXITAFTERLOAD`(파일에 고정, `true`)만 더해진다. `PRICE_LOAD_CALC_RULE_VERSION`·`PRICE_LOAD_PRODUCTION_APPROVAL`·`PRICE_LOAD_SNAPSHOT_HOST_DIR`·`PRICE_LOAD_REPORT_HOST_DIR`은 셸에서 export 하며 하나라도 비면 compose가 거부한다. `prod.env`에는 `APP_PRICE_LOAD_`로 시작하는 키를 두지 않는다. 표본 폴더는 읽기 전용, 기록 폴더는 uid 10001이 쓸 수 있어야 한다(8.3-1과 같다).
+
+컨테이너 설정: `restart: "no"`, 포트 공개 없음, default 네트워크(MySQL·Redis), `mem_limit` 기본 `640m`(`PRICE_LOAD_MEM_LIMIT`로 바꾸되 서버 여유(2026-12-06 실측 약 2.1GB, `app` 768MiB 한도·사용 약 415MiB)를 고려해 1g를 넘기지 않는다). 힙은 한도의 75%(이미지 기본 `JAVA_OPTS`)다. `profiles`가 있어 `up`·`up -d`에 딸려 뜨지 않고 `run`으로만 뜬다.
+
+### 9.4 순서
+
+8.3의 1(표본과 폴더)·2(전환 전 DB 백업)는 같다. 서비스를 내리지 않으므로 점검 시간이 필요 없지만 백업은 같은 이유로 둔다.
+
+```bash
+cd ~/agrihungry-be/deploy
+export PRICE_LOAD_SNAPSHOT_HOST_DIR=/srv/agrihungry-price-load/snapshot
+export PRICE_LOAD_REPORT_HOST_DIR=/srv/agrihungry-price-load/reports
+export PRICE_LOAD_CALC_RULE_VERSION=REGION_MEDIAN_V1
+export PRICE_LOAD_PRODUCTION_APPROVAL=<승인 날짜나 식별자>
+bash dc.sh -f compose.price-load-once.yaml config --quiet    # --quiet 없이 쓰지 않는다(비밀 출력)
+bash dc.sh -f compose.price-load-once.yaml run --rm --no-deps price-load; echo "exit=$?"
+unset PRICE_LOAD_SNAPSHOT_HOST_DIR PRICE_LOAD_REPORT_HOST_DIR PRICE_LOAD_CALC_RULE_VERSION PRICE_LOAD_PRODUCTION_APPROVAL
+```
+
+- `run --rm`은 컨테이너의 종료 코드를 그대로 돌려주고 컨테이너를 지운다. `up`을 쓰지 않는다. `app`은 다시 만들어지지 않으므로 되돌릴 설정이 없다.
+- `--no-deps`를 반드시 붙인다. `price-load`에는 `depends_on`을 두지 않았다(`run`은 의존 서비스를 설정이 바뀐 경우 다시 만들어 서비스 중인 MySQL·Redis를 재시작할 수 있어서). 대신 MySQL·Redis가 떠 있지 않으면 DB 접속 실패로 종료 코드 1(적재 없음)이 된다.
+- **동시 실행을 막는 장치가 없다.** 이미 실행 중인 `price-load`나 같은 기록 폴더를 쓰는 다른 적재가 있는지 호출자가 확인하고 겹쳐 실행하지 않는다.
+- 이 절차는 `app`이 이미 이 커밋의 이미지로 떠서 스키마를 마이그레이션한 뒤에 한다(Flyway 검증, 9.1).
+- 결과는 종료 코드와 기록 폴더의 `*.result.json`으로 판정한다(9.5).
+
+### 9.5 실패했을 때 볼 것
+
+1. 종료 코드(9.2 표).
+2. 기록 폴더의 가장 최근 `*.result.json`의 `outcome`·`errorCode`·`errorLocation`·`details`(`manifestSha256`, `marketRows`, `inserted`·`unchanged`, `seriesLoaded` 등). 가격 원값은 없다. `result.json` 없이 `started.json`만 있으면 결과를 DB(`price_daily_actual` 건수)로 확인해야 하는 시도다. 종료 코드 1이면 기록이 없고 컨테이너 로그(`docker compose logs`가 아니라 `run`의 출력, 또는 `docker logs`)에 어긴 조건이 있다.
+3. 같은 입력의 재실행은 안전하다(무변경). 값이 다른 입력(`UNAPPROVED_ACTUAL_CHANGE`)은 정정 경로가 없어 적재할 수 없다(7장).
+
+**범위 밖(이 문서·이 PR이 하지 않는 것)**: 예약 실행(매일 수집 → 적재 → 판정을 도는 스크립트와 예약 등록)과 실패 알림, 실행 기록 테이블, 정정 경로, 예측 적재, 수집은 이 PR의 범위가 아니다. 이 문서는 예약 스크립트가 부를 "적재" 단계의 실행 방식과 종료 코드까지만 정한다.
+
+### 9.6 테스트와 결과 (로컬, 2026-12-06, 합성 입력)
+
+| 대상 | 의존 | 건수 | 결과 |
+|---|---|---|---|
+| `PriceLoadRunOnceTest` | 없음(저장소는 대역) | 14 | 통과. 게이트 규칙, 빈 구성, 서비스용 빈 부재, 종료 코드 매핑(Boot가 runner 실패를 2·3으로 바꿈), 성공 `SUCCEEDED`, 입력 거부 `REJECTED`, DB 오류 `FAILED`와 원값 미기록, `NOTHING_TO_LOAD` |
+| `PriceLoadRunOnceWebTest` | 없음 | 1 | 통과. 켜면 서블릿 컨텍스트가 포트를 열지 않음(끄면 열림, 대조) |
+| 종료 코드 실측(저장소 밖 임시 프로브, 비웹 컨텍스트) | 없음 | 3 | 성공 0, 거부 2, 실패 3. 다른 스레드가 살아 있어도 `System.exit`로 끝남 |
+| `PriceLoadGateTest` 55, `ActualLoadScopeTest` 7 | 없음 | 62 | 기존 단언 그대로 통과 |
+| `dc_guard_test.sh` | 없음 | 36 | 통과(새 파일의 `config`는 거부, `run --rm`은 통과) |
+| `compose.price-load-once.yaml`을 덧붙인 `docker compose config`(가짜 값) | 없음 | | 값이 빠지면 거부, 채우면 해석 성공, 덧붙이지 않으면 서비스 없음, 포트 없음, `app` 불변 |
+| `PriceLoadRunOnceIntegrationTest`(전체 앱 + MySQL·Redis: 성공 0·재실행 무변경·값 변경 2·표본 거부 2·게이트 거부, 포트·스케줄·SSE 부재, Flyway 이력 불변) | Docker | 4 | **로컬에서 실행하지 못함**(Docker 데몬 없음, 4건 건너뜀). PR CI에서 확인해야 한다 |
+
+**실행하지 않은 것:** 위 통합 테스트와 기존 통합 테스트 전체(이 호스트는 Docker 데몬이 없고 메모리가 빠듯해 전체 `mvnw verify`를 돌리지 않았다. PR CI의 몫), 이미지 빌드와 컨테이너 기동, 운영 호스트에서의 실행, 실제 `docker compose run`의 종료 코드 전달.

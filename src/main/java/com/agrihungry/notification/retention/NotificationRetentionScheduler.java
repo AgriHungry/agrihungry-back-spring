@@ -8,7 +8,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * {@link NotificationRetention}을 주기적으로 실행한다. {@code app.notification.retention.enabled=true}(개발·테스트 전용, {@link
- * NotificationRetentionGate})일 때만 빈이 있다. 스케줄링은 {@link com.agrihungry.image.config.PostImageConfig}의 {@code @EnableScheduling}이
+ * NotificationRetentionGate})일 때만 빈이 있다. 스케줄링은 {@link com.agrihungry.global.config.SchedulingConfig}의 {@code @EnableScheduling}이
  * 켠다. 실패는 기록만 하고 다음 간격에 다시 시도한다.
  */
 @Slf4j

@@ -15,6 +15,8 @@ import org.springframework.core.env.Profiles;
 
 /**
  * ML 배치 산출물 적재 경로의 스위치(SCRUM-72). 기본 꺼짐이며 꺼져 있으면 적재 빈이 하나도 만들어지지 않는다({@link PriceLoadConfiguration}). HTTP 경로는 없다.
+ * 이 게이트는 <b>적재 횟수를 세지 않는다</b>: 조건이 맞으면 몇 번이든 적재할 수 있고, 반복은 운영 절차(승인 값·실행 기록 확인)로 통제한다. 같은 입력의 재적재는
+ * 무변경이고 값이 다른 입력은 {@code UNAPPROVED_ACTUAL_CHANGE}로 거부된다({@link ActualLoadService}).
  *
  * <ul>
  *   <li>값은 {@code true}/{@code false}(대소문자 무시)만 받는다. 그 밖의 값은 기동 실패.
@@ -25,6 +27,8 @@ import org.springframework.core.env.Profiles;
  *       {@value #PRODUCTION_APPROVAL_PROPERTY}(적재를 승인한 날짜나 식별자).
  *   <li>{@code true}면 적재하는 자료의 출처 선언({@value #DATA_ORIGIN_PROPERTY}=kamis|synthetic)이 필수이고, 같은 앱에서 조회 API를 켰다면 그 선언과 같아야
  *       한다. 선언일 뿐 검증이 아니며 이미 DB에 있는 행의 출처는 알 수 없다.
+ *   <li>{@value #EXIT_AFTER_LOAD_PROPERTY}=true("적재만 하고 종료", {@link PriceLoadRunOnce})는 {@value #ENABLED_PROPERTY}=true와 함께만 허용한다. 이 값은
+ *       위 운영 조건을 바꾸지 않는다.
  *   <li>{@value #ACTUAL_SCOPE_PROPERTY}는 실측 적재 범위다. {@value #SCOPE_ALL}(없으면 기본, 표본 전체) 또는 {@value #SCOPE_SERVICE_LIST}(제공 목록의 활성 조합만).
  *       그 밖의 값은 기동 실패.
  * </ul>
@@ -47,6 +51,9 @@ public class PriceLoadGate {
 
     public static final String PRODUCTION_APPROVAL_PROPERTY = "app.price.load.production-approval";
 
+    /** 켜면 적재한 뒤 프로세스가 스스로 끝난다(SCRUM-80). 서비스용 일을 하지 않는다. {@link PriceLoadRunOnce}. */
+    public static final String EXIT_AFTER_LOAD_PROPERTY = PriceLoadRunOnce.EXIT_AFTER_LOAD_PROPERTY;
+
     private static final int MAX_APPROVAL_LENGTH = 64;
 
     /** {@code prod}에서 켰으면 {@code true}. */
@@ -61,12 +68,21 @@ public class PriceLoadGate {
     /** {@code prod}에서 켰을 때의 승인 날짜·식별자. 그 밖에는 {@code null}(읽지 않는다). */
     private final String productionApproval;
 
+    /** 적재 뒤 종료하는 실행이면 {@code true}. */
+    private final boolean exitAfterLoad;
+
     /** 앱은 {@link ServiceItemList} 빈을 등록하지 않으므로 저장소의 목록을 읽는다. 빈은 테스트가 목록을 바꿔 넣는 자리다. */
     public PriceLoadGate(Environment environment, ObjectProvider<ServiceItemList> replacement) {
         PriceDataOrigin declared = null;
         ServiceItemList list = null;
         String approval = null;
         boolean production = false;
+        boolean exitAfterLoad = isTrue(environment, EXIT_AFTER_LOAD_PROPERTY);
+        if (exitAfterLoad && !isTrue(environment, ENABLED_PROPERTY)) {
+            // 적재 빈이 없는 채로 서비스용 일만 빠진 프로세스가 아무것도 적재하지 않고 성공으로 끝나는 것을 막는다.
+            throw new IllegalStateException(
+                    EXIT_AFTER_LOAD_PROPERTY + "=true는 " + ENABLED_PROPERTY + "=true와 함께만 쓸 수 있습니다.");
+        }
         if (isTrue(environment, ENABLED_PROPERTY)) {
             production = environment.matchesProfiles("prod");
             if (!production && !environment.acceptsProfiles(Profiles.of("local", "test"))) {
@@ -107,6 +123,7 @@ public class PriceLoadGate {
         this.dataOrigin = declared;
         this.actualScopeList = list;
         this.productionApproval = approval;
+        this.exitAfterLoad = exitAfterLoad;
     }
 
     private static boolean isServiceListScope(Environment environment) {
@@ -154,6 +171,10 @@ public class PriceLoadGate {
 
     ServiceItemList actualScopeList() {
         return actualScopeList;
+    }
+
+    boolean exitAfterLoad() {
+        return exitAfterLoad;
     }
 
     String productionApproval() {

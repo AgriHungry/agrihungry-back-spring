@@ -43,6 +43,8 @@ blocked -f compose.price-load.yaml config
 blocked --file compose.price-load.yaml config
 blocked --file=compose.price-load.yaml config
 blocked -fcompose.price-load.yaml config
+blocked -f compose.price-load-once.yaml config
+blocked --profile price-load-once -f compose.price-load-once.yaml config
 blocked --profile p -f x config
 blocked -p name --env-file other.env --project-directory . config
 blocked --ansi never --progress plain --parallel 1 config
@@ -61,6 +63,9 @@ allowed -f x config --quiet
 allowed --profile p -f compose.price-load.yaml config --quiet
 allowed ps
 allowed -f compose.price-load.yaml up -d app
+allowed -f compose.price-load-once.yaml run --rm price-load
+allowed -f compose.price-load-once.yaml run --rm --no-deps price-load
+allowed -f compose.price-load-once.yaml config --quiet
 allowed up -d app
 allowed logs app
 allowed logs --tail 50 config
