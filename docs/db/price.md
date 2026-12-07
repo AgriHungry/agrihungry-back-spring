@@ -5,7 +5,8 @@
 >   수집 manifest는 ML 발급, 정정 근거 검토 이영후(SCRUM-71), 정정 승인 고경민(SCRUM-45).
 > - 2026-12-05(SCRUM-41): 1단계 카탈로그 초기 데이터(§3.3)와 BE 버전 관리 제공 목록을 더했다. 목록은 2026-12-05 BE 담당(고경민)이 승인했다.
 > - 2026-12-07(SCRUM-41): 서비스 지역 9곳(수원·성남·고양·용인·천안·순천·안동·창원·제주)을 `V202612071000`과 목록 `service-actual-v2`로 더했다(§3.3). 기존 5곳은 그대로다. 운영 반영(마이그레이션 실행, 새 지역 과거 가격 적재)은 이 변경의 범위 밖이다.
-> - 미완료: 운영 적재·운영 설정 반영·리허설, 지속 서비스 적재 경로(검증용·`prod` 실측 일회성 적재 경로는 `docs/verification/SCRUM-72-be-batch-load.md`), `collectedAt` 근거 저장, 가격 읽기 API의 운영 활성화(`docs/price/price-read-api.md` 0.1).
+> - 2026-12-07: 운영 DB에 KAMIS 실측이 적재돼 있고 가격 읽기 API가 운영에서 켜져 있다(마스터 확인). 실제 표본의 격리 적재·대조는 `docs/verification/SCRUM-94-real-sample-load-evidence.md`, 적재 경로는 `docs/verification/SCRUM-72-be-batch-load.md`.
+> - 미완료: 승인된 정정 경로(§5.5), `collectedAt` 근거 저장.
 > - 작성 시점 근거(이력): Notion 가격 결정 DB 22행은 모두 "결정완료(변경 가능)"였고 원문은 "팀 전체 합의 또는 구현 완료를 뜻하지 않는다"였다. 2026-12-01 사용자가 Notion 권장안 적용을
 >   승인해 §0의 항목을 **작업 결정**(팀 교차 확인 전, 바뀔 수 있음)으로 채택했다. 위 최신 결정이 다루지 않은 항목은 §8 미결 그대로다.
 > 테이블·컬럼·인덱스 이름과 상태 코드 문자열은 BE 제안이다(Notion에서 이름을 정한 적 없음. ML과의 공동 검토 완료는 이 문서에서 확인하지 않았다).
@@ -406,4 +407,4 @@ Docker가 없으면 이 테스트는 건너뛰어진다(`disabledWithoutDocker`)
 아래 2026-12-02 두 문단은 그 시점의 정정 이력이다. 이후 결정은 문서 머리말(2026-12-03 전달)을 본다.
 
 2026-12-02 문서 정정(SCRUM-40): §5.4·§8 #18·#20과 `collection_ref` 컬럼 설명만 바꿨다. 근거는 Notion `SCRUM-40 · collection_ref 발급과 실측 정정 경계`(경민님 채택, `논의 중`)와 ML 매핑 문서 개정의 검토(ML `a877dfc`: §5.3 "같은 내용 무변경" 행은 `TRADED`/`MISSING`에만 적용, 반복 실패는 #18)이며, 마이그레이션·테스트·코드·실제 DB와 무관하고 팀 전체 승인을 뜻하지 않는다. 이 변경으로 운영 매핑·목록·`collection_ref` 발급 형식·정정 승인자·적재 구현은 확정되지 않는다.
-그 정정 시점의 구현은 가격 스키마 마이그레이션과 `PriceSchemaTest`뿐이었다. 이후 읽기 API(SCRUM-41, 기본 꺼짐)가 추가됐지만 서비스 적재기는 없다(SCRUM-72에서 local·test 전용 검증용 적재 경로만 추가, `docs/verification/SCRUM-72-be-batch-load.md`. §5.5 정정은 구현하지 않음). §5.4·§5.5는 적재기를 만들 때 따를 계약 방향이며 구현·검증된 동작이 아니다. §5.5 정정 기록의 `before`/`after` 값(`collection_ref` 포함)은 이 정정으로 바뀌지 않았다.
+그 정정 시점의 구현은 가격 스키마 마이그레이션과 `PriceSchemaTest`뿐이었다. 이후 읽기 API(SCRUM-41, 기본 꺼짐)가 추가됐지만 서비스 적재기는 없다(SCRUM-72에서 local·test 전용 검증용 적재 경로만 추가, `docs/verification/SCRUM-72-be-batch-load.md`. §5.5 정정은 구현하지 않음). 2026-12-07 갱신: SCRUM-72의 `prod` 실측 적재 경로는 운영에서 실행되고 있다(마스터 확인, `docs/verification/SCRUM-94-real-sample-load-evidence.md` 10장). §5.4·§5.5는 적재기를 만들 때 따를 계약 방향이며 구현·검증된 동작이 아니다. §5.5 정정 기록의 `before`/`after` 값(`collection_ref` 포함)은 이 정정으로 바뀌지 않았다.
