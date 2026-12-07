@@ -82,7 +82,7 @@ M-6  reauthToken 1회 소비(member/sid/auth_version 일치) → 기존 탈퇴 �
 
 | 항목 | 상태 |
 | --- | --- |
-| **제공자 연결 폐기(token revocation)와 재시도 기록** | **보류.** API v2 탈퇴 처리는 폐기 재시도 기록을 같은 DB 트랜잭션에 요구한다. 폐기하려면 제공자 token을 받아 두거나 탈퇴 시점에 다시 받아야 하는데, 원문 자격 증명의 보관·재시도 정책이 정해지지 않았다. 원문 token을 저장하는 방식은 만들지 않았고, **제공자 쪽 연결 해제는 일어나지 않는다**(`social_account.unlinked_at`은 DB 해제일 뿐). 이 때문에 운영 스위치를 열지 않는다 |
+| **제공자 연결 폐기(token revocation)와 재시도 기록** | **설계안 작성, 미구현.** [§10 구현 계획](#10-제공자-연결-폐기-구현-계획-설계-제품-코드-없음)(M-16 같은 계정 access token만 암호화 보관 → 탈퇴 트랜잭션 안 outbox → 커밋 뒤 작업자 폐기). 즉시 재가입(D01)은 기준 계약으로 유지하고 §10.5 대안 B는 별도 후속 변경이다. 지금은 **제공자 쪽 연결 해제가 일어나지 않는다**(`social_account.unlinked_at`은 DB 해제일 뿐). 운영 스위치는 §10.7 3·4단계 구현 뒤에만 연다 |
 | 실제 제공자 동작 | Google의 `max_age=0`·`auth_time` 반환과 네이버 `auth_type=reauthenticate`를 실제 계정으로 확인하지 않았다(외부 접속 금지). 두 제공자 콘솔에 reauth redirect URI 등록도 하지 않았다 |
 | `email_verified_at` 설정 시점 | 소셜 A-14 성공 시 설정만 권장 로컬 구현으로 반영(SCRUM-25). 제공자 주장 취급·그 밖의 흐름·기존 행의 확인 기록은 미결(§3.8-13)이며, 값이 없는 Google 회원의 메일 대체 확인은 동작하지 않는다(§4). 실제 제공자·SMTP 발송은 확인하지 않았다 |
 | 잠정 값 | state·확인 기록 10분, 증명 5분, 코드 6자리·5분·5회·60초, M-15 회원 10회/15분, M-18 회원 5회/시간·IP 20회/시간. 팀 확인 전 |
@@ -90,7 +90,7 @@ M-6  reauthToken 1회 소비(member/sid/auth_version 일치) → 기존 탈퇴 �
 | SSE 연결 즉시 종료 | 기존 M-6과 같이 없음 |
 | 복구 지원 절차 | §4. 담당·본인 확인 기준 미정 |
 
-운영에서 켜려면 위 첫 행을 결정·구현하고 `WithdrawalReauthSettings`의 프로필 제한을 그 결정과 함께 바꾼다.
+운영에서 켜려면 위 첫 행을 §10대로 구현(§10.7 3·4단계까지)하고 `WithdrawalReauthSettings`의 프로필 제한을 그 결정과 함께 바꾼다.
 
 ## 7. 설정
 
@@ -143,3 +143,110 @@ PR #85 머지 뒤 추가한 회귀 테스트다. 제품 코드·`WithdrawalReaut
 - 현재 FE `dev`의 `src/features/profile/withdrawal.js`는 소셜 전용 회원의 탈퇴 폼을 숨긴다. 기존 연결이 끊어진 뒤 브라우저가 `401`을 처리하는 방식은 공동 검증 범위다.
 - **공동 브라우저 확인 필요(미결):** 경로를 FE에 노출할 때 BE·FE가 함께, 탈퇴한 세션과 같은 회원의 다른 탭·기기에서 N-5 종료 뒤 FE가 재연결·A-5 refresh를 반복하지 않는지, 재연결이 멈추는지, 어느 화면으로 이동하는지를 브라우저에서 확인한다.
 - 운영에서 켜기 전 남은 것(§6 그대로): 배포 환경의 **제공자 연결 폐기(revocation)와 재시도 기록**, `email_verified_at`으로 **검증된 주소 저장** 시점, 제공자 콘솔의 reauth redirect URI 등록과 **실제 FE 콜백 경로**(`app.oauth.withdrawal-reauth.fe-callback-url`) 확정. 모두 미결이다.
+
+## 10. 제공자 연결 폐기 구현 계획 (설계, 제품 코드 없음)
+
+§6 첫 행의 설계다. **이 단계에서는 제품 코드·테스트·스키마를 바꾸지 않았고 실제 제공자를 호출하지 않았다.** 권장안 채택은 사용자 승인(Notion 15 기록)을 따른다. 즉시 재가입(D01)은 기준 계약으로 유지한다(§10.5). 새 인프라(KMS·메시지 큐·분산 잠금)는 넣지 않고, 기존 MySQL·Redis·`@Scheduled` 작업자 패턴(`WithdrawnSessionCleanup`)만 쓴다.
+
+### 10.1 범위: 무엇을 폐기하고 무엇을 못 하는가
+
+| 경우 | 처리 |
+| --- | --- |
+| 소셜 재인증 M-6(M-16 → M-17 → M-6) | **대상.** M-16에서 **같은 회원의 활성 연결과 식별자가 일치한 뒤**(`WithdrawalReauthService.verified`의 `countActiveSocialLink == 1` 통과 뒤)에만, 그 시도의 코드 교환으로 받은 제공자 **access token**을 암호화해 보관한다. `SUCCESS`와 Google `NEED_EMAIL_CODE` 둘 다 같은 계정에 묶인 token이므로 보관한다. 다른 계정·`FAILED`의 token은 보관하지 않고 버린다. ID 토큰은 폐기 대상이 아니다(Google 문서). refresh token은 요청하지 않으므로 없다 |
+| **비밀번호 M-6인데 소셜 연결도 있는 회원** | **미대상(후속).** 탈퇴 시점에 제공자 token이 없다. DB 연결만 해제되고 제공자 연결은 남는다 |
+| **연결이 여럿인 회원**(Google·네이버 둘 다) | **재인증한 제공자 하나만 대상.** 나머지 연결은 DB 해제만 된다(후속) |
+| **token이 없는 경우**(위 두 행, 기능을 흐름 중간에 켜 증명에 암호문이 없는 경우) | 폐기 의무를 조용히 잃지 않는다. 탈퇴 트랜잭션이 **token이 없는 활성 연결마다** outbox 행을 `NEEDS_REAUTH`(진단용 종결 상태, 암호문 없음)로 함께 넣는다. 제공자 호출은 할 수 없다(token을 다시 얻기 전까지 원격 실행 불가). 운영자가 미대상 건수와 대상을 DB에서 셀 수 있게 하는 기록이며, 다시 얻는 경로는 후속이다. 탈퇴는 그대로 진행한다 |
+
+"모든 소셜 탈퇴에서 제공자 연결을 끊는다"고 주장하지 않는다. 위 미대상 행은 FE·운영 문서에 그대로 적는다. **현재 코드는 이 설계의 영향을 받지 않는다**(아직 아무 행도 만들지 않는다).
+
+### 10.2 token 보관 (암호화와 수명)
+
+- **암호화:** AES-256-GCM, 호출마다 96비트 난수 nonce, 저장 형식 `v<keyVersion>:<nonce>:<ciphertext+tag>`. AAD = `provider-revocation|<provider>|<memberId>|<keyVersion>`로 다른 회원·제공자 행에 옮겨 붙인 암호문은 복호화되지 않는다.
+- **키:** 새 설정 `app.oauth.revocation.keys.<version>`(Base64 32바이트, env)과 `app.oauth.revocation.active-key-version`. **JWT 키(`app.auth.jwt.secret`)와 별개**이며 같은 바이트면 기동 실패. 폐기 기능이 켜져 있는데 활성 키가 없으면 기동 실패. 이전 버전 키는 남은 행이 끝날 때까지 복호화용으로만 둔다(회전은 버전 추가 → 활성 전환 → 남은 행 0 확인 뒤 제거).
+- **Redis(짧게):** M-16이 확인 기록(`pending`, 10분)에 암호문과 **token 수령 시각(`tokenIssuedAt`, M-16 서버 시각)** 필드를 더하고, M-17의 Lua가 증명(`proof`, 5분)으로 옮기며, M-6 `consumeProof`가 암호문을 돌려준다. 원문은 Redis·로그·응답 어디에도 없다. 버려진 기록은 기존 TTL로 함께 사라진다.
+- **MySQL(탈퇴 트랜잭션 안):** `MemberWithdrawalService.withdrawOnce`가 `sessionCleanup.record` 옆에서 outbox 행을 넣는다. 탈퇴와 함께 커밋되거나 함께 사라진다(교착 재시도 시 전체 재실행이므로 중복 없음).
+
+outbox 테이블 `provider_revocation_outbox`(초안): `id`, `member_id`(FK 없음, `auth_session_cleanup`과 같은 이유), `provider`, `subject`(`social_account.subject`와 같은 형식·`utf8mb4_bin`, 재가입 대조용. `social_account`가 이미 원문으로 저장하는 값이며 로그에는 남기지 않는다), `token_ciphertext`(종결·`NEEDS_REAUTH` 시 `NULL`), `key_version`, `token_issued_at`(`NEEDS_REAUTH`는 `NULL`), `status`(`PENDING`·`IN_FLIGHT`·`DONE`·`HELD_REJOINED`·`TERMINAL`·`NEEDS_REAUTH`), `attempts`, `next_attempt_at`, **`lease_until`**(임대 만료 시각, 비임대면 `NULL`), **`claim_token`**(임대마다 새 난수 `BINARY(16)`, 비임대면 `NULL`), `last_error`(고정 분류값만), `created_at`. `UNIQUE(member_id, provider)`, `INDEX(provider, subject, status)`, `INDEX(next_attempt_at)`. 작업자의 재가입 확인은 평문 subject로 기존 `uk_social_account_provider_active_subject (provider, active_subject)` 색인을 쓴다(비교는 §2와 같이 바이트 단위).
+
+### 10.3 작업자와 제공자 응답 분류
+
+`WithdrawnSessionCleanup`과 같은 구조에 소유 토큰을 더한다. DB 트랜잭션이나 커넥션을 쥔 채 제공자를 부르지 않는다. 커밋 직후 즉시 시도는 하지 않고 작업자만 부른다(M-6 응답 지연 없음).
+
+1. **가져가기(짧은 트랜잭션):** `status = PENDING AND next_attempt_at <= now` 또는 `status = IN_FLIGHT AND lease_until < now`(만료 임대 회수)인 행을 `FOR UPDATE SKIP LOCKED`로 잡아 `IN_FLIGHT`, `lease_until = now + 1분`, 새 `claim_token`, `attempts + 1`로 바꾸고 커밋.
+2. **트랜잭션 밖:** 복호화·HTTP 호출(기존 연결 3초·읽기 5초, redirect 없음). 임대 1분은 호출 상한(약 8초)보다 충분히 길다.
+3. **결과 기록(짧은 트랜잭션):** 모든 갱신은 `WHERE id = ? AND status = 'IN_FLIGHT' AND claim_token = ?`. 갱신 0행이면 임대를 잃은 것이므로 아무것도 바꾸지 않고 로그만 남긴다. 임대가 만료돼 다른 작업자가 새 `claim_token`으로 가져간 행을 **옛 작업자가 종결시킬 수 없다.**
+
+**전달 보장은 최소 1회(at-least-once)다.** 응답을 잃거나 임대가 끝난 뒤 회수되면 같은 token으로 HTTP 요청이 다시 갈 수 있다. 한 행의 중복 호출은 `token_issued_at` + 50분 안의 재시도 횟수(백오프상 최대 6회 안팎)로 묶이며, 제공자 네트워크를 넘는 정확히 1회는 약속하지 않는다. 두 제공자 모두 이미 없는 token의 폐기를 다시 보내도 위험한 부수 효과가 없다고 본다(네이버는 200, Google은 아래 400).
+
+**50분은 우리가 정한 잠정 보관 상한이다**(M-16 token 수령 시각부터). 제공자 access token 수명을 보장하는 값이 아니다. 첫 어댑터는 token을 갱신하지 않는다(refresh token 없음).
+
+| 결과 | 상태 |
+| --- | --- |
+| Google 200 / 네이버 200(빈 본문, 이미 없는 token 포함) | `DONE`, 암호문 `NULL`. "제공자가 요청을 받아들였다"이지 연결 상태를 따로 확인한 것은 아니다 |
+| 시간 초과·연결 실패·5xx·429 | 재시도. 백오프 1·2·4·8·16분, **`token_issued_at` + 50분**을 넘기면 `TERMINAL(EXPIRED_UNCONFIRMED)`. 탈퇴 커밋 시각이 아니라 M-16 수령 시각에서 잰다(확인 기록·증명 대기로 최대 15분이 먼저 지날 수 있다). 이 상한의 암호문 삭제는 재시도와 별개로 작업자가 매 실행 먼저 처리한다 |
+| Google 400 `invalid_token` | `TERMINAL(UNCONFIRMED)`. 만료·이미 폐기를 구분할 수 없다. 앞선 시도가 응답만 잃고 성공했을 수도 있다 |
+| 네이버 `invalid_client` 오류(클라이언트 인증 실패), 그 밖의 4xx | `TERMINAL(CONFIG)`. 설정 수정 대상, error 로그 |
+| 키 버전 없음·GCM 태그 실패 | `TERMINAL(KEY_UNAVAILABLE)`. 재시도하지 않는다(같은 결과가 반복된다) |
+
+**`EXPIRED_UNCONFIRMED`·`UNCONFIRMED`는 제공자 연결(grant)이 폐기됐다는 증거가 아니다.** access token이 만료돼도 그 token이 대표하던 앱 동의·연동은 제공자 쪽에 남을 수 있으므로, token 만료를 연결 해제로 간주하지 않는다. 이 두 상태는 "폐기를 시도했으나 확인하지 못함"으로 집계한다.
+
+종결 상태는 모두 암호문을 지운다. 진단은 outbox `id`·제공자·시도 횟수·분류값만 로그에 남기고 token·암호문·subject·응답 본문은 남기지 않는다.
+
+### 10.4 M-6 계약
+
+M-6 204는 **탈퇴 커밋 + 폐기 대기(`PENDING`) 행의 영속**을 뜻한다. 제공자 쪽 폐기 완료를 뜻하지 않으며 응답·문서에서 그렇게 주장하지 않는다. 폐기 실패는 탈퇴 결과를 바꾸지 않는다(인증 차단은 커밋된 `WITHDRAWN`). M-6 오류 목록은 바뀌지 않는다.
+
+### 10.5 즉시 재가입과의 충돌 (D01 유지, 대안 B는 별도 후속 변경)
+
+D01은 대기 없는 즉시 재가입을 허용한다(`docs/db/member-auth.md` ‘재가입’). 같은 사람이 탈퇴 직후 같은 Google·네이버 계정으로 다시 가입하면, 작업자가 **옛 token**을 폐기할 때 제공자가 그 사용자의 **이 앱(프로젝트) 동의 전체**를 지운다(Google 문서: 폐기는 같은 프로젝트의 모든 클라이언트 동의를 지운다). 새 회원의 제공자 동의가 함께 사라진다. 현재 BE는 로그인 뒤 제공자 token을 쓰지 않으므로 새 회원의 우리 세션은 유지되고 다음 소셜 로그인에서 동의를 다시 받을 것으로 **추정**한다(실제 확인 안 함). 제공자 호출은 우리 트랜잭션에 묶이지 않는다.
+
+**작업자의 보수적 확인(두 안 공통):** 호출 직전 짧은 트랜잭션에서 같은 `provider` + subject로 **다른 활성 회원의 연결**이 있으면 호출하지 않고 `HELD_REJOINED`(수동 검토, 암호문은 50분 상한에서 지움)로 둔다. **이 관찰만으로는 경합을 없애지 못한다:** 확인과 호출 사이에 재가입이 커밋되거나, 재가입 사용자가 제공자 동의 화면을 이미 통과해 우리 콜백으로 오는 중일 수 있다(TOCTOU·진행 중 요청).
+
+| 안 | 내용 | 대가 |
+| --- | --- | --- |
+| **A. 즉시 재가입 유지(기준 계약, 이 설계의 기본)** | 위 확인만 한다 | 남는 경합 창 = 확인 시점부터 제공자 응답까지(최대 약 8초) + 동의 화면 진행 중인 재가입. 그 창의 재가입자는 제공자 동의를 잃을 수 있다. 재가입이 확인되면 그 회원은 폐기되지 않는다 |
+| **B. (별도 후속 변경) 폐기 대기 중인 같은 제공자 계정의 재가입만 잠시 거절** | `SocialSignupService`의 **가입 쓰기 트랜잭션 안**(앞선 읽기 전용 사전 확인이 아니라)에서 같은 `provider`+`subject`의 `PENDING`·`IN_FLIGHT` 행이면서 `token_issued_at` + 50분 이내인 행을 잠금 읽기로 보면 거절(새 오류). 시각 조건이 있어 작업자가 꺼져 있어도 막힘은 50분 뒤 스스로 풀린다. 작업자는 호출 전에 `IN_FLIGHT`를 커밋하므로 호출 중에도 가입이 막힌다. 잠금을 네트워크 동안 쥐지 않는다 | **D01 변경**(이메일 가입·다른 제공자는 그대로, 같은 제공자 계정만 최대 약 50분 대기). 새 오류 코드와 FE 안내 필요. **창을 좁힐 뿐 닫지는 않는다:** 사용자가 제공자 동의를 마친 뒤 폐기가 끝나고(`DONE`) 그다음에 가입 콜백이 오면 가입은 허용되지만 그 동의는 이미 지워졌다. 영향은 위 추정대로 다음 로그인의 동의 재요청 정도로 본다 |
+| (기각) C. 신원 단위 DB 잠금을 제공자 호출 동안 유지 | 재가입과 작업자가 같은 잠금 | 트랜잭션·커넥션을 외부 호출 동안 쥔다. 외부 호출은 트랜잭션 밖이라는 기존 원칙(`MemberWithdrawalService` 커밋 뒤 정리, `WithdrawnSessionCleanup` 임대 뒤 호출)과 어긋난다. 채택하지 않는다 |
+
+**기준:** D01 즉시 재가입을 그대로 두고 A로 설계한다. 남는 경합 창은 문서화해 수용한다. 어느 안도 제공자 쪽 경합을 완전히 없애지 못한다(제공자 호출은 우리 트랜잭션 밖). B는 창을 더 좁히지만 가입 계약·오류 코드·FE 안내를 함께 바꾸는 **별도 후속 설계 항목**이며, 독립 어댑터·outbox(§10.7 1·2단계)를 막는 차단 항목이 아니다.
+
+### 10.6 수용 테스트 (구현 단계에서 추가)
+
+| 분류 | 확인할 것 |
+| --- | --- |
+| 롤백 | 탈퇴 트랜잭션이 실패(교착 재시도 소진·잠금 안 연결 재확인 실패·DB 오류)하면 outbox 행 0개, 회원 `ACTIVE`, 제공자 호출 0회. 증명 소비 뒤 실패면 암호문도 함께 사라진다 |
+| 커밋·204 | M-6 204 뒤 `PENDING` 행 1개, 응답 시점 제공자 호출 0회. 작업자 실행 뒤 가짜 제공자에 정확한 요청(Google `POST /revoke` form `token`, 네이버 `POST /oauth2/revoke` form `client_id`·`client_secret`·`token`·`token_type_hint=access_token`)이 간다 |
+| token 없음 | 비밀번호 M-6·다중 연결의 나머지·암호문 없는 증명 → token 없는 활성 연결마다 `NEEDS_REAUTH` 행, 암호문 `NULL`, 제공자 호출 0회. 탈퇴 롤백 시 이 행도 0개 |
+| 재시도·종결 | 5xx·시간 초과 → 백오프로 재시도. `token_issued_at` + 50분 초과(확인 기록·증명 대기 15분을 쓴 경우 포함) → `TERMINAL(EXPIRED_UNCONFIRMED)`, 연결 폐기 완료로 집계하지 않음. 네이버 `invalid_client`·Google 400 → 재시도 없이 종결. 종결 시 암호문 `NULL` |
+| 소유·멱등·동시성 | 두 작업자 동시 실행 → 한 행은 한 소유자만(`SKIP LOCKED`). 임대 만료 회수 뒤 **옛 `claim_token`의 결과 기록은 0행 갱신**이고 새 소유자의 상태를 바꾸지 못한다. 결과 기록 실패 → 임대 만료 뒤 다시 처리. 중복 HTTP는 허용하되 한 행의 호출 수가 재시도 상한 이하이고 상태는 한 번만 종결 |
+| 키 | 다른 키·없는 버전·변조 암호문·다른 회원/제공자 AAD → `TERMINAL(KEY_UNAVAILABLE)`, 호출 0회. JWT 키와 같은 바이트·활성 키 없음 → 기동 실패. 이전 버전 키로 남은 행 복호화 |
+| 재가입 경합 | 탈퇴 → 같은 subject 재가입 커밋 → 작업자: 호출 0회, `HELD_REJOINED`. 작업자 `IN_FLIGHT` 중 재가입(A 기준): 재가입은 성공하고, 경합을 재현하는 테스트로 남는 창을 기록한다. (B를 후속으로 도입하면: 가입 거절, 작업자를 끈 채 `token_issued_at` + 51분 → 재가입 성공.) 다른 subject·끝 공백만 다른 subject·다른 제공자 재가입은 영향 없음 |
+| 비노출 | 로그·예외·`toString`·`last_error`에 token·암호문·subject 없음 |
+
+모두 기존 방식(Testcontainers MySQL·Redis + loopback 가짜 제공자)으로, 실제 제공자 호출 없이 검증한다.
+
+### 10.7 구현 단계 (순서대로)
+
+1. **독립 부품: 암호화와 제공자 폐기 어댑터** (탈퇴 흐름에 연결하지 않음)
+   - 새 클래스: `auth/oauth/ProviderTokenCipher`(AES-GCM·버전·AAD), `auth/oauth/ProviderRevocationClient`(제공자별 요청·§10.3 분류).
+   - 기존 파일: `auth/oauth/ProviderEndpoints.java`(폐기 URI 상수 추가, env로 바꿀 수 없음), `auth/oauth/OAuthConfig.java`(빈·테스트용 `Endpoints` 대체), `auth/oauth/OAuthProperties.java` 또는 새 properties(키), `src/main/resources/application.yml`, `.env.example`.
+2. **outbox와 작업자** (아직 아무도 행을 넣지 않음)
+   - 새 마이그레이션 `src/main/resources/db/migration/V<날짜>__create_provider_revocation_outbox.sql`, 매퍼·XML, `ProviderRevocationWorker`·스케줄러(`app.oauth.revocation.worker.enabled`).
+   - 본뜰 기존 파일: `auth/session/WithdrawnSessionCleanup.java`, `WithdrawnSessionCleanupScheduler.java`, `resources/mapper/auth/SessionCleanupMapper.xml`, `V202612041600__create_auth_session_cleanup.sql`. `MemberMapperXmlTest`에 문장 로드 추가.
+3. **캡처·전달·탈퇴 트랜잭션 연결** (A 기준, `NEEDS_REAUTH` 행 포함)
+   - `auth/oauth/OidcProviderClient.java`(`Exchange.accessToken`은 이미 있음), `GoogleProviderClient.java`(지금은 access token을 버림), `NaverProviderClient.java`, `ProviderReauthentication.java`(token 필드, `toString` 비노출), `auth/service/WithdrawalReauthService.java`(`verified`에서 일치 뒤 암호화), `auth/session/WithdrawalReauthStore.java`(pending·proof 필드와 Lua, `ProvenIdentity`), `auth/service/WithdrawalService.java`, `member/service/MemberWithdrawalService.java`(`withdrawOnce`에서 행 삽입).
+4. **운영 스위치와 문서 정리**
+   - `auth/oauth/WithdrawalReauthSettings.java`(운영 허용 조건 = 폐기 키·작업자 켜짐), `docs/db/member-auth.md`(재가입·탈퇴 트랜잭션·‘제공자 연결 폐기 보류’ 행), `MemberWithdrawalService` 클래스 주석(“제공자 연결 폐기는 여기에 없다”), 이 문서 §6·§7·§9 끝 항목.
+   - (별도 후속, 이 계획 밖) 대안 B를 채택하면 `member/service/SocialSignupService.java`(가입 쓰기 트랜잭션의 잠금 읽기·거절), `global/exception/ErrorCode.java`, D01 문서·FE 안내를 함께 바꾼다.
+
+### 10.8 차단 항목과 미확인
+
+- **네이버 폐기 엔드포인트: 해소.** 현재 네이버 클라이언트는 OIDC 경로(`https://nid.naver.com/oauth2/authorize`·`/oauth2/token`, scope `openid`, PKCE·nonce, `ProviderEndpoints.NAVER`)이고, 같은 OIDC 계열의 `POST https://nid.naver.com/oauth2/revoke`를 쓴다(§10.9). 비OIDC `/oauth2.0/*`는 쓰지 않는다.
+- 1·2단계(독립 어댑터·outbox)는 로컬 구현에 착수할 수 있다. 3·4단계 연결에서는 남는 재가입 경합을 재현하고, token 없는 연결의 복구 절차와 실제 제공자·FE 인수까지 확인한다. 문서 작성만으로 운영 활성화 조건이 충족되지는 않는다.
+- 실제 제공자 동작(Google 400 의미, 폐기 뒤 재가입 회원의 동의 상태, 네이버 200·`invalid_client` 응답 형식)은 실제 계정으로 확인하지 않았다.
+- `NEEDS_REAUTH` 행의 token 재획득 경로, 대안 B는 후속이다.
+
+### 10.9 공식 근거 (Codex 공식 문서 및 코드 대조(2026-12-07))
+
+- Google: `POST https://oauth2.googleapis.com/revoke`, form `token`(access 또는 refresh token, ID 토큰 아님). 폐기는 그 프로젝트의 모든 클라이언트에 대한 동의를 지운다. [OIDC 참조 Revocation endpoint](https://developers.google.com/identity/openid-connect/reference#revocation-endpoint), [Web server 앱 tokenrevoke](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke).
+- 네이버(OIDC, 현재 코드 경로): `POST https://nid.naver.com/oauth2/revoke`, form `client_id`·`client_secret`(confidential 앱)·`token`·`token_type_hint=access_token`. HTTP 200 빈 본문이 성공(이미 없는 token 포함). 클라이언트 인증 실패는 `invalid_client`. 비OIDC `/oauth2.0/revoke`는 `/oauth2.0/token` 발급 token용이라 쓰지 않는다. [네이버 로그인 개발가이드 4.3.2](https://developers.naver.com/docs/login/devguide/devguide.md).
