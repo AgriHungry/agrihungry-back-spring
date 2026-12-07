@@ -15,7 +15,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.auth.support.MutableClock;
 import com.agrihungry.auth.support.MutableClockConfig;
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.image.storage.ImageStorageException;
@@ -701,7 +701,7 @@ class PostImageLifecycleIntegrationTest {
      * 간헐 실패).
      */
     private LocalDateTime now() {
-        return LocalDateTime.ofInstant(clock.instant(), JpaAuditingConfig.KST).truncatedTo(ChronoUnit.MICROS);
+        return LocalDateTime.ofInstant(clock.instant(), ClockConfig.KST).truncatedTo(ChronoUnit.MICROS);
     }
 
     private String login(String email) throws Exception {

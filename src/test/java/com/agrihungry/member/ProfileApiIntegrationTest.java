@@ -13,7 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.auth.support.MutableClock;
 import com.agrihungry.auth.support.MutableClockConfig;
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.global.response.PageParams;
@@ -611,7 +611,7 @@ class ProfileApiIntegrationTest {
             Future<?> withdrawal = pool.submit(() -> tx.executeWithoutResult(status -> {
                 jdbc.queryForObject("SELECT id FROM member WHERE id = ? FOR UPDATE", Long.class, alice);
                 locked.countDown();
-                LocalDateTime now = LocalDateTime.now(JpaAuditingConfig.KST).truncatedTo(ChronoUnit.MICROS);
+                LocalDateTime now = LocalDateTime.now(ClockConfig.KST).truncatedTo(ChronoUnit.MICROS);
                 jdbc.update(
                         "UPDATE member SET status = 'WITHDRAWN', withdrawn_at = ?, updated_at = ? WHERE id = ?",
                         now,

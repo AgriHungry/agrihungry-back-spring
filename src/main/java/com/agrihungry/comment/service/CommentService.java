@@ -8,7 +8,7 @@ import com.agrihungry.comment.mapper.CommentMapper.MemberLock;
 import com.agrihungry.comment.mapper.CommentMapper.MentionRow;
 import com.agrihungry.comment.repository.CommentReader;
 import com.agrihungry.comment.repository.CommentReader.CommentRow;
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.global.response.PageParams;
@@ -231,6 +231,6 @@ public class CommentService {
 
     private static String kst(LocalDateTime value) {
         return DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(
-                value.atZone(JpaAuditingConfig.KST).toOffsetDateTime());
+                value.atZone(ClockConfig.KST).toOffsetDateTime());
     }
 }

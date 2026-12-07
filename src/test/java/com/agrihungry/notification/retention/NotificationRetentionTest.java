@@ -11,7 +11,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.notification.mapper.NotificationMapper;
 import java.time.Clock;
 import java.time.Duration;
@@ -38,7 +38,7 @@ class NotificationRetentionTest {
         return new NotificationRetention(
                 repository,
                 new NotificationRetentionProperties(Duration.ofDays(90), Duration.ofHours(1), batchSize, maxBatches),
-                Clock.fixed(Instant.parse("2026-12-04T06:00:00.123456789Z"), JpaAuditingConfig.KST));
+                Clock.fixed(Instant.parse("2026-12-04T06:00:00.123456789Z"), ClockConfig.KST));
     }
 
     @Test

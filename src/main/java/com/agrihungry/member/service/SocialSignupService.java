@@ -2,6 +2,7 @@ package com.agrihungry.member.service;
 
 import com.agrihungry.auth.session.SocialSignupProofStore;
 import com.agrihungry.auth.session.SocialSignupProofStore.Proof;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.global.exception.InvalidRequestException;
@@ -13,9 +14,9 @@ import com.agrihungry.member.domain.MemberSignupConsent;
 import com.agrihungry.member.domain.SocialAccount;
 import com.agrihungry.member.domain.SocialProvider;
 import com.agrihungry.member.dto.SignupRequest;
-import com.agrihungry.member.repository.MemberRepository;
-import com.agrihungry.member.repository.MemberSignupConsentRepository;
-import com.agrihungry.member.repository.SocialAccountRepository;
+import com.agrihungry.member.mapper.MemberMapper;
+import com.agrihungry.member.mapper.MemberSignupConsentMapper;
+import com.agrihungry.member.mapper.SocialAccountMapper;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.function.Predicate;
@@ -46,9 +47,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class SocialSignupService {
 
     private final SocialSignupProofStore proofs;
-    private final MemberRepository members;
-    private final SocialAccountRepository socialAccounts;
-    private final MemberSignupConsentRepository consents;
+    private final MemberMapper members;
+    private final SocialAccountMapper socialAccounts;
+    private final MemberSignupConsentMapper consents;
     private final SignupConsentProperties consentProperties;
     private final DeadlockRetryTransaction tx;
     private final TransactionTemplate reads;
@@ -91,7 +92,7 @@ public class SocialSignupService {
             throw new BusinessException(ErrorCode.TERMS_REQUIRED);
         }
         String documentVersion = consentProperties.verify(agreements.documentVersion());
-        // 증명 발급 뒤에 같은 식별자나 이메일로 가입이 끝났을 수 있다. 트랜잭션 없이 동기화만 켜진 범위에서 저장소를 부르면 EntityManager의 커넥션이 범위가 끝날 때까지
+        // 증명 발급 뒤에 같은 식별자나 이메일로 가입이 끝났을 수 있다. 트랜잭션 없이 동기화만 켜진 범위에서 매퍼를 부르면 커넥션이 범위가 끝날 때까지
         // 풀로 돌아가지 않아 쓰기 트랜잭션이 두 번째를 잡는다(docs/db/mybatis.md 9.1). 짧은 트랜잭션으로 감싸 반환한다. Redis 호출은 넣지 않는다.
         Existing existing = reads.execute(status -> new Existing(
                 members.findByActiveSocialIdentity(pending.provider().name(), pending.subject())
@@ -121,19 +122,27 @@ public class SocialSignupService {
         }
     }
 
-    /** 한 시도. DB 쓰기만 한다(교착이면 처음부터 재시도되므로 엔티티도 여기서 새로 만든다). */
+    /** 한 시도. DB 쓰기만 한다(교착이면 처음부터 재시도되므로 저장할 객체도 여기서 새로 만든다). */
     private Member create(Proof proof, String nickname, boolean marketing, String documentVersion) {
-        Member member = members.saveAndFlush(
-                Member.builder().email(proof.email()).nickname(nickname).build());
-        socialAccounts.saveAndFlush(SocialAccount.builder()
-                .member(member)
-                .provider(proof.provider())
-                .subject(proof.subject())
-                // A-14로 확인한 주소는 제공자가 준 값이 아니다. 확인 대기 증명은 제공자 이메일을 저장하지 않는다.
-                .providerEmail(proof.emailCheck() ? null : proof.email())
-                .build());
-        consents.save(MemberSignupConsent.accepted(member, marketing, documentVersion, LocalDateTime.now(clock)));
+        Member member = Member.builder().email(proof.email()).nickname(nickname).build();
+        members.insert(member, now());
+        socialAccounts.insert(
+                SocialAccount.builder()
+                        .member(member)
+                        .provider(proof.provider())
+                        .subject(proof.subject())
+                        // A-14로 확인한 주소는 제공자가 준 값이 아니다. 확인 대기 증명은 제공자 이메일을 저장하지 않는다.
+                        .providerEmail(proof.emailCheck() ? null : proof.email())
+                        .build(),
+                now());
+        consents.insert(
+                MemberSignupConsent.accepted(member, marketing, documentVersion, LocalDateTime.now(clock)), now());
         return member;
+    }
+
+    /** 생성·수정 시각. 시계의 시간대와 무관하게 KST다. */
+    private LocalDateTime now() {
+        return LocalDateTime.now(clock.withZone(ClockConfig.KST));
     }
 
     /** 알려진 UNIQUE 위반만 도메인 예외로 바꾸고, 그 외는 그대로 던져 500으로 드러낸다. */

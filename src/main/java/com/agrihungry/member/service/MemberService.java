@@ -1,5 +1,6 @@
 package com.agrihungry.member.service;
 
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.member.config.SignupConsentProperties;
@@ -7,8 +8,8 @@ import com.agrihungry.member.domain.Member;
 import com.agrihungry.member.domain.MemberInputPolicy;
 import com.agrihungry.member.domain.MemberSignupConsent;
 import com.agrihungry.member.dto.SignupRequest;
-import com.agrihungry.member.repository.MemberRepository;
-import com.agrihungry.member.repository.MemberSignupConsentRepository;
+import com.agrihungry.member.mapper.MemberMapper;
+import com.agrihungry.member.mapper.MemberSignupConsentMapper;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import lombok.RequiredArgsConstructor;
@@ -21,8 +22,8 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class MemberService {
 
-    private final MemberRepository memberRepository;
-    private final MemberSignupConsentRepository consentRepository;
+    private final MemberMapper memberRepository;
+    private final MemberSignupConsentMapper consentRepository;
     private final SignupConsentProperties consentProperties;
     private final PasswordEncoder passwordEncoder;
     private final Clock clock;
@@ -60,13 +61,20 @@ public class MemberService {
                 .nickname(request.nickname())
                 .build();
         try {
-            memberRepository.saveAndFlush(member);
+            memberRepository.insert(member, now());
         } catch (DataIntegrityViolationException e) {
             throw translateDuplicate(e);
         }
-        consentRepository.save(MemberSignupConsent.accepted(
-                member, request.agreements().marketingAccepted(), documentVersion, LocalDateTime.now(clock)));
+        consentRepository.insert(
+                MemberSignupConsent.accepted(
+                        member, request.agreements().marketingAccepted(), documentVersion, LocalDateTime.now(clock)),
+                now());
         return member;
+    }
+
+    /** 생성·수정 시각. 시계의 시간대와 무관하게 KST다. */
+    private LocalDateTime now() {
+        return LocalDateTime.now(clock.withZone(ClockConfig.KST));
     }
 
     /** 알려진 활성 이메일·닉네임 UNIQUE 위반만 도메인 예외로 바꾸고, 그 외는 그대로 던져 500으로 드러낸다. */

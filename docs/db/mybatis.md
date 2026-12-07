@@ -1,7 +1,7 @@
 # MyBatis 관례 (SCRUM-41)
 
 JdbcTemplate으로 직접 SQL을 쓰던 저장소를 도메인별로 MyBatis 매퍼로 옮길 때 따르는 규칙이다. 1단계(가격 조회 3개)에서 정했고 이후 단계도 이 문서를 따른다.
-Spring Data JPA 저장소(회원·소셜 계정·가입 동의)는 당분간 그대로 둔다(2026-12-05 BE 결정).
+회원·소셜 계정·가입 동의의 Spring Data JPA 저장소도 매퍼로 옮겼고 JPA 의존성은 없다(SCRUM-93, 2026-12-07). BE의 DB 접근은 모두 MyBatis 매퍼다.
 
 ## 1. 버전
 
@@ -29,7 +29,7 @@ Spring Data JPA 저장소(회원·소셜 계정·가입 동의)는 당분간 그
   **호출자가 보는 메서드 이름·인자·반환 타입·null/Optional 규칙·정렬은 그대로 둔다.** 호출자에서 바뀌는 것은 import와 타입 이름뿐이어야 한다(2.1의 예외는
   의존성 하나가 늘어난다).
 - 스캔은 `global/config/MyBatisConfig`의 `@MapperScan(basePackages = "com.agrihungry.**.mapper", annotationClass = Mapper.class)` 하나다. 새 도메인 패키지를 더해도
-  설정은 바꾸지 않는다. `mapper` 패키지 밖의 인터페이스와 JPA 저장소는 등록되지 않는다.
+  설정은 바꾸지 않는다. `mapper` 패키지 밖의 인터페이스는 등록되지 않는다.
 - SQL 앞뒤에 Java 로직이 필요하면(빈 목록이면 조회하지 않기 등) 계약 이름의 `default` 메서드를 두고, 실제 문장은 `select…`·`insert…`처럼 동사를 앞에 둔
   추상 메서드로 만든다. 인터페이스라 이 메서드도 공개되므로 Javadoc에 "직접 부르지 않는다"를 적는다. `default` 로직이 커지면 서비스로 옮길지 먼저 본다.
 - 기능 스위치로 꺼지는 저장소를 옮길 때는 그 빈 조건을 유지하고, 꺼짐·켜짐의 빈 구성을 실제 `@MapperScan`을 거치는 컨텍스트 테스트로 확인한다(1단계에서는 확인하지
@@ -83,7 +83,7 @@ Spring Data JPA 저장소(회원·소셜 계정·가입 동의)는 당분간 그
 ## 5. 캐시
 
 - **1차(로컬) 캐시: `statement`.** MyBatis 기본값 `session`은 같은 Spring 트랜잭션 안에서 같은 조회를 반복하면 DB에 가지 않고 **같은 객체**를 돌려준다.
-  같은 트랜잭션에서 JdbcTemplate이나 JPA가 쓴 변경은 이 캐시를 비우지 않아 낡은 값을 읽는다. 옮기기 전(JdbcTemplate)처럼 호출마다 조회하게 한다.
+  같은 트랜잭션에서 JdbcTemplate이 쓴 변경은 이 캐시를 비우지 않아 낡은 값을 읽는다. 옮기기 전(JdbcTemplate)처럼 호출마다 조회하게 한다.
   (`statement`는 중첩 select의 문장 내부 캐시만 남긴다.)
 - **2차(namespace) 캐시: 끔.** `<cache/>`·`<cache-ref/>`를 두지 않는다. 가격 행은 ML 적재 프로세스처럼 이 매퍼를 거치지 않는 쓰기가 있고, 인스턴스가 늘면
   메모리 캐시끼리 어긋난다. 캐시가 필요하면 매퍼 설정이 아니라 별도 설계로 정한다.
@@ -101,7 +101,7 @@ record는 `<resultMap>`의 `<constructor>`로 만든다. `<arg>`는 **record 구
 | nullable 숫자·불리언 | `Long`·`Integer`·`Boolean` | `java.lang.Long` 등 | 원시형으로 받으면 NULL에서 실패한다 |
 | `VARCHAR`·`TEXT` | `String` | `java.lang.String` | |
 | `DATE` | `LocalDate` | `java.time.LocalDate` | 내장 핸들러가 `getObject(.., LocalDate.class)`를 쓴다 |
-| `DATETIME(6)` | `LocalDateTime` | `java.time.LocalDateTime` | KST 벽시계 시각을 변환 없이 읽고 쓴다(마이크로초 유지). `Instant`·`Timestamp`로 받지 않는다. 오프셋은 서비스가 `JpaAuditingConfig.KST`로 붙인다 |
+| `DATETIME(6)` | `LocalDateTime` | `java.time.LocalDateTime` | KST 벽시계 시각을 변환 없이 읽고 쓴다(마이크로초 유지). `Instant`·`Timestamp`로 받지 않는다. 오프셋은 서비스가 `ClockConfig.KST`로 붙인다 |
 | `DECIMAL` | `BigDecimal` | `java.math.BigDecimal` | 열의 자릿수가 그대로 온다(`1234.5000`). 비교는 `compareTo`. 반올림은 매퍼에서 하지 않는다 |
 | 상태 문자열 | enum | enum FQN + `typeHandler` | 아래 |
 
@@ -133,37 +133,43 @@ MyBatis는 로거 `log-prefix + 문장 id`의 DEBUG에서 SQL을, 같은 곳에�
 - 로컬에서 SQL을 보려면 개인 설정에 `logging.level.mybatis: DEBUG`를 둔다.
 - `mybatis.configuration.log-impl`(특히 `StdOutImpl`)은 설정하지 않는다. 로그 레벨을 거치지 않는다.
 
-## 9. 트랜잭션과 JPA·JdbcTemplate 혼용
+## 9. 트랜잭션
 
-MyBatis, JPA, JdbcTemplate은 **같은 `DataSource`와 같은 `JpaTransactionManager`**를 쓴다. `@Transactional` 안에서는 한 커넥션·한 트랜잭션이며
-`readOnly = true`의 일관 스냅샷도 같이 적용된다. 별도 `SqlSessionFactory`·트랜잭션 매니저를 만들지 않는다. 트랜잭션 밖의 호출은 문장마다 자동 커밋이다.
+MyBatis와 JdbcTemplate(테스트 픽스처)은 **같은 `DataSource`와 같은 트랜잭션 매니저**를 쓴다. 트랜잭션 매니저는 Spring Boot가 자동 구성하는
+`JdbcTransactionManager`(`DataSourceTransactionManager`의 하위 타입)다. `@Transactional` 안에서는 한 커넥션·한 트랜잭션이며 `readOnly = true`의 일관
+스냅샷도 같이 적용된다. 별도 `SqlSessionFactory`·트랜잭션 매니저를 만들지 않는다. 트랜잭션 밖의 호출은 문장마다 자동 커밋이다.
 
-- **JPA의 미반영 변경:** Hibernate의 자동 flush는 MyBatis 조회를 알지 못한다. 같은 트랜잭션에서 JPA로 바꾼 뒤 MyBatis로 읽거나 그 행을 참조해 쓰려면
-  먼저 `flush()`(또는 `saveAndFlush`)를 부른다.
-- **MyBatis의 쓰기:** JPA 영속성 컨텍스트를 갱신하지 않는다. 이미 읽은 엔티티는 낡은 채로 남고, 그 엔티티를 나중에 flush하면 MyBatis의 변경을 덮을 수 있다.
-  한 트랜잭션에서 같은 행을 두 방식으로 쓰지 않는다. JPA Auditing(`created_at` 등)과 `@Version`도 MyBatis 쓰기에는 적용되지 않는다.
-- **2단계에서 확인한 실제 경로(2026-12-05):** 게시글·댓글·좋아요·조회 기록과 탈퇴 트랜잭션(`MemberWithdrawalService`)에는 같은 트랜잭션에서 JPA를 호출하는 곳이
-  없다. 회원 상태는 매퍼의 잠금 조회로 읽고, 알림·프로필·팔로우는 JdbcTemplate이다. 따라서 flush를 더하지 않았다. 실제 혼용은 MyBatis 쓰기와 JdbcTemplate
-  쓰기(`PostCommandService.create`의 게시글 INSERT → `NotificationWriter`)이며 같은 커넥션이라 바로 보인다. JPA(`AccessAuthenticator`의 회원 확인)는 이
-  서비스 트랜잭션 밖이다.
-- **3단계에서 확인한 경로(2026-12-06, 회원·팔로우·프로필·세션 정리):** `member`·`social_account`는 JPA 엔티티와 같이 쓰는 테이블이지만, 아래 트랜잭션
-  어디에도 JPA 호출(엔티티 조회·변경·save)이 없다. 따라서 매퍼 SQL보다 앞선 미반영 변경도, 매퍼가 바꾼 행을 나중에 낡은 엔티티로 덮을 경로도 없고,
-  `flush()`를 더하지 않았다. JdbcTemplate일 때와 자동 flush 시점이 달라지는 경로는 없다.
+- **변경 감지가 없다.** 조회한 객체(`Member` 등)의 값을 바꿔도 저장되지 않는다. 모든 갱신은 매퍼의 `UPDATE` 문장이다. 갱신 문장은 `updated_at`도 직접 쓴다.
+- **쓰기는 호출 즉시 실행된다.** 커밋 시점의 flush가 없으므로 제약 위반은 그 호출에서 난다.
+- **커밋·롤백 실패의 타입:** `JdbcTransactionManager`는 번역할 수 있는 `SQLException`을 `DataAccessException` 계열로, 그 밖은
+  `TransactionSystemException`으로 던진다. 커밋 실패를 가려 잡는 코드는 둘 다 고려한다.
 
-| 경로(트랜잭션) | 매퍼 SQL | 같은 트랜잭션의 JPA |
-| --- | --- | --- |
-| `FollowService.followers`·`followings`(`readOnly`) | `isActive`, 목록 | 없음 |
-| `FollowService.follow`·`unfollow`(`DeadlockRetryTransaction`) | 회원 `FOR SHARE`, 관계 INSERT·DELETE, 팔로워 수. 알림은 JdbcTemplate(`NotificationWriter`) | 없음 |
-| `ProfileService`의 조회(`readOnly`) | 프로필·소셜 제공자·글 ID, 게시글 요약(2단계 매퍼) | 없음 |
-| `ProfileService.update`(`@Transactional`) | 회원 `FOR UPDATE`, 닉네임 확인·갱신, 자기소개 갱신, 같은 트랜잭션의 재조회 | 없음 |
-| `ProfileImageService.replace`·`detach`(`TransactionTemplate`) | 회원 `FOR UPDATE`, 이미지 갱신, 삭제 대기열 기록 | 없음 |
-| `MemberWithdrawalService`의 한 시도 | 회원 잠금 → 이미지 해제·기록 → `WITHDRAWN`·소셜 해제 → 세션 정리 기록 → 좋아요·팔로우 삭제 | 없음(`Member.withdraw`를 부르지 않는다) |
-| `PasswordChangeService`·`PasswordResetService`의 커밋(`REQUIRES_NEW`) | 조건부 비밀번호 UPDATE 하나 | 없음 |
-| `ProfileImageCleanup`·`WithdrawnSessionCleanup`의 가져가기(`TransactionTemplate`) | 대기열 잠금·임대 | 없음 |
+SCRUM-93 전(JPA 혼용 시기)에 확인한 경로의 기록이다. 아래 "JPA" 설명은 모두 없어졌고 트랜잭션 경계는 그대로다.
 
-  JPA가 `member`를 읽는 곳(`AccessAuthenticator`·`AuthService`·`SocialLoginService`)은 위 트랜잭션 밖이고 `spring.jpa.open-in-view: false`라 읽은 엔티티는
-  분리되며 저장하지 않는다. `member`를 JPA로 쓰는 곳(`MemberService.signUp`, `SocialSignupService`)은 3단계 매퍼를 부르지 않는다. 이 트랜잭션에 JPA 호출을
-  더하려면 위의 flush·낡은 엔티티 규칙을 먼저 적용한다.
+- **2단계(2026-12-05, 게시글·댓글·좋아요·조회 기록·탈퇴):** 같은 트랜잭션의 JPA 호출이 없어 `flush()`를 더하지 않았다.
+- **3단계(2026-12-06, 회원·팔로우·프로필·세션 정리)의 트랜잭션 경계:**
+
+| 경로(트랜잭션) | 매퍼 SQL |
+| --- | --- |
+| `FollowService.followers`·`followings`(`readOnly`) | `isActive`, 목록 |
+| `FollowService.follow`·`unfollow`(`DeadlockRetryTransaction`) | 회원 `FOR SHARE`, 관계 INSERT·DELETE, 팔로워 수, 알림 |
+| `ProfileService`의 조회(`readOnly`) | 프로필·소셜 제공자·글 ID, 게시글 요약(2단계 매퍼) |
+| `ProfileService.update`(`@Transactional`) | 회원 `FOR UPDATE`, 닉네임 확인·갱신, 자기소개 갱신, 같은 트랜잭션의 재조회 |
+| `ProfileImageService.replace`·`detach`(`TransactionTemplate`) | 회원 `FOR UPDATE`, 이미지 갱신, 삭제 대기열 기록 |
+| `MemberWithdrawalService`의 한 시도 | 회원 잠금 → 이미지 해제·기록 → `WITHDRAWN`·소셜 해제 → 세션 정리 기록 → 좋아요·팔로우 삭제 |
+| `PasswordChangeService`·`PasswordResetService`의 커밋(`REQUIRES_NEW`) | 조건부 비밀번호 UPDATE 하나 |
+| `ProfileImageCleanup`·`WithdrawnSessionCleanup`의 가져가기(`TransactionTemplate`) | 대기열 잠금·임대 |
+
+- **6단계(2026-12-07, 가입 저장·인증 조회):**
+
+| 경로(트랜잭션) | 매퍼 SQL |
+| --- | --- |
+| `MemberService.signUp`(`@Transactional`) | 중복 확인, `MemberMapper.insert` → `MemberSignupConsentMapper.insert` |
+| `MemberService.isEmailAvailable`·`isNicknameAvailable`(`readOnly`) | 중복 확인 |
+| `SocialSignupService`의 사전 검사(짧은 `TransactionTemplate`) | `findByActiveSocialIdentity`, 중복 확인 2개 |
+| `SocialSignupService`의 저장(`DeadlockRetryTransaction`) | 회원 → 소셜 계정 → 동의 INSERT |
+| `AccessAuthenticator`·`AuthService`·`SocialLoginService`의 회원 조회 | 트랜잭션·동기화 모두 없음(자동 커밋) |
+
 - **예외:** `mybatis-spring`이 DB 예외를 Spring `DataAccessException` 계열로 바꾼다. 다만 매핑 오류 등은 `MyBatisSystemException`이 되므로, 특정 예외를 잡던
   저장소를 옮길 때는 그 경로를 테스트로 확인한다.
 
@@ -191,7 +197,7 @@ MyBatis, JPA, JdbcTemplate은 **같은 `DataSource`와 같은 `JpaTransactionMan
 | 동기화만 켜진 범위 | 안에서 부르는 매퍼 | 결과 |
 | --- | --- | --- |
 | `MemberWithdrawalService.withdraw`(둘) → `WithdrawnSessionCleanup.purgeNow` → `ProfileImageCleanup.deleteNow` | 두 정리 대기열 매퍼 | 가져가기 밖의 호출(활성·참조 확인, 항목 삭제·임대 해제·실패 기록)을 짧은 트랜잭션으로 감쌌다. 탈퇴 본문은 `DeadlockRetryTransaction` 안이다 |
-| `SocialSignupService.signUp`(둘) | 없음(JPA 저장소와 Redis) | 매퍼는 없지만 **JPA 저장소만 써도 같은 문제가 난다**(2026-12-06 실측: `@Query` 저장소 조회가 EntityManager 커넥션을 범위 끝까지 쥐고, Hibernate `DELAYED_ACQUISITION_AND_HOLD`, 쓰기 트랜잭션에서 2개). 트랜잭션 밖 조회 3개를 짧은 `TransactionTemplate` 트랜잭션으로 감싸 1개가 됐다. `SocialSignupConnectionIntegrationTest` |
+| `SocialSignupService.signUp`(둘) | 회원 조회·저장 매퍼와 Redis(2026-12-06 점검 당시에는 JPA 저장소) | 매퍼는 없지만 **JPA 저장소만 써도 같은 문제가 난다**(2026-12-06 실측: `@Query` 저장소 조회가 EntityManager 커넥션을 범위 끝까지 쥐고, Hibernate `DELAYED_ACQUISITION_AND_HOLD`, 쓰기 트랜잭션에서 2개). 트랜잭션 밖 조회 3개를 짧은 `TransactionTemplate` 트랜잭션으로 감싸 1개가 됐다. `SocialSignupConnectionIntegrationTest` |
 
 그 밖의 매퍼 호출은 실제 트랜잭션 안이거나, 트랜잭션·동기화가 모두 없는 경로(비밀번호 확인, 이미지 읽기·전달, 정리 스케줄러 등)다. `SUPPORTS`·`NOT_SUPPORTED`와
 직접 등록한 동기화는 없고, `AFTER_COMMIT` 리스너(`NotificationStreams`)는 매퍼를 부르지 않는다.
@@ -280,6 +286,8 @@ executor로 바꾸면 문장 모양이나 영향 행 수·예외가 달라진다
 | 잠금 대기 초과 | `PessimisticLockingFailureException` 계열 | `PostViewService`(기록만 건너뜀) |
 | 교착(MySQL 1213) | `PessimisticLockingFailureException` 계열, 원인 사슬에 `SQLException` | `DeadlockRetryTransaction`(`PostEngagementCrossCheckIntegrationTest`의 실제 경합) |
 | 외래 키 위반 | `DataIntegrityViolationException` | 없음 |
+| 유일 키 위반(가입의 `uk_member_active_email`·`uk_member_active_nickname`) | `DuplicateKeyException` | `MemberService` → 409 `EMAIL_DUPLICATED`·`NICKNAME_DUPLICATED`(`DuplicateKeys`가 인덱스 이름을 읽는다) |
+| 유일 키 위반(소셜 가입의 위 둘·`uk_social_account_provider_active_subject`) | `DuplicateKeyException` | `SocialSignupService` → `SOCIAL_EMAIL_CONFLICT`·`NICKNAME_DUPLICATED`·`SIGNUP_TOKEN_INVALID` |
 | 유일 키 위반(팔로우 `uk_follow_follower_id_following_id`) | `DuplicateKeyException` | `FollowService` → 409 `ALREADY_FOLLOWING` |
 | 유일 키 위반(닉네임 `uk_member_active_nickname`) | `DuplicateKeyException` | `ProfileService` → 409 `NICKNAME_DUPLICATED` |
 | 유일 키 위반(알림 `uk_notification_source_recipient`) | `DuplicateKeyException` | 없음. 원천 트랜잭션까지 롤백되고 500(`NotificationApiIntegrationTest`) |
@@ -303,7 +311,7 @@ executor로 바꾸면 문장 모양이나 영향 행 수·예외가 달라진다
 
 - 커넥션을 얻지 못하면 JdbcTemplate은 `CannotGetJdbcConnectionException`, 매퍼는 `MyBatisSystemException` 계열이다. 둘 다 `DataAccessException`이고
   호출자는 그 타입으로 잡는다(`MapperConnectionFailureTest`). 하위 타입으로 분기하는 코드를 새로 만들지 않는다.
-- 매퍼는 `@Repository`가 아니라서 저장소 안에서 던진 `IllegalStateException`(생성 키 없음)이 JPA 예외 변환을 거치지 않는다. 정상 경로에서는 나지 않는다.
+- 매퍼는 `@Repository`가 아니라서 저장소 안에서 던진 `IllegalStateException`(생성 키 없음)이 `@Repository` 예외 변환을 거치지 않는다. 정상 경로에서는 나지 않는다.
 - `JdbcRepository`를 `@MockitoSpyBean`하던 테스트는 매퍼로 바꾸면 11.8의 위임이 필요하다. `doThrow`처럼 실제 호출이 없는 stub은 그대로다.
 
 ### 11.11 컬렉션 삽입·예외 타입 비교·프록시 대역 (4단계: 알림)
@@ -337,7 +345,17 @@ executor로 바꾸면 문장 모양이나 영향 행 수·예외가 달라진다
   **다른 것은 커넥션 획득 실패다:** 트랜잭션 밖 호출(`findBatch` 등)에서 위치가 `CannotGetJdbcConnectionException`에서 `MyBatisSystemException`으로
   바뀐다(코드 `DB_ERROR`는 같다, 11.10). 트랜잭션 시작 실패는 `TransactionException`이라 바뀌지 않는다.
 
+### 11.13 도메인 객체를 저장·조회하는 매퍼 (6단계: 회원·소셜 계정·가입 동의)
+
+- `Member`는 record가 아니라 서비스가 그대로 쓰는 도메인 객체다. `MemberMapper.xml`의 `<resultMap>`은 `<constructor>` 대신 `<id>`·`<result>`로
+  인자 없는 생성자 뒤에 필드를 채운다. 필드를 더하면 `<resultMap>`·열 목록(`columns`)·INSERT를 같이 고친다(자동 매핑이 꺼져 있다).
+- INSERT는 계약 이름의 `default` `insert(객체, now)`가 `createdAt`·`updatedAt`을 채우고(`BaseTimeEntity.markCreated`) `insertRow`를 부른다. `now`는
+  호출자가 `Clock`을 KST로 바꿔 만든다. 생성 키는 객체의 `id` 필드에 바로 써 넣는다(11.1의 별도 `New…` 클래스를 두지 않는다).
+- 낙관적 잠금(`@Version`)은 원래 없었다. 동시 변경은 `auth_version` 조건부 UPDATE와 행 잠금이 막는다.
+- **스키마 검증:** `ddl-auto: validate`의 기동 시 열·타입 검사는 없어졌고 대신하는 기동 검사는 두지 않는다. 마이그레이션은 Flyway가 적용·검증하고, 매퍼
+  SQL과 스키마의 어긋남은 통합 테스트(`MemberAccountMapperIntegrationTest` 등)가 잡는다.
+
 ## 12. 남은 것
 
-- 5단계(가격 적재)까지 옮겨 main에 JdbcTemplate 사용처가 없다. 테스트의 픽스처·검증은 JdbcTemplate을 계속 쓴다(10장).
+- 6단계(회원)까지 옮겨 main에 JdbcTemplate·JPA 사용처가 없다. 테스트의 픽스처·검증은 JdbcTemplate을 계속 쓴다(10장).
 - 새 SQL 저장소는 이 문서를 따라 매퍼로 만든다.

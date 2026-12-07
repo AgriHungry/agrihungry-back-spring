@@ -1,6 +1,6 @@
 package com.agrihungry.post.service;
 
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.global.response.PageParams;
@@ -202,6 +202,6 @@ public class PostQueryService {
         return value == null
                 ? null
                 : DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(
-                        value.atZone(JpaAuditingConfig.KST).toOffsetDateTime());
+                        value.atZone(ClockConfig.KST).toOffsetDateTime());
     }
 }

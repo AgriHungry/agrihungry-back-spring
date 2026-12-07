@@ -16,7 +16,7 @@ import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.auth.support.MutableClock;
 import com.agrihungry.auth.support.MutableClockConfig;
 import com.agrihungry.comment.service.CommentService;
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.jayway.jsonpath.JsonPath;
@@ -90,7 +90,7 @@ class CommentApiIntegrationTest {
     private PlatformTransactionManager transactionManager;
 
     private final LocalDateTime base =
-            LocalDateTime.now(JpaAuditingConfig.KST).minusDays(10).truncatedTo(ChronoUnit.SECONDS);
+            LocalDateTime.now(ClockConfig.KST).minusDays(10).truncatedTo(ChronoUnit.SECONDS);
 
     private long author;
     private long other;
@@ -1168,7 +1168,7 @@ class CommentApiIntegrationTest {
     }
 
     private static String kst(LocalDateTime value) {
-        return java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(value.atZone(JpaAuditingConfig.KST));
+        return java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(value.atZone(ClockConfig.KST));
     }
 
     /** nickname·size가 null이면 파라미터를 보내지 않는다. 값은 디코딩된 그대로 전달된다. */

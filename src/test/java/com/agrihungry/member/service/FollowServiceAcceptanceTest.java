@@ -13,7 +13,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.global.response.Cursor;
@@ -65,7 +65,7 @@ class FollowServiceAcceptanceTest {
     private final NotificationWriter notifications = mock(NotificationWriter.class);
     private final PlatformTransactionManager tm = mock(PlatformTransactionManager.class);
     private final FollowService service = new FollowService(
-            repo, reader, notifications, Clock.fixed(NOW, JpaAuditingConfig.KST), new DeadlockRetryTransaction(tm));
+            repo, reader, notifications, Clock.fixed(NOW, ClockConfig.KST), new DeadlockRetryTransaction(tm));
 
     FollowServiceAcceptanceTest() {
         when(tm.getTransaction(any())).thenAnswer(invocation -> new SimpleTransactionStatus(true));
@@ -213,7 +213,7 @@ class FollowServiceAcceptanceTest {
     @Test
     @DisplayName("잘못된 커서·다른 목록·다른 대상 커서는 대상 회원 조회 전에 400 INVALID_CURSOR다")
     void list_invalidCursor_rejectedBeforeDatabase() {
-        Instant at = at(0).atZone(JpaAuditingConfig.KST).toInstant();
+        Instant at = at(0).atZone(ClockConfig.KST).toInstant();
         for (String cursor : List.of(
                 "not-a-cursor",
                 CursorCodec.encode("followings", Long.toString(LOW), new Cursor(at, 1)),
@@ -247,8 +247,7 @@ class FollowServiceAcceptanceTest {
         assertThat(next).isNotNull();
         Cursor decoded = CursorCodec.decode(next, "followers", Long.toString(LOW));
         assertThat(decoded.id()).isEqualTo(11);
-        assertThat(decoded.createdAt())
-                .isEqualTo(last.atZone(JpaAuditingConfig.KST).toInstant());
+        assertThat(decoded.createdAt()).isEqualTo(last.atZone(ClockConfig.KST).toInstant());
 
         when(reader.page(eq(Direction.FOLLOWERS), eq(LOW), any(), eq(last), eq(11L), eq(3)))
                 .thenReturn(List.of(row(10, last, 6, false)));

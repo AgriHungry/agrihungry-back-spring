@@ -1,6 +1,6 @@
 package com.agrihungry.member.service;
 
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.global.response.Cursor;
@@ -180,7 +180,7 @@ public class FollowService {
     // ---------------------------------------------------------------- 커서·시각
 
     private static Cursor cursorOf(MemberRow row) {
-        return new Cursor(row.followedAt().atZone(JpaAuditingConfig.KST).toInstant(), row.followId());
+        return new Cursor(row.followedAt().atZone(ClockConfig.KST).toInstant(), row.followId());
     }
 
     /** 커서의 시각을 저장 형식(KST DATETIME(6))으로 되돌린다. 마이크로초 단위가 아니거나 DATETIME 범위 밖이면 위조된 커서다. */
@@ -190,7 +190,7 @@ public class FollowService {
         }
         LocalDateTime at;
         try {
-            at = LocalDateTime.ofInstant(cursor.createdAt(), JpaAuditingConfig.KST);
+            at = LocalDateTime.ofInstant(cursor.createdAt(), ClockConfig.KST);
         } catch (java.time.DateTimeException e) {
             throw new BusinessException(ErrorCode.INVALID_CURSOR);
         }

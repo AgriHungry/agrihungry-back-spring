@@ -10,7 +10,7 @@ import static org.mockito.Mockito.mock;
 import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.auth.support.MutableClock;
 import com.agrihungry.auth.support.MutableClockConfig;
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.notification.mapper.NotificationMapper;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -70,7 +70,7 @@ class NotificationRetentionIntegrationTest {
     private ApplicationContext context;
 
     private final LocalDateTime memberCreated =
-            LocalDateTime.now(JpaAuditingConfig.KST).minusYears(1).truncatedTo(ChronoUnit.SECONDS);
+            LocalDateTime.now(ClockConfig.KST).minusYears(1).truncatedTo(ChronoUnit.SECONDS);
 
     private LocalDateTime now;
     private LocalDateTime cutoff;
@@ -82,7 +82,7 @@ class NotificationRetentionIntegrationTest {
     void setUp() {
         clean();
         clock.reset();
-        now = LocalDateTime.ofInstant(clock.instant(), JpaAuditingConfig.KST).truncatedTo(ChronoUnit.MICROS);
+        now = LocalDateTime.ofInstant(clock.instant(), ClockConfig.KST).truncatedTo(ChronoUnit.MICROS);
         cutoff = now.minus(NINETY_DAYS);
         alice = member("ret-alice@example.com", "retalice");
         bob = member("ret-bob@example.com", "retbob");

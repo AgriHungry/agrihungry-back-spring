@@ -14,7 +14,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.global.transaction.DeadlockRetryTransaction;
@@ -63,7 +63,7 @@ class FollowServiceDeadlockRetryTest {
             repo,
             reader,
             notifications,
-            Clock.fixed(Instant.parse("2026-12-02T00:00:00Z"), JpaAuditingConfig.KST),
+            Clock.fixed(Instant.parse("2026-12-02T00:00:00Z"), ClockConfig.KST),
             new DeadlockRetryTransaction(tm));
 
     FollowServiceDeadlockRetryTest() {

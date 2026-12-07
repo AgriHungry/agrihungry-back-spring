@@ -15,9 +15,9 @@ import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.member.domain.SocialProvider;
 import com.agrihungry.member.dto.SignupRequest.Agreements;
-import com.agrihungry.member.repository.MemberRepository;
-import com.agrihungry.member.repository.MemberSignupConsentRepository;
-import com.agrihungry.member.repository.SocialAccountRepository;
+import com.agrihungry.member.mapper.MemberMapper;
+import com.agrihungry.member.mapper.MemberSignupConsentMapper;
+import com.agrihungry.member.mapper.SocialAccountMapper;
 import com.agrihungry.member.service.SocialSignupService;
 import com.zaxxer.hikari.HikariDataSource;
 import jakarta.servlet.http.Cookie;
@@ -54,7 +54,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
  * 소셜 최초 가입(A-9, {@link SocialSignupService}의 {@code NEVER} 범위)이 한 스레드에서 풀 커넥션을 몇 개 잡는지 실제 Hikari 풀로 본다
- * ({@code docs/db/mybatis.md} 9.1). 이 경로는 JPA 저장소와 Redis만 쓴다.
+ * ({@code docs/db/mybatis.md} 9.1). 이 경로는 회원·소셜 계정·가입 동의 매퍼와 Redis만 쓴다.
  *
  * <p>각 지점의 값은 그 호출이 끝난 직후의 풀 활성 커넥션 수다. 이 테스트 스레드 말고 풀을 쓰는 작업은 없다(스케줄러 꺼짐).
  */
@@ -99,13 +99,13 @@ class SocialSignupConnectionIntegrationTest {
     private SocialSignupProofStore proofs;
 
     @MockitoSpyBean
-    private MemberRepository members;
+    private MemberMapper members;
 
     @MockitoSpyBean
-    private SocialAccountRepository socialAccounts;
+    private SocialAccountMapper socialAccounts;
 
     @MockitoSpyBean
-    private MemberSignupConsentRepository consents;
+    private MemberSignupConsentMapper consents;
 
     /** 지점 이름 = 활성 커넥션 수. 호출 순서대로 쌓인다. */
     private final List<String> observed = new ArrayList<>();
@@ -256,9 +256,9 @@ class SocialSignupConnectionIntegrationTest {
         doAnswer(after("members.countActiveByEmail")).when(members).countActiveByEmail(anyString());
         doAnswer(after("members.countActiveByNickname")).when(members).countActiveByNickname(anyString());
         doAnswer(after("proof.consume")).when(proofs).consume(anyString());
-        doAnswer(after("tx.members.saveAndFlush")).when(members).saveAndFlush(any());
-        doAnswer(after("tx.socialAccounts.saveAndFlush")).when(socialAccounts).saveAndFlush(any());
-        doAnswer(after("tx.consents.save")).when(consents).save(any());
+        doAnswer(after("tx.members.insert")).when(members).insert(any(), any());
+        doAnswer(after("tx.socialAccounts.insert")).when(socialAccounts).insert(any(), any());
+        doAnswer(after("tx.consents.insert")).when(consents).insert(any(), any());
     }
 
     private Answer<Object> after(String point) {

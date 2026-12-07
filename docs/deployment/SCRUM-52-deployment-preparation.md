@@ -179,7 +179,7 @@ dc up -d
 curl -fsS http://127.0.0.1:8080/actuator/health        # {"status":"UP"}
 ```
 
-- 첫 기동에서 Flyway가 빈 DB에 마이그레이션을 적용한다(`ddl-auto: validate`). 실패하면 앱이 올라오지 않는다.
+- 첫 기동에서 Flyway가 빈 DB에 마이그레이션을 적용한다(Flyway. JPA의 `ddl-auto: validate`는 SCRUM-93에서 없어졌다). 실패하면 앱이 올라오지 않는다.
 - 이미지 참조는 태그보다 **커밋 SHA 또는 digest**를 권장한다(31 문서 롤백 정책 검토 항목). 정책은 미확정이다.
 - 롤백: 이전 이미지 참조로 `APP_IMAGE`를 되돌려 `up -d`. DB 스키마가 앞으로만 가는 마이그레이션이면 앱 롤백만으로는 부족할 수 있다. 백업 복원·호환성은 SCRUM-79·D29 권장안에 따라 별도로 점검한다.
 - **`docker compose down -v`와 볼륨 삭제는 DB·세션 데이터를 지운다.** `down`(볼륨 유지)과 구분한다.

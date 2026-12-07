@@ -9,7 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.auth.support.MutableClock;
 import com.agrihungry.auth.support.MutableClockConfig;
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.post.view.GuestViewCookie;
 import com.jayway.jsonpath.JsonPath;
 import jakarta.servlet.http.Cookie;
@@ -91,7 +91,7 @@ class PostEngagementCrossCheckIntegrationTest {
     private MutableClock clock;
 
     private final LocalDateTime base =
-            LocalDateTime.now(JpaAuditingConfig.KST).minusDays(10).truncatedTo(ChronoUnit.SECONDS);
+            LocalDateTime.now(ClockConfig.KST).minusDays(10).truncatedTo(ChronoUnit.SECONDS);
 
     private long author;
     private long viewer;
@@ -252,8 +252,8 @@ class PostEngagementCrossCheckIntegrationTest {
     void view_exactKstMidnightMicrosecondBoundary() throws Exception {
         long id = insertPost(author, "경계", base);
         String guestId = UUID.randomUUID().toString();
-        ZonedDateTime now = ZonedDateTime.now(clock).withZoneSameInstant(JpaAuditingConfig.KST);
-        ZonedDateTime midnight = now.toLocalDate().plusDays(1).atStartOfDay(JpaAuditingConfig.KST);
+        ZonedDateTime now = ZonedDateTime.now(clock).withZoneSameInstant(ClockConfig.KST);
+        ZonedDateTime midnight = now.toLocalDate().plusDays(1).atStartOfDay(ClockConfig.KST);
         ZonedDateTime lastMicro = midnight.minus(1, ChronoUnit.MICROS);
         LocalDate day = lastMicro.toLocalDate();
         clock.advance(Duration.between(now, lastMicro));

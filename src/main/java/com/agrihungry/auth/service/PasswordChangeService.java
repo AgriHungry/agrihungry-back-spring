@@ -9,7 +9,7 @@ import com.agrihungry.auth.session.AuthSessionStore;
 import com.agrihungry.auth.token.AccessTokenService;
 import com.agrihungry.auth.token.AccessTokenService.IssuedAccessToken;
 import com.agrihungry.auth.token.RefreshTokenCodec;
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.member.domain.MemberInputPolicy;
@@ -138,7 +138,7 @@ public class PasswordChangeService {
         int updated;
         try {
             updated = passwords.replacePassword(
-                    memberId, expectedAuthVersion, newHash, LocalDateTime.now(clock.withZone(JpaAuditingConfig.KST)));
+                    memberId, expectedAuthVersion, newHash, LocalDateTime.now(clock.withZone(ClockConfig.KST)));
         } catch (RuntimeException e) {
             rollbackQuietly(transaction);
             throw notChanged("update", e);

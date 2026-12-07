@@ -49,13 +49,13 @@ erDiagram
 | `uk_social_account_provider_active_subject` | `(provider, active_subject)`, `active_subject = CASE WHEN unlinked_at IS NULL THEN subject END` | 기존 계정은 `(provider, subject)`로 식별, 활성 연결 간 중복 금지 |
 | `fk_social_account_member` | `member_id → member.id` | 실제 FK |
 
-- MySQL에는 부분 인덱스(`WHERE status='ACTIVE'`)가 없어 **STORED 생성 컬럼 + UNIQUE**로 구현한다. 생성 컬럼은 JPA에 매핑하지 않는다.
+- MySQL에는 부분 인덱스(`WHERE status='ACTIVE'`)가 없어 **STORED 생성 컬럼 + UNIQUE**로 구현한다. 생성 컬럼은 도메인 객체와 매퍼 SQL에 담지 않는다.
 - 이메일은 서비스에서 소문자로 정규화해 저장한다. 콜레이션(`utf8mb4_0900_ai_ci`)도 대소문자를 구분하지 않으므로 `A@x.com`과 `a@x.com`은 중복이다.
 - 소셜 `subject`는 제공자 고유 ID라 대소문자를 구분해야 하므로 `utf8mb4_bin`을 쓴다.
 - 이메일 계정과 소셜 계정은 같은 이메일이어도 자동 연결하지 않는다. 활성 이메일 충돌은 A-9의 `SOCIAL_EMAIL_CONFLICT`로 처리한다(W11).
 - `email_verified_at`은 서비스가 소유권을 확인한 시각이다. 소셜 탈퇴에서 Google `auth_time`을 확인할 수 없을 때 M-18 메일을 보낼 주소의 기준이 된다. 검증된 주소가 없으면 탈퇴를 보류한다.
 - `auth_version`은 비밀번호 재설정(A-12)·비밀번호 변경·전체 로그아웃처럼 기존 세션을 무효화할 때 새 비밀번호(해당하는 경우)와 같은 트랜잭션에서 1 올린다. 보호 요청·재발급 시 Redis 세션의 값과 비교한다. **현재 코드에서 이 값을 올리는 곳은 비밀번호 변경(M-5, §3.4.1)뿐이다**(`MemberPasswordMapper`. 가입 시 0). 변경·재설정·전체 로그아웃의 상세는 §3이다. 승인된 것은 변경의 ‘`auth_version`+1·현재 세션 승격·다른 세션 무효’와 전체 로그아웃의 ‘모든 세션 무효’(및 재설정의 기존 방향)이다. 증가 조건(토큰 버전 조건부 UPDATE)과 Redis 정리 방식(새 버전 N 미만 세션만 지우는 버전 인식 정리)은 **엔지니어링 제안**이며 사용자 확인 전까지 확립된 계약이 아니다(§3.6, §3.7.2). 다만 회원 인덱스 전체 삭제 같은 정리는 새로 만든 세션까지 지우므로 제안의 전제로 쓰지 않는다.
-- 시간 컬럼은 KST `DATETIME(6)`이다. JPA Auditing은 JVM 시간대와 무관하게 KST 시계(`JpaAuditingConfig`)를 쓴다.
+- 시간 컬럼은 KST `DATETIME(6)`이다. 생성·수정 시각은 서비스가 JVM 시간대와 무관하게 KST 시계(`ClockConfig`)로 만들어 매퍼에 넘긴다.
 
 ### 재가입 (D01 승인)
 
@@ -67,18 +67,18 @@ erDiagram
 
 **탈퇴 원자성과 인증 차단 (구현은 W13)**
 
-- 회원 탈퇴(`member.withdraw()`)와 해당 회원의 모든 활성 `social_account.unlink()`는 **하나의 DB 트랜잭션**에서 처리한다. 둘이 따로 커밋되면 이메일과 소셜 중 한쪽만 해제된 상태가 생긴다.
+- 회원 탈퇴(`ProfileMapper.markWithdrawn`)와 해당 회원의 모든 활성 `social_account` 해제(`unlinkSocialAccounts`)는 **하나의 DB 트랜잭션**에서 처리한다. 둘이 따로 커밋되면 이메일과 소셜 중 한쪽만 해제된 상태가 생긴다.
 - 롤백되면 `active_email`·`active_subject`는 해제되지 않으므로 같은 이메일·`provider+subject`로 가입할 수 없다. 해제는 커밋 이후에만 일어난다.
 - M-6 성공은 이 트랜잭션의 커밋을 전제로 하며, 성공 응답 이전에 기존 인증이 차단되어 있어야 한다. 보호 요청은 MySQL 회원 `ACTIVE`를 확인하므로(§2 흐름), 커밋 시점부터 Redis 세션 삭제 완료 여부와 관계없이 기존 계정은 차단된다. 따라서 M-6 성공은 Redis 정리 완료를 기다리지 않는다.
 - W13은 Redis 세션 정리 재시도 기록을 같은 탈퇴 트랜잭션에서 저장한다. 커밋 후 Redis 삭제가 실패하면 이 기록으로 재시도한다(§2 탈퇴 행). 재시도 대상은 이미 차단된 세션의 정리이며, 재가입 허용 시점에는 영향을 주지 않는다.
-- 외부 소셜 제공자 연결 해제(revocation)는 W13이 DB 탈퇴 트랜잭션과 별도로 처리한다. 이 문서의 `social_account.unlink()`는 DB 상태 변경만 뜻한다.
+- 외부 소셜 제공자 연결 해제(revocation)는 W13이 DB 탈퇴 트랜잭션과 별도로 처리한다. 이 문서의 `social_account` 해제는 DB 상태 변경만 뜻한다.
 
 ### 탈퇴 DB 트랜잭션 (W13, SCRUM-27)
 
 - 코드: `member/service/MemberWithdrawalService`. 검증: `MemberWithdrawalIntegrationTest`(Testcontainers MySQL 8.4·Redis 7.4, 이미지 저장소는 메모리 가짜).
 - **호출 전제(신뢰 경계):** 본인 확인(Bearer 세션), 동의(`agreed`), 재인증(비밀번호 또는 일회용 `reauthToken`)은 호출자가 끝내야 하며, 요청 본문의 회원 ID를 넘기면 안 된다. `withdraw(memberId)`는 증명을 확인하지 않는다. 비밀번호로 재인증한 호출자는 `withdraw(memberId, verifiedAuthVersion)`을 쓴다. 매 시도에서 회원 행 `FOR UPDATE` 안에서 `auth_version`을 다시 확인하므로, 대조 뒤의 비밀번호 변경·재설정은 401 `AUTH_UNAUTHORIZED`가 된다.
 - **`Propagation.NEVER`:** 바깥 트랜잭션에서 부르면 `IllegalTransactionStateException`이다. 바깥 트랜잭션에 참여하면 교착 재시도를 할 수 없고, 커밋 전에 이미지 객체를 지우게 된다.
-- **한 트랜잭션:** 회원 행 `FOR UPDATE`·활성 확인(이미 탈퇴면 401 `AUTH_UNAUTHORIZED`) → 프로필 이미지 키·URL 해제와 `profile_image_cleanup` 기록 → `WITHDRAWN` → 활성 `social_account` 해제 → `auth_session_cleanup` 기록 → 이 회원이 누른 `post_like` 삭제 → 팔로우 양방향 삭제. 게시글·댓글과 다른 회원의 좋아요·관계는 남긴다. 상태·소셜 변경은 직접 SQL(MyBatis 매퍼)이다(`Member`가 `profile_image_key`를 매핑하지 않아 엔티티 변경 감지를 섞지 않았다).
+- **한 트랜잭션:** 회원 행 `FOR UPDATE`·활성 확인(이미 탈퇴면 401 `AUTH_UNAUTHORIZED`) → 프로필 이미지 키·URL 해제와 `profile_image_cleanup` 기록 → `WITHDRAWN` → 활성 `social_account` 해제 → `auth_session_cleanup` 기록 → 이 회원이 누른 `post_like` 삭제 → 팔로우 양방향 삭제. 게시글·댓글과 다른 회원의 좋아요·관계는 남긴다. 상태·소셜 변경은 직접 SQL(MyBatis 매퍼)이다.
 - **교착:** `DeadlockRetryTransaction`으로 전체를 최대 3회 실행한다. 모두 교착이면 예외가 나가고 커밋된 쓰기는 없다. Redis 세션 정리와 이미지 객체 삭제는 커밋 뒤에만 시도하며 실패하면 각 대기열 작업자가 다시 처리한다.
 
 **M-6 비밀번호 계정 경로** (`POST /api/v1/members/me/withdrawal`, `auth/service/WithdrawalService`)
@@ -514,7 +514,7 @@ Allowlist 방식이다. 세션이 Redis에 없으면 인증을 거부한다. 서
 
 1. 인증(유효한 access) → 현재 `sid`·`auth_version`(= 토큰 값 T) 확보. API v2 M-5는 요청에 `currentPassword`를 포함하고 이메일 계정에서 현재 비밀번호를 확인한다고 적었다(오류: `INVALID_CURRENT_PASSWORD`, 소셜 전용 계정은 `PASSWORD_NOT_SET`, §7 표에서 둘 다 400 계열). 확인은 bcrypt 비교이므로 트랜잭션 **밖**에서 하고 3단계의 조건부 UPDATE가 그 사이의 변경을 막는다. 현재 비밀번호 추측 한도는 미결(§3.8-3).
 2. 새 비밀번호를 §3.2 규칙으로 검증하고 bcrypt 해시를 만든다(트랜잭션 **밖**).
-3. MySQL 트랜잭션: 즉시 실행되는 조건부 UPDATE `UPDATE member SET password_hash=?, auth_version=auth_version+1 WHERE id=? AND status='ACTIVE' AND auth_version=T`. 영향 행 0이면 동시에 다른 변경·재설정·전체 로그아웃·탈퇴가 먼저 커밋된 것이므로 401 `AUTH_UNAUTHORIZED`다(원인은 구분하지 않는다). 영향 행 1이면 같은 트랜잭션 안에서 새 버전 **N**(= T+1)을 읽어 정리 기록(§3.7.2)에 넣는다. `Member`에는 `@Version`이 없고 엔티티 변경 감지는 커밋 시점 flush에 의존하므로 조건부 UPDATE(또는 `SELECT … FOR UPDATE`)를 쓴다. 문장 결과를 커밋 전에 알아야 하므로 JPA flush-at-commit이 아니라 즉시 실행되는 JDBC/네이티브 UPDATE가 적합하다.
+3. MySQL 트랜잭션: 즉시 실행되는 조건부 UPDATE `UPDATE member SET password_hash=?, auth_version=auth_version+1 WHERE id=? AND status='ACTIVE' AND auth_version=T`. 영향 행 0이면 동시에 다른 변경·재설정·전체 로그아웃·탈퇴가 먼저 커밋된 것이므로 401 `AUTH_UNAUTHORIZED`다(원인은 구분하지 않는다). 영향 행 1이면 같은 트랜잭션 안에서 새 버전 **N**(= T+1)을 읽어 정리 기록(§3.7.2)에 넣는다. 낙관적 잠금 열은 없으므로 조건부 UPDATE(또는 `SELECT … FOR UPDATE`)를 쓴다. 매퍼 UPDATE는 즉시 실행되어 문장 결과를 커밋 전에 안다.
 4. **커밋 호출이 정상 반환된 뒤에만** Redis 승격을 호출한다. `@Transactional` 메서드 안이나 `afterCommit` 콜백에서 호출하면 커밋 예외와 승격 실패를 구분하기 어렵다. 트랜잭션 경계를 호출 쪽에서 직접 잡아 ‘본문 예외’와 ‘커밋 호출 예외’를 분류해야 한다. 현재 `DeadlockRetryTransaction`은 교착만 본문에서 표시하고 커밋 예외는 그대로 던질 뿐 이 분류를 호출자에게 노출하지 않으므로, 이 용도에는 별도 경계가 필요하다(교착 재시도 자체는 조건부 UPDATE라 안전).
 5. 승격(Lua 한 번, 제안): 키 `session`·`used`·`memberSessions`. `memberId` 일치 **그리고** 세션의 `authVersion` = T일 때만, `authVersion`을 N으로, `refreshHash`를 새 해시로, 만료를 새 14일로 바꾸고 `:sessions`에 추가한다. refresh 해시는 조건으로 쓰지 않는다(A-6과 같은 이유: 검증 직후 회전해도 같은 세션이므로). 이전 해시를 `:used`에 넣을지는 §3.8-6.
 6. 승격 성공 시 새 access(버전 N)와 새 refresh 쿠키를 발급해 응답한다.

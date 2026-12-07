@@ -1,6 +1,6 @@
 package com.agrihungry.auth.support;
 
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -26,7 +26,7 @@ public class MutableClock extends Clock {
 
     @Override
     public ZoneId getZone() {
-        return JpaAuditingConfig.KST;
+        return ClockConfig.KST;
     }
 
     @Override

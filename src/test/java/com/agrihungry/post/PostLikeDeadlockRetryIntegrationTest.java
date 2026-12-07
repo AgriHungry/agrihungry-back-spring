@@ -13,7 +13,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.agrihungry.TestcontainersConfiguration;
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.post.mapper.PostLikeMapper;
 import com.jayway.jsonpath.JsonPath;
 import java.sql.SQLException;
@@ -76,7 +76,7 @@ class PostLikeDeadlockRetryIntegrationTest {
     private PostLikeMapper likes;
 
     private final LocalDateTime base =
-            LocalDateTime.now(JpaAuditingConfig.KST).minusDays(3).truncatedTo(ChronoUnit.SECONDS);
+            LocalDateTime.now(ClockConfig.KST).minusDays(3).truncatedTo(ChronoUnit.SECONDS);
 
     private long postId;
     private long liker;

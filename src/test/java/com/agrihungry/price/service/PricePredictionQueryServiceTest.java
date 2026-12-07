@@ -12,7 +12,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.agrihungry.auth.support.MutableClock;
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.price.config.PriceReadApiGate;
@@ -204,7 +204,7 @@ class PricePredictionQueryServiceTest {
     }
 
     private void todayIs(LocalDate today) {
-        clock.setTo(today.atTime(12, 0).atZone(JpaAuditingConfig.KST).toInstant());
+        clock.setTo(today.atTime(12, 0).atZone(ClockConfig.KST).toInstant());
     }
 
     private static void assertShown(PredictionSeries series) {

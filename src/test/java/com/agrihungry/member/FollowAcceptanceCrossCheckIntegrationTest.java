@@ -8,7 +8,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.auth.support.MutableClock;
 import com.agrihungry.auth.support.MutableClockConfig;
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.jayway.jsonpath.JsonPath;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
@@ -78,7 +78,7 @@ class FollowAcceptanceCrossCheckIntegrationTest {
     private TransactionTemplate tx;
 
     private final LocalDateTime base =
-            LocalDateTime.now(JpaAuditingConfig.KST).minusDays(5).truncatedTo(ChronoUnit.SECONDS);
+            LocalDateTime.now(ClockConfig.KST).minusDays(5).truncatedTo(ChronoUnit.SECONDS);
 
     private long owner;
     private long viewer;
@@ -271,7 +271,7 @@ class FollowAcceptanceCrossCheckIntegrationTest {
 
     /** §7.4 규칙대로 자기 회원 행을 배타 잠금한 뒤 상태 변경·양방향 관계 삭제를 한 트랜잭션으로 커밋한다. */
     private void withdraw(long memberId) {
-        LocalDateTime now = LocalDateTime.now(JpaAuditingConfig.KST).truncatedTo(ChronoUnit.MICROS);
+        LocalDateTime now = LocalDateTime.now(ClockConfig.KST).truncatedTo(ChronoUnit.MICROS);
         tx.executeWithoutResult(status -> {
             jdbc.queryForObject("SELECT id FROM member WHERE id = ? FOR UPDATE", Long.class, memberId);
             jdbc.update(

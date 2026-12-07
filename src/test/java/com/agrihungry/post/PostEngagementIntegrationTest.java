@@ -13,7 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.auth.support.MutableClock;
 import com.agrihungry.auth.support.MutableClockConfig;
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.post.service.PostCommandService;
@@ -99,7 +99,7 @@ class PostEngagementIntegrationTest {
     private PostCommandService commandService;
 
     private final LocalDateTime base =
-            LocalDateTime.now(JpaAuditingConfig.KST).minusDays(10).truncatedTo(ChronoUnit.SECONDS);
+            LocalDateTime.now(ClockConfig.KST).minusDays(10).truncatedTo(ChronoUnit.SECONDS);
 
     private long author;
     private long other;
@@ -476,8 +476,8 @@ class PostEngagementIntegrationTest {
     // =====================================================================================
 
     private void advancePastKstMidnight() {
-        ZonedDateTime now = ZonedDateTime.now(clock).withZoneSameInstant(JpaAuditingConfig.KST);
-        ZonedDateTime nextMidnight = now.toLocalDate().plusDays(1).atStartOfDay(JpaAuditingConfig.KST);
+        ZonedDateTime now = ZonedDateTime.now(clock).withZoneSameInstant(ClockConfig.KST);
+        ZonedDateTime nextMidnight = now.toLocalDate().plusDays(1).atStartOfDay(ClockConfig.KST);
         clock.advance(Duration.between(now, nextMidnight).plusSeconds(1));
     }
 

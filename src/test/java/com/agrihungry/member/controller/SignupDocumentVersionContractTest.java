@@ -3,6 +3,8 @@ package com.agrihungry.member.controller;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -13,8 +15,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.agrihungry.member.config.SignupConsentConfig;
 import com.agrihungry.member.domain.Member;
 import com.agrihungry.member.domain.MemberSignupConsent;
-import com.agrihungry.member.repository.MemberRepository;
-import com.agrihungry.member.repository.MemberSignupConsentRepository;
+import com.agrihungry.member.mapper.MemberMapper;
+import com.agrihungry.member.mapper.MemberSignupConsentMapper;
 import com.agrihungry.member.service.MemberService;
 import java.time.Clock;
 import java.time.Instant;
@@ -66,10 +68,10 @@ class SignupDocumentVersionContractTest {
     private MockMvc mockMvc;
 
     @MockitoBean
-    private MemberRepository memberRepository;
+    private MemberMapper memberRepository;
 
     @MockitoBean
-    private MemberSignupConsentRepository consentRepository;
+    private MemberSignupConsentMapper consentRepository;
 
     @MockitoBean
     private PasswordEncoder passwordEncoder;
@@ -77,12 +79,14 @@ class SignupDocumentVersionContractTest {
     @BeforeEach
     void setUp() {
         when(passwordEncoder.encode(anyString())).thenReturn("{noop}encoded");
-        when(memberRepository.saveAndFlush(any(Member.class))).thenAnswer(invocation -> {
-            Member member = invocation.getArgument(0);
-            ReflectionTestUtils.setField(member, "id", 1L);
-            ReflectionTestUtils.setField(member, "createdAt", LocalDateTime.of(2026, 12, 3, 10, 2, 3));
-            return member;
-        });
+        doAnswer(invocation -> {
+                    Member member = invocation.getArgument(0);
+                    ReflectionTestUtils.setField(member, "id", 1L);
+                    member.markCreated(invocation.getArgument(1));
+                    return null;
+                })
+                .when(memberRepository)
+                .insert(any(Member.class), any(LocalDateTime.class));
     }
 
     @Test
@@ -151,7 +155,7 @@ class SignupDocumentVersionContractTest {
 
     private MemberSignupConsent savedConsent() {
         ArgumentCaptor<MemberSignupConsent> captor = ArgumentCaptor.forClass(MemberSignupConsent.class);
-        verify(consentRepository).save(captor.capture());
+        verify(consentRepository).insert(captor.capture(), eq(LocalDateTime.of(2026, 12, 3, 10, 2, 3)));
         return captor.getValue();
     }
 }

@@ -4,6 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.nullValue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -11,6 +15,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.agrihungry.TestcontainersConfiguration;
+import com.agrihungry.member.mapper.MemberMapper;
+import com.agrihungry.member.mapper.MemberSignupConsentMapper;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -34,6 +40,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
@@ -59,6 +66,12 @@ class MemberSignupIntegrationTest {
 
     @Autowired
     private PasswordEncoder passwordEncoder;
+
+    @MockitoSpyBean
+    private MemberMapper memberMapper;
+
+    @MockitoSpyBean
+    private MemberSignupConsentMapper consentMapper;
 
     @BeforeEach
     void cleanUp() {
@@ -326,6 +339,38 @@ class MemberSignupIntegrationTest {
                     .isEqualTo(1);
         }
         assertThat(count("member_signup_consent")).isEqualTo(count("member"));
+    }
+
+    @Test
+    @DisplayName("사전 검사를 지나친 이메일·닉네임 중복은 UNIQUE 위반이 409 EMAIL_DUPLICATED·NICKNAME_DUPLICATED가 되고 아무것도 더 남지 않는다")
+    void signUp_uniqueViolationAfterPreCheck_conflict() throws Exception {
+        signUp("farmer@example.com", PASSWORD, "농부일", AGREED).andExpect(status().isCreated());
+        // 동시 가입처럼 사전 검사가 중복을 못 본 상태를 만든다.
+        doReturn(0L).when(memberMapper).countActiveByEmail(anyString());
+        doReturn(0L).when(memberMapper).countActiveByNickname(anyString());
+
+        signUp("farmer@example.com", PASSWORD, "농부이", AGREED)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("EMAIL_DUPLICATED"));
+        signUp("other@example.com", PASSWORD, "농부일", AGREED)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("NICKNAME_DUPLICATED"));
+
+        assertThat(count("member")).isEqualTo(1);
+        assertThat(count("member_signup_consent")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("동의 저장이 실패하면 이미 INSERT한 회원도 같은 트랜잭션에서 롤백된다")
+    void signUp_consentFailure_rollsBackMember() throws Exception {
+        doThrow(new IllegalStateException("injected failure"))
+                .when(consentMapper)
+                .insert(any(), any());
+
+        signUp("farmer@example.com", PASSWORD, "농부일", AGREED).andExpect(status().isInternalServerError());
+
+        assertThat(count("member")).isZero();
+        assertThat(count("member_signup_consent")).isZero();
     }
 
     // ---- 사용 가능 여부 조회 ----
