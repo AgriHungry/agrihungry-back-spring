@@ -1,6 +1,18 @@
 # 소셜 로그인 A-7·A-8·A-9 롤아웃 (SCRUM-25, W11)
 
-SCRUM-52의 OAuth 콜백 검증을 위해 A-7·A-8을 SCRUM-27과 독립으로 구현했고, 이어서 A-9 가입 HTTP를 붙였다(SCRUM-24 진행 중이라 로컬 가짜 제공자로만 검증). **기본은 꺼짐**이며, 실제 Google·네이버 접속, 콘솔 등록, 운영 배포는 하지 않았다. 검증은 loopback 가짜 제공자와 Testcontainers만 썼다.
+SCRUM-52의 OAuth 콜백 검증을 위해 A-7·A-8을 SCRUM-27과 독립으로 구현했고, 이어서 A-9 가입 HTTP와 A-13·A-14를 붙였다. **기본은 꺼짐**이다. BE 저장소의 검증은 loopback 가짜 제공자와 Testcontainers뿐이며, 이 문서 작업에서는 실제 Google·네이버 접속, 콘솔 변경, 운영 설정·배포를 하지 않았다.
+
+## 0. 현황 (2026-12-07 기준, 근거와 날짜를 함께 적는다)
+
+| 구분 | 상태 | 근거 |
+| --- | --- | --- |
+| BE 코드 | A-7·A-8 #62, A-9 #68, A-13·A-14 #72, 소셜 가입 연결 회귀 점검 #77 병합(`dev` `11ab81f`에 포함) | BE PR |
+| FE 콜백 | FE `origin/dev` `9985089`·`origin/main` `f5f9999` 모두에 `/auth/oauth/callback` 경로와 `OAuthCallbackView.vue`가 있다. [FE #41](https://github.com/AgriHungry/agrihungry-front/pull/41)이 `dev`에 병합(`9d8cf6f`), `main`은 [FE #65](https://github.com/AgriHungry/agrihungry-front/pull/65)로 갱신. `f5f9999`의 GitHub commit status(Vercel)는 성공 | Codex 독립 확인(2026-12-07, FE 두 ref 직접 읽음) |
+| FE 가입 화면 | 콜백 화면은 `NEED_PROFILE`·`NEED_EMAIL_VERIFICATION`에서 **"준비 중"을 보여 준다**(가입 양식 없음). 닉네임·약관 → A-9, 이메일 → A-13 → A-14 → A-9 양식은 고경민 [SCRUM-28](https://rhrudals312.atlassian.net/browse/SCRUM-28) 범위 | Codex 독립 확인(같은 ref) |
+| FE 버튼 노출 | FE `origin/main`의 `src/config/env.js`·`src/auth/socialLogin.js`: `VITE_OAUTH_PROVIDERS` 기본값이면 소셜 로그인 버튼이 없다 | Codex 독립 확인(같은 ref) |
+| Jira | [SCRUM-76](https://rhrudals312.atlassian.net/browse/SCRUM-76)(배포 준비, 운영 app·api HTTPS 확인)·[SCRUM-62](https://rhrudals312.atlassian.net/browse/SCRUM-62)(테스트 계정 실험) 완료. **[SCRUM-24](https://rhrudals312.atlassian.net/browse/SCRUM-24)는 진행 중**(제품 전체·실제 왕복 미완) | Jira |
+| 운영 메일 | 2026-12-06 SCRUM-28 기록: 운영 비밀번호 재설정 메일이 2026-12-04부터 켜져 있고 BE 재설정 API를 시험했다. 소셜 가입 메일 스위치(`OAUTH_SIGNUP_EMAIL_ENABLED`)와 가입 메일 실제 전달은 별개이며 확인 기록이 없다 | [SCRUM-28](https://rhrudals312.atlassian.net/browse/SCRUM-28)(2026-12-06) |
+| 운영 앱 | 2026-12-05 Notion 기록: A-7이 503(OAuth 꺼짐). 2026-12-06 [SCRUM-25](https://rhrudals312.atlassian.net/browse/SCRUM-25) Jira 댓글: #77 운영 미배포. **모두 그 날짜의 기록이며 현재 서버 설정은 이 작업에서 확인하지 않았다**(운영 호출 없음) | Notion(2026-12-05), Jira(2026-12-06) |
 
 ## 1. 범위
 
@@ -11,7 +23,7 @@ SCRUM-52의 OAuth 콜백 검증을 위해 A-7·A-8을 SCRUM-27과 독립으로 �
 | A-9 `POST /api/v1/auth/oauth2/signup` | 구현 |
 | A-13 `POST /api/v1/auth/oauth2/signup-email/codes`, A-14 `POST .../signup-email/verifications` | 구현, **기본 꺼짐**(§2.1) |
 | M-15~M-18 재인증 | 없음 |
-| FE 콜백 화면 | BE 저장소 범위 밖. 2026-12-05 확인한 FE `origin/dev` 라우터에는 없다 |
+| FE 콜백 화면 | BE 저장소 범위 밖. `/auth/oauth/callback`·`OAuthCallbackView.vue`는 FE `dev`·`main`에 있다(§0). `NEED_PROFILE`·`NEED_EMAIL_VERIFICATION`은 "준비 중"이며 양식은 SCRUM-28 |
 
 ## 2. 동작
 
@@ -39,7 +51,7 @@ SCRUM-52의 OAuth 콜백 검증을 위해 A-7·A-8을 SCRUM-27과 독립으로 �
 
 ### 2.1 A-13·A-14 소셜 가입 이메일 확인 (기본 꺼짐)
 
-`app.oauth.signup-email.enabled`(`OAUTH_SIGNUP_EMAIL_ENABLED`, 기본 `false`). 켜려면 재설정 메일과 같은 발송 수단(`app.password-reset.mail.*`, SMTP)이 켜져 있어야 하며 아니면 기동을 거부한다. 꺼져 있으면 A-13·A-14는 증명 저장소를 읽기 전에 503 `SIGNUP_EMAIL_UNAVAILABLE`(BE 보호용 잠정 코드)이다. 운영에서는 켜지 않았다.
+`app.oauth.signup-email.enabled`(`OAUTH_SIGNUP_EMAIL_ENABLED`, 기본 `false`). 켜려면 재설정 메일과 같은 발송 수단(`app.password-reset.mail.*`, SMTP)이 켜져 있어야 하며 아니면 기동을 거부한다. 꺼져 있으면 A-13·A-14는 증명 저장소를 읽기 전에 503 `SIGNUP_EMAIL_UNAVAILABLE`(BE 보호용 잠정 코드)이다. 이 스위치를 운영에서 켰다는 기록은 없다(현재 서버 설정은 미확인, §0).
 
 - 공통: 증명은 A-9와 같은 가입 증명 쿠키에서만 읽는다(없음·중복·형식 오류·만료 → 400 `SIGNUP_TOKEN_INVALID`). Origin 검사·415·400 처리는 A-9와 같다(`CredentialedRequestFilter`). 확인 대기 증명이 아닌 증명(검증 이메일의 `NEED_PROFILE`)에는 쓸 수 없다(`SIGNUP_TOKEN_INVALID`). 증명의 제공자가 꺼져 있으면 503 `OAUTH_UNAVAILABLE`. 쿠키는 바꾸지 않는다. `Cache-Control: no-store`.
 - A-13 `{email}` → 202 `{expiresIn}`. `expiresIn`은 코드가 실제로 유효한 남은 초로, 최대 300이며 증명의 남은 수명을 넘지 않는다(예: 증명 발급 9분째 요청이면 60). 코드 만료 시각은 저장 스크립트 안에서 증명 만료로 잘리고 증명 TTL은 바뀌지 않는다. 이메일은 A-3과 같은 규칙·정규화(trim+소문자). 6자리 코드(`Locale.ROOT` ASCII 숫자)와 발급 식별자(`codeId`, 128비트 난수)를 만들어 증명에 저장하고(이전 발급 무효·실패 횟수 0) 메일은 응답 뒤 별도 스레드로 보낸다. 메일은 **가입 전용 제목·본문**이며 재설정 문구를 쓰지 않는다(“최대 5분, 가입 진행 시간 10분이 먼저 끝나면 함께 만료”). 같은 이메일의 활성 계정이 있어도 A-13은 같은 응답이다(계정 존재 비노출). 오류: 400 `INVALID_INPUT`·`SIGNUP_TOKEN_INVALID`(이미 확인된 증명 포함), 429 `TOO_MANY_REQUESTS`+`Retry-After`, 503.
@@ -72,7 +84,8 @@ SCRUM-52의 OAuth 콜백 검증을 위해 A-7·A-8을 SCRUM-27과 독립으로 �
 
 - 현재 저장소의 `deploy/Caddyfile`은 전역 로그 필터로 query와 헤더를 지운다. 이 설정을 바꾸거나 앞에 계층을 더할 때 같은 조건을 확인한다.
 - 앱의 Tomcat 접근 로그는 켜지 않았다. 켜면 query를 빼는 형식을 써야 한다. `org.springframework.web`·`org.springframework.security`의 DEBUG/TRACE 로그도 운영에서 켜지 않는다.
-- 롤아웃 확인 때 호스트의 실제 로그에서 `code=`·`state=`가 없는지 본다. 이 확인은 아직 하지 않았다.
+- **로컬 확인(운영 아님, Codex 2026-12-07):** 저장소의 `deploy/Caddyfile`을 기존 Caddy 2.11.9로 loopback 전용 컨테이너에서 띄우고, 고유한 합성 값으로 네이버 콜백의 upstream 실패를 일으켰다. 응답 502, 접근 로그·오류 로그 두 기록 모두 query가 `?REDACTED`였고 합성 query·헤더 표지는 남지 않았다.
+- **운영 증거는 아직 없다.** 롤아웃 확인 때 운영 호스트의 실제 앱·Caddy 로그에서 `code=`·`state=`가 없는지 본다(§5.4-9).
 
 ## 3. 제공자 (2026-12-05 공식 문서·discovery 확인)
 
@@ -102,24 +115,82 @@ SCRUM-52의 OAuth 콜백 검증을 위해 A-7·A-8을 SCRUM-27과 독립으로 �
 | 환경 변수 | 설명 |
 | --- | --- |
 | `OAUTH_FE_CALLBACK_URL` | FE 콜백 화면 절대 URL. query·fragment 없음. https(HTTP는 loopback만) |
-| `OAUTH_CALLBACK_BASE_URL` | 브라우저가 보는 API origin(경로 없음). 운영 예정: `https://api.agrimate.site` |
+| `OAUTH_CALLBACK_BASE_URL` | 브라우저가 보는 API origin(경로 없음). 운영: `https://api.agrimate.site` |
 | `OAUTH_GOOGLE_ENABLED`, `OAUTH_GOOGLE_CLIENT_ID`, `OAUTH_GOOGLE_CLIENT_SECRET` | 기본 `false`·빈 값 |
 | `OAUTH_NAVER_ENABLED`, `OAUTH_NAVER_CLIENT_ID`, `OAUTH_NAVER_CLIENT_SECRET` | 기본 `false`·빈 값 |
-| `OAUTH_SIGNUP_EMAIL_ENABLED` | A-13·A-14. 기본 `false`. 켜면 `PASSWORD_RESET_MAIL_*`(SMTP)도 필요 |
+| `OAUTH_SIGNUP_EMAIL_ENABLED` | A-13·A-14. 기본 `false`. 켜려면 기존 재설정 메일 발송 수단(`PASSWORD_RESET_MAIL_*`)이 켜져 있어야 한다 |
 
-꺼진 제공자의 A-7·A-8과 그 제공자의 증명으로 하는 A-9는 503 `OAUTH_UNAVAILABLE`이다. 켰는데 값이 없거나 URL이 규칙에 맞지 않으면 기동을 거부한다. secret은 호스트의 `prod.env`에만 넣는다(커밋·대화·Jira·Notion 금지).
+꺼진 제공자의 A-7·A-8과 그 제공자의 증명으로 하는 A-9는 503 `OAUTH_UNAVAILABLE`이다. 켰는데 값이 없거나 URL이 규칙에 맞지 않으면 기동을 거부한다(`OAuthSettings`, `OAuthConfigTest.rejectsUnsafeConfiguration`). secret은 호스트의 `prod.env`에만 넣는다(커밋·대화·Jira·Notion 금지).
+
+**운영 값(글자 그대로).** redirect URI는 `OAUTH_CALLBACK_BASE_URL` + `/api/v1/auth/oauth2/<provider>/callback`로 만든다(`OAuthSettings.redirectUri`, 끝 `/` 하나는 지운다). 요청 Host로 만들지 않는다.
+
+| 용도 | 값 |
+| --- | --- |
+| Google 콘솔 승인된 redirect URI | `https://api.agrimate.site/api/v1/auth/oauth2/google/callback` |
+| 네이버 콘솔 Callback URL | `https://api.agrimate.site/api/v1/auth/oauth2/naver/callback` |
+| `OAUTH_CALLBACK_BASE_URL` | `https://api.agrimate.site` |
+| `OAUTH_FE_CALLBACK_URL` | `https://app.agrimate.site/auth/oauth/callback` |
+| `CORS_ALLOWED_ORIGINS` | `https://app.agrimate.site`를 포함해야 한다(`deploy/prod.env.example`의 값과 정확히 같다). A-9·A-13·A-14는 FE `Origin`을 받아 이 목록과 정확히 비교한다(`CredentialedRequestFilter`) |
+
+FE origin `https://app.agrimate.site`는 확정 값이다(`deploy/prod.env.example`의 `CORS_ALLOWED_ORIGINS`, [SCRUM-76](https://rhrudals312.atlassian.net/browse/SCRUM-76)에서 운영 app·api HTTPS 확인).
+
+- `deploy/prod.env.example`에는 `OAUTH_GOOGLE_ENABLED=false`·`OAUTH_NAVER_ENABLED=false`만 있다. 켤 때 위 표의 두 URL과 켜는 제공자의 `OAUTH_<GOOGLE|NAVER>_CLIENT_ID`·`_CLIENT_SECRET`을 더한다. `OAUTH_SIGNUP_EMAIL_ENABLED`는 없으면 `false`다.
+- **메일 의존 방향(A-13·A-14):** 기존 재설정 메일 발송 수단이 **전제**다. `OAUTH_SIGNUP_EMAIL_ENABLED=true`는 `PASSWORD_RESET_MAIL_ENABLED=true`와 `PASSWORD_RESET_MAIL_HOST`·`_USERNAME`·`_PASSWORD`·`_FROM`(필수), `_PORT`·`_SECURITY`(기본 587·`starttls`)가 있어야 기동하고, 없으면 기동을 거부한다(`SocialSignupEmailService`·`PasswordResetMailProperties`, `SocialSignupEmailServiceTest`). 반대로 가입 메일 스위치를 켠다고 재설정 메일 스위치가 켜지지는 않는다. 운영 재설정 메일은 2026-12-04부터 켜져 있다는 기록이 있다(§0, SCRUM-28). 이 기존 용도는 그대로 둔다.
+- 가입 메일은 같은 발송 수단·같은 발신 주소(`PASSWORD_RESET_MAIL_FROM`)를 쓰지만 **가입 전용 제목·본문**이다(§2.1). 출시 전에 가입 메일의 발신 주소 표시와 실제 수신(A-13 → 메일 도착 → A-14)을 운영에서 확인한다. 아직 기록이 없다.
+- 이메일 확인을 끈 채 제공자만 켜면 네이버 신규 전원과 Google 미검증 신규는 `NEED_EMAIL_VERIFICATION`에서 멈추고 가입할 수 없다(§2). BE 기준으로는 기존 연결 회원 `SUCCESS`와 Google 검증 신규 `NEED_PROFILE`만 진행되며, `NEED_PROFILE`도 FE 양식(SCRUM-28)이 있어야 끝난다.
 
 로컬 FE 개발 프록시를 쓰면 두 URL 모두 FE origin(예: `http://localhost:5173`)을 기준으로 하고 `AUTH_COOKIE_SECURE=false`다.
 
 ## 5. 롤아웃 순서
 
-**대기 중:** FE 콜백 화면 경로(미정, FE에 없음)와 실제 제공자 계정 시험(미실행). 둘 다 끝나기 전에는 운영에서 켜지 않는다.
+### 5.1 담당
 
-1. FE 콜백 화면 경로를 정하고 배포한다(상태 5개 처리, `SUCCESS`면 A-5, `NEED_PROFILE`이면 가입 화면 → A-9 → 로그인 화면).
-2. 콘솔에 redirect URI를 글자 그대로 등록한다: `https://api.agrimate.site/api/v1/auth/oauth2/google/callback`, `.../naver/callback`. 개발 중 상태의 앱은 등록한 테스터만 로그인할 수 있다.
-3. 호스트 `prod.env`에 위 값을 넣고 app 컨테이너를 다시 만든다.
-4. 제공자별로 시작 → 콜백 → 상태를 확인하고(§3의 확인 항목 포함), 앱·프록시 로그와 FE URL에 code·state·토큰이 없는지 본다.
-5. 되돌리기: `OAUTH_*_ENABLED=false` 후 app을 다시 만든다. DB 마이그레이션은 없다.
+| 역할 | 하는 일 |
+| --- | --- |
+| BE 운영자(이영후) | 호스트 `prod.env` 값 입력, 해당 커밋 이미지 배포(#77 포함), app 재생성, 앱·Caddy 로그 확인, 되돌리기 |
+| 제공자 콘솔 담당 | Google·네이버 앱 등록, redirect URI 등록(§4 표), client id·secret을 운영자에게 비공개 경로로 전달, 시험 계정을 테스터로 등록 |
+| 승인된 테스터 | 콘솔에 등록된 본인 계정으로만 §5.4를 실행하고 결과(상태값·화면)를 기록 |
+| FE(고경민, [SCRUM-28](https://rhrudals312.atlassian.net/browse/SCRUM-28)) | `NEED_PROFILE`·`NEED_EMAIL_VERIFICATION` 가입 양식과 A-9·A-13·A-14 호출. `VITE_OAUTH_PROVIDERS`로 **§5.4에서 확인을 마친 제공자만** 버튼을 노출하고, 문제가 생기면 값을 되돌려 버튼을 다시 숨긴다(기본값은 버튼 없음, §0) |
+
+### 5.2 실계정 검증 전 준비
+
+BE 저장소 안에서 끝난 것: 코드 병합(§0), 가짜 제공자·로컬 컨테이너 테스트(§7). 아래는 **이 저장소 밖의 관문**이다. 충족 기록이 없거나 현재 상태를 확인하지 않았다.
+
+- [ ] (FE) SCRUM-28 가입 양식. 지금 콜백 화면은 `NEED_PROFILE`·`NEED_EMAIL_VERIFICATION`에서 "준비 중"이라 신규 가입이 끝나지 않는다.
+- [ ] (운영) 운영 `prod.env`의 `CORS_ALLOWED_ORIGINS`에 `https://app.agrimate.site`가 있고 `OAUTH_FE_CALLBACK_URL`이 §4 값과 같은지 확인. 현재 서버 설정은 미확인.
+- [ ] (운영) #77 이상을 포함한 이미지 배포. 2026-12-06 SCRUM-25 Jira 댓글 기준 미배포.
+- [ ] (파트너) 콘솔 등록·테스터 등록·자격 증명 전달.
+- [ ] (운영·팀) 이메일 확인 경로를 열 경우: 기존 재설정 메일 발송 수단이 운영에서 켜져 있는지 확인(2026-12-04 시작 기록, SCRUM-28), 가입 메일 발신 주소와 §2.1 잠정 값 팀 확인. 실제 수신은 §5.4에서 확인한다. 열지 않으면 네이버 신규는 가입 불가로 둔다(§4).
+
+### 5.3 순서
+
+1. 운영자: 이미지를 배포하고 꺼진 상태로 기동을 확인한다(A-7 → 503 `OAUTH_UNAVAILABLE`).
+2. 콘솔 담당: §4 표의 redirect URI를 글자 그대로 등록한다. 개발 중 상태의 앱은 등록한 테스터만 로그인할 수 있다.
+3. 운영자: `prod.env`에 §4의 이름으로 값을 넣고(값은 출력·공유하지 않는다) `bash dc.sh up -d app`으로 다시 만든다. 기동 거부면 로그의 키 이름만 보고 고친다. 한 제공자씩 켜도 된다.
+4. 승인된 테스터: 공개 버튼을 숨긴 상태에서 대상 제공자의 A-7로 시작해 §5.4를 실행한다. 운영자는 같은 시간대의 앱·Caddy 로그를 확인한다.
+5. FE 담당: §5.4에서 확인을 마친 제공자의 버튼을 노출하고 운영 로그인 화면에서 시작 경로를 확인한다.
+
+### 5.4 확인 항목 (결과는 실행한 사람이 적는다. 아직 실행한 항목 없음)
+
+| # | 경우 | 기대 |
+| --- | --- | --- |
+| 1 | Google 신규, `email_verified=true` | `NEED_PROFILE` → 가입 화면 → A-9 201 → 로그인 화면 → 다시 Google 로그인 `SUCCESS` → A-5 |
+| 2 | Google 신규, 이메일 없음·미검증(재현 가능할 때만) | 이메일 확인 꺼짐: `NEED_EMAIL_VERIFICATION`, 가입 증명 없음. 켜짐: A-13 202 → 메일 수신 → A-14 204 → A-9 201 → 다시 로그인 `SUCCESS` |
+| 3 | 네이버 신규 | 항상 `NEED_EMAIL_VERIFICATION`. 이후는 #2와 같다. §3 확인 항목 1~4도 여기서 본다 |
+| 4 | 기존 연결 회원(#1·#3 가입 직후 재로그인 포함) | `SUCCESS`, refresh 쿠키, A-5 성공. 이메일은 보지 않는다 |
+| 5 | 같은 이메일의 로컬 회원이 있는 신규 Google 계정 | `EMAIL_CONFLICT`, 자동 연결 없음 |
+| 6 | 제공자 화면에서 취소 | `FAILED`(§3-5, 미실측) |
+| 7 | 콜백 URL 재사용(뒤로 가기·새로 고침) | `FAILED`, 계정 변화 없음 |
+| 8 | 다른 Origin에서 A-9 | 403 `AUTH_FORBIDDEN` |
+| 9 | 로그 | 앱·Caddy 로그와 FE 주소창·이력에 `code=`·`state=`·토큰 없음(§2 접근 로그) |
+
+### 5.5 성공 증거
+
+날짜·시각, 배포 이미지 태그, 켠 제공자, 확인 항목별 상태값(`status=` 값과 HTTP 코드), 로그 검색 결과(`code=`·`state=` 0건)를 SCRUM-24에 남긴다. 계정 식별자·이메일·쿠키·토큰·secret은 남기지 않는다. 시험으로 만든 회원은 정리 방법(탈퇴 등)과 함께 적는다.
+
+### 5.6 되돌리기 (운영자)
+
+`prod.env`에서 `OAUTH_GOOGLE_ENABLED=false`·`OAUTH_NAVER_ENABLED=false`(이메일 확인을 켰으면 `OAUTH_SIGNUP_EMAIL_ENABLED=false`) → `bash dc.sh up -d app` → A-7 503 확인. FE 담당은 `VITE_OAUTH_PROVIDERS`에서 해당 제공자를 빼 버튼을 숨긴다. 가입 메일 스위치만 끄면 되고 **기존 재설정 메일(`PASSWORD_RESET_MAIL_ENABLED`)은 건드리지 않는다.** DB 마이그레이션은 없고 이미 가입한 회원·소셜 연결은 남는다. 남은 가입 증명(최대 10분)으로 하는 A-9도 503이 된다(§2). 이미지 롤백이 필요하면 SCRUM-76 문서의 앱 롤백 절차를 따른다.
 
 ## 6. 결정(잠정)과 남은 일
 
@@ -134,7 +205,16 @@ SCRUM-52의 OAuth 콜백 검증을 위해 A-7·A-8을 SCRUM-27과 독립으로 �
 **아직 막힌 것**
 
 - Google 신규(검증 이메일)는 `NEED_PROFILE` → A-9 → 다시 로그인 `SUCCESS`까지 로컬 가짜 제공자로 확인했다(`OAuthCallbackIntegrationTest`). 네이버 신규·Google 미검증은 A-13·A-14를 켠 경우에만 `NEED_EMAIL_VERIFICATION` → A-13 → A-14 → A-9 → 다시 로그인 `SUCCESS`까지 로컬 가짜 제공자·메모리 발송 대역으로 확인했다(`SocialSignupEmailIntegrationTest`). 기본(꺼짐)에서는 여전히 가입할 수 없다.
-- A-13·A-14 운영 활성화 전 필요: 메일 공급자·팀 발신 주소(SCRUM-26과 같음), §2.1 잠정 값과 상태 코드의 팀 확인, FE 이메일 확인 화면.
+- A-13·A-14 운영 활성화 전 필요: 기존 재설정 메일 발송 수단 위에서 가입 메일 발신 주소 표시·실제 수신 확인(§4), §2.1 잠정 값과 상태 코드의 팀 확인, FE 이메일 확인 양식(SCRUM-28).
 - A-9 요청 제한은 두지 않았다. 유효한 일회용 증명 없이는 DB에 쓰지 않으며, 증명은 A-7 요청 제한을 거친 콜백에서만 나온다.
-- FE 가입 화면과 A-9 호출은 FE 범위이고 아직 없다.
-- SCRUM-52의 배포 환경 확인(콘솔 등록, 실제 로그인)은 하지 않았다.
+- FE 콜백 경로·`OAuthCallbackView.vue`는 FE `dev`·`main`에 있다([#41](https://github.com/AgriHungry/agrihungry-front/pull/41), [#65](https://github.com/AgriHungry/agrihungry-front/pull/65)). `NEED_PROFILE`·`NEED_EMAIL_VERIFICATION`은 "준비 중"이며 양식과 A-9·A-13·A-14 호출은 SCRUM-28이다.
+- 실제 제공자 왕복(SCRUM-24)은 하지 않았다. §5.2 관문과 §5.4 확인 항목이 남아 있다.
+
+## 7. 검증 기록 (로컬, 운영 아님)
+
+| 무엇 | 결과 | 비고 |
+| --- | --- | --- |
+| Maven verify, auth·SMTP 범위 11개 테스트 클래스(Codex 지정), `dev` `11ab81f` | 81개, 실패·오류·건너뜀 0. Spotless·JAR 통과 | Codex 2026-12-07 |
+| 위 테스트의 환경 | OAuth는 가짜 제공자, 가입 메일은 메일 수집 대역. MySQL·Redis는 실제 로컬 컨테이너(Testcontainers) | 실제 Google·네이버·운영 SMTP 아님 |
+| SMTP 어댑터 | loopback 수신기 + STARTTLS로 비밀번호 재설정 메일 발송 확인(`auth/mail`의 SMTP 테스트) | 가입 메일의 실제 SMTP 전달은 이 테스트 범위 밖 |
+| `deploy/Caddyfile` 로그 필터 | Caddy 2.11.9, loopback 전용 컨테이너. 합성 값으로 네이버 콜백 upstream 실패 유도 → 502, 접근·오류 로그 모두 `?REDACTED`, 합성 query·헤더 표지 없음 | Codex 2026-12-07. **운영 로그 증거는 별도로 필요**(§5.4-9) |
