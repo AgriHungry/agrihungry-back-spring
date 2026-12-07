@@ -111,6 +111,16 @@ M-6  reauthToken 1회 소비(member/sid/auth_version 일치) → 기존 탈퇴 �
 | `WithdrawalReauthStoreFailureTest` | 모든 저장소 작업의 Redis 오류·결과 없음 → 503, 형식 오류 값은 Redis 미호출 |
 | `MemberMapperXmlTest` | 추가한 매퍼 문장 로드 |
 
+### 8.1 가입 확인 이메일 → 메일 대체 탈퇴 회귀 (SCRUM-25 PR #90 뒤)
+
+| 테스트 | 확인하는 것 |
+| --- | --- |
+| `WithdrawalReauthIntegrationTest.signupVerifiedEmailEnablesWithdrawalEmailFallback` | Google 미검증 이메일 최초 로그인 A-8 `NEED_EMAIL_VERIFICATION` → 실제 A-13(대소문자·공백 정규화) → A-14 204 → A-9 201. 회원의 `email_verified_at`은 테스트가 DB에 쓰지 않고 A-14 성공 시각(KST, ms)과 같다. 로그인(A-8 `SUCCESS` → A-5) 뒤 M-15/M-16에서 오래된·없는 `auth_time` → `NEED_EMAIL_CODE`. M-18 탈퇴 메일은 가입 메일과 같은 주소이자 `member.email`이고, 제공자 주장 주소가 아니며 가입·재설정 발송으로 나가지 않는다. 받은 탈퇴 코드로 M-17 200 → M-6 204 `WITHDRAWN`, refresh 쿠키 삭제·A-5 401, `email_verified_at`은 바뀌지 않음 |
+
+- 증거 구분: MockMvc + 실제 MySQL·Redis(Testcontainers), loopback `FakeOidcProvider`(실제 RS256·JWKS 검증, 가짜 자격 증명), 메모리 메일 대역(`CapturingPasswordResetMailer`, 목적별 발송 메서드로 가입·탈퇴·재설정 구분). 테스트 설정에서만 `app.oauth.signup-email.enabled=true`.
+- 검증 주소가 없는 회원의 M-18 503(`emailFallbackWithoutVerifiedAddressFailsClosed`)은 그대로다. 제품 코드는 바꾸지 않았다.
+- 실제 Google 재인증 동작과 운영 SMTP 발송(제목·본문 표시 포함)은 확인하지 않았다(§6).
+
 **검증하지 않은 것:** 실제 제공자·SMTP 왕복, 다중 인스턴스·Redis 클러스터, M-17·M-6 동시 요청의 부하 경합(원자성은 Lua 단일 실행에 기댄다), FE 화면.
 
 ## 9. 소셜 탈퇴 → N-5 스트림 종료 회귀 (SCRUM-27 후속)
