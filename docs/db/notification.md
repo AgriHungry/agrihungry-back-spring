@@ -126,10 +126,11 @@
 ### 검증 범위
 
 - `NotificationStreamsTest`(가짜 인증·emitter, 조작 시계): 5초 확인·만료 경계, 포화·합치기·막힌 전송, 상한·동시성·종료.
-- `NotificationStream{Http,Outage,Shutdown}IntegrationTest`(로컬 Testcontainers MySQL·Redis, 실제 Tomcat HTTP): 인증 오류, 커밋·롤백, 로그아웃·비밀번호 변경·회원 상태·만료, 저장소 pause, 끊김 정리, graceful shutdown.
+- `NotificationStream{Http,Outage,Shutdown}IntegrationTest`(로컬 Testcontainers MySQL·Redis, 실제 Tomcat HTTP): 인증 오류, 커밋·롤백, 로그아웃·비밀번호 변경·M-6 탈퇴·만료, 저장소 pause, 끊김 정리, graceful shutdown.
+- M-6 탈퇴(`passwordWithdrawalClosesAllMemberStreams`): 실제 로그인 세션 두 개로 같은 회원의 스트림 두 개와 다른 회원의 대조 스트림 하나를 연 뒤, 실제 `POST /api/v1/members/me/withdrawal`(`agreed:true` + 비밀번호)를 부른다. 틀린 비밀번호는 400 `INVALID_CURRENT_PASSWORD`이고 회원은 `ACTIVE`로 남으며 두 스트림 모두 이후 신호를 받는다. 맞는 비밀번호는 204이고 그 뒤 DB 상태가 `WITHDRAWN`이며, 두 스트림은 호출 시점부터 잰 시간이 확인 상한(5초 + tick 1초, 테스트 여유 포함 8초) 안에 끝난다. 대조 스트림은 이후 신호를 받고, 탈퇴한 두 세션의 새 스트림 요청은 401 `AUTH_UNAUTHORIZED`다. 종료는 같은 요청 안의 즉시 종료가 아니라 다음 주기 확인에서의 논리적 종료이며, 테스트도 하한을 두지 않는다(위 상한 표와 같다).
 - `NotificationStreamProxyIntegrationTest`: 로컬 컨테이너의 Caddy 2.11.9 + 저장소의 `Caddyfile`, 평문 HTTP/1.1만.
-- **미검증**: 배포 환경, TLS·HTTP/2, 인터넷·모바일 네트워크, 부하, FE(SCRUM-51) 연동.
-- **미구현 선행**: 회원 탈퇴 API(W13)가 없어 "탈퇴 시 종료"는 DB의 회원 상태 변경으로만 확인했다. 탈퇴 서비스는 `member.status` 변경을 커밋하면 되고 스트림 쪽 별도 호출은 필요 없다. `ACTIVE`·`WITHDRAWN` 외의 정지 상태는 아직 없다.
+- **미검증(남은 확인)**: 배포 환경의 HTTPS·HTTP/2·실제 네트워크(인터넷·모바일)·부하. 탈퇴 뒤 브라우저(FE, SCRUM-51)의 재인증과 재연결 재시도·중단 동작. 소셜 `reauthToken` 탈퇴 경로의 SSE 종료.
+- `ACTIVE`·`WITHDRAWN` 외의 정지 상태는 아직 없다.
 
 ## 9. 보관 기간 정리 (개발 기준 90일, 운영 미확정)
 

@@ -20,6 +20,7 @@ import com.agrihungry.auth.support.MutableClockConfig;
 import com.agrihungry.member.service.FollowService;
 import com.agrihungry.notification.mapper.NotificationMapper;
 import com.agrihungry.notification.service.NotificationService;
+import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
@@ -92,6 +93,7 @@ class NotificationStreamHttpIntegrationTest {
     private SseTestClient client;
     private long alice;
     private long bob;
+    private long carol;
 
     @BeforeEach
     void setUp() {
@@ -104,7 +106,7 @@ class NotificationStreamHttpIntegrationTest {
         client = new SseTestClient("http://localhost:" + port);
         alice = SseTestClient.member(jdbc, passwordEncoder, "alice@example.com", "alice1");
         bob = SseTestClient.member(jdbc, passwordEncoder, "bob@example.com", "bob222");
-        SseTestClient.member(jdbc, passwordEncoder, "carol@example.com", "carol3");
+        carol = SseTestClient.member(jdbc, passwordEncoder, "carol@example.com", "carol3");
     }
 
     @AfterEach
@@ -141,6 +143,15 @@ class NotificationStreamHttpIntegrationTest {
     private String unreadCount(String token) throws Exception {
         return client.send("GET", "/api/v1/notifications/unread-count", token, null)
                 .body();
+    }
+
+    private HttpResponse<String> withdraw(String token, String password) throws Exception {
+        return client.send(
+                "POST", "/api/v1/members/me/withdrawal", token, "{\"agreed\":true,\"password\":\"" + password + "\"}");
+    }
+
+    private String memberStatus(long memberId) {
+        return jdbc.queryForObject("SELECT status FROM member WHERE id = ?", String.class, memberId);
     }
 
     private long notificationCount() {
@@ -355,17 +366,44 @@ class NotificationStreamHttpIntegrationTest {
     }
 
     @Test
-    @DisplayName("회원 상태가 WITHDRAWN이 되면 닫힌다(탈퇴 API는 아직 없어 DB 상태를 직접 바꾼다)")
-    void withdrawnMemberCloses() throws Exception {
-        String token = client.login("bob@example.com");
-        SseTestClient.Stream stream = connected(token);
+    @DisplayName("M-6 비밀번호 탈퇴(실제 API): 틀린 비밀번호는 400이고 유지, 성공 204 뒤 그 회원의 두 세션 스트림은 확인 주기 안에 닫히고 다른 회원은 유지된다")
+    void passwordWithdrawalClosesAllMemberStreams() throws Exception {
+        String acting = client.login("bob@example.com");
+        String otherSession = client.login("bob@example.com");
+        String aliceToken = client.login("alice@example.com");
+        SseTestClient.Stream current = connected(acting);
+        SseTestClient.Stream otherDevice = connected(otherSession);
         SseTestClient.Stream otherMember = connected(client.login("carol@example.com"));
 
-        jdbc.update("UPDATE member SET status = 'WITHDRAWN', withdrawn_at = NOW(6) WHERE id = ?", bob);
+        HttpResponse<String> wrong = withdraw(acting, "wrong-password-1");
+        assertThat(wrong.statusCode()).isEqualTo(400);
+        assertThat(wrong.body()).contains("\"code\":\"INVALID_CURRENT_PASSWORD\"");
+        assertThat(memberStatus(bob)).isEqualTo("ACTIVE");
+        // 쓰기 직전 확인을 통과해 신호가 온다 = 두 세션 모두 아직 유효하다. 이 신호를 소비해 이후 블록이 탈퇴 결과만 남게 한다.
+        assertThat(follow(aliceToken, bob)).isEqualTo(201);
+        assertThat(current.next(PROMPT)).isEqualTo(SIGNAL);
+        assertThat(otherDevice.next(PROMPT)).isEqualTo(SIGNAL);
 
-        assertThat(stream.next(REVOCATION_BOUND)).isEqualTo(EOF);
-        assertThat(otherMember.next(QUIET)).isNull();
-        assertThat(client.open(token).response.statusCode()).isEqualTo(401);
+        long invokedAt = System.nanoTime();
+        assertThat(withdraw(acting, SseTestClient.PASSWORD).statusCode()).isEqualTo(204);
+        // 204는 커밋 뒤에만 나간다.
+        assertThat(memberStatus(bob)).isEqualTo("WITHDRAWN");
+
+        // 같은 요청 안의 즉시 종료가 아니라 다음 주기 확인(5s + tick 1s)에서의 논리적 종료가 계약이다. 하한은 두지 않는다.
+        assertThat(current.next(REVOCATION_BOUND)).isEqualTo(EOF);
+        Duration currentClosed = Duration.ofNanos(System.nanoTime() - invokedAt);
+        assertThat(otherDevice.next(REVOCATION_BOUND)).isEqualTo(EOF);
+        Duration otherDeviceClosed = Duration.ofNanos(System.nanoTime() - invokedAt);
+        assertThat(currentClosed).isLessThanOrEqualTo(REVOCATION_BOUND);
+        assertThat(otherDeviceClosed).isLessThanOrEqualTo(REVOCATION_BOUND);
+
+        assertThat(follow(aliceToken, carol)).isEqualTo(201);
+        assertThat(otherMember.next(PROMPT)).isEqualTo(SIGNAL);
+        for (String revoked : List.of(acting, otherSession)) {
+            SseTestClient.Stream reopened = client.open(revoked);
+            assertThat(reopened.response.statusCode()).isEqualTo(401);
+            assertThat(reopened.next(PROMPT)).contains("\"code\":\"AUTH_UNAUTHORIZED\"");
+        }
     }
 
     @Test
