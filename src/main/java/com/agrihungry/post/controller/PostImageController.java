@@ -1,7 +1,7 @@
 package com.agrihungry.post.controller;
 
 import com.agrihungry.auth.security.AuthenticatedMember;
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.image.ImageResponses;
 import com.agrihungry.post.dto.PostResponses.UploadedImage;
 import com.agrihungry.post.mapper.PostMapper.ImageRow;
@@ -62,9 +62,8 @@ public class PostImageController {
                 .body(new UploadedImage(
                         uploaded.imageId(),
                         uploaded.url(),
-                        DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(uploaded.expiresAt()
-                                .atZone(JpaAuditingConfig.KST)
-                                .toOffsetDateTime())));
+                        DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(
+                                uploaded.expiresAt().atZone(ClockConfig.KST).toOffsetDateTime())));
     }
 
     /** P-9. */

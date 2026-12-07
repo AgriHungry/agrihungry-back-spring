@@ -1,6 +1,6 @@
 package com.agrihungry.post.view;
 
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.post.mapper.PostViewMapper;
 import java.time.Clock;
 import java.time.LocalDate;
@@ -46,8 +46,7 @@ public class PostViewService {
     }
 
     private void record(long postId, Long memberId, byte[] guestHash) {
-        LocalDateTime now =
-                LocalDateTime.now(clock.withZone(JpaAuditingConfig.KST)).truncatedTo(ChronoUnit.MICROS);
+        LocalDateTime now = LocalDateTime.now(clock.withZone(ClockConfig.KST)).truncatedTo(ChronoUnit.MICROS);
         LocalDate viewDate = now.toLocalDate();
         try {
             views.recordOncePerDay(postId, viewDate, memberId, guestHash, now);

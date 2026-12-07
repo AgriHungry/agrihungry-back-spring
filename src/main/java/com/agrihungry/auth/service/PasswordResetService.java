@@ -5,7 +5,7 @@ import com.agrihungry.auth.mail.PasswordResetDispatcher;
 import com.agrihungry.auth.ratelimit.AuthRateLimiter;
 import com.agrihungry.auth.session.PasswordResetStore;
 import com.agrihungry.auth.session.PasswordResetStore.Proof;
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.member.domain.MemberInputPolicy;
@@ -151,10 +151,7 @@ public class PasswordResetService {
         int updated;
         try {
             updated = passwords.resetPassword(
-                    proof.memberId(),
-                    proof.authVersion(),
-                    newHash,
-                    LocalDateTime.now(clock.withZone(JpaAuditingConfig.KST)));
+                    proof.memberId(), proof.authVersion(), newHash, LocalDateTime.now(clock.withZone(ClockConfig.KST)));
         } catch (RuntimeException e) {
             rollbackQuietly(transaction);
             throw notChanged("update", e);

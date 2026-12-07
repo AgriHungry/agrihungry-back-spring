@@ -216,7 +216,7 @@ class NotificationUnitTest {
         NotificationService service = new NotificationService(
                 repo,
                 mock(NotificationReader.class),
-                java.time.Clock.fixed(instant, com.agrihungry.global.config.JpaAuditingConfig.KST),
+                java.time.Clock.fixed(instant, com.agrihungry.global.config.ClockConfig.KST),
                 event -> {});
         service.markAllRead(7L);
         // KST 15:00:00.123456 — DATETIME(6)에 맞춰 마이크로초로 자른 값.

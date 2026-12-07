@@ -12,7 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.auth.support.MutableClock;
 import com.agrihungry.auth.support.MutableClockConfig;
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.price.config.PriceReadApiGate;
 import com.agrihungry.price.load.MlSyntheticOutputs;
 import com.agrihungry.price.load.PredictionLoadService;
@@ -377,7 +377,7 @@ class PricePredictionApiIntegrationTest {
     }
 
     private void todayIs(LocalDate date) {
-        clock.setTo(date.atTime(12, 0).atZone(JpaAuditingConfig.KST).toInstant());
+        clock.setTo(date.atTime(12, 0).atZone(ClockConfig.KST).toInstant());
     }
 
     private void expectNoBatch() throws Exception {

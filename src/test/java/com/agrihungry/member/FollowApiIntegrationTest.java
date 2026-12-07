@@ -21,7 +21,7 @@ import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.auth.session.AuthSessionStore;
 import com.agrihungry.auth.support.MutableClock;
 import com.agrihungry.auth.support.MutableClockConfig;
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.global.response.Cursor;
@@ -120,7 +120,7 @@ class FollowApiIntegrationTest {
     private SqlSessionFactory sqlSessionFactory;
 
     private final LocalDateTime base =
-            LocalDateTime.now(JpaAuditingConfig.KST).minusDays(3).truncatedTo(ChronoUnit.SECONDS);
+            LocalDateTime.now(ClockConfig.KST).minusDays(3).truncatedTo(ChronoUnit.SECONDS);
 
     private long alice;
     private long bob;
@@ -323,7 +323,7 @@ class FollowApiIntegrationTest {
         relation(bob, alice, base);
         relation(carol, alice, base.plusSeconds(1));
         relation(alice, bob, base);
-        Instant at = base.atZone(JpaAuditingConfig.KST).toInstant();
+        Instant at = base.atZone(ClockConfig.KST).toInstant();
 
         List<String> invalid = List.of(
                 "garbage!!",
@@ -781,7 +781,7 @@ class FollowApiIntegrationTest {
     }
 
     private void withdrawStatements(long memberId) {
-        LocalDateTime now = LocalDateTime.now(JpaAuditingConfig.KST).truncatedTo(ChronoUnit.MICROS);
+        LocalDateTime now = LocalDateTime.now(ClockConfig.KST).truncatedTo(ChronoUnit.MICROS);
         jdbc.queryForObject("SELECT id FROM member WHERE id = ? FOR UPDATE", Long.class, memberId);
         jdbc.update(
                 "UPDATE member SET status = 'WITHDRAWN', withdrawn_at = ?, updated_at = ? WHERE id = ?",

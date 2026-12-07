@@ -1,6 +1,6 @@
 package com.agrihungry.price.load;
 
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.price.load.mapper.PriceWriteMapper;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -60,6 +60,6 @@ class PriceLoadConfiguration {
 
     /** {@code DATETIME(6)}에 넣는 시각은 KST 벽시계이며 마이크로초까지다(price.md §2). */
     private static Clock kst(Clock clock) {
-        return Clock.tick(clock.withZone(JpaAuditingConfig.KST), Duration.ofNanos(1_000));
+        return Clock.tick(clock.withZone(ClockConfig.KST), Duration.ofNanos(1_000));
     }
 }

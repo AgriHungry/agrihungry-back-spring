@@ -7,7 +7,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.auth.support.MutableClock;
 import com.agrihungry.auth.support.MutableClockConfig;
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.jayway.jsonpath.JsonPath;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
@@ -77,7 +77,7 @@ class FollowUnfollowRefollowRaceIntegrationTest {
     private MutableClock clock;
 
     private final LocalDateTime base =
-            LocalDateTime.now(JpaAuditingConfig.KST).minusDays(5).truncatedTo(ChronoUnit.SECONDS);
+            LocalDateTime.now(ClockConfig.KST).minusDays(5).truncatedTo(ChronoUnit.SECONDS);
 
     @BeforeEach
     void setUp() {

@@ -14,7 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.auth.support.MutableClock;
 import com.agrihungry.auth.support.MutableClockConfig;
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.jayway.jsonpath.JsonPath;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
@@ -89,7 +89,7 @@ class NotificationAcceptanceCrossCheckIntegrationTest {
     private TransactionTemplate tx;
 
     private final LocalDateTime base =
-            LocalDateTime.now(JpaAuditingConfig.KST).minusDays(3).truncatedTo(ChronoUnit.SECONDS);
+            LocalDateTime.now(ClockConfig.KST).minusDays(3).truncatedTo(ChronoUnit.SECONDS);
 
     private long alice;
     private long bob;
@@ -293,7 +293,7 @@ class NotificationAcceptanceCrossCheckIntegrationTest {
     /** {@code docs/db/follow.md} §7.4 탈퇴 잠금 규칙을 따르는 대역(M-6 탈퇴 API는 아직 없다). */
     private void markWithdrawn(long memberId) {
         tx.executeWithoutResult(status -> {
-            LocalDateTime now = LocalDateTime.now(JpaAuditingConfig.KST).truncatedTo(ChronoUnit.MICROS);
+            LocalDateTime now = LocalDateTime.now(ClockConfig.KST).truncatedTo(ChronoUnit.MICROS);
             jdbc.queryForObject("SELECT id FROM member WHERE id = ? FOR UPDATE", Long.class, memberId);
             jdbc.update(
                     "UPDATE member SET status = 'WITHDRAWN', withdrawn_at = ?, updated_at = ? WHERE id = ?",

@@ -12,7 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.auth.support.MutableClock;
 import com.agrihungry.auth.support.MutableClockConfig;
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.notification.domain.NotificationType;
 import com.agrihungry.notification.mapper.NotificationMapper;
 import com.agrihungry.notification.mapper.NotificationMapper.NewNotification;
@@ -96,7 +96,7 @@ class NotificationApprovedPolicyIntegrationTest {
     private NotificationMapper notifications;
 
     private final LocalDateTime base =
-            LocalDateTime.now(JpaAuditingConfig.KST).minusDays(3).truncatedTo(ChronoUnit.SECONDS);
+            LocalDateTime.now(ClockConfig.KST).minusDays(3).truncatedTo(ChronoUnit.SECONDS);
 
     private long alice;
     private long bob;
@@ -333,7 +333,7 @@ class NotificationApprovedPolicyIntegrationTest {
 
     /** 테스트 시계는 흐르지 않으므로 서버의 N-4 기준 시각은 이 값이다(KST, 마이크로초). */
     private LocalDateTime referenceTime() {
-        return LocalDateTime.ofInstant(clock.instant(), JpaAuditingConfig.KST).truncatedTo(ChronoUnit.MICROS);
+        return LocalDateTime.ofInstant(clock.instant(), ClockConfig.KST).truncatedTo(ChronoUnit.MICROS);
     }
 
     private static Map<String, Object> entry(String type, Map<String, Object> target) {
@@ -409,7 +409,7 @@ class NotificationApprovedPolicyIntegrationTest {
     /** {@code docs/db/follow.md} §7.4 탈퇴 잠금 규칙을 따르는 대역(M-6 탈퇴 API는 아직 없다). */
     private void markWithdrawn(long memberId) {
         tx.executeWithoutResult(status -> {
-            LocalDateTime now = LocalDateTime.now(JpaAuditingConfig.KST).truncatedTo(ChronoUnit.MICROS);
+            LocalDateTime now = LocalDateTime.now(ClockConfig.KST).truncatedTo(ChronoUnit.MICROS);
             jdbc.queryForObject("SELECT id FROM member WHERE id = ? FOR UPDATE", Long.class, memberId);
             jdbc.update(
                     "UPDATE member SET status = 'WITHDRAWN', withdrawn_at = ?, updated_at = ? WHERE id = ?",

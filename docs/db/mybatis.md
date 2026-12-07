@@ -101,7 +101,7 @@ record는 `<resultMap>`의 `<constructor>`로 만든다. `<arg>`는 **record 구
 | nullable 숫자·불리언 | `Long`·`Integer`·`Boolean` | `java.lang.Long` 등 | 원시형으로 받으면 NULL에서 실패한다 |
 | `VARCHAR`·`TEXT` | `String` | `java.lang.String` | |
 | `DATE` | `LocalDate` | `java.time.LocalDate` | 내장 핸들러가 `getObject(.., LocalDate.class)`를 쓴다 |
-| `DATETIME(6)` | `LocalDateTime` | `java.time.LocalDateTime` | KST 벽시계 시각을 변환 없이 읽고 쓴다(마이크로초 유지). `Instant`·`Timestamp`로 받지 않는다. 오프셋은 서비스가 `JpaAuditingConfig.KST`로 붙인다 |
+| `DATETIME(6)` | `LocalDateTime` | `java.time.LocalDateTime` | KST 벽시계 시각을 변환 없이 읽고 쓴다(마이크로초 유지). `Instant`·`Timestamp`로 받지 않는다. 오프셋은 서비스가 `ClockConfig.KST`로 붙인다 |
 | `DECIMAL` | `BigDecimal` | `java.math.BigDecimal` | 열의 자릿수가 그대로 온다(`1234.5000`). 비교는 `compareTo`. 반올림은 매퍼에서 하지 않는다 |
 | 상태 문자열 | enum | enum FQN + `typeHandler` | 아래 |
 

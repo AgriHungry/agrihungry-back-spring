@@ -1,6 +1,6 @@
 package com.agrihungry.price.service;
 
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.price.config.PriceReadApiGate;
@@ -183,7 +183,7 @@ public class PriceQueryService {
                 PriceResponses.CURRENCY,
                 !points.isEmpty(),
                 batch.map(BatchRow::baseDate).orElse(null),
-                batch.map(b -> b.generatedAt().atZone(JpaAuditingConfig.KST).toOffsetDateTime())
+                batch.map(b -> b.generatedAt().atZone(ClockConfig.KST).toOffsetDateTime())
                         .orElse(null),
                 batch.map(BatchRow::modelVersion).orElse(null),
                 batch.map(b -> interval).orElse(null),
@@ -192,7 +192,7 @@ public class PriceQueryService {
 
     /** 서비스 날짜(KST 오늘)와 기준일의 차이로 본다. 기준일이 미래인 배치의 규칙은 정해지지 않아 거르지 않는다. */
     private boolean displayable(BatchRow batch) {
-        LocalDate today = LocalDate.now(clock.withZone(JpaAuditingConfig.KST));
+        LocalDate today = LocalDate.now(clock.withZone(ClockConfig.KST));
         return !batch.baseDate().isBefore(today.minusDays(PREDICTION_DISPLAY_MAX_AGE_DAYS));
     }
 

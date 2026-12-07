@@ -1,6 +1,6 @@
 package com.agrihungry.member.dto;
 
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.member.domain.Member;
 import java.time.format.DateTimeFormatter;
 
@@ -13,6 +13,6 @@ public record SignupResponse(Long memberId, String email, String nickname, Strin
                 member.getEmail(),
                 member.getNickname(),
                 DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(
-                        member.getCreatedAt().atZone(JpaAuditingConfig.KST)));
+                        member.getCreatedAt().atZone(ClockConfig.KST)));
     }
 }

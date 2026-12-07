@@ -16,7 +16,7 @@ import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.auth.session.AuthSessionStore;
 import com.agrihungry.auth.support.MutableClock;
 import com.agrihungry.auth.support.MutableClockConfig;
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.post.domain.PostCreateCommand;
@@ -100,7 +100,7 @@ class PostApiIntegrationTest {
     private AuthSessionStore sessionStore;
 
     private final LocalDateTime base =
-            LocalDateTime.now(JpaAuditingConfig.KST).minusDays(10).truncatedTo(ChronoUnit.SECONDS);
+            LocalDateTime.now(ClockConfig.KST).minusDays(10).truncatedTo(ChronoUnit.SECONDS);
 
     private long author;
     private long other;

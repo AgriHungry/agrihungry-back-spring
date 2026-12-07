@@ -19,7 +19,7 @@ import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.auth.support.MutableClock;
 import com.agrihungry.auth.support.MutableClockConfig;
 import com.agrihungry.comment.service.CommentService;
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.global.response.Cursor;
 import com.agrihungry.global.response.CursorCodec;
 import com.agrihungry.member.service.FollowService;
@@ -122,7 +122,7 @@ class NotificationApiIntegrationTest {
     private SqlSessionFactory sqlSessionFactory;
 
     private final LocalDateTime base =
-            LocalDateTime.now(JpaAuditingConfig.KST).minusDays(3).truncatedTo(ChronoUnit.SECONDS);
+            LocalDateTime.now(ClockConfig.KST).minusDays(3).truncatedTo(ChronoUnit.SECONDS);
 
     private long alice;
     private long bob;
@@ -880,7 +880,7 @@ class NotificationApiIntegrationTest {
         insertNotification(alice, bob, base.plusSeconds(1), null);
         insertNotification(alice, carol, base.plusSeconds(2), null);
         long future = insertNotification(
-                alice, carol, LocalDateTime.now(JpaAuditingConfig.KST).plusDays(1), null);
+                alice, carol, LocalDateTime.now(ClockConfig.KST).plusDays(1), null);
         long bobs = insertNotification(bob, alice, base, null);
 
         send(post(URL + "/read-all"), aliceToken, null).andExpect(status().isNoContent());
@@ -993,7 +993,7 @@ class NotificationApiIntegrationTest {
 
     /** {@code docs/db/follow.md} §7.4 탈퇴 잠금 규칙을 따르는 대역(W13 탈퇴 서비스는 아직 없다). */
     private void withdrawStatements(long memberId) {
-        LocalDateTime now = LocalDateTime.now(JpaAuditingConfig.KST).truncatedTo(ChronoUnit.MICROS);
+        LocalDateTime now = LocalDateTime.now(ClockConfig.KST).truncatedTo(ChronoUnit.MICROS);
         jdbc.queryForObject("SELECT id FROM member WHERE id = ? FOR UPDATE", Long.class, memberId);
         jdbc.update(
                 "UPDATE member SET status = 'WITHDRAWN', withdrawn_at = ?, updated_at = ? WHERE id = ?",

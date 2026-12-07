@@ -13,7 +13,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-import com.agrihungry.global.config.JpaAuditingConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.global.response.PageParams;
@@ -65,7 +65,7 @@ class ProfileServiceAcceptanceTest {
     private final PostQueryService postQueries = mock(PostQueryService.class);
     private final LikedPostsAccessPolicy policy = new LikedPostsAccessPolicy();
     private final ProfileService service =
-            new ProfileService(repo, reader, postQueries, policy, Clock.fixed(NOW, JpaAuditingConfig.KST));
+            new ProfileService(repo, reader, postQueries, policy, Clock.fixed(NOW, ClockConfig.KST));
     private final JsonMapper json = JsonMapper.builder().build();
 
     // ---------------------------------------------------------------- 노출 필드
