@@ -6,10 +6,10 @@ SCRUM-52의 OAuth 콜백 검증을 위해 A-7·A-8을 SCRUM-27과 독립으로 �
 
 | 구분 | 상태 | 근거 |
 | --- | --- | --- |
-| BE 코드 | A-7·A-8 #62, A-9 #68, A-13·A-14 #72, 소셜 가입 연결 회귀 점검 #77 병합(`dev` `11ab81f`에 포함) | BE PR |
-| FE 콜백 | FE `origin/dev` `9985089`·`origin/main` `f5f9999` 모두에 `/auth/oauth/callback` 경로와 `OAuthCallbackView.vue`가 있다. [FE #41](https://github.com/AgriHungry/agrihungry-front/pull/41)이 `dev`에 병합(`9d8cf6f`), `main`은 [FE #65](https://github.com/AgriHungry/agrihungry-front/pull/65)로 갱신. `f5f9999`의 GitHub commit status(Vercel)는 성공 | Codex 독립 확인(2026-12-07, FE 두 ref 직접 읽음) |
-| FE 가입 화면 | 콜백 화면은 `NEED_PROFILE`·`NEED_EMAIL_VERIFICATION`에서 **"준비 중"을 보여 준다**(가입 양식 없음). 닉네임·약관 → A-9, 이메일 → A-13 → A-14 → A-9 양식은 고경민 [SCRUM-28](https://rhrudals312.atlassian.net/browse/SCRUM-28) 범위 | Codex 독립 확인(같은 ref) |
-| FE 버튼 노출 | FE `origin/main`의 `src/config/env.js`·`src/auth/socialLogin.js`: `VITE_OAUTH_PROVIDERS` 기본값이면 소셜 로그인 버튼이 없다 | Codex 독립 확인(같은 ref) |
+| BE 코드 | A-7·A-8 #62, A-9 #68, A-13·A-14 #72, 소셜 가입 연결 회귀 점검 #77 병합(`dev` `11ab81f`에 포함, 아래 로컬 왕복의 BE `daf8fbf`와 현재 `dev` `5bbabe1`도 `11ab81f`를 포함) | BE PR, `git merge-base --is-ancestor`(BE 저장소) |
+| FE 콜백·가입 화면 | FE `origin/dev` `f4dbf41`·`origin/main` `45ea1ee`(`main`은 `a84efce`·`dfa6b18`을 포함). 소셜 가입 양식 [FE #66](https://github.com/AgriHungry/agrihungry-front/pull/66) 병합, Axios 전환 [FE #70](https://github.com/AgriHungry/agrihungry-front/pull/70). `OAuthCallbackView.vue`는 `NEED_PROFILE`·`NEED_EMAIL_VERIFICATION`을 가입 화면으로 보내고, `SocialSignupView.vue`가 가입 단계(`NEED_PROFILE` → 닉네임·약관 → A-9, `NEED_EMAIL_VERIFICATION` → 이메일 → A-13 → 코드 → A-14 → A-9)를 진행한다. `socialSignup.js`의 `createSocialSignupApi`가 A-9·A-13·A-14를 `credentials: 'include'`로 호출한다. 콜백 경로 `/auth/oauth/callback`은 [FE #41](https://github.com/AgriHungry/agrihungry-front/pull/41)·[#65](https://github.com/AgriHungry/agrihungry-front/pull/65)부터 있다 | Codex 독립 확인(2026-12-07, 위 두 ref의 `src/views/auth/OAuthCallbackView.vue`·`src/views/auth/SocialSignupView.vue`·`src/auth/socialSignup.js`, `git ls-remote`·`git show`·`git merge-base --is-ancestor`) |
+| FE 버튼 노출 | FE `src/config/env.js`·`src/auth/socialLogin.js`: `VITE_OAUTH_PROVIDERS` 기본값이면 소셜 로그인 버튼이 없다 | 앞선 Codex 독립 확인(2026-12-07, 당시 ref `f5f9999`, 과거 기록). 위 새 ref에서는 확인하지 않았다 |
+| 로컬 브라우저 왕복 | 실제 로컬 Chromium으로 FE `main` `a84efce`·BE `daf8fbf`, 이어서 FE `dev` `f4dbf41`·같은 BE에서 실행. Google `NEED_PROFILE` → A-9 201 → 재로그인 A-5 200, 네이버 `NEED_EMAIL_VERIFICATION` → A-13 202 → A-14 204 → A-9 201 → 재로그인 A-5 200. 가입 증명 쿠키 삭제 확인, 로그아웃 204 두 번. **OAuth 제공자와 메일은 서명·수집하는 로컬 대역**, MySQL·Redis는 실제 로컬. 운영 제공자·HTTPS·`Secure` 쿠키·운영 SMTP·제공자 콘솔 확인은 **남아 있다**(§5.2·§5.4). 이 문서 작업에서 브라우저를 새로 실행하지 않았다 | [Notion 차단 요청 기록](https://app.notion.com/p/42c790e56418818d95a3d7695ae9d54d)(2026-12-07) |
 | Jira | [SCRUM-76](https://rhrudals312.atlassian.net/browse/SCRUM-76)(배포 준비, 운영 app·api HTTPS 확인)·[SCRUM-62](https://rhrudals312.atlassian.net/browse/SCRUM-62)(테스트 계정 실험) 완료. **[SCRUM-24](https://rhrudals312.atlassian.net/browse/SCRUM-24)는 진행 중**(제품 전체·실제 왕복 미완) | Jira |
 | 운영 메일 | 2026-12-06 SCRUM-28 기록: 운영 비밀번호 재설정 메일이 2026-12-04부터 켜져 있고 BE 재설정 API를 시험했다. 소셜 가입 메일 스위치(`OAUTH_SIGNUP_EMAIL_ENABLED`)와 가입 메일 실제 전달은 별개이며 확인 기록이 없다 | [SCRUM-28](https://rhrudals312.atlassian.net/browse/SCRUM-28)(2026-12-06) |
 | 운영 앱 | 2026-12-05 Notion 기록: A-7이 503(OAuth 꺼짐). 2026-12-06 [SCRUM-25](https://rhrudals312.atlassian.net/browse/SCRUM-25) Jira 댓글: #77 운영 미배포. **모두 그 날짜의 기록이며 현재 서버 설정은 이 작업에서 확인하지 않았다**(운영 호출 없음) | Notion(2026-12-05), Jira(2026-12-06) |
@@ -23,7 +23,7 @@ SCRUM-52의 OAuth 콜백 검증을 위해 A-7·A-8을 SCRUM-27과 독립으로 �
 | A-9 `POST /api/v1/auth/oauth2/signup` | 구현 |
 | A-13 `POST /api/v1/auth/oauth2/signup-email/codes`, A-14 `POST .../signup-email/verifications` | 구현, **기본 꺼짐**(§2.1) |
 | M-15~M-18 재인증 | SCRUM-27에서 local·test 전용으로 구현, **기본 꺼짐이고 prod에서는 켤 수 없다**. 같은 제공자 클라이언트를 쓰되 redirect URI·FE 주소·쿠키·저장소 키가 따로다([SCRUM-27 소셜 탈퇴 문서](SCRUM-27-social-withdrawal.md)) |
-| FE 콜백 화면 | BE 저장소 범위 밖. `/auth/oauth/callback`·`OAuthCallbackView.vue`는 FE `dev`·`main`에 있다(§0). `NEED_PROFILE`·`NEED_EMAIL_VERIFICATION`은 "준비 중"이며 양식은 SCRUM-28 |
+| FE 콜백 화면 | BE 저장소 범위 밖. `/auth/oauth/callback`·`OAuthCallbackView.vue`와 `NEED_PROFILE`·`NEED_EMAIL_VERIFICATION` 가입 양식(FE #66)은 FE `dev`·`main`에 있다(§0) |
 
 ## 2. 동작
 
@@ -137,7 +137,7 @@ FE origin `https://app.agrimate.site`는 확정 값이다(`deploy/prod.env.examp
 - `deploy/prod.env.example`에는 `OAUTH_GOOGLE_ENABLED=false`·`OAUTH_NAVER_ENABLED=false`만 있다. 켤 때 위 표의 두 URL과 켜는 제공자의 `OAUTH_<GOOGLE|NAVER>_CLIENT_ID`·`_CLIENT_SECRET`을 더한다. `OAUTH_SIGNUP_EMAIL_ENABLED`는 없으면 `false`다.
 - **메일 의존 방향(A-13·A-14):** 기존 재설정 메일 발송 수단이 **전제**다. `OAUTH_SIGNUP_EMAIL_ENABLED=true`는 `PASSWORD_RESET_MAIL_ENABLED=true`와 `PASSWORD_RESET_MAIL_HOST`·`_USERNAME`·`_PASSWORD`·`_FROM`(필수), `_PORT`·`_SECURITY`(기본 587·`starttls`)가 있어야 기동하고, 없으면 기동을 거부한다(`SocialSignupEmailService`·`PasswordResetMailProperties`, `SocialSignupEmailServiceTest`). 반대로 가입 메일 스위치를 켠다고 재설정 메일 스위치가 켜지지는 않는다. 운영 재설정 메일은 2026-12-04부터 켜져 있다는 기록이 있다(§0, SCRUM-28). 이 기존 용도는 그대로 둔다.
 - 가입 메일은 같은 발송 수단·같은 발신 주소(`PASSWORD_RESET_MAIL_FROM`)를 쓰지만 **가입 전용 제목·본문**이다(§2.1). 출시 전에 가입 메일의 발신 주소 표시와 실제 수신(A-13 → 메일 도착 → A-14)을 운영에서 확인한다. 아직 기록이 없다.
-- 이메일 확인을 끈 채 제공자만 켜면 네이버 신규 전원과 Google 미검증 신규는 `NEED_EMAIL_VERIFICATION`에서 멈추고 가입할 수 없다(§2). BE 기준으로는 기존 연결 회원 `SUCCESS`와 Google 검증 신규 `NEED_PROFILE`만 진행되며, `NEED_PROFILE`도 FE 양식(SCRUM-28)이 있어야 끝난다.
+- 이메일 확인을 끈 채 제공자만 켜면 네이버 신규 전원과 Google 미검증 신규는 `NEED_EMAIL_VERIFICATION`에서 멈추고 가입할 수 없다(§2). BE 기준으로는 기존 연결 회원 `SUCCESS`와 Google 검증 신규 `NEED_PROFILE`만 진행된다(FE 가입 양식은 FE #66으로 들어갔다, §0).
 
 로컬 FE 개발 프록시를 쓰면 두 URL 모두 FE origin(예: `http://localhost:5173`)을 기준으로 하고 `AUTH_COOKIE_SECURE=false`다.
 
@@ -150,13 +150,13 @@ FE origin `https://app.agrimate.site`는 확정 값이다(`deploy/prod.env.examp
 | BE 운영자(이영후) | 호스트 `prod.env` 값 입력, 해당 커밋 이미지 배포(#77 포함), app 재생성, 앱·Caddy 로그 확인, 되돌리기 |
 | 제공자 콘솔 담당 | Google·네이버 앱 등록, redirect URI 등록(§4 표), client id·secret을 운영자에게 비공개 경로로 전달, 시험 계정을 테스터로 등록 |
 | 승인된 테스터 | 콘솔에 등록된 본인 계정으로만 §5.4를 실행하고 결과(상태값·화면)를 기록 |
-| FE(고경민, [SCRUM-28](https://rhrudals312.atlassian.net/browse/SCRUM-28)) | `NEED_PROFILE`·`NEED_EMAIL_VERIFICATION` 가입 양식과 A-9·A-13·A-14 호출. `VITE_OAUTH_PROVIDERS`로 **§5.4에서 확인을 마친 제공자만** 버튼을 노출하고, 문제가 생기면 값을 되돌려 버튼을 다시 숨긴다(기본값은 버튼 없음, §0) |
+| FE(고경민, [SCRUM-28](https://rhrudals312.atlassian.net/browse/SCRUM-28)) | 가입 양식과 A-9·A-13·A-14 호출은 FE #66으로 병합됨(§0). `VITE_OAUTH_PROVIDERS`로 **§5.4에서 확인을 마친 제공자만** 버튼을 노출하고, 문제가 생기면 값을 되돌려 버튼을 다시 숨긴다(기본값은 버튼 없음, §0) |
 
 ### 5.2 실계정 검증 전 준비
 
 BE 저장소 안에서 끝난 것: 코드 병합(§0), 가짜 제공자·로컬 컨테이너 테스트(§7). 아래는 **이 저장소 밖의 관문**이다. 충족 기록이 없거나 현재 상태를 확인하지 않았다.
 
-- [ ] (FE) SCRUM-28 가입 양식. 지금 콜백 화면은 `NEED_PROFILE`·`NEED_EMAIL_VERIFICATION`에서 "준비 중"이라 신규 가입이 끝나지 않는다.
+- [x] (FE) SCRUM-28 가입 양식: FE #66 병합, 로컬 대역 제공자·메일로 브라우저 왕복 기록(2026-12-07, §0). 운영 화면에서의 확인은 §5.4에서 한다.
 - [ ] (운영) 운영 `prod.env`의 `CORS_ALLOWED_ORIGINS`에 `https://app.agrimate.site`가 있고 `OAUTH_FE_CALLBACK_URL`이 §4 값과 같은지 확인. 현재 서버 설정은 미확인.
 - [ ] (운영) #77 이상을 포함한 이미지 배포. 2026-12-06 SCRUM-25 Jira 댓글 기준 미배포.
 - [ ] (파트너) 콘솔 등록·테스터 등록·자격 증명 전달.
@@ -170,7 +170,7 @@ BE 저장소 안에서 끝난 것: 코드 병합(§0), 가짜 제공자·로컬 
 4. 승인된 테스터: 공개 버튼을 숨긴 상태에서 대상 제공자의 A-7로 시작해 §5.4를 실행한다. 운영자는 같은 시간대의 앱·Caddy 로그를 확인한다.
 5. FE 담당: §5.4에서 확인을 마친 제공자의 버튼을 노출하고 운영 로그인 화면에서 시작 경로를 확인한다.
 
-### 5.4 확인 항목 (결과는 실행한 사람이 적는다. 아직 실행한 항목 없음)
+### 5.4 확인 항목 (결과는 실행한 사람이 적는다. 운영·실계정으로 실행한 항목은 아직 없음, 로컬 대역 왕복은 §0)
 
 | # | 경우 | 기대 |
 | --- | --- | --- |
@@ -205,9 +205,9 @@ BE 저장소 안에서 끝난 것: 코드 병합(§0), 가짜 제공자·로컬 
 **아직 막힌 것**
 
 - Google 신규(검증 이메일)는 `NEED_PROFILE` → A-9 → 다시 로그인 `SUCCESS`까지 로컬 가짜 제공자로 확인했다(`OAuthCallbackIntegrationTest`). 네이버 신규·Google 미검증은 A-13·A-14를 켠 경우에만 `NEED_EMAIL_VERIFICATION` → A-13 → A-14 → A-9 → 다시 로그인 `SUCCESS`까지 로컬 가짜 제공자·메모리 발송 대역으로 확인했다(`SocialSignupEmailIntegrationTest`). 기본(꺼짐)에서는 여전히 가입할 수 없다.
-- A-13·A-14 운영 활성화 전 필요: 기존 재설정 메일 발송 수단 위에서 가입 메일 발신 주소 표시·실제 수신 확인(§4), §2.1 잠정 값과 상태 코드의 팀 확인, FE 이메일 확인 양식(SCRUM-28).
+- A-13·A-14 운영 활성화 전 필요: 기존 재설정 메일 발송 수단 위에서 가입 메일 발신 주소 표시·실제 수신 확인(§4), §2.1 잠정 값과 상태 코드의 팀 확인. FE 이메일 확인 양식은 FE #66으로 들어갔다(§0).
 - A-9 요청 제한은 두지 않았다. 유효한 일회용 증명 없이는 DB에 쓰지 않으며, 증명은 A-7 요청 제한을 거친 콜백에서만 나온다.
-- FE 콜백 경로·`OAuthCallbackView.vue`는 FE `dev`·`main`에 있다([#41](https://github.com/AgriHungry/agrihungry-front/pull/41), [#65](https://github.com/AgriHungry/agrihungry-front/pull/65)). `NEED_PROFILE`·`NEED_EMAIL_VERIFICATION`은 "준비 중"이며 양식과 A-9·A-13·A-14 호출은 SCRUM-28이다.
+- FE 콜백 경로·`OAuthCallbackView.vue`([#41](https://github.com/AgriHungry/agrihungry-front/pull/41), [#65](https://github.com/AgriHungry/agrihungry-front/pull/65))와 가입 양식·A-9·A-13·A-14 호출([#66](https://github.com/AgriHungry/agrihungry-front/pull/66))은 FE `dev`·`main`에 있고, 로컬 대역 제공자·메일로 브라우저 왕복을 기록했다(§0). 운영 확인은 남아 있다.
 - 실제 제공자 왕복(SCRUM-24)은 하지 않았다. §5.2 관문과 §5.4 확인 항목이 남아 있다.
 
 ## 7. 검증 기록 (로컬, 운영 아님)
