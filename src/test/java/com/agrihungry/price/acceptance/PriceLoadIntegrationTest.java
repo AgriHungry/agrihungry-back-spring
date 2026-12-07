@@ -504,6 +504,68 @@ class PriceLoadIntegrationTest extends AbstractFrozenRetailPriceAcceptance {
         assertThat(latestSucceededBatch()).isEmpty();
     }
 
+    // ------------------------------------------------------------------ 예측 v2 머리(SCRUM-71)
+
+    @Test
+    @DisplayName("v2 머리: 해시가 틀리면 배치 행 없음. 맞으면 같은 라벨 4건, 같은 머리는 무변경, 같은 키·다른 머리는 충돌, 실패한 키는 재사용 거부")
+    void manifestBatchFollowsTheSameRules() throws IOException {
+        Path tampered = MlSyntheticOutputs.forecastBatch(
+                dir.resolve("tampered"), "test-batch-v2", "2026-11-07T09:30:00.123456");
+        // 머리를 만든 뒤 몸통을 바꾼다(머리의 해시는 형식상 맞지만 몸통 바이트와 다르다).
+        Path body = dir.resolve("tampered/forecast_artifact.json");
+        Files.writeString(
+                body,
+                replaceFirst(
+                        Files.readString(body, StandardCharsets.UTF_8),
+                        "\"predicted_price\": 2200.0",
+                        "\"predicted_price\": 2201.0"),
+                StandardCharsets.UTF_8);
+        assertThat(rejection(() -> predictions.loadManifest(tampered)).code()).isEqualTo("FORECAST_DIGEST_MISMATCH");
+        assertThat(count("price_prediction_batch")).isZero();
+        assertThat(count("price_prediction_result")).isZero();
+
+        Path manifest =
+                MlSyntheticOutputs.forecastBatch(dir.resolve("v2"), "test-batch-v2", "2026-11-07T09:30:00.123456");
+        var created = predictions.loadManifest(manifest);
+
+        assertThat(created.outcome()).isEqualTo(Outcome.CREATED);
+        assertThat(batches())
+                .containsExactly("test-batch-v2|SUCCEEDED|2026-11-07|test-model|2026-11-07 09:30:00.123456|4");
+        assertThat(jdbc.queryForList(
+                        "SELECT CONCAT_WS('|', item_id, region_id, target_date, prediction_interval, predicted_price,"
+                                + " IFNULL(lower_bound, ''), IFNULL(upper_bound, ''))"
+                                + " FROM price_prediction_result ORDER BY target_date",
+                        String.class))
+                .containsExactly(
+                        "3|31|2026-11-08|D1_D7_D14_D28|2200.0000||",
+                        "3|31|2026-11-14|D1_D7_D14_D28|2200.0000||",
+                        "3|31|2026-11-21|D1_D7_D14_D28|2200.0000||",
+                        "3|31|2026-12-05|D1_D7_D14_D28|2200.0000||");
+        assertThat(reports("result.json").stream().filter(r -> r.contains("test-evaluation-1")))
+                .singleElement()
+                .satisfies(r -> assertThat(r).contains("\"SUCCEEDED\"", "agrihungry-forecast-batch-v2"));
+        List<String> before = dump();
+
+        assertThat(predictions.loadManifest(manifest))
+                .isEqualTo(new PredictionLoadService.Result(Outcome.UNCHANGED, created.batchId(), 4));
+        Path regenerated =
+                MlSyntheticOutputs.forecastBatch(dir.resolve("v2-later"), "test-batch-v2", "2026-11-07T10:30:00");
+        assertThat(rejection(() -> predictions.loadManifest(regenerated)).code())
+                .isEqualTo("BATCH_KEY_CONTENT_CONFLICT");
+        assertThat(dump()).isEqualTo(before);
+
+        jdbc.update("UPDATE price_item SET unit = '10kg'");
+        Path noItem =
+                MlSyntheticOutputs.forecastBatch(dir.resolve("no-item"), "test-batch-v2-b", "2026-11-08T09:00:00");
+        assertThat(rejection(() -> predictions.loadManifest(noItem)).code()).isEqualTo("ITEM_OR_UNIT_NOT_IN_CATALOG");
+        jdbc.update("UPDATE price_item SET unit = '1kg'");
+        assertThat(rejection(() -> predictions.loadManifest(noItem)).code()).isEqualTo("BATCH_KEY_NOT_RETRYABLE");
+        assertThat(batches())
+                .containsExactly(
+                        "test-batch-v2|SUCCEEDED|2026-11-07|test-model|2026-11-07 09:30:00.123456|4",
+                        "test-batch-v2-b|FAILED|2026-11-07|test-model||0");
+    }
+
     // ------------------------------------------------------------------ 커넥션
 
     @Test

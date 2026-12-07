@@ -408,3 +408,69 @@ unset PRICE_LOAD_SNAPSHOT_HOST_DIR PRICE_LOAD_REPORT_HOST_DIR PRICE_LOAD_CALC_RU
 | `PriceLoadRunOnceIntegrationTest`(전체 앱 + MySQL·Redis: 성공 0·재실행 무변경·값 변경 2·표본 거부 2·게이트 거부, 포트·스케줄·SSE 부재, Flyway 이력 불변) | Docker | 4 | **로컬에서 실행하지 못함**(Docker 데몬 없음, 4건 건너뜀). PR CI에서 확인해야 한다 |
 
 **실행하지 않은 것:** 위 통합 테스트와 기존 통합 테스트 전체(이 호스트는 Docker 데몬이 없고 메모리가 빠듯해 전체 `mvnw verify`를 돌리지 않았다. PR CI의 몫), 이미지 빌드와 컨테이너 기동, 운영 호스트에서의 실행, 실제 `docker compose run`의 종료 코드 전달.
+
+## 10. 예측 v2 머리 `forecast-batch.json` (SCRUM-71, 팀 계약 초안, local·test 전용)
+
+- 2026-12-07 추가. 팀 계약 **초안**을 따른 **로컬 구현**이며 운영 예측 적재를 켜지 않는다. 공개 I-4, 정책 임계값, 52주 수용 기준은 바꾸지 않았다. 서비스 승인을 뜻하지 않는다.
+- v1(2.2·3.2·5장의 `artifact` + 실행 설정)은 그대로다. 기존 호출자·형식·설정 키는 바뀌지 않았다.
+
+### 10.1 형식
+
+머리 `forecast-batch.json`과 몸통 `forecast_artifact.json`이 **같은 폴더**에 있다. 머리는 정확히 아래 10개 키의 JSON 객체다(빠지거나 더 있으면 거부, 같은 키 두 번도 거부). `artifact_schema`만 정수, 나머지는 모두 문자열.
+
+| 키 | 규칙 |
+|---|---|
+| `artifact_schema` | 정수 `2`(`"2"`·`2.0` 거부) |
+| `artifact_id` | `agrihungry-forecast-batch-v2` |
+| `batch_key`·`model_version` | 1~64자, `[A-Za-z0-9][A-Za-z0-9._-]*`(ASCII). 다듬지 않는다(앞뒤 공백이 있으면 거부) |
+| `evaluation_id` | 1~128자, 같은 문자 규칙. 평가 근거 참조. 기본값 없음. DB에 저장하지 않고 적재 기록(`details.evaluationId`)에 남긴다 |
+| `generated_at` | KST 벽시계 `YYYY-MM-DDTHH:mm:ss` + 선택적 소수 초 1~6자리, 연도 1000~9999, offset 없음(`Z`·`+09:00` 거부) |
+| `base_date` | `YYYY-MM-DD`, 몸통의 `base_date`와 같아야 한다(`BASE_DATE_MISMATCH`) |
+| `prediction_interval` | `D1_D7_D14_D28`. 모든 점이 같이 쓰는 라벨(horizon 1·7·14·28 모두 이 값) |
+| `forecast_file` | 정확히 `forecast_artifact.json`(경로 구분자·`..` 불가). 머리와 같은 폴더의 그 파일만 읽고, 링크(symlink)는 받지 않는다 |
+| `forecast_sha256` | 몸통 UTF-8 바이트의 SHA-256, 소문자 16진수 64자(대문자·접두어 거부) |
+
+몸통은 v1 산출물 그대로다(`scrum70-offline-forecast-v1`, schema 1, `OFFLINE_PROVISIONAL_NOT_FOR_SERVICE`, 검증된 horizon 1·7·14·28, 가격·단위 의미와 W5 변환 동일). 2.2의 v1 검사를 모두 거친다.
+
+### 10.2 처리 순서와 보장
+
+1. 적재 기록 `started.json`(`declared.artifactId`).
+2. 머리 검사(모양 → 식별자 → 시각·날짜 → 해시 형식).
+3. 몸통을 **한 번** 읽어 그 바이트로 해시를 대조(`FORECAST_DIGEST_MISMATCH`)하고, **같은 바이트**를 해석한다. 확인한 내용과 적재하는 내용이 다를 수 없다.
+4. 몸통 `base_date` 대조.
+5. 여기까지 하나라도 틀리면 `REJECTED`이며 **DB를 읽지도 쓰지도 않는다**(예측 배치 행 없음).
+6. 이후는 v1과 같은 `PredictionLoadService` 경로: 첫 적재 `CREATED`, 같은 키·같은 내용은 `UNCHANGED`, 같은 키·다른 내용(생성 시각 포함)은 `BATCH_KEY_CONTENT_CONFLICT`, `RUNNING`·`FAILED` 키는 `BATCH_KEY_NOT_RETRYABLE`, 점 하나의 거부는 배치 전체 `FAILED`.
+
+적재 기록 `details`: `manifestSha256`, `batchKey`, `modelVersion`, `generatedAt`, `predictionInterval`, `evaluationId`, `artifactSha256`, `baseDate`, `outcome`, `results`, `batchId`·`batchStatus`. 가격 원값은 남기지 않는다.
+
+거부 코드(머리): `MANIFEST_MISSING`, `MANIFEST_INVALID`(UTF-8·JSON·중복 키·객체 뒤의 추가 값), `UNSUPPORTED_MANIFEST`(키 집합·타입·schema·ID·라벨·파일 이름, 머리 파일 이름이 `forecast-batch.json`이 아님), `INVALID_BATCH_KEY`, `INVALID_MODEL_VERSION`, `INVALID_EVALUATION_ID`, `INVALID_GENERATED_AT`, `INVALID_DATE`, `INVALID_FORECAST_SHA256`, `ARTIFACT_MISSING`, `FORECAST_DIGEST_MISMATCH`, `BASE_DATE_MISMATCH`. 몸통의 거부 코드는 v1과 같다.
+
+### 10.3 설정 예시 (local·test)
+
+아래 값은 형식을 보이는 합성 예시다.
+
+```yaml
+app:
+  price:
+    load:
+      enabled: true
+      data-origin: synthetic
+      report-dir: ./build/price-load-reports
+      predictions:
+        # v2: 이 키 하나만 준다. 배치 키·모델 버전·생성 시각·간격 라벨은 머리에서 읽는다.
+        manifest: ./path/to/batch-0001/forecast-batch.json   # 같은 폴더에 forecast_artifact.json
+```
+
+- `predictions.manifest`와 v1 키(`artifact`·`batch-key`·`model-version`·`generated-at`·`intervals`)를 **함께 주면** 값이 비어 있어도 실측을 포함해 아무것도 적재하지 않고 `PREDICTION_INPUT_MIXED`로 실패한다. `manifest`가 비어 있으면 `MANIFEST_NOT_SET`(실측도 적재하지 않음).
+- 환경 변수: `APP_PRICE_LOAD_PREDICTIONS_MANIFEST`.
+- `prod`: v1과 똑같이 막힌다. `app.price.load.predictions.manifest`(밑줄 표기 환경 변수 포함)가 있으면 `PriceLoadGate`가 기동을 거부하고, 지나오더라도 runner가 `PREDICTIONS_NOT_ALLOWED_IN_PRODUCTION`으로 실패한다(5.1). 이를 우회하는 설정은 없다.
+- 조회(I-4)에서 이 배치를 보려면 조회 설정 `prediction-interval`이 `D1_D7_D14_D28`이어야 한다(조회 쪽 설정·정책은 바꾸지 않았다).
+
+### 10.4 테스트
+
+| 클래스 | 의존 | 확인한 것 |
+|---|---|---|
+| `ForecastBatchManifestTest` | 없음 | 머리 읽기·라벨 매핑, 시각·ID 경계, 모양·키 집합·타입·경로·해시·시각·날짜 거부, 몸통 변조, v1 몸통 검사 유지, 파일 이름·UTF-8 |
+| `PredictionLoadManifestTest` | 없음(저장소 대역) | 해시 불일치 등 머리 거부 시 저장소 호출 0회·`REJECTED` 기록, 받는 머리의 결과 행 = 같은 몸통을 v1 설정(모든 horizon 같은 라벨)으로 적재한 행 |
+| `PriceLoadGateTest`(추가분) | 없음 | `manifest` 바인딩, runner의 v2 분기, 섞인 설정·빈 머리 거부(실측 미적재), `prod`의 설정 키·환경 변수·runner 거부 |
+| `PriceLoadIntegrationTest#manifestBatchFollowsTheSameRules` | MySQL·Redis(Docker) | 해시 불일치 시 배치·결과 0행, 생성 4건(`D1_D7_D14_D28`), 무변경 재실행, 생성 시각이 다른 머리의 충돌, `FAILED` 키 재사용 거부 |

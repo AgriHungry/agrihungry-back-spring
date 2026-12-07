@@ -70,16 +70,41 @@ public class PredictionLoadService {
         return journal.record("predictions", declared, details -> {
             validate(request);
             ForecastArtifact artifact = ForecastArtifact.read(artifactFile);
-            details.put("artifactSha256", artifact.sha256);
-            details.put("baseDate", artifact.baseDate.toString());
-            Optional<BatchRow> existing = repository.findBatch(request.batchKey());
-            Result result = existing.isPresent()
-                    ? rerun(existing.get(), artifact, request, details)
-                    : create(artifact, request, details);
-            details.put("outcome", result.outcome().name());
-            details.put("results", result.results());
-            return result;
+            return store(artifact, request, details);
         });
+    }
+
+    /**
+     * v2 머리({@code forecast-batch.json}, {@link ForecastBatchManifest})로 적재한다. 배치 키·모델 버전·생성 시각·간격 라벨을 머리에서 읽는 것만
+     * 다르고, 첫 적재·같은 내용 재실행·내용 충돌·실패한 키의 규칙은 {@link #load}와 같다. 머리·해시·몸통 검사가 끝나기 전에는 DB를 읽거나 쓰지 않는다.
+     */
+    public Result loadManifest(Path manifestFile) {
+        Map<String, Object> declared = new LinkedHashMap<>();
+        declared.put("artifactId", ForecastBatchManifest.ARTIFACT_ID);
+        return journal.record("predictions", declared, details -> {
+            ForecastBatchManifest manifest = ForecastBatchManifest.read(manifestFile);
+            PredictionLoadService.Request request = manifest.request;
+            details.put("manifestSha256", manifest.manifestSha256);
+            details.put("batchKey", request.batchKey());
+            details.put("modelVersion", request.modelVersion());
+            details.put("generatedAt", request.generatedAt().toString());
+            details.put("predictionInterval", ForecastBatchManifest.PREDICTION_INTERVAL);
+            details.put("evaluationId", manifest.evaluationId);
+            validate(request);
+            return store(manifest.artifact, request, details);
+        });
+    }
+
+    private Result store(ForecastArtifact artifact, Request request, Map<String, Object> details) {
+        details.put("artifactSha256", artifact.sha256);
+        details.put("baseDate", artifact.baseDate.toString());
+        Optional<BatchRow> existing = repository.findBatch(request.batchKey());
+        Result result = existing.isPresent()
+                ? rerun(existing.get(), artifact, request, details)
+                : create(artifact, request, details);
+        details.put("outcome", result.outcome().name());
+        details.put("results", result.results());
+        return result;
     }
 
     private static void validate(Request request) {
