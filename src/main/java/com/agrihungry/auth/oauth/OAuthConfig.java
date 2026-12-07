@@ -7,11 +7,22 @@ import java.util.Map;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 
 /** 켠 제공자의 클라이언트를 만든다. 켜지 않으면 아무 외부 호출도 하지 않는다. */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties({OAuthProperties.class, SocialSignupEmailProperties.class})
+@EnableConfigurationProperties({
+    OAuthProperties.class,
+    SocialSignupEmailProperties.class,
+    WithdrawalReauthProperties.class
+})
 public class OAuthConfig {
+
+    @Bean
+    WithdrawalReauthSettings withdrawalReauthSettings(
+            WithdrawalReauthProperties properties, OAuthSettings oauthSettings, Environment environment) {
+        return new WithdrawalReauthSettings(properties, oauthSettings, environment);
+    }
 
     @Bean
     Endpoints oauthEndpoints() {

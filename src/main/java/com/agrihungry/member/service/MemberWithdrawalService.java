@@ -4,6 +4,7 @@ import com.agrihungry.auth.session.WithdrawnSessionCleanup;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.global.transaction.DeadlockRetryTransaction;
+import com.agrihungry.member.domain.SocialProvider;
 import com.agrihungry.member.mapper.FollowMapper;
 import com.agrihungry.member.mapper.MemberPasswordMapper;
 import com.agrihungry.member.mapper.ProfileMapper;
@@ -76,19 +77,40 @@ public class MemberWithdrawalService {
         run(memberId, OptionalInt.of(verifiedAuthVersion));
     }
 
+    /**
+     * 소셜 재인증(M-6 {@code reauthToken}) 경로. {@link #withdraw(long, int)}에 더해 같은 잠금 안에서 증명에 묶인 제공자 식별자가 아직 이 회원의 활성 연결인지
+     * 확인한다. <b>호출 전제:</b> 일회용 증명을 이미 소비했다.
+     *
+     * @throws BusinessException 활성 회원이 아니거나 버전이 바뀌었으면 {@code AUTH_UNAUTHORIZED}, 연결이 없으면 {@code REAUTH_TOKEN_INVALID}
+     */
+    @Transactional(propagation = Propagation.NEVER)
+    public void withdraw(long memberId, int verifiedAuthVersion, SocialProvider provider, String subject) {
+        run(memberId, OptionalInt.of(verifiedAuthVersion), provider, subject);
+    }
+
     private void run(long memberId, OptionalInt verifiedAuthVersion) {
-        String recordedKey = tx.execute("member-withdrawal", () -> withdrawOnce(memberId, verifiedAuthVersion));
+        run(memberId, verifiedAuthVersion, null, null);
+    }
+
+    private void run(long memberId, OptionalInt verifiedAuthVersion, SocialProvider provider, String subject) {
+        String recordedKey =
+                tx.execute("member-withdrawal", () -> withdrawOnce(memberId, verifiedAuthVersion, provider, subject));
         sessionCleanup.purgeNow(memberId);
         cleanup.deleteNow(recordedKey);
     }
 
     /** 한 시도. DB 쓰기만 한다(재시도되므로 외부 호출을 넣지 않는다). @return 삭제를 기록한 이미지 키, 없으면 {@code null} */
-    private String withdrawOnce(long memberId, OptionalInt verifiedAuthVersion) {
+    private String withdrawOnce(
+            long memberId, OptionalInt verifiedAuthVersion, SocialProvider provider, String subject) {
         ProfileImageLock member = profiles.lockProfileImage(memberId)
                 .filter(ProfileImageLock::active)
                 .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_UNAUTHORIZED));
         if (verifiedAuthVersion.isPresent() && passwords.lockAuthVersion(memberId) != verifiedAuthVersion.getAsInt()) {
             throw new BusinessException(ErrorCode.AUTH_UNAUTHORIZED);
+        }
+        // 연결 행은 탈퇴(이 잠금 안)에서만 해제되므로 회원 행 잠금으로 직렬화된다.
+        if (provider != null && passwords.countActiveSocialLink(memberId, provider.name(), subject) != 1) {
+            throw new BusinessException(ErrorCode.REAUTH_TOKEN_INVALID);
         }
         LocalDateTime now = LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS);
         // 이미지 해제는 활성 회원에만 적용되므로 상태를 바꾸기 전에 한다.

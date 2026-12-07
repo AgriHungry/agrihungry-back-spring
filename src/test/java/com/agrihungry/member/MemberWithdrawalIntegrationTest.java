@@ -585,6 +585,50 @@ class MemberWithdrawalIntegrationTest {
     }
 
     @Test
+    @DisplayName(
+            "M-15~M-18 기본 꺼짐: M-15·M-18은 503 REAUTH_UNAVAILABLE, M-16은 503, M-17은 REAUTH_REQUIRED이며 아무 기록·쿠키도 만들지 않는다")
+    void socialReauthDisabledByDefault() throws Exception {
+        String key = prepareUntouched();
+        String token = login("alice@example.com");
+        String origin = "http://localhost:5173";
+
+        for (String provider : List.of("google", "naver")) {
+            send(post("/api/v1/auth/oauth2/" + provider + "/reauth").header("Origin", origin), token)
+                    .andExpect(status().isServiceUnavailable())
+                    .andExpect(jsonPath("$.code").value("REAUTH_UNAVAILABLE"))
+                    .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+            mockMvc.perform(get("/api/v1/auth/oauth2/" + provider + "/reauth/callback")
+                            .param("state", "s")
+                            .param("code", "c"))
+                    .andExpect(status().isServiceUnavailable())
+                    .andExpect(jsonPath("$.code").value("REAUTH_UNAVAILABLE"));
+        }
+        send(
+                        post("/api/v1/members/me/withdrawal-verifications")
+                                .header("Origin", origin)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{}"),
+                        token)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("REAUTH_REQUIRED"));
+        send(
+                        post("/api/v1/members/me/withdrawal-verifications/email-codes")
+                                .header("Origin", origin)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{}"),
+                        token)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("REAUTH_UNAVAILABLE"));
+        // 지원하지 않는 제공자는 꺼짐보다 먼저 400이다.
+        send(post("/api/v1/auth/oauth2/kakao/reauth").header("Origin", origin), token)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("UNSUPPORTED_PROVIDER"));
+
+        assertThat(redis.keys("auth:withdrawal-reauth:*")).isEmpty();
+        assertUntouched(key);
+    }
+
+    @Test
     @DisplayName("M-6 시도 제한: M-5와 같은 카운터로 5회 실패하면 맞는 비밀번호도 429와 Retry-After다")
     void endpointIsRateLimited() throws Exception {
         String key = prepareUntouched();

@@ -22,7 +22,7 @@ SCRUM-52의 OAuth 콜백 검증을 위해 A-7·A-8을 SCRUM-27과 독립으로 �
 | A-8 `GET /api/v1/auth/oauth2/{google\|naver}/callback` | 구현 |
 | A-9 `POST /api/v1/auth/oauth2/signup` | 구현 |
 | A-13 `POST /api/v1/auth/oauth2/signup-email/codes`, A-14 `POST .../signup-email/verifications` | 구현, **기본 꺼짐**(§2.1) |
-| M-15~M-18 재인증 | 없음 |
+| M-15~M-18 재인증 | SCRUM-27에서 local·test 전용으로 구현, **기본 꺼짐이고 prod에서는 켤 수 없다**. 같은 제공자 클라이언트를 쓰되 redirect URI·FE 주소·쿠키·저장소 키가 따로다([SCRUM-27 소셜 탈퇴 문서](SCRUM-27-social-withdrawal.md)) |
 | FE 콜백 화면 | BE 저장소 범위 밖. `/auth/oauth/callback`·`OAuthCallbackView.vue`는 FE `dev`·`main`에 있다(§0). `NEED_PROFILE`·`NEED_EMAIL_VERIFICATION`은 "준비 중"이며 양식은 SCRUM-28 |
 
 ## 2. 동작

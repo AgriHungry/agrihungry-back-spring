@@ -3,6 +3,7 @@ package com.agrihungry.auth.controller;
 import com.agrihungry.auth.config.AuthProperties;
 import com.agrihungry.auth.session.OAuthStateStore;
 import com.agrihungry.auth.session.SocialSignupProofStore;
+import com.agrihungry.auth.session.WithdrawalReauthStore;
 import com.agrihungry.member.domain.SocialProvider;
 import java.time.Duration;
 import java.util.Locale;
@@ -18,6 +19,8 @@ public class OAuthCookieFactory {
 
     private static final String STATE = "oauth_state_";
     private static final String SIGNUP_PROOF = "signup_proof";
+    private static final String REAUTH_STATE = "withdrawal_reauth_state_";
+    private static final String REAUTH_PENDING = "withdrawal_reauth";
 
     private final boolean secure;
 
@@ -49,6 +52,32 @@ public class OAuthCookieFactory {
 
     public ResponseCookie clearSignupProof() {
         return build(signupProofName(), "", Duration.ZERO);
+    }
+
+    /** M-15가 심고 M-16이 읽는 탈퇴 재인증 시작 쿠키. 로그인 시도 쿠키와 이름이 달라 서로 덮어쓰지 않는다. */
+    public String reauthStateName(SocialProvider provider) {
+        return name(REAUTH_STATE + provider.name().toLowerCase(Locale.ROOT));
+    }
+
+    public ResponseCookie reauthState(SocialProvider provider, String browserToken) {
+        return build(reauthStateName(provider), browserToken, WithdrawalReauthStore.STATE_TTL);
+    }
+
+    public ResponseCookie clearReauthState(SocialProvider provider) {
+        return build(reauthStateName(provider), "", Duration.ZERO);
+    }
+
+    /** M-16이 심고 M-17·M-18이 읽는 확인 쿠키. 증명은 URL에 넣지 않는다. */
+    public String reauthPendingName() {
+        return name(REAUTH_PENDING);
+    }
+
+    public ResponseCookie reauthPending(String pendingToken) {
+        return build(reauthPendingName(), pendingToken, WithdrawalReauthStore.PENDING_TTL);
+    }
+
+    public ResponseCookie clearReauthPending() {
+        return build(reauthPendingName(), "", Duration.ZERO);
     }
 
     private String name(String base) {

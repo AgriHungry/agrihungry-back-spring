@@ -37,7 +37,7 @@ public class WithdrawalController {
         if (request.password() != null) {
             withdrawals.withdrawWithPassword(member, request.password(), ipResolver.resolve(http));
         } else {
-            withdrawals.withdrawWithReauthToken();
+            withdrawals.withdrawWithReauthToken(member, request.reauthToken());
         }
         return ResponseEntity.noContent()
                 .header(HttpHeaders.SET_COOKIE, cookies.clear().toString())

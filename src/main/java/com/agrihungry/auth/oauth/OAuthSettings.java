@@ -49,8 +49,13 @@ public class OAuthSettings {
         return callbackBaseUrl + "/api/v1/auth/oauth2/" + provider.name().toLowerCase(Locale.ROOT) + "/callback";
     }
 
+    /** 탈퇴 재인증(M-16) 콜백. 로그인 콜백과 다른 경로이며 제공자 콘솔에 따로 등록한다. */
+    public String reauthRedirectUri(SocialProvider provider) {
+        return callbackBaseUrl + "/api/v1/auth/oauth2/" + provider.name().toLowerCase(Locale.ROOT) + "/reauth/callback";
+    }
+
     /** https 절대 URL(HTTP는 loopback만). 사용자 정보·query·fragment는 받지 않는다. */
-    private static String checkUrl(String name, String value, boolean pathAllowed) {
+    static String checkUrl(String name, String value, boolean pathAllowed) {
         String trimmed = value == null ? "" : value.trim();
         URI uri;
         try {

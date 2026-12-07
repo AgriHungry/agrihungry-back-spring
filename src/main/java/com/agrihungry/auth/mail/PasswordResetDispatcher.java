@@ -46,6 +46,11 @@ public class PasswordResetDispatcher {
         submit("social signup", () -> mailer.sendSocialSignupCode(email, code), onUndelivered);
     }
 
+    /** M-18 탈퇴 본인 확인 코드. 같은 발송 스레드·대기열·실패 분류를 쓰고 문구만 다르다. */
+    public void dispatchWithdrawal(String email, String code, Runnable onUndelivered) {
+        submit("withdrawal reauth", () -> mailer.sendWithdrawalCode(email, code), onUndelivered);
+    }
+
     private void submit(String purpose, Runnable sendMail, Runnable onUndelivered) {
         try {
             executor.execute(() -> send(purpose, sendMail, onUndelivered));

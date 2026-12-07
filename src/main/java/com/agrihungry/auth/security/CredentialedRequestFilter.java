@@ -25,6 +25,8 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * <ul>
  *   <li>A-5, A-9({@code POST /api/v1/auth/oauth2/signup})·A-13·A-14({@code POST /api/v1/auth/oauth2/signup-email/*}, 가입 증명 쿠키):
  *       항상 {@code Origin}이 설정값과 정확히 같아야 한다(없음·불일치·중복 → 403).
+ *   <li>M-15({@code POST /api/v1/auth/oauth2/{provider}/reauth})·M-17·M-18({@code POST /api/v1/members/me/withdrawal-verifications*},
+ *       탈퇴 재인증 쿠키): 위와 같이 항상 Origin 정확 일치.
  *   <li>A-6: refresh 쿠키가 실려 있으면 같은 규칙. 쿠키가 없으면 Origin 없는 Bearer 전용·빈 자격 증명 요청을 허용하되, Origin이 있으면 정확히 일치해야 한다.
  * </ul>
  *
@@ -40,7 +42,13 @@ public class CredentialedRequestFilter extends OncePerRequestFilter {
             PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/oauth2/signup"),
             PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/oauth2/signup-email/codes"),
             PathPatternRequestMatcher.withDefaults()
-                    .matcher(HttpMethod.POST, "/api/v1/auth/oauth2/signup-email/verifications"));
+                    .matcher(HttpMethod.POST, "/api/v1/auth/oauth2/signup-email/verifications"),
+            // M-15(시작 쿠키 발급)·M-17·M-18(확인 쿠키). Bearer 인증과 별개로 쿠키를 쓰므로 Origin을 항상 확인한다.
+            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/oauth2/{provider}/reauth"),
+            PathPatternRequestMatcher.withDefaults()
+                    .matcher(HttpMethod.POST, "/api/v1/members/me/withdrawal-verifications"),
+            PathPatternRequestMatcher.withDefaults()
+                    .matcher(HttpMethod.POST, "/api/v1/members/me/withdrawal-verifications/email-codes"));
 
     private final AllowedOrigins allowedOrigins;
     private final String cookieName;

@@ -14,6 +14,7 @@ public class CapturingPasswordResetMailer implements PasswordResetMailer {
 
     private final BlockingQueue<Mail> sent = new LinkedBlockingQueue<>();
     private final BlockingQueue<Mail> signupSent = new LinkedBlockingQueue<>();
+    private final BlockingQueue<Mail> withdrawalSent = new LinkedBlockingQueue<>();
     private final AtomicReference<Consumer<Mail>> behavior = new AtomicReference<>(mail -> {});
 
     @Override
@@ -35,9 +36,22 @@ public class CapturingPasswordResetMailer implements PasswordResetMailer {
         behavior.get().accept(mail);
     }
 
+    @Override
+    public void sendWithdrawalCode(String email, String code) {
+        Mail mail = new Mail(email, code);
+        withdrawalSent.add(mail);
+        behavior.get().accept(mail);
+    }
+
+    /** 탈퇴 확인 메일 발송을 기다린다. 시간 안에 없으면 {@code null}. */
+    public Mail awaitWithdrawal(long millis) {
+        return poll(withdrawalSent, millis);
+    }
+
     public void reset() {
         sent.clear();
         signupSent.clear();
+        withdrawalSent.clear();
         behavior.set(mail -> {});
     }
 
