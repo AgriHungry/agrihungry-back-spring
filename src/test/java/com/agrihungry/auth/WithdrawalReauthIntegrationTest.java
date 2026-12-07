@@ -20,6 +20,7 @@ import com.agrihungry.auth.support.CapturingPasswordResetMailerConfig;
 import com.agrihungry.auth.support.FakeOidcProvider;
 import com.agrihungry.auth.support.MutableClock;
 import com.agrihungry.auth.support.MutableClockConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.member.domain.SocialProvider;
@@ -89,7 +90,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
             "app.oauth.naver.client-id=fake-naver-client",
             "app.oauth.naver.client-secret=fake-naver-secret",
             "app.oauth.withdrawal-reauth.enabled=true",
-            "app.oauth.withdrawal-reauth.fe-callback-url=https://app.example.test/withdrawal/reauth"
+            "app.oauth.withdrawal-reauth.fe-callback-url=https://app.example.test/withdrawal/reauth",
+            "app.oauth.signup-email.enabled=true"
         })
 class WithdrawalReauthIntegrationTest {
 
@@ -102,6 +104,8 @@ class WithdrawalReauthIntegrationTest {
     private static final String EMAIL_CODES = "/api/v1/members/me/withdrawal-verifications/email-codes";
     private static final String PENDING = "withdrawal_reauth";
     private static final String PASSWORD = "correct-horse-1";
+    private static final String SIGNUP_CODES = "/api/v1/auth/oauth2/signup-email/codes";
+    private static final String SIGNUP_VERIFY = "/api/v1/auth/oauth2/signup-email/verifications";
 
     @TestConfiguration(proxyBeanMethods = false)
     static class Providers {
@@ -318,6 +322,79 @@ class WithdrawalReauthIntegrationTest {
         assertThat(withdraw(token, reauthToken).getStatus()).isEqualTo(204);
         assertThat(status(id)).isEqualTo("WITHDRAWN");
         assertThat(output.getAll()).doesNotContain(mail.code(), reauthToken, "farmer@example.com");
+    }
+
+    @Test
+    @DisplayName(
+            "SCRUM-25→27: Google 미검증 최초 가입 A-13·A-14·A-9가 남긴 email_verified_at만으로 M-18이 그 주소에 탈퇴 메일을 보내고 M-17 코드 → M-6 204")
+    void signupVerifiedEmailEnablesWithdrawalEmailFallback() throws Exception {
+        // A-7 → A-8: 제공자 이메일은 미검증 주장이라 서비스 확인을 요구한다.
+        MockHttpServletResponse pendingSignup = googleSignupCallback(
+                "google-new-sub",
+                c -> c.claim("email", "provider-claim@example.com").claim("email_verified", false));
+        assertThat(pendingSignup.getStatus()).isEqualTo(302);
+        assertThat(pendingSignup.getRedirectedUrl())
+                .isEqualTo("https://app.example.test/oauth/callback?status=NEED_EMAIL_VERIFICATION");
+        Cookie signupProof = pendingSignup.getCookie("signup_proof");
+
+        // A-13 → A-14 → A-9: DB에 직접 쓰지 않고 실제 API만으로 회원과 확인 시각을 만든다.
+        assertThat(send(signupJson(SIGNUP_CODES, "{\"email\":\"  New.User@Example.COM \"}", signupProof))
+                        .getStatus())
+                .isEqualTo(202);
+        CapturingPasswordResetMailer.Mail signupMail = mailer.awaitSignup(5_000);
+        assertThat(signupMail.email()).isEqualTo("new.user@example.com");
+        clock.advance(Duration.ofSeconds(7));
+        java.time.Instant verifiedAt = clock.instant();
+        assertThat(send(signupJson(SIGNUP_VERIFY, codeBody(signupMail.code()), signupProof))
+                        .getStatus())
+                .isEqualTo(204);
+        clock.advance(Duration.ofSeconds(30));
+        assertThat(send(signupJson(
+                                "/api/v1/auth/oauth2/signup",
+                                "{\"nickname\":\"newbie1\",\"agreements\":{\"terms\":true,\"privacy\":true}}",
+                                signupProof))
+                        .getStatus())
+                .isEqualTo(201);
+        long id = jdbc.queryForObject("SELECT id FROM member WHERE email = 'new.user@example.com'", Long.class);
+        java.time.LocalDateTime storedVerifiedAt = emailVerifiedAt(id);
+        assertThat(storedVerifiedAt).isEqualTo(kst(verifiedAt));
+        assertThat(mailer.awaitWithdrawal(50)).isNull();
+
+        // 로그인(A-7/A-8 SUCCESS → A-5) 뒤 Google 재인증이 오래된·없는 auth_time이면 NEED_EMAIL_CODE.
+        String token = loginGoogle("google-new-sub");
+        MockHttpServletResponse stale = callbackGoogle(
+                startReauth(token, "google"), "google-new-sub", c -> c.claim("auth_time", nowSecond() - 60));
+        assertRedirect(stale, "NEED_EMAIL_CODE");
+        MockHttpServletResponse missing = callbackGoogle(startReauth(token, "google"), "google-new-sub", c -> {});
+        assertRedirect(missing, "NEED_EMAIL_CODE");
+        Cookie pending = missing.getCookie(PENDING);
+
+        // M-18: 서비스가 확인한 회원 이메일 정확히 그 주소로, 탈퇴 목적 메일만 나간다(제공자 주장 주소 아님).
+        assertThat(emailCode(token, pending).getStatus()).isEqualTo(202);
+        CapturingPasswordResetMailer.Mail withdrawalMail = mailer.awaitWithdrawal(5_000);
+        assertThat(withdrawalMail.email())
+                .isEqualTo(signupMail.email())
+                .isEqualTo(jdbc.queryForObject("SELECT email FROM member WHERE id = ?", String.class, id))
+                .isNotEqualTo("provider-claim@example.com");
+        assertThat(mailer.awaitSignup(50)).isNull();
+        assertThat(mailer.await(50)).isNull();
+
+        MockHttpServletResponse verified = verify(token, codeBody(withdrawalMail.code()), pending);
+        assertThat(verified.getStatus()).isEqualTo(200);
+        String reauthToken = JsonPath.read(verified.getContentAsString(), "$.reauthToken");
+        MockHttpServletResponse withdrawn = withdraw(token, reauthToken);
+        assertThat(withdrawn.getStatus()).isEqualTo(204);
+        assertThat(withdrawn.getCookie("refresh_token").getMaxAge()).isZero();
+        assertThat(status(id)).isEqualTo("WITHDRAWN");
+        // 탈퇴는 확인 시각을 바꾸지 않고, 세션의 refresh는 더 쓸 수 없다.
+        assertThat(emailVerifiedAt(id)).isEqualTo(storedVerifiedAt);
+        assertThat(send(post("/api/v1/auth/refresh")
+                                .cookie(lastRefreshCookie)
+                                .header("Origin", ORIGIN)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{}"))
+                        .getStatus())
+                .isEqualTo(401);
     }
 
     @Test
@@ -790,6 +867,44 @@ class WithdrawalReauthIntegrationTest {
                 .param("code", CODE)
                 .param("state", query.get("state"))
                 .cookie(started.getCookie("oauth_state_google"))));
+    }
+
+    /** A-7 → A-8 Google, 연결 없는 식별자(최초 가입 분기). */
+    private MockHttpServletResponse googleSignupCallback(String subject, Consumer<JWTClaimsSet.Builder> change)
+            throws Exception {
+        MockHttpServletResponse started = send(get("/api/v1/auth/oauth2/google"));
+        Map<String, String> query = UriComponentsBuilder.fromUriString(started.getRedirectedUrl())
+                .build(true)
+                .getQueryParams()
+                .toSingleValueMap();
+        JWTClaimsSet.Builder builder =
+                new JWTClaimsSet.Builder(idToken(query.get("nonce"), "fake-google-client", subject));
+        change.accept(builder);
+        FAKE.respondIdToken(FAKE.sign(builder.build()));
+        return send(get("/api/v1/auth/oauth2/google/callback")
+                .param("code", CODE)
+                .param("state", query.get("state"))
+                .cookie(started.getCookie("oauth_state_google")));
+    }
+
+    /** 가입 증명 쿠키를 싣는 A-13·A-14·A-9 요청. */
+    private static MockHttpServletRequestBuilder signupJson(String path, String body, Cookie signupProof) {
+        return post(path)
+                .header("Origin", ORIGIN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body)
+                .cookie(signupProof);
+    }
+
+    private java.time.LocalDateTime emailVerifiedAt(long memberId) {
+        return jdbc.queryForObject(
+                "SELECT email_verified_at FROM member WHERE id = ?", java.time.LocalDateTime.class, memberId);
+    }
+
+    /** DB 저장 형식(KST). A-14 시각은 증명에 epoch ms로 기록되므로 ms로 자른다. */
+    private static java.time.LocalDateTime kst(java.time.Instant instant) {
+        return java.time.LocalDateTime.ofInstant(
+                instant.truncatedTo(java.time.temporal.ChronoUnit.MILLIS), ClockConfig.KST);
     }
 
     private String loginNaver(String profileId) throws Exception {
