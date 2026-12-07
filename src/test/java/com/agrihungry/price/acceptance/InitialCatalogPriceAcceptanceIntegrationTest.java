@@ -54,6 +54,6 @@ class InitialCatalogPriceAcceptanceIntegrationTest extends AbstractFrozenRetailP
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM price_item", Long.class))
                 .isEqualTo(2);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM price_region", Long.class))
-                .isEqualTo(5);
+                .isEqualTo((long) ServiceCatalogFixture.REGIONS.size());
     }
 }

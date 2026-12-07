@@ -101,7 +101,7 @@ class ServiceListRegionItemAvailabilityTest {
         assertThatThrownBy(this::bundled)
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("일치하지 않습니다")
-                .hasMessageContaining("service-actual-v1");
+                .hasMessageContaining("service-actual-v2");
     }
 
     @Test

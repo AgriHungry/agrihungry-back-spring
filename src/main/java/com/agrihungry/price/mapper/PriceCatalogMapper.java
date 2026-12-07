@@ -24,7 +24,7 @@ public interface PriceCatalogMapper {
     record ItemSourceRow(
             long id, String categoryCode, String productCode, String varietyCode, String gradeCode, String unit) {}
 
-    /** 지원(active) 지역. 순서는 명세에 없어 지역코드 오름차순으로 고정한다(BE 제안). */
+    /** 지원(active) 지역. 순서는 지역 ID 오름차순이다(P8): 기존 5곳(101~105)이 앞에, 새 지역은 추가된 순서로 뒤에 붙는다. */
     List<RegionRow> activeRegions();
 
     /** 지역코드 정확 일치(컬럼 콜레이션 as_cs: 대소문자·끝 공백이 다르면 다른 값). 비활성도 반환하며 판정은 호출자 몫. */

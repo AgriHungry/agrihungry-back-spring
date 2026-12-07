@@ -105,7 +105,8 @@ class PriceProductionLoadIntegrationTest {
     void readableThroughServiceList() throws Exception {
         mockMvc.perform(get("/api/v1/price-regions"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[*].regionCode", contains("3211", "3214", "3311", "3511", "3711")));
+                .andExpect(jsonPath(
+                        "$[*].regionCode", contains(ServiceCatalogFixture.REGION_CODES_IN_API_ORDER.toArray())));
         mockMvc.perform(get("/api/v1/items").param("region", "3214"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[*].itemId", contains(101, 102)));

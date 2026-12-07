@@ -357,13 +357,14 @@ class PriceLoadIntegrationTest extends AbstractFrozenRetailPriceAcceptance {
                 .isEqualTo(new ActualLoadService.Result(0, 0, 8, 0));
 
         assertThat(dump()).isEqualTo(before);
+        // 목록 v2는 14곳 × 2품목 = 28조합. 표본에 있는 4개를 뺀 24개가 표본에 없는 목록 계열이다.
         assertThat(reports("result.json"))
                 .hasSize(2)
                 .allSatisfy(r -> assertThat(r.replace(" ", ""))
                         .contains(
                                 "\"seriesLoaded\":4",
                                 "\"seriesSkipped\":4",
-                                "\"listSeriesNotInSample\":6",
+                                "\"listSeriesNotInSample\":24",
                                 "\"SUCCEEDED\""));
         assertThat(rejection(() -> actuals.load(snapshot, RULE + "_2", ServiceItemList.bundled()))
                         .code())

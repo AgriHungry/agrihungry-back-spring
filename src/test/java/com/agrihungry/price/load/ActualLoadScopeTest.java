@@ -99,22 +99,29 @@ class ActualLoadScopeTest {
         assertThat(report.get("outcome").asString()).isEqualTo("SUCCEEDED");
         assertThat(report.get("productionApproval").asString()).isEqualTo("TEST-APPROVAL-1");
         assertThat(report.get("declared").get("scope").asString()).isEqualTo("service-list");
-        assertThat(report.get("declared").get("listVersion").asString()).isEqualTo("service-actual-v1");
+        assertThat(report.get("declared").get("listVersion").asString()).isEqualTo("service-actual-v2");
         JsonNode details = report.get("details");
         assertThat(details.get("days").asInt()).isEqualTo(16);
         assertThat(details.get("seriesLoaded").asInt()).isEqualTo(4);
         assertThat(details.get("seriesSkipped").asInt()).isEqualTo(4);
-        assertThat(details.get("listSeriesNotInSample").asInt()).isEqualTo(6);
+        assertThat(details.get("listSeriesNotInSample").asInt()).isEqualTo(24);
         assertThat(details.get("daysSkipped").asInt()).isEqualTo(8);
+        // 28조합 중 표본(3211·3214 × 101·102)에 있는 4개를 뺀 24개가 목록 순서대로: 기존 3곳 뒤에 SCRUM-41의 새 9곳.
         assertThat(missing(details))
-                .containsExactly("3311|101", "3311|102", "3511|101", "3511|102", "3711|101", "3711|102");
+                .startsWith("3311|101", "3311|102", "3511|101", "3511|102", "3711|101", "3711|102", "3111|101")
+                .endsWith("3911|101", "3911|102")
+                .hasSize(24);
         assertThat(report.toString()).doesNotContain("1500", "1200", "1100");
         assertThat(logged.list)
                 .filteredOn(event -> event.getLevel() == Level.WARN)
                 .singleElement()
                 .extracting(ILoggingEvent::getFormattedMessage)
                 .asString()
-                .contains("6건", "regionCode=3311, itemId=101", "regionCode=3711, itemId=102")
+                .contains(
+                        "24건",
+                        "regionCode=3311, itemId=101",
+                        "regionCode=3711, itemId=102",
+                        "regionCode=3911, itemId=102")
                 .doesNotContain("1500", "1200", "1100");
     }
 
@@ -241,7 +248,7 @@ class ActualLoadScopeTest {
         JsonNode report = report();
         assertThat(report.get("outcome").asString()).isEqualTo("REJECTED");
         assertThat(report.get("details").get("seriesSkipped").asInt()).isEqualTo(4);
-        assertThat(report.get("details").get("listSeriesNotInSample").asInt()).isEqualTo(10);
+        assertThat(report.get("details").get("listSeriesNotInSample").asInt()).isEqualTo(28);
     }
 
     private JsonNode report() {

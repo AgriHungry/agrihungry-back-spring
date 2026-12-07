@@ -139,7 +139,7 @@ class PriceApiIntegrationTest {
     // ------------------------------------------------------------------ I-0
 
     @Test
-    @DisplayName("I-0: 활성 지역만 지역코드 오름차순, 코드는 문자열")
+    @DisplayName("I-0: 활성 지역만 지역 ID 오름차순, 코드는 문자열")
     void regions_activeOnly() throws Exception {
         mockMvc.perform(get("/api/v1/price-regions"))
                 .andExpect(status().isOk())
