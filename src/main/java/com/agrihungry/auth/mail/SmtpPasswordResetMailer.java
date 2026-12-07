@@ -2,6 +2,7 @@ package com.agrihungry.auth.mail;
 
 import com.agrihungry.auth.session.PasswordResetStore;
 import com.agrihungry.auth.session.SocialSignupProofStore;
+import com.agrihungry.auth.session.WithdrawalReauthStore;
 import jakarta.mail.Address;
 import jakarta.mail.AuthenticationFailedException;
 import jakarta.mail.Message;
@@ -49,6 +50,10 @@ public class SmtpPasswordResetMailer implements PasswordResetMailer {
 
     private static final String SIGNUP_LOG = "social signup mail";
 
+    static final String WITHDRAWAL_SUBJECT = "[AgriHungry] 회원 탈퇴 본인 확인 코드";
+
+    private static final String WITHDRAWAL_LOG = "withdrawal reauth mail";
+
     /** SMTP AUTH 성공 응답 코드(RFC 4954). */
     private static final int AUTH_SUCCEEDED = 235;
 
@@ -89,6 +94,12 @@ public class SmtpPasswordResetMailer implements PasswordResetMailer {
     @Override
     public void sendSocialSignupCode(String email, String code) {
         deliver(SIGNUP_LOG, email, SIGNUP_SUBJECT, signupBody(code));
+    }
+
+    /** 탈퇴 전용 제목·본문. 전송·실패 분류는 재설정 메일과 같다. */
+    @Override
+    public void sendWithdrawalCode(String email, String code) {
+        deliver(WITHDRAWAL_LOG, email, WITHDRAWAL_SUBJECT, withdrawalBody(code));
     }
 
     private void deliver(String purpose, String email, String subject, String text) {
@@ -177,6 +188,18 @@ public class SmtpPasswordResetMailer implements PasswordResetMailer {
                 가입을 요청하지 않았다면 이 메일을 무시하세요. 계정은 만들어지지 않습니다.
                 """.formatted(
                 code, SocialSignupProofStore.CODE_TTL.toMinutes(), SocialSignupProofStore.PROOF_TTL.toMinutes());
+    }
+
+    static String withdrawalBody(String code) {
+        return """
+                AgriHungry 회원 탈퇴 본인 확인 코드입니다.
+
+                %s
+
+                탈퇴 화면에 이 코드를 입력하면 본인 확인이 완료됩니다.
+                이 코드는 최대 %d분 동안 유효하며 한 번만 사용할 수 있습니다.
+                탈퇴를 요청하지 않았다면 이 코드를 누구에게도 알려 주지 말고 비밀번호와 소셜 계정 보안을 확인해 주세요.
+                """.formatted(code, WithdrawalReauthStore.CODE_TTL.toMinutes());
     }
 
     static String body(String code) {

@@ -16,6 +16,9 @@ public interface PasswordResetMailer {
     /** A-13 소셜 가입 이메일 확인 코드. 재설정 문구와 다른 가입 전용 제목·본문을 쓴다. */
     void sendSocialSignupCode(String email, String code);
 
+    /** M-18 소셜 탈퇴 본인 확인 코드. 재설정·가입 문구와 다른 탈퇴 전용 제목·본문을 쓴다. */
+    void sendWithdrawalCode(String email, String code);
+
     /** 수신자에게 전달되지 않은 것이 확실한 실패(발송 거절 등). 해당 발급 코드는 무효가 된다. */
     class NotDeliveredException extends RuntimeException {
 

@@ -174,6 +174,13 @@ app:
       # A-13·A-14 소셜 가입 이메일 확인. 기본 꺼짐 = NEED_EMAIL_VERIFICATION은 가입 증명 없이 끝나고 A-13·A-14는 503 SIGNUP_EMAIL_UNAVAILABLE.
       # 켜면 app.password-reset.mail(SMTP)도 켜져 있어야 한다(없으면 기동 거부). 코드·한도 값은 팀 확인 전 잠정(docs/deployment/SCRUM-25-oauth-rollout.md).
       enabled: ${OAUTH_SIGNUP_EMAIL_ENABLED:false}
+    withdrawal-reauth:
+      # M-15~M-18 소셜 탈퇴 재인증과 M-6 reauthToken(SCRUM-27). 기본 꺼짐 = M-15·M-18은 503 REAUTH_UNAVAILABLE, M-6 reauthToken은 400 REAUTH_TOKEN_INVALID.
+      # true는 local·test 프로필에서만 허용하고 prod에서 켜면 기동을 거부한다(제공자 연결 폐기·재시도 정책 미결). 켠 제공자가 하나 이상 필요하다.
+      # fe-callback-url: M-16 뒤 돌아갈 FE 탈퇴 화면의 절대 URL(?status=만 붙인다, 로그인 콜백과 별도). 제공자 콘솔에는
+      # <callback-base-url>/api/v1/auth/oauth2/{google|naver}/reauth/callback을 따로 등록한다. 절차: docs/deployment/SCRUM-27-social-withdrawal.md
+      enabled: ${OAUTH_WITHDRAWAL_REAUTH_ENABLED:false}
+      fe-callback-url: ${OAUTH_WITHDRAWAL_REAUTH_FE_CALLBACK_URL:}
   auth:
     jwt:
       # 폴백 없음: 환경 변수가 없으면 기동하지 않는다. Base64, 디코딩 후 32바이트 이상.

@@ -28,6 +28,7 @@ import org.springframework.stereotype.Component;
  *   <li>A-7 소셜 로그인 시작(잠정 값, API v2에 없음): IP 30회/분.
  *   <li>A-10 재설정 코드 발급: 이메일 3회/15분·IP 20회/시간, 이메일당 재발급 간격 60초. 대상 여부와 관계없이 센다.
  *   <li>A-13 소셜 가입 확인 코드 발송(잠정 값, API v2에 없음): 수신 주소 5회/시간·IP 20회/시간. 재발송 간격 60초는 가입 시도별(증명 저장소).
+ *   <li>M-15 탈퇴 재인증 시작(잠정 값): 회원 10회/15분. M-18 탈퇴 확인 메일(잠정 값): 회원 5회/시간·IP 20회/시간, 재발송 간격 60초는 확인 기록별.
  * </ul>
  *
  * <p>로그인은 비밀번호 검증 <b>전에</b> 두 카운터를 한 스크립트로 원자적으로 확인·예약하고, 성공하면 되돌린다. 그래서 동시 요청이 검증 전에 한꺼번에 통과해 한도를
@@ -244,6 +245,63 @@ public class AuthRateLimiter {
                     Long.toString(secondsLeft(window, bucket) + 1));
         } catch (DataAccessException e) {
             throw unavailable("signup-email", e);
+        }
+        if (result == null) {
+            throw new BusinessException(ErrorCode.AUTH_STATE_UNAVAILABLE);
+        }
+        if (result != 0L) {
+            throw new RateLimitExceededException(secondsLeft(window, bucket));
+        }
+    }
+
+    /** [잠정, 팀 확인 전] M-15 재인증 시작: 회원 10회/15분. 제공자로 보내는 시도마다 Redis 기록이 생기므로 묶어 둔다. */
+    public static final int WITHDRAWAL_REAUTH_START_LIMIT = 10;
+
+    public static final Duration WITHDRAWAL_REAUTH_START_WINDOW = Duration.ofMinutes(15);
+
+    /** [잠정, 팀 확인 전] M-18 메일 발급: 회원 5회/시간·IP 20회/시간(A-13과 같은 값, 키는 분리). 재발송 간격 60초는 확인 기록별. */
+    public static final int WITHDRAWAL_EMAIL_MEMBER_LIMIT = 5;
+
+    public static final int WITHDRAWAL_EMAIL_IP_LIMIT = 20;
+    public static final Duration WITHDRAWAL_EMAIL_WINDOW = Duration.ofHours(1);
+
+    /** M-15 회원별 제한(잠정). 한도를 넘으면 429(Retry-After), 저장소 오류면 503. */
+    public void checkWithdrawalReauthStart(long memberId) {
+        long window = WITHDRAWAL_REAUTH_START_WINDOW.toSeconds();
+        long bucket = bucket(window);
+        Long count;
+        try {
+            count = redis.execute(
+                    COUNT_SCRIPT,
+                    List.of("auth:rl:withdrawal-reauth:member:" + bucket + ":" + digest(Long.toString(memberId))),
+                    Long.toString(secondsLeft(window, bucket) + 1));
+        } catch (DataAccessException e) {
+            throw unavailable("withdrawal-reauth", e);
+        }
+        if (count == null) {
+            throw new BusinessException(ErrorCode.AUTH_STATE_UNAVAILABLE);
+        }
+        if (count > WITHDRAWAL_REAUTH_START_LIMIT) {
+            throw new RateLimitExceededException(secondsLeft(window, bucket));
+        }
+    }
+
+    /** M-18 발급을 예약한다(되돌리지 않는다). 회원·IP 카운터를 원자적으로 확인·증가한다. 한도에 걸리면 429, 저장소 오류면 503. */
+    public void reserveWithdrawalEmailCode(long memberId, String clientIp) {
+        long window = WITHDRAWAL_EMAIL_WINDOW.toSeconds();
+        long bucket = bucket(window);
+        Long result;
+        try {
+            result = redis.execute(
+                    RESERVE_SCRIPT,
+                    List.of(
+                            "auth:rl:withdrawal-email:member:" + bucket + ":" + digest(Long.toString(memberId)),
+                            "auth:rl:withdrawal-email:ip:" + bucket + ":" + digest(clientIp)),
+                    Integer.toString(WITHDRAWAL_EMAIL_MEMBER_LIMIT),
+                    Integer.toString(WITHDRAWAL_EMAIL_IP_LIMIT),
+                    Long.toString(secondsLeft(window, bucket) + 1));
+        } catch (DataAccessException e) {
+            throw unavailable("withdrawal-email", e);
         }
         if (result == null) {
             throw new BusinessException(ErrorCode.AUTH_STATE_UNAVAILABLE);

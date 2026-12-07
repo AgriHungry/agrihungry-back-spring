@@ -61,6 +61,19 @@ abstract class OidcProviderClient implements OAuthProviderClient {
 
     @Override
     public URI authorizationUri(String redirectUri, String state, String nonce, String codeChallenge) {
+        return authorizationUri(redirectUri, state, nonce, codeChallenge, Map.of());
+    }
+
+    @Override
+    public URI reauthenticationUri(String redirectUri, String state, String nonce, String codeChallenge) {
+        return authorizationUri(redirectUri, state, nonce, codeChallenge, reauthenticationParameters());
+    }
+
+    /** 제공자가 재인증을 요청받는 고정 매개변수. 요청 값으로 만들지 않는다. */
+    abstract Map<String, String> reauthenticationParameters();
+
+    private URI authorizationUri(
+            String redirectUri, String state, String nonce, String codeChallenge, Map<String, String> extra) {
         Map<String, String> parameters = new LinkedHashMap<>();
         parameters.put("response_type", "code");
         parameters.put("client_id", credentials.clientId());
@@ -70,6 +83,7 @@ abstract class OidcProviderClient implements OAuthProviderClient {
         parameters.put("nonce", nonce);
         parameters.put("code_challenge", codeChallenge);
         parameters.put("code_challenge_method", "S256");
+        parameters.putAll(extra);
         UriComponentsBuilder uri = UriComponentsBuilder.fromUri(endpoints.authorization());
         parameters.keySet().forEach(name -> uri.queryParam(name, "{" + name + "}"));
         return uri.encode().buildAndExpand(parameters).toUri();

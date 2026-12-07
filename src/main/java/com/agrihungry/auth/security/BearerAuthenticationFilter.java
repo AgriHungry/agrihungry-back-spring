@@ -12,10 +12,13 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Locale;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
@@ -35,8 +38,15 @@ public class BearerAuthenticationFilter extends OncePerRequestFilter {
         this.authenticator = authenticator;
     }
 
+    /** M-15 탈퇴 재인증 시작은 {@code /api/v1/auth/**} 아래지만 본인 Bearer가 필요하다. 이 POST 하나만 인증한다(M-16 콜백·A-* 경로는 그대로 건너뛴다). */
+    private static final RequestMatcher WITHDRAWAL_REAUTH_START =
+            PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/oauth2/{provider}/reauth");
+
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
+        if (WITHDRAWAL_REAUTH_START.matches(request)) {
+            return false;
+        }
         String uri = request.getRequestURI();
         return uri.equals("/api/v1/auth") || uri.startsWith("/api/v1/auth/");
     }

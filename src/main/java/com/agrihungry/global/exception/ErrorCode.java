@@ -53,8 +53,16 @@ public enum ErrorCode {
     // 회원
     /** M-6: 비밀번호가 없는 계정은 소셜 재인증이 필요하다. */
     REAUTH_REQUIRED(HttpStatus.BAD_REQUEST, "본인 재인증이 필요합니다."),
-    /** M-6: 사용할 수 없는 {@code reauthToken}. 발급 경로(M-15~M-18)가 없는 동안은 모든 값이 해당한다. */
+    /**
+     * M-6·M-17: 없음·만료·사용됨이거나 다른 회원·세션·인증 버전에 묶인 재인증 증명. 소셜 재인증(M-15~M-18)이 꺼져 있으면(기본) M-6의 모든 {@code reauthToken}이
+     * 해당한다.
+     */
     REAUTH_TOKEN_INVALID(HttpStatus.BAD_REQUEST, "재인증 정보가 올바르지 않거나 만료되었습니다."),
+    /**
+     * M-15·M-18: 소셜 재인증을 지금 쓸 수 없다. 꺼짐(기본)·제공자 꺼짐·그 제공자 연결 없음, 또는 M-18 메일 대체 확인에 쓸 검증된 회원 이메일·발송 수단이 없다. 이때는 운영
+     * 지원으로 본인 확인 후 탈퇴를 처리한다(docs/deployment/SCRUM-27-social-withdrawal.md).
+     */
+    REAUTH_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "지금은 소셜 재인증으로 탈퇴할 수 없습니다. 고객 지원으로 문의해 주세요."),
     TERMS_REQUIRED(HttpStatus.BAD_REQUEST, "필수 약관에 동의해야 가입할 수 있습니다."),
     /** A-3: 가입 문서 버전이 없거나(필수일 때) 승인 버전과 다르다. 코드 이름·상태는 FE 합의 전 잠정이다. */
     TERMS_VERSION_MISMATCH(HttpStatus.BAD_REQUEST, "가입 문서 버전을 확인할 수 없습니다. 가입 화면을 새로고침해 문서를 다시 확인해 주세요."),

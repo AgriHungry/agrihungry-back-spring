@@ -112,7 +112,7 @@ D32: M-1과 M-7은 `followingCount`·`followerCount`를 같은 기준으로 집�
 
 ### 7.4 탈퇴 서비스(W13)가 맞춰야 할 잠금 규칙
 
-내부 서비스 `MemberWithdrawalService`(W13, [member-auth.md ‘탈퇴 DB 트랜잭션’](member-auth.md))가 아래 규칙을 따른다. `FollowApiIntegrationTest`의 `withdrawalFirst_*`·`followFirst_withdrawalDeletesNewRelation`·`withdrawalRollback_keepsRelations`·`mutualWithdrawal_deadlocksAndCompletesWithRetry`는 여전히 흉내 트랜잭션이고, `MemberWithdrawalIntegrationTest`는 **내부 서비스를 직접 호출해** 롤백·팔로우 경합·맞팔로우 동시 탈퇴(실제 InnoDB 교착 뒤 재시도)를 확인한다. 같은 테스트가 비밀번호로 재인증한 M-6 HTTP 호출의 관계 삭제도 확인한다. **소셜 재인증 경로의 M-6은 아직 없다**(SCRUM-27).
+내부 서비스 `MemberWithdrawalService`(W13, [member-auth.md ‘탈퇴 DB 트랜잭션’](member-auth.md))가 아래 규칙을 따른다. `FollowApiIntegrationTest`의 `withdrawalFirst_*`·`followFirst_withdrawalDeletesNewRelation`·`withdrawalRollback_keepsRelations`·`mutualWithdrawal_deadlocksAndCompletesWithRetry`는 여전히 흉내 트랜잭션이고, `MemberWithdrawalIntegrationTest`는 **내부 서비스를 직접 호출해** 롤백·팔로우 경합·맞팔로우 동시 탈퇴(실제 InnoDB 교착 뒤 재시도)를 확인한다. 같은 테스트가 비밀번호로 재인증한 M-6 HTTP 호출의 관계 삭제도 확인한다. 소셜 재인증 경로의 M-6은 local·test 전용·기본 꺼짐이며 같은 트랜잭션을 쓴다(SCRUM-27, `WithdrawalReauthIntegrationTest`).
 
 1. 탈퇴 트랜잭션은 **관계를 지우기 전에** 자기 회원 행을 배타 잠금한다: `SELECT … FROM member WHERE id = ? FOR UPDATE`(또는 상태 `UPDATE`를 먼저 실행). 잠금 없이 DELETE부터 하면 진행 중인 팔로우가 DELETE 뒤에 커밋돼 탈퇴 회원 관계가 남을 수 있다.
 2. 다른 회원 행은 잠그지 않는다(팔로우는 오름차순 공유 잠금만 쓰므로 탈퇴의 단일 배타 잠금과 순환하지 않는다).

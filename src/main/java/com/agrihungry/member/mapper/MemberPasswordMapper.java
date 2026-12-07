@@ -23,6 +23,33 @@ public interface MemberPasswordMapper {
 
     record ResetTarget(long memberId, int authVersion) {}
 
+    /**
+     * M-15~M-18 소셜 재인증 대상. 메일 대체 확인(M-18)은 {@code emailVerified}가 참인 서버 저장 {@code member.email}에만 보낸다.
+     *
+     * @param emailVerified {@code email_verified_at}이 있는지. 가입·제공자 이메일에서 추론하지 않는다
+     */
+    record ReauthTarget(int authVersion, String email, boolean emailVerified) {
+
+        @Override
+        public String toString() {
+            return "ReauthTarget[authVersion=" + authVersion + ", emailVerified=" + emailVerified + "]";
+        }
+    }
+
+    /** 활성 회원의 재인증 대상 정보. 비활성·없는 회원은 비어 있다. */
+    Optional<ReauthTarget> findReauthTarget(@Param("memberId") long memberId);
+
+    /**
+     * SCRUM-27 재인증 전용. 이 회원의 활성(해제되지 않은) 연결 중 제공자가 같고 식별자가 <b>바이트 단위로 정확히</b> 같은 행 수(0 또는 1). 컬럼의
+     * {@code utf8mb4_bin}은 PAD SPACE라 뒤 공백을 무시하므로 {@code BINARY}로 길이까지 비교한다. 로그인(A-8) 조회의 비교는 바꾸지 않는다. M-16 콜백과 M-6
+     * 잠금 안 재확인이 같은 문장을 쓴다.
+     */
+    int countActiveSocialLink(
+            @Param("memberId") long memberId, @Param("provider") String provider, @Param("subject") String subject);
+
+    /** 이 회원에게 그 제공자의 활성 연결이 있는지 센다(M-15 시작 전 확인). */
+    int countActiveProviderLinks(@Param("memberId") long memberId, @Param("provider") String provider);
+
     /** 활성 회원의 현재 해시·버전. 비활성·없는 회원은 비어 있다. */
     Optional<Credential> findActive(@Param("memberId") long memberId);
 

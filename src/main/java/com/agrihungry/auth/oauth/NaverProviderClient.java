@@ -19,6 +19,23 @@ class NaverProviderClient extends OidcProviderClient {
         super(endpoints, credentials, "openid", clock);
     }
 
+    /** 네이버 로그인 개발가이드 3.4.2: 재인증 요청. 로그인 상태여도 비밀번호를 다시 입력받는다. */
+    private static final Map<String, String> REAUTHENTICATION = Map.of("auth_type", "reauthenticate");
+
+    @Override
+    Map<String, String> reauthenticationParameters() {
+        return REAUTHENTICATION;
+    }
+
+    /**
+     * 탈퇴 재인증(W10). 식별자는 로그인과 같은 프로필 API {@code response.id}다. 네이버는 인증 시각을 확인할 표준 수단이 없어, {@code auth_type=reauthenticate}로
+     * 시작한 이 시도의 state·브라우저·회원 바인딩과 식별자 일치로 판단한다. 인증 시각은 돌려주지 않는다.
+     */
+    @Override
+    public ProviderReauthentication reauthenticate(String code, String redirectUri, String codeVerifier, String nonce) {
+        return new ProviderReauthentication(authenticate(code, redirectUri, codeVerifier, nonce), null);
+    }
+
     @Override
     public VerifiedProviderIdentity authenticate(String code, String redirectUri, String codeVerifier, String nonce) {
         Exchange exchange = exchange(code, redirectUri, codeVerifier, nonce);
