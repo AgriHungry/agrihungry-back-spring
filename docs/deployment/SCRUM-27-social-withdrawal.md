@@ -112,3 +112,24 @@ M-6  reauthToken 1회 소비(member/sid/auth_version 일치) → 기존 탈퇴 �
 | `MemberMapperXmlTest` | 추가한 매퍼 문장 로드 |
 
 **검증하지 않은 것:** 실제 제공자·SMTP 왕복, 다중 인스턴스·Redis 클러스터, M-17·M-6 동시 요청의 부하 경합(원자성은 Lua 단일 실행에 기댄다), FE 화면.
+
+## 9. 소셜 탈퇴 → N-5 스트림 종료 회귀 (SCRUM-27 후속)
+
+PR #85 머지 뒤 추가한 회귀 테스트다. 제품 코드·`WithdrawalReauthSettings`의 운영 차단은 바꾸지 않았다. N-5는 탈퇴 때 즉시 닫지 않고(§6 "SSE 연결 즉시 종료: 없음"), 기존 주기 재확인(`app.notification.stream.revalidate` 5초 + tick 1초)이 회원 `WITHDRAWN`을 보고 닫는다. 5초 + 1초는 서버가 연결을 논리적으로 닫는 목표 주기이며 TCP 전송 수준의 종료 시각을 보장하지 않는다. 이 테스트는 로컬 루프백에서 그 동작이 8초 상한 안에 관찰되는지를 실제 소셜 탈퇴 경로로 확인한다.
+
+| 테스트 | 확인하는 것 |
+| --- | --- |
+| `SocialWithdrawalStreamIntegrationTest.socialWithdrawalClosesEverySessionStream` | 비밀번호 없는 Google 연결 회원이 A-7/A-8/A-5로 **서로 다른 두 세션**(access token의 `sid`가 다름)을 만들고 각각 N-5를 연다. 다른 회원(비밀번호 회원)도 N-5를 연다. 세션 A로 M-15 → M-16 `SUCCESS`(새 `auth_time`) → M-17 `{}` → M-6 `{agreed, reauthToken}` **204**, DB `WITHDRAWN`. M-6 응답 시각부터 **공통 8초 상한**(5초 + 1초 + 여유, `NotificationStreamHttpIntegrationTest`와 같은 값) 안에 두 스트림 모두 EOF(두 EOF를 받은 뒤 경과 시간이 상한 이내인지도 단언). 뒤이어 다른 회원은 새 팔로우 알림 신호를 받고, 탈퇴 회원의 두 access token으로 N-5를 다시 열면 둘 다 401 ProblemDetail `AUTH_UNAUTHORIZED` |
+
+**증거 구분**
+
+- **실제(로컬 BE):** Spring Boot를 임의 포트의 실제 Tomcat으로 띄우고 모든 A-*·M-*·N-5 요청을 실제 TCP HTTP(`java.net.http.HttpClient`, 쿠키·`Origin` 헤더 직접 전달)로 보낸다. MySQL 8.4·Redis 7.4는 Testcontainers 실제 컨테이너다. N-5 종료는 운영 기본 시간 설정의 실제 타이머로 잰다.
+- **가짜:** Google 제공자는 loopback `FakeOidcProvider`(실제 RS256 서명·JWKS 검증, 가짜 client id·secret)다. 실제 Google·네이버, 제공자 콘솔, 배포 환경에는 접속하지 않았다. 시계는 `MutableClock`(재인증 `auth_time`을 위해 1초만 움직임)이다.
+- 거부·재사용·만료 경로는 기존 `WithdrawalReauthIntegrationTest`(MockMvc)가 맡아 중복하지 않았다. 네이버는 같은 M-6 탈퇴 트랜잭션으로 이어지므로 Google 한 경로만 실제 HTTP로 돌렸다.
+
+**FE 인계 (SCRUM-28, 고경민 담당 · 이번 작업에서 FE 변경 없음)**
+
+- BE 동작(로컬 테스트로 관찰): 소셜 탈퇴 M-6 204 뒤 같은 회원의 다른 세션 N-5는 서버의 주기 재확인(목표 5초 + tick 1초)으로 닫히며 로컬 테스트에서는 8초 상한 안에 EOF가 관찰됐다. 실제 네트워크·프록시를 거친 전송 종료 시각은 보장하지 않는다. 같은 token으로 다시 열면 401 ProblemDetail `AUTH_UNAUTHORIZED`이다. 탈퇴 전용 SSE 이벤트는 없다.
+- 현재 FE `dev`의 `src/features/profile/withdrawal.js`는 소셜 전용 회원의 탈퇴 폼을 숨긴다. 기존 연결이 끊어진 뒤 브라우저가 `401`을 처리하는 방식은 공동 검증 범위다.
+- **공동 브라우저 확인 필요(미결):** 경로를 FE에 노출할 때 BE·FE가 함께, 탈퇴한 세션과 같은 회원의 다른 탭·기기에서 N-5 종료 뒤 FE가 재연결·A-5 refresh를 반복하지 않는지, 재연결이 멈추는지, 어느 화면으로 이동하는지를 브라우저에서 확인한다.
+- 운영에서 켜기 전 남은 것(§6 그대로): 배포 환경의 **제공자 연결 폐기(revocation)와 재시도 기록**, `email_verified_at`으로 **검증된 주소 저장** 시점, 제공자 콘솔의 reauth redirect URI 등록과 **실제 FE 콜백 경로**(`app.oauth.withdrawal-reauth.fe-callback-url`) 확정. 모두 미결이다.
