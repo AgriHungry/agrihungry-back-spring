@@ -40,7 +40,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * </ol>
  *
  * 소비한 증명은 되살리지 않는다. 3단계가 실패하거나(검사 뒤의 경합 포함) 커밋 결과를 알 수 없으면 제공자 로그인부터 다시 해야 한다. 가입은 세션을 만들지 않으며
- * 비밀번호는 {@code NULL}이다. {@code email_verified_at}은 채우는 시점이 정해지지 않아 {@code NULL}로 둔다(docs/db/member-auth.md §3.8-13).
+ * 비밀번호는 {@code NULL}이다. {@code email_verified_at}은 확인 대기 증명이 A-14에서 실제로 확인된 경우에만 그 확인 시각(증명에 원자적으로
+ * 기록된 값)으로 채우고, 제공자 이메일로 가입했거나 확인 시각이 없는 증명이면 {@code NULL}이다(docs/db/member-auth.md §3.8-13).
  */
 @Service
 @RequiredArgsConstructor
@@ -124,7 +125,11 @@ public class SocialSignupService {
 
     /** 한 시도. DB 쓰기만 한다(교착이면 처음부터 재시도되므로 저장할 객체도 여기서 새로 만든다). */
     private Member create(Proof proof, String nickname, boolean marketing, String documentVersion) {
-        Member member = Member.builder().email(proof.email()).nickname(nickname).build();
+        Member member = Member.builder()
+                .email(proof.email())
+                .emailVerifiedAt(verifiedAt(proof))
+                .nickname(nickname)
+                .build();
         members.insert(member, now());
         socialAccounts.insert(
                 SocialAccount.builder()
@@ -138,6 +143,17 @@ public class SocialSignupService {
         consents.insert(
                 MemberSignupConsent.accepted(member, marketing, documentVersion, LocalDateTime.now(clock)), now());
         return member;
+    }
+
+    /**
+     * {@code email_verified_at}. A-14가 증명에 기록한 확인 시각(KST)이며 가입 시각이 아니다. 제공자 이메일(A-8 검증 주장만)·확인 시각이 없는 증명은
+     * {@code NULL}이다.
+     */
+    private static LocalDateTime verifiedAt(Proof proof) {
+        if (!proof.emailCheck() || proof.emailVerifiedAt() == null) {
+            return null;
+        }
+        return LocalDateTime.ofInstant(proof.emailVerifiedAt(), ClockConfig.KST);
     }
 
     /** 생성·수정 시각. 시계의 시간대와 무관하게 KST다. */

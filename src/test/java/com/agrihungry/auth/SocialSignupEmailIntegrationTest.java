@@ -19,11 +19,14 @@ import com.agrihungry.auth.support.FakeOidcProvider;
 import com.agrihungry.auth.support.MutableClock;
 import com.agrihungry.auth.support.MutableClockConfig;
 import com.agrihungry.auth.token.RefreshTokenCodec;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.member.domain.SocialProvider;
+import com.agrihungry.member.mapper.MemberPasswordMapper;
 import com.nimbusds.jwt.JWTClaimsSet;
 import jakarta.servlet.http.Cookie;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Date;
@@ -138,6 +141,9 @@ class SocialSignupEmailIntegrationTest {
     @Autowired
     private SocialSignupProofStore proofs;
 
+    @Autowired
+    private MemberPasswordMapper reauth;
+
     @AfterAll
     static void stopProvider() {
         FAKE.close();
@@ -207,6 +213,9 @@ class SocialSignupEmailIntegrationTest {
         assertThat(send(signup(BODY, profile)).getStatus()).isEqualTo(201);
         assertThat(jdbc.queryForMap("SELECT * FROM social_account WHERE subject = 'g-sub-2'"))
                 .containsEntry("provider_email", "trusted@example.com");
+        // 제공자의 email_verified 주장만으로는 서비스 소유 확인이 아니다(M-18 대상 아님).
+        assertThat(emailVerifiedAt("trusted@example.com")).isNull();
+        assertThat(reauthEmailVerified("trusted@example.com")).isFalse();
 
         // 연결된 식별자는 이메일과 무관하게 SUCCESS이고 증명이 없다.
         MockHttpServletResponse login = google("g-sub-2", c -> c.claim("email_verified", false));
@@ -237,6 +246,7 @@ class SocialSignupEmailIntegrationTest {
         assertThat(redis.opsForHash().entries(proofKey(proof)).values())
                 .noneMatch(value -> value.toString().equals(mail.code()));
 
+        Instant verifiedAt = clock.instant();
         MockHttpServletResponse verified = send(verify(codeBody(mail.code()), proof));
         assertThat(verified.getStatus()).isEqualTo(204);
         assertThat(verified.getContentAsString()).isEmpty();
@@ -256,9 +266,9 @@ class SocialSignupEmailIntegrationTest {
                 .asString()
                 .startsWith("signup_proof=;")
                 .contains("Max-Age=0");
-        assertThat(jdbc.queryForMap("SELECT * FROM member WHERE id = ?", id))
-                .containsEntry("password_hash", null)
-                .containsEntry("email_verified_at", null);
+        assertThat(jdbc.queryForMap("SELECT * FROM member WHERE id = ?", id)).containsEntry("password_hash", null);
+        assertThat(emailVerifiedAt("new.user@example.com")).isEqualTo(kst(verifiedAt));
+        assertThat(reauthEmailVerified("new.user@example.com")).isTrue();
         assertThat(jdbc.queryForMap("SELECT * FROM social_account WHERE member_id = ?", id))
                 .containsEntry("provider", "NAVER")
                 .containsEntry("subject", "naver-id-1")
@@ -286,13 +296,76 @@ class SocialSignupEmailIntegrationTest {
 
         clock.advance(SocialSignupProofStore.CODE_TTL);
         assertProblem(send(verify(codeBody(first.code()), proof)), 400, "EMAIL_CODE_EXPIRED");
+        assertThat(redis.opsForHash().get(proofKey(proof), "emailVerifiedAt")).isNull();
 
         assertThat(send(codes(emailBody("a@example.com"), proof)).getStatus()).isEqualTo(202);
         Mail second = mailer.awaitSignup(5000);
         if (!second.code().equals(first.code())) {
             assertProblem(send(verify(codeBody(first.code()), proof)), 400, "EMAIL_CODE_INVALID");
         }
+        assertThat(redis.opsForHash().get(proofKey(proof), "emailVerifiedAt")).isNull();
+        clock.advance(Duration.ofSeconds(7));
+        Instant verifiedAt = clock.instant();
         assertThat(send(verify(codeBody(second.code()), proof)).getStatus()).isEqualTo(204);
+        // 재발송·만료가 아니라 실제로 확인에 성공한 순간이다.
+        assertThat(redis.opsForHash().get(proofKey(proof), "emailVerifiedAt"))
+                .isEqualTo(Long.toString(verifiedAt.toEpochMilli()));
+    }
+
+    @Test
+    @DisplayName("email_verified_at: A-14 성공 시각이 증명에 한 번만 기록되고, 재시도·재발송 요청·늦은 A-9가 바꾸지 않으며 회원에는 그 시각(KST)이 저장된다")
+    void verifiedAtIsA14InstantAfterDelayedSignup() throws Exception {
+        Cookie proof = pendingNaver("naver-id-1");
+        assertThat(send(codes(emailBody("a@example.com"), proof)).getStatus()).isEqualTo(202);
+        Mail mail = mailer.awaitSignup(5000);
+        clock.advance(Duration.ofSeconds(42));
+        Instant verifiedAt = clock.instant();
+        assertThat(send(verify(codeBody(mail.code()), proof)).getStatus()).isEqualTo(204);
+        String stored = Long.toString(verifiedAt.toEpochMilli());
+        assertThat(redis.opsForHash().get(proofKey(proof), "emailVerifiedAt")).isEqualTo(stored);
+
+        clock.advance(SocialSignupProofStore.RESEND_INTERVAL);
+        assertProblem(send(verify(codeBody(mail.code()), proof)), 400, "EMAIL_CODE_INVALID");
+        assertProblem(send(codes(emailBody("b@example.com"), proof)), 400, "SIGNUP_TOKEN_INVALID");
+        // A-9 사전 검사 실패(증명 비소비) 뒤에도 같은 시각이다.
+        assertProblem(
+                send(signup("{\"nickname\":\"newbie1\",\"agreements\":{\"terms\":true,\"privacy\":false}}", proof)),
+                400,
+                "TERMS_REQUIRED");
+        clock.advance(Duration.ofMinutes(3));
+        assertThat(redis.opsForHash().get(proofKey(proof), "emailVerifiedAt")).isEqualTo(stored);
+
+        MockHttpServletResponse created = send(signup(BODY, proof));
+
+        assertThat(created.getStatus()).isEqualTo(201);
+        assertThat(emailVerifiedAt("a@example.com")).isEqualTo(kst(verifiedAt));
+        String createdAt = "SELECT created_at FROM member WHERE email = 'a@example.com'";
+        assertThat(jdbc.queryForObject(createdAt, LocalDateTime.class))
+                .isEqualTo(kst(clock.instant()))
+                .isAfter(kst(verifiedAt));
+        assertThat(reauthEmailVerified("a@example.com")).isTrue();
+    }
+
+    @Test
+    @DisplayName("email_verified_at: 시각 필드가 없는 확인된 증명(배포 전 확인)·값이 잘못된 증명은 그대로 가입되고 NULL이다. 제공자 검증 증명은 필드가 있어도 쓰지 않는다")
+    void legacyOrMalformedVerifiedAtStaysNull() throws Exception {
+        Cookie legacy = verifiedNaver("naver-id-1", "legacy@example.com");
+        redis.opsForHash().delete(proofKey(legacy), "emailVerifiedAt");
+        assertThat(send(signup(BODY, legacy)).getStatus()).isEqualTo(201);
+        assertThat(emailVerifiedAt("legacy@example.com")).isNull();
+
+        Cookie malformed = verifiedNaver("naver-id-2", "malformed@example.com");
+        redis.opsForHash().put(proofKey(malformed), "emailVerifiedAt", "not-a-time");
+        assertThat(proofs.find(malformed.getValue()).orElseThrow().emailVerifiedAt())
+                .isNull();
+        String body = "{\"nickname\":\"newbie2\",\"agreements\":{\"terms\":true,\"privacy\":true}}";
+        assertThat(send(signup(body, malformed)).getStatus()).isEqualTo(201);
+        assertThat(emailVerifiedAt("malformed@example.com")).isNull();
+
+        String provider = proofs.issue(SocialProvider.GOOGLE, "g-sub-1", "trusted@example.com");
+        String providerKey = PROOF_PREFIX + RefreshTokenCodec.hash(provider);
+        redis.opsForHash().put(providerKey, "emailVerifiedAt", Long.toString(clock.millis()));
+        assertThat(proofs.find(provider).orElseThrow().emailVerifiedAt()).isNull();
     }
 
     @Test
@@ -316,6 +389,7 @@ class SocialSignupEmailIntegrationTest {
         MockHttpServletResponse locked = send(verify(codeBody(mail.code()), proof));
         assertProblem(locked, 429, "TOO_MANY_REQUESTS");
         assertThat(Long.parseLong(locked.getHeader("Retry-After"))).isPositive();
+        assertThat(redis.opsForHash().get(proofKey(proof), "emailVerifiedAt")).isNull();
         assertProblem(send(signup(BODY, proof)), 400, "EMAIL_VERIFICATION_REQUIRED");
 
         clock.advance(SocialSignupProofStore.RESEND_INTERVAL);
@@ -410,6 +484,7 @@ class SocialSignupEmailIntegrationTest {
         assertThat(proofs.find(token)).hasValueSatisfying(found -> {
             assertThat(found.email()).isEqualTo("c@example.com");
             assertThat(found.pendingCodeId()).isEmpty();
+            assertThat(found.emailVerifiedAt()).isEqualTo(clock.instant().truncatedTo(ChronoUnit.MILLIS));
         });
         assertThat(redis.opsForHash().get(key, "codeMac")).isNull();
     }
@@ -631,6 +706,30 @@ class SocialSignupEmailIntegrationTest {
     private static void assertRedirect(MockHttpServletResponse response, String status) {
         assertThat(response.getStatus()).isEqualTo(302);
         assertThat(response.getRedirectedUrl()).isEqualTo(FE + status);
+    }
+
+    /** 확인 대기 증명을 받아 A-13·A-14까지 마친다. */
+    private Cookie verifiedNaver(String profileId, String email) throws Exception {
+        Cookie proof = pendingNaver(profileId);
+        assertThat(send(codes(emailBody(email), proof)).getStatus()).isEqualTo(202);
+        Mail mail = mailer.awaitSignup(5000);
+        assertThat(send(verify(codeBody(mail.code()), proof)).getStatus()).isEqualTo(204);
+        return proof;
+    }
+
+    private LocalDateTime emailVerifiedAt(String email) {
+        return jdbc.queryForObject("SELECT email_verified_at FROM member WHERE email = ?", LocalDateTime.class, email);
+    }
+
+    /** M-18 메일 대체 확인 대상 여부(기존 재인증 조회를 그대로 쓴다). */
+    private boolean reauthEmailVerified(String email) {
+        long id = jdbc.queryForObject("SELECT id FROM member WHERE email = ?", Long.class, email);
+        return reauth.findReauthTarget(id).orElseThrow().emailVerified();
+    }
+
+    /** DB 저장 형식(KST LocalDateTime). 증명에는 epoch ms로 기록되므로 ms로 자른다. */
+    private static LocalDateTime kst(Instant instant) {
+        return LocalDateTime.ofInstant(instant.truncatedTo(ChronoUnit.MILLIS), ClockConfig.KST);
     }
 
     /** A-7→A-8 Naver 신규(항상 미검증)로 확인 대기 증명 쿠키를 받는다. */

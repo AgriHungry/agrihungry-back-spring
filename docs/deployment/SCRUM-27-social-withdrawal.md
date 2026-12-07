@@ -66,7 +66,7 @@ M-6  reauthToken 1회 소비(member/sid/auth_version 일치) → 기존 탈퇴 �
 - 수신 주소는 **서버에 저장된 활성 회원의 `member.email`이고 `email_verified_at`이 있을 때만**이다. 요청 본문 주소(M-18은 `{}`만 받는다), `social_account.provider_email`, 제공자가 준 이메일은 쓰지 않으며 `email_verified_at`을 추론·백필하지 않는다.
 - 코드: 6자리, 5분(확인 기록 만료로 잘림), 발급당 실패 5회(5번째부터 그 발급 무효, 429), 재발송 60초(이전 코드 무효), 회원 5회/시간·IP 20회/시간. D07 값을 별도 이름 공간(`withdrawal-reauth`)으로 쓴 **잠정 로컬 기본값**이다.
 - 발송은 기존 SMTP 발송 수단(`app.password-reset.mail.*`)과 발송 스레드를 쓰되 탈퇴 전용 제목·본문이다. 재설정·가입 메일과 로그인 동작은 바뀌지 않았다. 전달 실패가 확실하면 그 발급만 무효화하고 재발송 간격을 푼다.
-- **현재 코드에는 `email_verified_at`을 설정하는 경로가 없다**(이메일 가입·소셜 가입 모두 `NULL`, member-auth.md §3.8-13 미결). 따라서 지금 데이터에서는 `auth_time`을 쓸 수 없는 Google 회원의 M-18이 항상 503 `REAUTH_UNAVAILABLE`이다. 의도한 fail-closed 동작이다.
+- **`email_verified_at`을 설정하는 경로는 소셜 최초 가입의 A-14 성공뿐이다**(SCRUM-25, member-auth.md ‘`email_verified_at`’). 새 이메일 가입과 제공자 이메일 주장만으로 가입한 소셜 회원(`NEED_PROFILE`)은 `NULL`이다. 기존 행은 바꾸지 않는다(백필·초기화 없음). 이 값은 수신 주소 조건 하나일 뿐이며 M-18의 적용 범위를 넓히지 않는다. M-18은 Google 재인증이 실제로 `NEED_EMAIL_CODE`에 들어간 시도에서만, 위 조건과 기존 통제(확인 기록·연결 일치·한도)를 모두 통과할 때 쓰인다. 네이버 재인증은 `NEED_EMAIL_CODE`를 내지 않으므로, SCRUM-25 테스트의 네이버 A-14 가입 픽스처는 DB 컬럼과 재인증 조회 경계만 확인한다. `email_verified_at`이 없는 회원의 M-18은 계속 503 `REAUTH_UNAVAILABLE`(의도한 fail-closed)이다. M-18 코드와 운영 스위치는 바꾸지 않았다.
 - **복구 안내(운영 절차 초안, 팀 확인 필요):** `REAUTH_UNAVAILABLE`을 받은 회원에게 FE는 "고객 지원으로 문의" 안내를 보여 준다. 지원 담당은 별도 본인 확인 뒤에만 운영 절차로 탈퇴를 처리한다. 지원 경로의 본인 확인 기준·담당·기록 방식은 정해지지 않았고 이 작업에서 만들지 않았다.
 
 ## 5. FE 연동 메모 (SCRUM-28 참고, BE 동작만)
@@ -84,7 +84,7 @@ M-6  reauthToken 1회 소비(member/sid/auth_version 일치) → 기존 탈퇴 �
 | --- | --- |
 | **제공자 연결 폐기(token revocation)와 재시도 기록** | **보류.** API v2 탈퇴 처리는 폐기 재시도 기록을 같은 DB 트랜잭션에 요구한다. 폐기하려면 제공자 token을 받아 두거나 탈퇴 시점에 다시 받아야 하는데, 원문 자격 증명의 보관·재시도 정책이 정해지지 않았다. 원문 token을 저장하는 방식은 만들지 않았고, **제공자 쪽 연결 해제는 일어나지 않는다**(`social_account.unlinked_at`은 DB 해제일 뿐). 이 때문에 운영 스위치를 열지 않는다 |
 | 실제 제공자 동작 | Google의 `max_age=0`·`auth_time` 반환과 네이버 `auth_type=reauthenticate`를 실제 계정으로 확인하지 않았다(외부 접속 금지). 두 제공자 콘솔에 reauth redirect URI 등록도 하지 않았다 |
-| `email_verified_at` 설정 시점 | 미결(§3.8-13). 정해지기 전에는 Google 메일 대체 확인이 동작하지 않는다(§4) |
+| `email_verified_at` 설정 시점 | 소셜 A-14 성공 시 설정만 권장 로컬 구현으로 반영(SCRUM-25). 제공자 주장 취급·그 밖의 흐름·기존 행의 확인 기록은 미결(§3.8-13)이며, 값이 없는 Google 회원의 메일 대체 확인은 동작하지 않는다(§4). 실제 제공자·SMTP 발송은 확인하지 않았다 |
 | 잠정 값 | state·확인 기록 10분, 증명 5분, 코드 6자리·5분·5회·60초, M-15 회원 10회/15분, M-18 회원 5회/시간·IP 20회/시간. 팀 확인 전 |
 | 계약 해석 | §1의 BE 잠정 해석과 `REAUTH_UNAVAILABLE` 503. FE와 확인 필요 |
 | SSE 연결 즉시 종료 | 기존 M-6과 같이 없음 |

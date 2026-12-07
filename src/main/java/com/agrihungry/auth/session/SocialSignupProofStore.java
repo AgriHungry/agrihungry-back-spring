@@ -7,6 +7,7 @@ import com.agrihungry.member.domain.SocialProvider;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
@@ -27,7 +28,9 @@ import org.springframework.stereotype.Component;
  *   <li>이메일 확인 대기 증명(A-8 {@code NEED_EMAIL_VERIFICATION}, A-13·A-14): 위 필드에 {@code emailCheck=1}, 확인 전에는 {@code email}이 빈
  *       값이다. 진행 중인 발급은 같은 HASH의 codeId(발급마다 새 식별자), codeMac, codeEmail, codeExpiresAt(증명 만료 이하), failCount,
  *       resendAt이다. codeMac은 확인 성공 전 미전달 무효화면 {@code revoked}, 실패 한도 소진이면 {@code locked}로 바뀐다. A-14가 성공하면
- *       {@code email}에 코드를 보낸 주소를 넣고 발급 필드를 지운다.
+ *       {@code email}에 코드를 보낸 주소를, {@code emailVerifiedAt}에 그 확인을 판정한 서버 시각(epoch ms, 스크립트에 넘긴 now)을 같은 스크립트에서
+ *       넣고 발급 필드를 지운다. 확인은 한 번만 성공하므로 이 시각은 재발송·재시도·늦은 A-9로 바뀌지 않는다. 이 필드가 없는 증명(배포 전에 확인한 증명, 제공자
+ *       검증 증명)은 확인 시각 없음으로 읽는다.
  * </ul>
  *
  * 증명 원문(256비트 난수)과 코드 원문은 저장하지 않는다(코드는 호출자가 만든 HMAC만). subject와 이메일은 계정을 만드는 데 필요해 수명 동안 값 그대로 둔다. 증명은
@@ -63,7 +66,7 @@ public class SocialSignupProofStore {
 
     /**
      * KEYS: proof. ARGV: nowMillis, consume(1이면 삭제). 없거나 만료면 빈 목록, 있으면 provider, subject, email, emailCheck, codeEmail,
-     * resendAt, codeId. 이메일 확인을 마치지 않은 증명({@code email}이 빈 값)은 consume이어도 지우지 않는다.
+     * resendAt, codeId, emailVerifiedAt(없으면 빈 값). 이메일 확인을 마치지 않은 증명({@code email}이 빈 값)은 consume이어도 지우지 않는다.
      */
     private static final String READ = """
             local expiresAt = redis.call('HGET', KEYS[1], 'expiresAt')
@@ -72,9 +75,10 @@ public class SocialSignupProofStore {
               redis.call('DEL', KEYS[1])
               return {}
             end
-            local p = redis.call('HMGET', KEYS[1], 'provider', 'subject', 'email', 'emailCheck', 'codeEmail', 'resendAt', 'codeId')
+            local p = redis.call('HMGET', KEYS[1], 'provider', 'subject', 'email', 'emailCheck', 'codeEmail', 'resendAt', 'codeId',
+              'emailVerifiedAt')
             if ARGV[2] == '1' and p[3] ~= '' then redis.call('DEL', KEYS[1]) end
-            return {p[1], p[2], p[3], p[4] or '0', p[5] or '', p[6] or '0', p[7] or ''}
+            return {p[1], p[2], p[3], p[4] or '0', p[5] or '', p[6] or '0', p[7] or '', p[8] or ''}
             """;
 
     /**
@@ -101,8 +105,8 @@ public class SocialSignupProofStore {
             """;
 
     /**
-     * KEYS: proof. ARGV: now, codeId, codeMac, maxFailures. 결과 {상태, 값}: 1 확인(email에 보낸 주소 기록, 발급 삭제), 0 불일치·발급 없음·무효·이미
-     * 확인됨·읽은 뒤 다른 발급으로 바뀜(세지 않음), -1 증명 없음·만료·확인 대기 아님, -2 코드 만료, -3 실패 한도 소진(값: 다음 발급까지 남은 ms). 불일치는 실패
+     * KEYS: proof. ARGV: now, codeId, codeMac, maxFailures. 결과 {상태, 값}: 1 확인(email에 보낸 주소, emailVerifiedAt에 now 기록, 발급
+     * 삭제), 0 불일치·발급 없음·무효·이미 확인됨·읽은 뒤 다른 발급으로 바뀜(세지 않음), -1 증명 없음·만료·확인 대기 아님, -2 코드 만료, -3 실패 한도 소진(값: 다음 발급까지 남은 ms). 불일치는 실패
      * 횟수를 올리고 한도에 닿은 시도부터 -3이며 그 발급은 어떤 입력과도 맞지 않는다.
      */
     private static final String VERIFY_CODE = """
@@ -127,7 +131,7 @@ public class SocialSignupProofStore {
               end
               return {0, 0}
             end
-            redis.call('HSET', KEYS[1], 'email', p[5])
+            redis.call('HSET', KEYS[1], 'email', p[5], 'emailVerifiedAt', ARGV[1])
             redis.call('HDEL', KEYS[1], 'codeId', 'codeMac', 'codeEmail', 'codeExpiresAt', 'failCount', 'resendAt')
             return {1, 0}
             """;
@@ -246,7 +250,7 @@ public class SocialSignupProofStore {
         return new CodeIssue(CodeIssue.Outcome.RESEND_TOO_SOON, 0, seconds(value));
     }
 
-    /** A-14. {@code VERIFIED}면 증명에 그 발급의 주소를 확인된 가입 이메일로 기록했다. */
+    /** A-14. {@code VERIFIED}면 증명에 그 발급의 주소를 확인된 가입 이메일로, 이 호출의 시계 시각을 확인 시각으로 함께 기록했다. */
     public VerifyResult verifyCode(String token, String codeId, String codeMac) {
         if (!isWellFormed(token)) {
             return new VerifyResult(Verification.PROOF_INVALID, 0);
@@ -312,7 +316,34 @@ public class SocialSignupProofStore {
                 "1".equals(found.get(3).toString()),
                 found.get(4).toString(),
                 Long.parseLong(found.get(5).toString()),
-                found.get(6).toString()));
+                found.get(6).toString(),
+                verifiedAt(found)));
+    }
+
+    /**
+     * A-14가 기록한 확인 시각. 필드 없음·빈 값(배포 전에 확인한 증명)은 없음이다. 확인 대기 증명이 확인을 마친 경우에만 쓰며 제공자 검증 증명에는 두지 않는다.
+     * 서버만 쓰는 값이 양의 epoch ms가 아니면 시각을 추정하지 않고 없음으로 둔다(가입은 막지 않는다).
+     */
+    private static Instant verifiedAt(List<?> found) {
+        if (found.size() < 8
+                || !"1".equals(found.get(3).toString())
+                || found.get(2).toString().isEmpty()) {
+            return null;
+        }
+        String raw = found.get(7).toString();
+        if (raw.isEmpty()) {
+            return null;
+        }
+        try {
+            long millis = Long.parseLong(raw);
+            if (millis > 0) {
+                return Instant.ofEpochMilli(millis);
+            }
+        } catch (NumberFormatException ignored) {
+            // 아래에서 기록한다.
+        }
+        log.warn("social signup proof has malformed emailVerifiedAt; treated as absent");
+        return null;
     }
 
     private static boolean isWellFormed(String token) {
@@ -349,6 +380,8 @@ public class SocialSignupProofStore {
      * @param pendingCodeEmail 진행 중인 A-13 코드를 보낸 주소. 없으면 빈 값
      * @param resendAtMillis 다음 A-13을 받는 시각(epoch ms). 없으면 0
      * @param pendingCodeId 진행 중인 발급의 식별자. 없으면 빈 값
+     * @param emailVerifiedAt A-14가 이 증명의 {@code email}을 확인한 서버 시각. 제공자 검증 증명·확인 전·이 필드를 기록하기 전에 확인한 증명이면
+     *     {@code null}
      */
     public record Proof(
             SocialProvider provider,
@@ -357,7 +390,8 @@ public class SocialSignupProofStore {
             boolean emailCheck,
             String pendingCodeEmail,
             long resendAtMillis,
-            String pendingCodeId) {
+            String pendingCodeId,
+            Instant emailVerifiedAt) {
 
         /** A-9에 쓸 수 있는 이메일이 있는지. */
         public boolean emailVerified() {
