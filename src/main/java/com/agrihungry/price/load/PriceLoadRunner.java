@@ -16,7 +16,9 @@ import org.springframework.boot.ApplicationRunner;
  * 서비스 빈을 내부 호출에만 쓸 수 있다.
  *
  * <p>{@code prod}에서는 예측 입력이 바인딩돼 있으면 아무것도 적재하지 않고 {@code PREDICTIONS_NOT_ALLOWED_IN_PRODUCTION}으로 실패한다.
- * {@link PriceLoadGate}의 설정 키 검사와 별개의 두 번째 방어다.
+ * {@link PriceLoadGate}의 설정 키 검사와 별개의 두 번째 방어다. v1(산출물 + 실행 설정)·v2(머리 {@code manifest}) 어느 형식이든 같다.
+ *
+ * <p>v2 머리와 v1 값을 섞은 설정은 실측을 포함해 아무것도 적재하지 않고 {@code PREDICTION_INPUT_MIXED}로 실패한다.
  */
 class PriceLoadRunner implements ApplicationRunner {
 
@@ -61,6 +63,19 @@ class PriceLoadRunner implements ApplicationRunner {
         require(!production || properties.predictions() == null, "PREDICTIONS_NOT_ALLOWED_IN_PRODUCTION");
         Actuals actual = properties.actuals();
         require(!runOnce || actual != null || properties.predictions() != null, "NOTHING_TO_LOAD");
+        Predictions prediction = properties.predictions();
+        boolean manifest = prediction != null && prediction.manifest() != null;
+        if (manifest) {
+            // 형식을 섞은 설정은 어느 값이 이기는지 정하지 않고 실측까지 적재하지 않는다.
+            require(
+                    prediction.artifact() == null
+                            && prediction.batchKey() == null
+                            && prediction.modelVersion() == null
+                            && prediction.generatedAt() == null
+                            && prediction.intervals() == null,
+                    "PREDICTION_INPUT_MIXED");
+            require(isSet(prediction.manifest()), "MANIFEST_NOT_SET");
+        }
         if (actual != null) {
             require(isSet(actual.snapshotDir()), "SNAPSHOT_DIR_NOT_SET");
             Path snapshot = Path.of(actual.snapshotDir());
@@ -70,8 +85,9 @@ class PriceLoadRunner implements ApplicationRunner {
                 actuals.load(snapshot, actual.calcRuleVersion(), actualScopeList);
             }
         }
-        Predictions prediction = properties.predictions();
-        if (prediction != null) {
+        if (manifest) {
+            predictions.loadManifest(Path.of(prediction.manifest()));
+        } else if (prediction != null) {
             require(isSet(prediction.artifact()), "ARTIFACT_NOT_SET");
             predictions.load(
                     Path.of(prediction.artifact()),

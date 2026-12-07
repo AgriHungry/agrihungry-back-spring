@@ -50,6 +50,45 @@ public final class MlSyntheticOutputs {
         return file;
     }
 
+    /**
+     * SCRUM-71 v2 묶음: {@code directory}에 v1 산출물 바이트 그대로의 {@code forecast_artifact.json}과 그 SHA-256을 실은
+     * {@code forecast-batch.json}을 쓰고 머리 경로를 돌려준다. 머리는 키마다 한 줄({@code "키": 값})이라 {@link #replaceFirst}로 고칠 수 있다.
+     */
+    public static Path forecastBatch(Path directory, String batchKey, String generatedAt) {
+        return forecastBatch(
+                directory,
+                body -> body,
+                json -> json.replace("\"test-batch-v2\"", "\"" + batchKey + "\"")
+                        .replace("\"2026-11-07T09:30:00.123456\"", "\"" + generatedAt + "\""));
+    }
+
+    /** 몸통을 {@code bodyEdit}로 바꾼 뒤 그 해시로 머리를 만들고, 머리를 {@code manifestEdit}로 바꾼다. */
+    public static Path forecastBatch(
+            Path directory, UnaryOperator<String> bodyEdit, UnaryOperator<String> manifestEdit) {
+        byte[] body = bodyEdit.apply(read(artifact())).getBytes(StandardCharsets.UTF_8);
+        try {
+            Files.createDirectories(directory);
+            Files.write(directory.resolve("forecast_artifact.json"), body);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        String manifest = "{\n"
+                + "  \"artifact_schema\": 2,\n"
+                + "  \"artifact_id\": \"agrihungry-forecast-batch-v2\",\n"
+                + "  \"batch_key\": \"test-batch-v2\",\n"
+                + "  \"model_version\": \"test-model\",\n"
+                + "  \"generated_at\": \"2026-11-07T09:30:00.123456\",\n"
+                + "  \"base_date\": \"2026-11-07\",\n"
+                + "  \"prediction_interval\": \"D1_D7_D14_D28\",\n"
+                + "  \"forecast_file\": \"forecast_artifact.json\",\n"
+                + "  \"forecast_sha256\": \"" + PriceLoadInputs.sha256(body) + "\",\n"
+                + "  \"evaluation_id\": \"test-evaluation-1\"\n"
+                + "}\n";
+        Path file = directory.resolve("forecast-batch.json");
+        write(file, manifestEdit.apply(manifest));
+        return file;
+    }
+
     /** {@code old}가 있어야 바꾼다. 바뀌지 않은 입력으로 거부를 시험하지 않기 위함. */
     public static String replaceFirst(String text, String old, String replacement) {
         int at = text.indexOf(old);

@@ -46,7 +46,11 @@ final class ForecastArtifact {
     }
 
     static ForecastArtifact read(Path file) {
-        byte[] bytes = PriceLoadInputs.read(file, "ARTIFACT_MISSING");
+        return parse(PriceLoadInputs.read(file, "ARTIFACT_MISSING"));
+    }
+
+    /** 이미 읽은 바이트를 그대로 해석한다. v2 머리({@link ForecastBatchManifest})는 해시를 확인한 그 바이트를 넘긴다. */
+    static ForecastArtifact parse(byte[] bytes) {
         JsonNode root = PriceLoadInputs.json(bytes, "ARTIFACT_INVALID");
         require(
                 root.path("artifact_schema").asInt(-1) == 1

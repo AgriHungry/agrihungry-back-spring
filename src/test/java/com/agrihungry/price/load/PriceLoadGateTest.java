@@ -253,7 +253,9 @@ class PriceLoadGateTest {
                 Arguments.of("예측 배치 키만", null, predictions + ".batch-key=k", predictions),
                 Arguments.of("예측 간격만", null, predictions + ".intervals.1=D1", predictions),
                 Arguments.of("값이 빈 예측 키", null, predictions + ".model-version=", predictions),
-                Arguments.of("접두어 자체", null, predictions + "=x", predictions));
+                Arguments.of("접두어 자체", null, predictions + "=x", predictions),
+                Arguments.of("v2 예측 머리", null, predictions + ".manifest=forecast-batch.json", predictions),
+                Arguments.of("값이 빈 v2 예측 머리", null, predictions + ".manifest=", predictions));
     }
 
     @ParameterizedTest(name = "{0}")
@@ -336,6 +338,7 @@ class PriceLoadGateTest {
                 "APP_PRICE_LOAD_PREDICTIONS_BATCH_KEY",
                 "APP_PRICE_LOAD_PREDICTIONS_MODEL_VERSION",
                 "APP_PRICE_LOAD_PREDICTIONS_INTERVALS_1",
+                "APP_PRICE_LOAD_PREDICTIONS_MANIFEST",
                 "APP_PRICE_LOAD_PREDICTIONS"
             })
     @DisplayName("환경 변수로 준 예측 적재 설정은 두 표기 모두 prod에서 거부한다")
@@ -432,6 +435,126 @@ class PriceLoadGateTest {
                         PriceLoadException.class,
                         e -> assertThat(e.code()).isEqualTo("PREDICTIONS_NOT_ALLOWED_IN_PRODUCTION"));
         verifyNoInteractions(actuals, predictions);
+    }
+
+    @Test
+    @DisplayName("prod의 runner는 v2 머리만 있는 예측 입력도 실측까지 적재하지 않고 실패한다")
+    void productionRunnerRefusesManifest() {
+        ActualLoadService actuals = mock(ActualLoadService.class);
+        PredictionLoadService predictions = mock(PredictionLoadService.class);
+        PriceLoadRunner refused = new PriceLoadRunner(
+                new PriceLoadProperties(
+                        "r",
+                        new PriceLoadProperties.Actuals("snapshot", "RULE", "service-list"),
+                        manifestOnly("forecast-batch.json")),
+                actuals,
+                predictions,
+                ServiceItemList.bundled(),
+                true,
+                true);
+
+        assertThatThrownBy(() -> refused.run(new DefaultApplicationArguments()))
+                .isInstanceOfSatisfying(
+                        PriceLoadException.class,
+                        e -> assertThat(e.code()).isEqualTo("PREDICTIONS_NOT_ALLOWED_IN_PRODUCTION"));
+        verifyNoInteractions(actuals, predictions);
+    }
+
+    // ------------------------------------------------------------------ v2 머리(SCRUM-71)
+
+    private static PriceLoadProperties.Predictions manifestOnly(String manifest) {
+        return new PriceLoadProperties.Predictions(null, null, null, null, null, manifest);
+    }
+
+    @Test
+    @DisplayName("v2: 머리만 주면 머리 경로로 적재하고 v1 경로는 부르지 않는다")
+    void runnerLoadsManifest() {
+        ActualLoadService actuals = mock(ActualLoadService.class);
+        PredictionLoadService predictions = mock(PredictionLoadService.class);
+        new PriceLoadRunner(
+                        new PriceLoadProperties(
+                                "r",
+                                new PriceLoadProperties.Actuals("snapshot", "RULE", null),
+                                manifestOnly("batch/forecast-batch.json")),
+                        actuals,
+                        predictions,
+                        null,
+                        false,
+                        true)
+                .run(new DefaultApplicationArguments());
+
+        verify(actuals).load(Path.of("snapshot"), "RULE");
+        verify(predictions).loadManifest(Path.of("batch/forecast-batch.json"));
+        verifyNoMoreInteractions(predictions);
+    }
+
+    static Stream<Arguments> mixedPredictionInputs() {
+        Map<Integer, String> intervals = Map.of(1, "D1");
+        return Stream.of(
+                Arguments.of("산출물", new PriceLoadProperties.Predictions("a.json", null, null, null, null, "m")),
+                Arguments.of("배치 키", new PriceLoadProperties.Predictions(null, "k", null, null, null, "m")),
+                Arguments.of("모델 버전", new PriceLoadProperties.Predictions(null, null, "v", null, null, "m")),
+                Arguments.of(
+                        "생성 시각",
+                        new PriceLoadProperties.Predictions(null, null, null, "2026-11-07T09:00:00", null, "m")),
+                Arguments.of("간격", new PriceLoadProperties.Predictions(null, null, null, null, intervals, "m")),
+                Arguments.of("빈 배치 키", new PriceLoadProperties.Predictions(null, "", null, null, null, "m")),
+                Arguments.of("빈 머리 + 산출물", new PriceLoadProperties.Predictions("a.json", null, null, null, null, "")));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("mixedPredictionInputs")
+    @DisplayName("v2 머리와 v1 값을 섞으면 실측을 포함해 아무것도 적재하지 않고 실패한다")
+    void mixedPredictionInputsFail(String name, PriceLoadProperties.Predictions mixed) {
+        ActualLoadService actuals = mock(ActualLoadService.class);
+        PredictionLoadService predictions = mock(PredictionLoadService.class);
+        PriceLoadRunner runner = new PriceLoadRunner(
+                new PriceLoadProperties("r", new PriceLoadProperties.Actuals("snapshot", "RULE", null), mixed),
+                actuals,
+                predictions,
+                null,
+                false);
+
+        assertThatThrownBy(() -> runner.run(new DefaultApplicationArguments()))
+                .isInstanceOfSatisfying(
+                        PriceLoadException.class, e -> assertThat(e.code()).isEqualTo("PREDICTION_INPUT_MIXED"));
+        verifyNoInteractions(actuals, predictions);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", " "})
+    @DisplayName("v2: 머리 경로가 비어 있으면 실측도 적재하지 않고 실패한다")
+    void blankManifestFails(String manifest) {
+        ActualLoadService actuals = mock(ActualLoadService.class);
+        PredictionLoadService predictions = mock(PredictionLoadService.class);
+        PriceLoadRunner runner = new PriceLoadRunner(
+                new PriceLoadProperties(
+                        "r", new PriceLoadProperties.Actuals("snapshot", "RULE", null), manifestOnly(manifest)),
+                actuals,
+                predictions,
+                null,
+                false);
+
+        assertThatThrownBy(() -> runner.run(new DefaultApplicationArguments()))
+                .isInstanceOfSatisfying(
+                        PriceLoadException.class, e -> assertThat(e.code()).isEqualTo("MANIFEST_NOT_SET"));
+        verifyNoInteractions(actuals, predictions);
+    }
+
+    @Test
+    @DisplayName("v2: 설정 키 manifest가 바인딩되고 v1 값은 비어 있다")
+    void bindsManifest() {
+        runner.withPropertyValues(
+                        "spring.profiles.active=test",
+                        ON,
+                        SYNTHETIC,
+                        REPORTS,
+                        PriceLoadGate.PREDICTIONS_PROPERTY + ".manifest=batch/forecast-batch.json")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context.getBean(PriceLoadProperties.class).predictions())
+                            .isEqualTo(manifestOnly("batch/forecast-batch.json"));
+                });
     }
 
     private static ApplicationContextRunner environmentVariables(
