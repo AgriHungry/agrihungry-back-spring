@@ -9,7 +9,6 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.core.env.Environment;
 
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(CommunityProperties.class)
@@ -17,26 +16,21 @@ public class CommunityConfig {
 
     /**
      * {@code app.community.item-source}로 고른 품목 카탈로그 하나. {@code price-catalog}는 가격 조회 API의 조합 제공 규칙이 있어야 하며, 그 빈은 조회 API가 켜진
-     * 경우({@code PriceReadApiGate})에만 있다. 없으면 빈 카탈로그로 조용히 뜨지 않고 기동에 실패한다. 조회 API는 조건을 갖추면 {@code prod}에서도 켤 수 있지만
-     * 게시글 품목 전환은 기존 {@code post.item_id} 대조가 남아 있어 {@code prod}에서 계속 거부한다.
+     * 경우({@code PriceReadApiGate})에만 있다. 없으면 빈 카탈로그로 조용히 뜨지 않고 기동에 실패한다. 프로필은 따지지 않는다: {@code prod}에서 조회 API를 켜는 조건은
+     * {@code PriceReadApiGate}가 정한다. 기존 {@code post.item_id}가 있는 DB에서의 전환은 코드가 막지 못하므로 ID 대조가 먼저다({@code docs/price/price-read-api.md} 7장).
      */
     @Bean
     ItemCatalog itemCatalog(
             CommunityProperties properties,
             ObjectProvider<PriceCatalogMapper> priceCatalog,
-            ObjectProvider<RegionItemAvailability> availability,
-            Environment environment) {
+            ObjectProvider<RegionItemAvailability> availability) {
         if (!properties.itemSource().equals(CommunityProperties.ITEM_SOURCE_PRICE_CATALOG)) {
             return new ConfigItemCatalog(properties);
-        }
-        if (environment.matchesProfiles("prod")) {
-            throw new IllegalStateException(
-                    "app.community.item-source=price-catalog는 prod에서 켤 수 없습니다(local·test 프로필 전용, 기존 게시글 품목 ID 대조 전).");
         }
         RegionItemAvailability provided = availability.getIfAvailable();
         if (provided == null) {
             throw new IllegalStateException(
-                    "app.community.item-source=price-catalog는 local·test 프로필 전용이며 가격 조회 API가 켜져 있어야 합니다(app.price.read-api.enabled=true).");
+                    "app.community.item-source=price-catalog는 가격 조회 API가 켜져 있어야 합니다(app.price.read-api.enabled=true).");
         }
         return new PriceItemCatalog(priceCatalog.getObject(), provided);
     }

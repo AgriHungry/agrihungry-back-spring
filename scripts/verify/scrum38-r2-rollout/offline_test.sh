@@ -106,6 +106,32 @@ for line in 'COMMUNITY_IMAGE_BASE_URL=https://old.example.invalid' 'APP_IMAGE_ST
   cp "$work/applied.env" "$deploy/prod.env"; printf '%s\n' "$line" >> "$deploy/prod.env"
   check "check 실패: 추가 줄 ${line%%=*}" rejected check
 done
+# SCRUM-82: APP_COMMUNITY_ITEMSOURCE=price-catalog 한 줄만 허용한다. 다른 값·중복·다른 APP_COMMUNITY* 키는 거부한다.
+cp "$work/applied.env" "$deploy/prod.env"; printf 'APP_COMMUNITY_ITEMSOURCE=price-catalog
+' >> "$deploy/prod.env"
+check "check 통과: APP_COMMUNITY_ITEMSOURCE=price-catalog 한 줄(CRLF)" accepted check
+check "  사유 줄 출력" reason "PASS  APP_COMMUNITY_ITEMSOURCE=price-catalog"
+cp "$deploy/prod.env" "$work/itemsource.env"
+sleep 1
+check "apply는 허용된 한 줄을 지우지 않는다" accepted apply "$cred"
+check "  그 줄이 그대로 한 줄 남음" test "$(grep -c '^APP_COMMUNITY_ITEMSOURCE=price-catalog' "$deploy/prod.env")" = 1
+for line in 'APP_COMMUNITY_ITEMSOURCE=config' 'APP_COMMUNITY_ITEMSOURCE=' 'APP_COMMUNITY_ITEMSOURCE=Price-Catalog' 'APP_COMMUNITY_ITEMSOURCE=price-catalog'   'APP_COMMUNITY_ITEM_SOURCE=price-catalog' 'APP_COMMUNITY_ITEMS_0_ID=1' 'APP_COMMUNITY_IMAGEBASEURL=https://old.example.invalid'; do
+  cp "$work/applied.env" "$deploy/prod.env"
+  # 마지막 경우만 허용 줄이 이미 있는 상태에서 같은 줄을 한 번 더 둔다(중복 거부).
+  [[ $line != APP_COMMUNITY_ITEMSOURCE=price-catalog ]] || printf 'APP_COMMUNITY_ITEMSOURCE=price-catalog
+' >> "$deploy/prod.env"
+  printf '%s
+' "$line" >> "$deploy/prod.env"
+  check "check 실패: 추가 줄 $line" rejected check
+done
+cp "$work/applied.env" "$deploy/prod.env"; printf 'APP_COMMUNITY_ITEMSOURCE=price-catalog
+APP_COMMUNITY_ITEMS_0_ID=1
+' >> "$deploy/prod.env"
+check "허용 줄이 있어도 다른 APP_COMMUNITY* 키는 거부, 사유에 그 키만" rejected check
+check "  사유: APP_COMMUNITY_ITEMS_0_ID" reason "지워야 하는 키: APP_COMMUNITY_ITEMS_0_ID"
+cp "$work/applied.env" "$deploy/prod.env"; printf 'APP_COMMUNITY_ITEMSOURCE=price-catalog
+' >> "$deploy/prod.env"; cp "$deploy/prod.env" "$work/itemsource.env"
+cp "$work/applied.env" "$deploy/prod.env"
 cp "$work/applied.env" "$deploy/prod.env"; sed -i 's|^R2_SECRET_ACCESS_KEY=.*|R2_SECRET_ACCESS_KEY=|' "$deploy/prod.env"
 check "check-container 실패: secret 빈 값" rejected check-container
 cp "$work/applied.env" "$deploy/prod.env"
@@ -127,6 +153,17 @@ print("      불일치 키:", bad) if bad else None
 sys.exit(bool(bad))'
   }
   check "compose 해석: app 환경에 이미지 설정이 그대로 전달됨(값 미출력)" passthrough
+  itemsource_passthrough() {
+    cp "$work/itemsource.env" "$deploy/prod.env"
+    (cd "$deploy" && docker compose --env-file prod.env -f compose.prod.yaml -f compose.https.yaml config --format json)       | "$python" -c '
+import json, sys
+env = json.load(sys.stdin)["services"]["app"]["environment"]
+sys.exit(env.get("APP_COMMUNITY_ITEMSOURCE") != "price-catalog")'
+    local status=$?
+    cp "$work/applied.env" "$deploy/prod.env"
+    return $status
+  }
+  check "compose 해석: APP_COMMUNITY_ITEMSOURCE=price-catalog가 app 환경에 전달됨" itemsource_passthrough
 else
   echo "건너뜀: docker compose가 없어 compose 해석을 확인하지 않았다."
 fi

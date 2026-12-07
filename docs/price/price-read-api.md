@@ -41,7 +41,7 @@ I-0~I-4는 **기본으로 꺼져 있다**. 켜는 곳은 두 가지뿐이다: `l
 | 5 | `collectedAt` 근거의 저장(B1), 3.1장 선택(P1~P12)의 팀 확인 | **미완료** |
 | 6 | KAMIS 이용·재배포·출처 표시 조건 확인(SCRUM-77 문서, ML 인계 8장) | **미확인** |
 | 7 | 운영 설정(env 파일) 반영, 배포 전 카탈로그 충돌 점검(`docs/db/price.md` §3.3), 활성화 대상 커밋의 CI 통과, 실제 적재 자료로의 리허설(B5), FE의 `ITEM_NOT_AVAILABLE_IN_REGION` 처리 확인 | **미완료** |
-| 8 | 게시글 태그(P-1·P-4)의 `price_item` 이전(B2) | **미완료.** `prod`에서는 `app.community.item-source=price-catalog`를 켤 수 없다(7장) |
+| 8 | 게시글 태그(P-1·P-4)의 `price_item` 이전(B2) | **코드는 `prod`에서도 켤 수 있다(SCRUM-82). 운영 설정 반영은 미완료.** 운영 DB는 2026-12-07 대조 결과 바꿀 기존 글이 없다. 기존 글이 있는 다른 DB는 ID 대조가 먼저다(7장) |
 
 ### 0.2 결정과 이 저장소의 상태
 
@@ -119,7 +119,7 @@ I-0~I-4는 **기본으로 꺼져 있다**. 켜는 곳은 두 가지뿐이다: `l
 | # | 명세 동작 | 막힌 이유 | 현재 응답 | 풀리려면 |
 | --- | --- | --- | --- | --- |
 | B1 | I-2·I-3 `collectedAt` = 최신 수집 시각 | 수집 시각 근거를 저장하는 곳이 없다. 수집 manifest는 ML 발급으로 결정됐지만(0.2) 수집 실행 기록 테이블이 없고(price.md §8 #5, ML R3), 실측 행의 `created_at`·`updated_at`은 정정(W3) 때 바뀌는 행 시각이라 수집 시각이 아니다 | 항상 `collectedAt:null`(명세의 "최신 수집 시각이 없으면 null") | `collectedAt` 근거(수집 실행 기록 또는 행 단위 수집 시각)의 정의·저장·적재 |
-| B2 | 합집합 itemId와 게시글 태그 정합 | 게시글 태그(P-1·P-4)의 **기본** 출처는 `app.community.items`다. 선택형 어댑터(7장)는 `local`·`test`에서만 켤 수 있고, 기존 게시글의 ID 이전은 하지 않았다 | 기본 설정: 게시글 태그와의 일치는 보장되지 않음. `app.community.item-source=price-catalog`(7장): I-1 합집합과 같은 품목(잠정) | 기존 `post.item_id` 대조·이전, 운영 전환 결정 |
+| B2 | 합집합 itemId와 게시글 태그 정합 | 게시글 태그(P-1·P-4)의 **기본** 출처는 `app.community.items`다. 선택형 어댑터(7장)는 `prod`를 포함해 켤 수 있다(SCRUM-82, 조건은 7장). 기존 게시글의 ID 이전은 하지 않았다 | 기본 설정: 게시글 태그와의 일치는 보장되지 않음. `app.community.item-source=price-catalog`(7장): I-1 합집합과 같은 품목(잠정) | 기존 글이 있는 DB의 `post.item_id` 대조·이전, 운영 설정 반영(사용자 승인 뒤) |
 | B3 | 운영 조합 목록 | **목록과 읽는 구현은 있다**(6.4, `service-actual-v1`, 1단계 10조합). 2026-12-05 BE 승인. 2단계(배추·무)는 없다 | `service-list`: 1단계 10조합. `config`(기본)에 목록을 주지 않으면 제공 조합 없음(I-3 `ITEM_NOT_AVAILABLE_IN_REGION`, I-1 `[]`) | 2단계는 ML 진입 조건 확인과 별도 승인 |
 | B4 | `CLOSED`·`NO_TRADE` 상태 | D19: 근거 없이 만들지 않음. 저장소 CHECK도 거부 | 나오지 않음 | 휴장·미거래 판정 근거가 생기고 스키마가 바뀌어야 함 |
 | B5 | 실제 데이터로 검증 | 카탈로그는 1단계 행만 있고 **실측 데이터가 없다**(서비스 적재 경로 없음) | 서비스 실측 없음(SCRUM-72의 `prod` 일회성 적재는 실행 전). 고정 소매 표본의 일회용 DB 인수 재현만 별도로 있음(docs/verification/SCRUM-77-frozen-retail-price-acceptance.md) | 실제 적재(SCRUM-72 8장)와 그 자료로의 리허설, 지속 적재 |
@@ -278,10 +278,12 @@ ID를 101부터 잡은 이유: 일회용 검증 DB가 쓰던 1~4와 구분한다
 
 - **품목 집합(잠정):** 문서에 게시글 품목 범위의 결정이 없어 가장 좁게 I-1(지역 미지정)이 노출하는 집합과 같게 뒀다. 활성 품목이며 활성 지역 하나 이상이 `RegionItemAvailability`로 제공하는 것이다. 비활성·목록 밖·비활성 지역에만 있는·없는 `itemId`는 쓰기에서 404 `ITEM_NOT_FOUND`다. `config` 허용 목록이 비어 있으면 어떤 품목도 달 수 없다.
 - **이름:** `price_item.product_name`(I-1 `name`). 품종·등급·단위만 다른 품목은 게시글에서 같은 이름이다.
-- **이미 저장된 글:** 집합에서 빠진 `item_id`는 `item: null`로 내려가고 저장 값과 `?itemId=` 필터는 그대로다. `itemId`를 다시 명시한 수정은 404다. 설정 품목 ID로 쓴 기존 글은 옮기지 않는다. 같은 숫자의 `price_item`이 있으면 **다른 품목 이름이 붙을 수 있으므로** 기존 글이 있는 DB에서 전환하려면 먼저 ID를 대조해야 한다.
+- **이미 저장된 글:** 집합에서 빠진 `item_id`는 `item: null`로 내려가고 저장 값과 `?itemId=` 필터는 그대로다. `itemId`를 다시 명시한 수정은 404다. 설정 품목 ID로 쓴 기존 글은 옮기지 않는다. 같은 숫자의 `price_item`이 있으면 **다른 품목 이름이 붙을 수 있으므로** 기존 글이 있는 DB에서 전환하려면 먼저 ID를 대조해야 한다. **이 대조는 코드가 막아 주지 않는다**(`prod`의 기동 거부는 SCRUM-82에서 없앴다). `post.item_id`가 있는 행이 있으면 그 ID가 `price_item`의 어느 품목인지 확인한 뒤에 켠다.
+  - **운영 DB 대조 결과(2026-12-07, 마스터의 읽기 전용 조회):** `post` 2행, `item_id`가 있는 행 0건. `price_item`은 id 101·102 두 행. 따라서 운영에서 전환해도 이름이 바뀌는 기존 글은 없다. 이 결과는 그 시점의 값이며, 켜기 직전에 같은 조회를 다시 한다(아래 "운영에서 켜는 절차").
 - **조회:** 목록은 품목 `IN` 한 번과 활성 지역 조회 한 번. 캐시 없음.
-- **켜는 조건:** `local`·`test` 프로필에서 `app.price.read-api.enabled=true`가 필요하다. **`prod`에서는 조회 API를 운영 조건대로 켜도 `price-catalog`는 기동 실패**다(`CommunityConfig`, 기존 `post.item_id` 대조 전). 환경 변수는 `APP_COMMUNITY_ITEMSOURCE`.
-- **기동 실패:** 알 수 없는 값(빈 값·대소문자 다름 포함), `price-catalog`와 `app.community.items`를 함께 지정, 가격 조회 API가 꺼진 `price-catalog`, `prod`의 `price-catalog`.
+- **켜는 조건:** 프로필과 관계없이 가격 조회 API가 켜져 있어야 한다(`app.price.read-api.enabled=true`). `prod`에서 조회 API가 켜지는 조건은 `PriceReadApiGate`의 규칙 그대로다(제공 목록 출처 `service-list`, 자료 출처 `kamis`, 설정 주입 허용 목록과 `prediction-interval` 없음). `CommunityConfig`는 더 이상 프로필을 보지 않는다. 환경 변수는 `APP_COMMUNITY_ITEMSOURCE`(`prod.env`의 한 줄이 `env_file`로 앱 컨테이너에 그대로 전달된다. 아래 절차). 설정을 주지 않으면 `config`다.
+- **기동 실패:** 알 수 없는 값(빈 값·대소문자 다름 포함), `price-catalog`와 `app.community.items`를 함께 지정, 가격 조회 API가 꺼진 `price-catalog`(`prod` 포함, 메시지가 `app.price.read-api.enabled=true`를 안내한다). `prod`라는 이유만으로는 거부하지 않는다. `prod`에서 조회 API를 켜는 조건이 어긋나면 `PriceReadApiGate`가 기동을 막는다.
+- **운영에서 켜는 절차:** `docs/deployment/SCRUM-76-ec2-https-deployment.md` 8장 "게시글 품목을 가격 카탈로그로 (SCRUM-82)". 켜기 전 확인, 넣을 키 한 줄, 되돌리는 방법(키를 지우고 재기동하면 `config`. 그동안 쓴 글의 `item_id`는 저장된 채 `item: null`)이 있다.
 - **테스트(합성 값):** `post/catalog/ItemSourceSelectionTest`·`PriceItemCatalogTest`(Docker 불필요), `post/PostPriceCatalogIntegrationTest`(Testcontainers).
 
 ## 8. I-4 예측 시계열 조회 (SCRUM-46 / W32, **검토용 부분 구현, 잠정**)

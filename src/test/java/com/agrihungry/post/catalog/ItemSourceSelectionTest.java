@@ -10,6 +10,7 @@ import com.agrihungry.price.service.ConfiguredRegionItemAvailability;
 import com.agrihungry.price.service.ServiceListRegionItemAvailability;
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -17,6 +18,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.core.env.PropertySource;
+import org.springframework.core.env.StandardEnvironment;
+import org.springframework.core.env.SystemEnvironmentPropertySource;
 import org.springframework.core.io.ClassPathResource;
 
 /** {@code app.community.item-source}의 빈 선택과 기동 거부(DB 없음, 저장소는 대역). */
@@ -92,27 +95,16 @@ class ItemSourceSelectionTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"test", "local"})
-    @DisplayName("local·test에서 가격 조회 API가 꺼진 price-catalog는 기동 실패")
-    void requiresReadApi(String profile) {
-        runner.withPropertyValues("spring.profiles.active=" + profile, PRICE)
-                .run(context -> assertThat(context)
-                        .getFailure()
-                        .rootCause()
-                        .hasMessageContaining("local·test 프로필 전용")
-                        .hasMessageContaining("가격 조회 API가 켜져 있어야"));
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"prod", "prod,local"})
-    @DisplayName("prod의 price-catalog는 조회 API가 꺼져 있어도 켜라는 안내보다 prod 거부가 먼저다")
-    void productionRefusalComesFirst(String profiles) {
+    @ValueSource(strings = {"test", "local", "prod", "prod,local"})
+    @DisplayName("가격 조회 API가 꺼진 price-catalog는 prod를 포함해 기동 실패하고 메시지가 원인을 말한다")
+    void requiresReadApi(String profiles) {
         runner.withPropertyValues("spring.profiles.active=" + profiles, PRICE)
                 .run(context -> assertThat(context)
                         .getFailure()
                         .rootCause()
-                        .hasMessageContaining("price-catalog는 prod에서 켤 수 없습니다")
-                        .hasMessageNotContaining("가격 조회 API가 켜져 있어야"));
+                        .hasMessageContaining("가격 조회 API가 켜져 있어야")
+                        .hasMessageContaining(PriceReadApiGate.ENABLED_PROPERTY + "=true")
+                        .hasMessageNotContaining("local·test 프로필 전용"));
     }
 
     @Test
@@ -123,8 +115,8 @@ class ItemSourceSelectionTest {
     }
 
     @Test
-    @DisplayName("prod에서 가격 조회 API를 운영 조건대로 켜도 price-catalog는 기동 실패, 설정 카탈로그는 기동")
-    void prodPriceApiDoesNotUnlockPriceCatalog() {
+    @DisplayName("prod에서 가격 조회 API를 운영 조건대로 켜면 price-catalog는 기동하고 가격 카탈로그다(미지정은 설정 카탈로그)")
+    void prodPriceCatalogWithProductionReadApi() {
         String[] production = {
             "spring.profiles.active=prod",
             READ_API,
@@ -133,12 +125,51 @@ class ItemSourceSelectionTest {
         };
         runner.withPropertyValues(production)
                 .run(context -> assertThat(context.getBean(ItemCatalog.class)).isInstanceOf(ConfigItemCatalog.class));
+        runner.withPropertyValues(production).withPropertyValues(PRICE).run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).hasSingleBean(ItemCatalog.class);
+            assertThat(context.getBean(ItemCatalog.class)).isInstanceOf(PriceItemCatalog.class);
+        });
+    }
+
+    @Test
+    @DisplayName("prod에서도 알 수 없는 값, items와 함께 지정은 기동 실패")
+    void prodKeepsOtherRefusals() {
+        String[] production = {
+            "spring.profiles.active=prod",
+            READ_API,
+            PriceReadApiGate.DATA_ORIGIN_PROPERTY + "=kamis",
+            PriceReadApiGate.AVAILABILITY_SOURCE_PROPERTY + "=service-list"
+        };
         runner.withPropertyValues(production)
-                .withPropertyValues(PRICE)
+                .withPropertyValues(SOURCE + "price")
                 .run(context -> assertThat(context)
                         .getFailure()
                         .rootCause()
-                        .hasMessageContaining("price-catalog는 prod에서 켤 수 없습니다"));
+                        .hasMessageContaining("app.community.item-source는 config 또는 price-catalog"));
+        runner.withPropertyValues(production)
+                .withPropertyValues(PRICE, "app.community.items[0].id=7", "app.community.items[0].name=합성품목")
+                .run(context ->
+                        assertThat(context).getFailure().rootCause().hasMessageContaining("app.community.items를 비워야"));
+    }
+
+    @Test
+    @DisplayName("운영 환경 변수 APP_COMMUNITY_ITEMSOURCE=price-catalog(prod.env → 컨테이너 환경)가 item-source로 묶인다")
+    void environmentVariableBinds() {
+        runner.withInitializer(context -> context.getEnvironment()
+                        .getPropertySources()
+                        .addFirst(new SystemEnvironmentPropertySource(
+                                StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME,
+                                Map.of(
+                                        "SPRING_PROFILES_ACTIVE", "prod",
+                                        "APP_PRICE_READAPI_ENABLED", "true",
+                                        "APP_PRICE_READAPI_AVAILABILITY_SOURCE", "service-list",
+                                        "APP_PRICE_READAPI_DATAORIGIN", "kamis",
+                                        "APP_COMMUNITY_ITEMSOURCE", "price-catalog"))))
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context.getBean(ItemCatalog.class)).isInstanceOf(PriceItemCatalog.class);
+                });
     }
 
     @Test

@@ -480,7 +480,7 @@ DB `DEFAULT`는 `member.auth_version = 0`, `post_image.storage = 'LEGACY_PUBLIC'
 
 | 연관 | DB에 있는 것 | 보장 주체·주의 |
 | --- | --- | --- |
-| `post.item_id` → 품목 | 컬럼과 `idx_post_item_id_created_at_id`만 | 참조 대상은 `ItemCatalog`: 기본은 설정 `app.community.items`라 **`price_item.id`와 연결되지 않는다**. 개발·테스트에서 `app.community.item-source=price-catalog`를 고르면 `price_item.id`로 검증한다(FK는 없음, 잠정) |
+| `post.item_id` → 품목 | 컬럼과 `idx_post_item_id_created_at_id`만 | 참조 대상은 `ItemCatalog`: 기본은 설정 `app.community.items`라 **`price_item.id`와 연결되지 않는다**. `app.community.item-source=price-catalog`를 고르면(`prod` 포함, SCRUM-82) `price_item.id`로 검증한다(FK는 없음, 잠정). 기존 `item_id`가 있는 DB는 전환 전에 ID 대조가 필요하다. 운영 DB는 2026-12-07 대조 시 `item_id`가 있는 글이 0건이었다 |
 | `notification.source_id` → `follow.id` (`type = FOLLOW`) | `uk_notification_source_recipient`, CHECK | `follow`는 hard delete라 가리키는 행이 없을 수 있다 |
 | `notification.source_id` → `post.id`·`comment.id` | CHECK가 `source_id = post_id`(FOLLOWING_POST) 또는 `= comment_id`(COMMENT·MENTION)를 강제 | 같은 값의 `post_id`·`comment_id`에 FK가 있어 간접 보장 |
 | `notification.post_id` = 그 `comment`의 `post_id` | 두 FK는 각각 존재 | 두 값의 일치는 서비스가 보장 |
