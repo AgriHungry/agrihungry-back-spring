@@ -1,8 +1,8 @@
 {
-  "list_version": "service-actual-v1",
-  "effective_date": "2026-12-05",
+  "list_version": "service-actual-v2",
+  "effective_date": "2026-12-07",
   "approval_status": "approved",
-  "evidence": "agrihungry-ml docs/scrum69-actual-catalog-handoff.md 2·3장 (origin/docs/SCRUM-69-actual-catalog 39f99ff); BE 승인: 고경민 2026-12-05",
+  "evidence": "v1: agrihungry-ml docs/scrum69-actual-catalog-handoff.md 2·3장 (origin/docs/SCRUM-69-actual-catalog 39f99ff), BE 승인 고경민 2026-12-05. v2: 지역 9곳 추가(수원 3111·성남 3112·고양 3138·용인 3145·천안 3411·순천 3613·안동 3714·창원 3814·제주 3911), 근거 KAMIS 공식 API 문서 소매가격 선택가능 지역 + 2026-12-07 KAMIS 조회(양파 200/245/00/04 1kg·사과 400/411/05/04 10개, 2026-11-07~2026-12-06, 요청 22건, 9곳 모두 평일 19일씩 시장 가격 행 확인; 의정부 3113·김해 3818은 값 없음 제외); BE 승인: 고경민 2026-12-07",
   "items": [
     {"ref": "onion", "item_id": 101, "category_code": "200", "product_code": "245", "variety_code": "00", "grade_code": "04", "unit": "1kg"},
     {"ref": "apple", "item_id": 102, "category_code": "400", "product_code": "411", "variety_code": "05", "grade_code": "04", "unit": "10개"}
@@ -17,6 +17,24 @@
     {"source_region_code": "3511", "item_id": 101, "active": true},
     {"source_region_code": "3511", "item_id": 102, "active": true},
     {"source_region_code": "3711", "item_id": 101, "active": true},
-    {"source_region_code": "3711", "item_id": 102, "active": true}
+    {"source_region_code": "3711", "item_id": 102, "active": true},
+    {"source_region_code": "3111", "item_id": 101, "active": true},
+    {"source_region_code": "3111", "item_id": 102, "active": true},
+    {"source_region_code": "3112", "item_id": 101, "active": true},
+    {"source_region_code": "3112", "item_id": 102, "active": true},
+    {"source_region_code": "3138", "item_id": 101, "active": true},
+    {"source_region_code": "3138", "item_id": 102, "active": true},
+    {"source_region_code": "3145", "item_id": 101, "active": true},
+    {"source_region_code": "3145", "item_id": 102, "active": true},
+    {"source_region_code": "3411", "item_id": 101, "active": true},
+    {"source_region_code": "3411", "item_id": 102, "active": true},
+    {"source_region_code": "3613", "item_id": 101, "active": true},
+    {"source_region_code": "3613", "item_id": 102, "active": true},
+    {"source_region_code": "3714", "item_id": 101, "active": true},
+    {"source_region_code": "3714", "item_id": 102, "active": true},
+    {"source_region_code": "3814", "item_id": 101, "active": true},
+    {"source_region_code": "3814", "item_id": 102, "active": true},
+    {"source_region_code": "3911", "item_id": 101, "active": true},
+    {"source_region_code": "3911", "item_id": 102, "active": true}
   ]
 }

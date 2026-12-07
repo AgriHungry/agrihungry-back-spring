@@ -39,7 +39,27 @@ public final class ServiceCatalogFixture {
             new Region(102, "3214", "강릉"),
             new Region(103, "3311", "청주"),
             new Region(104, "3511", "전주"),
-            new Region(105, "3711", "포항"));
+            new Region(105, "3711", "포항"),
+            // V202612071000이 더한 9곳(SCRUM-41). 지역코드 오름차순이 아니라 ID 순서다.
+            new Region(106, "3111", "수원"),
+            new Region(107, "3112", "성남"),
+            new Region(108, "3138", "고양"),
+            new Region(109, "3145", "용인"),
+            new Region(110, "3411", "천안"),
+            new Region(111, "3613", "순천"),
+            new Region(112, "3714", "안동"),
+            new Region(113, "3814", "창원"),
+            new Region(114, "3911", "제주"));
+
+    /** 기존 5곳(V202612051000). 이 지역의 행·응답은 9곳 추가 뒤에도 그대로여야 한다. */
+    public static final List<Region> ORIGINAL_REGIONS = REGIONS.subList(0, 5);
+
+    /** 9곳 추가(V202612071000). */
+    public static final List<Region> ADDED_REGIONS = REGIONS.subList(5, 14);
+
+    /** I-0이 내려주는 지역코드 순서(지역코드 문자열 오름차순, P8). */
+    public static final List<String> REGION_CODES_IN_API_ORDER =
+            REGIONS.stream().map(Region::code).sorted().toList();
 
     public static final Item ONION = new Item(101, "200", "245", "00", "04", "1kg", "양파", "양파", "상품");
 

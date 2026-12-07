@@ -3,6 +3,7 @@ package com.agrihungry.price.acceptance;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.agrihungry.auth.support.AuthTestController;
+import com.agrihungry.price.ServiceCatalogFixture;
 import com.agrihungry.price.acceptance.PriceDemoServer.DemoData;
 import java.io.IOException;
 import java.net.URI;
@@ -42,11 +43,13 @@ class PriceDemoServerIntegrationTest {
                     .as("테스트 클래스는 컴포넌트 스캔에서 빠진다")
                     .isEmpty();
 
-            // 마이그레이션의 초기 지역 5곳과 합성 지역 2곳. 초기 지역에는 일회용 허용 목록이 없어 품목이 없다.
+            // 마이그레이션의 서비스 지역 14곳(5 + 9)과 합성 지역 2곳. 초기 지역에는 일회용 허용 목록이 없어 품목이 없다.
             List<String> regions = new ArrayList<>();
             get(client, server, "/price-regions")
                     .forEach(r -> regions.add(r.get("regionCode").asString()));
-            assertThat(regions).containsExactly("3211", "3214", "3311", "3511", "3711", "9101", "9102");
+            List<String> expected = new ArrayList<>(ServiceCatalogFixture.REGION_CODES_IN_API_ORDER);
+            expected.addAll(List.of("9101", "9102"));
+            assertThat(regions).containsExactlyElementsOf(expected);
             assertThat(get(client, server, "/items?region=3211").size()).isZero();
             assertThat(get(client, server, "/items?region=9101").size()).isEqualTo(2);
             assertThat(get(client, server, "/items?region=9102").size()).isEqualTo(1);

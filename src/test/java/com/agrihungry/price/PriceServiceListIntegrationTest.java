@@ -24,6 +24,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -96,24 +97,31 @@ class PriceServiceListIntegrationTest {
                         "SELECT description FROM flyway_schema_history WHERE version = '202612051000' AND success = 1",
                         String.class))
                 .isEqualTo("seed service price catalog");
+        assertThat(jdbc.queryForObject(
+                        "SELECT description FROM flyway_schema_history WHERE version = '202612071000' AND success = 1",
+                        String.class))
+                .isEqualTo("add service price regions");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM price_region", Long.class))
+                .isEqualTo(14);
         LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
         assertThat(jdbc.queryForList(
                         "SELECT created_at FROM price_region UNION ALL SELECT updated_at FROM price_region"
                                 + " UNION ALL SELECT created_at FROM price_item"
                                 + " UNION ALL SELECT updated_at FROM price_item",
                         LocalDateTime.class))
-                .hasSize(14)
+                .hasSize(32)
                 .allSatisfy(at -> assertThat(at).isBetween(now.minus(1, ChronoUnit.HOURS), now.plusMinutes(5)));
     }
 
     @Test
-    @DisplayName("I-0·I-1: 다섯 지역, 지역마다 101·102, 지역 미지정은 합집합. 목록 밖의 활성 지역·품목은 제공하지 않는다")
+    @DisplayName("I-0·I-1: 열네 지역, 지역마다 101·102, 지역 미지정은 합집합. 목록 밖의 활성 지역·품목은 제공하지 않는다")
     void regionsAndItems() throws Exception {
         assertThat(availability).isInstanceOf(ServiceListRegionItemAvailability.class);
         mockMvc.perform(get("/api/v1/price-regions"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[*].regionCode", contains("3211", "3214", "3311", "3511", "3711")))
-                .andExpect(jsonPath("$[*].name", contains("춘천", "강릉", "청주", "전주", "포항")));
+                .andExpect(jsonPath("$", hasSize(14)))
+                .andExpect(jsonPath("$[*].regionCode", contains(I0_CODES.toArray())))
+                .andExpect(jsonPath("$[*].name", contains(I0_NAMES.toArray())));
         syntheticItem();
         syntheticRegion();
         for (var region : ServiceCatalogFixture.REGIONS) {
@@ -131,6 +139,84 @@ class PriceServiceListIntegrationTest {
         mockMvc.perform(get("/api/v1/items").param("region", "9001"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(0)));
+    }
+
+    /** I-0 순서는 지역코드 문자열 오름차순(P8)이라 9곳이 추가되면 수원 3111이 맨 앞이다(이전에는 춘천 3211). */
+    private static final List<String> I0_CODES = List.of(
+            "3111", "3112", "3138", "3145", "3211", "3214", "3311", "3411", "3511", "3613", "3711", "3714", "3814",
+            "3911");
+
+    private static final List<String> I0_NAMES =
+            List.of("수원", "성남", "고양", "용인", "춘천", "강릉", "청주", "천안", "전주", "순천", "포항", "안동", "창원", "제주");
+
+    @Test
+    @DisplayName("I-0의 첫 지역은 수원(3111)이다: 정렬 규칙(지역코드 오름차순)을 바꾸지 않은 결과이며 이전 첫 지역 춘천은 다섯 번째다")
+    void firstRegionIsNowSuwon() throws Exception {
+        mockMvc.perform(get("/api/v1/price-regions"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].regionCode").value("3111"))
+                .andExpect(jsonPath("$[0].name").value("수원"))
+                .andExpect(jsonPath("$[4].regionCode").value("3211"))
+                .andExpect(jsonPath("$[4].name").value("춘천"));
+    }
+
+    @Test
+    @DisplayName("새 9곳 × 101·102: 자료가 없으면 I-1은 두 품목, I-2는 baseDate null·items [], I-3은 latest null·prices []")
+    void addedRegionsWithoutData() throws Exception {
+        for (var region : ServiceCatalogFixture.ADDED_REGIONS) {
+            mockMvc.perform(get("/api/v1/items").param("region", region.code()))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[*].itemId", contains(101, 102)));
+            mockMvc.perform(get("/api/v1/prices/latest").param("region", region.code()))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.baseDate").value(nullValue()))
+                    .andExpect(jsonPath("$.collectedAt").value(nullValue()))
+                    .andExpect(jsonPath("$.items", hasSize(0)));
+            for (var item : ServiceCatalogFixture.ITEMS) {
+                mockMvc.perform(series(region.code(), item.id()))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.latest").value(nullValue()))
+                        .andExpect(jsonPath("$.prices", hasSize(0)));
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("기존 5곳의 I-1·I-2·I-3 응답은 새 지역이 있어도 그대로이고, 새 지역의 값이 섞이지 않는다")
+    void originalRegionsUnchangedByAddedRegions() throws Exception {
+        actual("3211", ONION.id(), "2026-11-02", "1000.0000");
+        actual("3211", ONION.id(), "2026-11-04", "1100.0000");
+        actual("3211", APPLE.id(), "2026-11-04", "5000.0000");
+        actual("3111", ONION.id(), "2026-11-05", "9999.0000");
+        actual("3111", APPLE.id(), "2026-11-05", "8888.0000");
+
+        for (var region : ServiceCatalogFixture.ORIGINAL_REGIONS) {
+            mockMvc.perform(get("/api/v1/items").param("region", region.code()))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[*].itemId", contains(101, 102)));
+        }
+        mockMvc.perform(get("/api/v1/prices/latest").param("region", "3211"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.baseDate").value("2026-11-04"))
+                .andExpect(jsonPath("$.items[*].item.itemId", contains(101, 102)))
+                .andExpect(jsonPath("$.items[0].price").value(1100))
+                .andExpect(jsonPath("$.items[0].comparisonDate").value("2026-11-02"))
+                .andExpect(jsonPath("$.items[1].price").value(5000));
+        mockMvc.perform(series("3211", ONION.id()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.prices[*].date", contains("2026-11-04", "2026-11-02")))
+                .andExpect(jsonPath("$.prices[*].price", contains(1100, 1000)));
+        for (var region : ServiceCatalogFixture.ORIGINAL_REGIONS.subList(1, 5)) {
+            mockMvc.perform(get("/api/v1/prices/latest").param("region", region.code()))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.baseDate").value(nullValue()))
+                    .andExpect(jsonPath("$.items", hasSize(0)));
+        }
+        mockMvc.perform(get("/api/v1/prices/latest").param("region", "3111"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.baseDate").value("2026-11-05"))
+                .andExpect(jsonPath("$.items[0].price").value(9999))
+                .andExpect(jsonPath("$.items[1].price").value(8888));
     }
 
     @Test

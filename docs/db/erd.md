@@ -7,7 +7,7 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | 기준 commit | `dev` [`a40bc77d3dbc6a581883ec0b979b38fb41d4fe0e`](https://github.com/AgriHungry/agrihungry-back-spring/tree/a40bc77d3dbc6a581883ec0b979b38fb41d4fe0e) (2026-12-06 갱신. 그 커밋의 [CI](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/47565287848/job/145815536818) 성공). 이전 판의 기준은 `5207747c1b821cfe234a1f8342fd6889304d7639`(2026-12-03, [push CI](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/47067834765) 성공)였다 |
 | 원본의 우선순위 | 스키마의 원본은 [`src/main/resources/db/migration`](../../src/main/resources/db/migration)이다. 이 문서는 거기서 만든 통합 ERD이며, 어긋나면 마이그레이션이 맞다 |
 | 확인 방법 | 마이그레이션 14개를 버전 순서로 새 MySQL 8.4.13 컨테이너(포트 공개 없음, `--network none`)에 적용하고 `information_schema`를 읽었다(§9). 컬럼 상세(§5)와 인덱스·FK 표(§6.1·§6.2)는 그 결과에서 만들었다 |
-| 규모 | 애플리케이션 테이블 **21**개, 컬럼 172개, FK **27**개, PK 밖 UNIQUE 23개, 비유일 인덱스 31개, CHECK 35개, 생성 컬럼 4개. 트리거·뷰·저장 루틴 0개. 마이그레이션이 넣는 행: `price_region` 5행·`price_item` 2행 |
+| 규모 | 애플리케이션 테이블 **21**개, 컬럼 172개, FK **27**개, PK 밖 UNIQUE 23개, 비유일 인덱스 31개, CHECK 35개, 생성 컬럼 4개. 트리거·뷰·저장 루틴 0개. 마이그레이션이 넣는 행: `price_region` 14행(5 + 2026-12-07의 9)·`price_item` 2행 |
 
 설계 이유와 서비스 규칙은 도메인 문서에 있다: [회원·인증](member-auth.md) · [커뮤니티](community.md) · [게시글 이미지](post-image.md) · [팔로우](follow.md) · [프로필 통계](profile.md) · [알림](notification.md) · [가격](price.md).
 
@@ -19,7 +19,7 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | Flyway 메타 테이블 | `flyway_schema_history`는 Flyway가 자동으로 만드는 이력 테이블이라 ERD에서 뺐다. §9는 SQL을 직접 적용하므로 그 테이블이 생기지 않는다 |
 | DB 테이블 아님 | Redis 키, 객체 저장소(R2·로컬 디렉터리) 객체, 설정 기반 품목 목록(`app.community.items`), FE mock(§8) |
 | 미병합 | 2026-12-06 GitHub 조회에서 BE 저장소의 열린 PR은 0건이었다. 이 문서는 위 기준 `dev` commit의 스키마를 나타낸다 |
-| 데이터 | `V202612051000__seed_service_price_catalog`가 서비스 가격 카탈로그 `price_region` 5행(id 101~105)·`price_item` 2행(id 101·102)을 넣고, 마지막에 두 테이블의 `AUTO_INCREMENT`를 1000으로 올린다(ID 생략 INSERT가 예약 ID를 받지 않게. 규칙: [price.md](price.md) §3.3). 그 밖의 마이그레이션은 행을 넣지 않는다(`V202612021000`의 기존 행 백필 UPDATE만 있음). 로컬 전용 시드 디렉터리 `db/seed`에는 `.gitkeep`만 있다 |
+| 데이터 | `V202612051000__seed_service_price_catalog`가 서비스 가격 카탈로그 `price_region` 5행(id 101~105)·`price_item` 2행(id 101·102)을 넣고, 마지막에 두 테이블의 `AUTO_INCREMENT`를 1000으로 올린다(ID 생략 INSERT가 예약 ID를 받지 않게. 규칙: [price.md](price.md) §3.3). `V202612071000__add_service_price_regions`가 `price_region` 9행(id 106~114)을 더한다(합계 14행, `AUTO_INCREMENT`는 다시 올리지 않음). 그 밖의 마이그레이션은 행을 넣지 않는다(`V202612021000`의 기존 행 백필 UPDATE만 있음). 로컬 전용 시드 디렉터리 `db/seed`에는 `.gitkeep`만 있다 |
 
 ## 2. Migration 출처
 
@@ -39,6 +39,7 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | 202612041500 | [add_notification_created_at_index](../../src/main/resources/db/migration/V202612041500__add_notification_created_at_index.sql) | `notification`에 `idx_notification_created_at_id` (created_at, id) 추가(보관 기간 정리 후보 조회, 데이터 변경 없음). 규칙: [notification.md](notification.md) §9 |
 | 202612041600 | [create_auth_session_cleanup](../../src/main/resources/db/migration/V202612041600__create_auth_session_cleanup.sql) | `auth_session_cleanup` 생성(FK 없음, `member_id` UNIQUE). 규칙: [member-auth.md](member-auth.md) ‘탈퇴 뒤 Redis 세션 정리’ |
 | 202612051000 | [seed_service_price_catalog](../../src/main/resources/db/migration/V202612051000__seed_service_price_catalog.sql) | 스키마 변경 없음. `price_region` 5행·`price_item` 2행을 ID 명시로 삽입한 뒤 두 테이블 `AUTO_INCREMENT = 1000`(§1 ‘데이터’). FK·제약 추가 없음. 규칙: [price.md](price.md) §3.3 |
+| 202612071000 | [add_service_price_regions](../../src/main/resources/db/migration/V202612071000__add_service_price_regions.sql) | 스키마 변경 없음. `price_region` 9행(id 106~114: 수원·성남·고양·용인·천안·순천·안동·창원·제주)을 ID 명시로 삽입. `ALTER` 없음, `AUTO_INCREMENT`는 1000 그대로. 규칙: [price.md](price.md) §3.3 |
 
 202612041000·202612041500·202612041600·202612051000은 이전 판(기준 `5207747`)에서 ‘기준 commit 뒤 추가’로 따로 적었던 것이며, 이번 갱신에서 §3~§9의 표·그림·개수에 넣고 §9로 다시 확인했다.
 
@@ -60,7 +61,7 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | 10 | 커뮤니티 | `post_daily_view` | 202612010910 | 읽기·쓰기 |
 | 11 | 팔로우 | `follow` | 202612010935 | 읽기·쓰기 |
 | 12 | 알림 | `notification` | 202612011500 (202612041500) | 읽기·쓰기. 보관 기간 정리 삭제는 `local`·`test`에서 켤 때만([notification.md](notification.md) §9) |
-| 13 | 가격 | `price_region` | 202612011700 (202612051000 행 삽입) | 읽기만(가격 조회 API, 적재기 카탈로그 확인). 행은 시드 마이그레이션이 넣는다 |
+| 13 | 가격 | `price_region` | 202612011700 (202612051000·202612071000 행 삽입) | 읽기만(가격 조회 API, 적재기 카탈로그 확인). 행은 시드 마이그레이션이 넣는다 |
 | 14 | 가격 | `price_item` | 202612011700 (202612051000 행 삽입) | 읽기만(가격 조회 API, 적재기 카탈로그 확인, `item-source=price-catalog`일 때 게시글 품목). 행은 시드 마이그레이션이 넣는다 |
 | 15 | 가격 | `price_source_market` | 202612011700 | 적재기 읽기·쓰기 |
 | 16 | 가격 | `price_daily_actual` | 202612011700 | 가격 조회 API 읽기, 적재기 읽기·쓰기 |
@@ -544,7 +545,7 @@ Q "SELECT
 docker rm -f -v $NAME
 ```
 
-기대 개수: `21 / 172 / 27 / 23 / 31 / 35 / 4`, 트리거·뷰·루틴 `0 / 0 / 0`, 시드 `5 / 2`. 2026-12-06 기준 commit의 마이그레이션 14개를 MySQL 8.4.13에 적용해 이 값을 얻었다(이전 판 기준 `5207747`의 10개는 `19 / 159 / 27 / 21 / 28 / 33 / 4`).
+기대 개수: `21 / 172 / 27 / 23 / 31 / 35 / 4`, 트리거·뷰·루틴 `0 / 0 / 0`, 시드 `14 / 2`(2026-12-07 `V202612071000`이 지역 9행을 더해 5에서 14가 됐다. 스키마 개수는 DDL이 없어 그대로다. 이 한 줄의 시드 값은 이 스크립트를 다시 돌려 얻은 것이 아니라 `ServiceCatalogMigrationTest`·`PriceServiceListIntegrationTest`의 14행 단언으로 확인했다). 나머지 개수는 2026-12-06 기준 commit의 마이그레이션 14개를 MySQL 8.4.13에 적용해 얻었다(이전 판 기준 `5207747`의 10개는 `19 / 159 / 27 / 21 / 28 / 33 / 4`).
 
 Flyway를 통한 적용과 제약 동작은 저장소의 스키마 테스트(`*SchemaTest`, 시드는 `ServiceCatalogMigrationTest`, Testcontainers MySQL 8.4)가 다루며 위 CI에서 실행된다. 두 정리 대기열에는 전용 `*SchemaTest`가 없고, 그 테이블을 쓰는 통합 테스트(예: `WithdrawnSessionCleanupIntegrationTest`)가 Flyway로 만든 스키마 위에서 돈다. 이 갱신(2026-12-06)에서 로컬 JDK 25와 Testcontainers MySQL·Redis로 `MemberSchemaTest`, `FollowSchemaTest`, `CommunitySchemaTest`, `PriceSchemaTest`, `ServiceCatalogMigrationTest`, `WithdrawnSessionCleanupIntegrationTest`를 실행해 67개 테스트가 실패·스킵 0으로 통과했다. 추가로 `CommonContractWebMvcTest`, `ProfileAcceptanceCrossCheckIntegrationTest`, `PriceApiIntegrationTest`를 `verify`로 실행해 44개 테스트와 Spotless 검사가 통과했다.
 
