@@ -47,8 +47,9 @@ class PriceDemoServerIntegrationTest {
             List<String> regions = new ArrayList<>();
             get(client, server, "/price-regions")
                     .forEach(r -> regions.add(r.get("regionCode").asString()));
-            List<String> expected = new ArrayList<>(ServiceCatalogFixture.REGION_CODES_IN_API_ORDER);
-            expected.addAll(List.of("9101", "9102"));
+            // I-0은 지역 ID 오름차순이다. 합성 지역은 ID 1·2를 받아 서비스 지역(101~114)보다 앞에 온다.
+            List<String> expected = new ArrayList<>(List.of("9101", "9102"));
+            expected.addAll(ServiceCatalogFixture.REGION_CODES_IN_API_ORDER);
             assertThat(regions).containsExactlyElementsOf(expected);
             assertThat(get(client, server, "/items?region=3211").size()).isZero();
             assertThat(get(client, server, "/items?region=9101").size()).isEqualTo(2);

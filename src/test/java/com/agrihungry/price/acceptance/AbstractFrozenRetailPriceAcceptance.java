@@ -10,9 +10,9 @@ import com.agrihungry.price.domain.PriceDataOrigin;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeMap;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -84,9 +84,17 @@ abstract class AbstractFrozenRetailPriceAcceptance {
         json(get("/api/v1/price-regions"))
                 .forEach(r -> regions.add(
                         r.get("regionCode").asString() + "=" + r.get("name").asString()));
-        // I-0은 활성 지역 전체다: 초기 카탈로그 지역과 표본 지역의 합, 지역코드 오름차순.
-        Map<String, String> expectedRegions = new TreeMap<>(initialRegions);
-        expectedRegions.putAll(sample.regions);
+        // I-0은 활성 지역 전체이며 지역 ID 오름차순이다. 시더가 초기 카탈로그에 없는 표본 지역에 1번부터 ID를 주므로
+        // 그 지역이 (표본의 지역코드 순서대로) 먼저, 초기 카탈로그 지역이 ID 순서(기존 5곳 먼저)로 뒤에 온다.
+        Map<String, String> expectedRegions = new LinkedHashMap<>();
+        sample.regions.forEach((code, name) -> {
+            if (!initialRegions.containsKey(code)) {
+                expectedRegions.put(code, name);
+            }
+        });
+        if (!initialRegions.isEmpty()) {
+            ServiceCatalogFixture.REGIONS.forEach(r -> expectedRegions.put(r.code(), r.name()));
+        }
         assertThat(regions)
                 .containsExactlyElementsOf(expectedRegions.entrySet().stream()
                         .map(e -> e.getKey() + "=" + e.getValue())

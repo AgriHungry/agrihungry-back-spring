@@ -39,7 +39,7 @@
 
     <select id="activeRegions" resultMap="regionRow">
         SELECT <include refid="regionColumns"/> FROM price_region WHERE active = TRUE
-        ORDER BY source_region_code, id
+        ORDER BY id
     </select>
 
     <select id="findRegionByCode" resultMap="regionRow">

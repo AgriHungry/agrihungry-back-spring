@@ -143,12 +143,12 @@ class PriceMapperIntegrationTest {
     }
 
     @Test
-    @DisplayName("카탈로그: record 열 대응, 비활성 표시, 지역은 코드 오름차순, 품목은 ID 오름차순, 지역코드는 끝 공백까지 정확 일치")
+    @DisplayName("카탈로그: record 열 대응, 비활성 표시, 지역은 ID 오름차순, 품목은 ID 오름차순, 지역코드는 끝 공백까지 정확 일치")
     void catalogRows() {
         assertThat(catalog.activeRegions())
                 .containsExactly(
-                        new RegionRow(OTHER_REGION, "9001", "지역9001", true),
-                        new RegionRow(REGION, "9002", "지역9002", true));
+                        new RegionRow(REGION, "9002", "지역9002", true),
+                        new RegionRow(OTHER_REGION, "9001", "지역9001", true));
         assertThat(catalog.findRegionByCode("9000")).contains(new RegionRow(INACTIVE_REGION, "9000", "지역9000", false));
         assertThat(catalog.findRegionByCode("9000 ")).isEmpty();
         assertThat(catalog.findItem(INACTIVE)).contains(new ItemRow(INACTIVE, "다", "품종", "등급", "1포기", false));

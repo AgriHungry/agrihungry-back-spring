@@ -74,7 +74,7 @@ I-0~I-4는 **기본으로 꺼져 있다**. 켜는 곳은 두 가지뿐이다: `l
 
 | # | 경로 | 응답 |
 | --- | --- | --- |
-| I-0 | `GET /api/v1/price-regions` | `[{regionCode, name}]` — `active` 지역, 지역코드 오름차순 |
+| I-0 | `GET /api/v1/price-regions` | `[{regionCode, name}]` — `active` 지역, 지역 ID 오름차순(P8) |
 | I-1 | `GET /api/v1/items?region=` | `[{itemId, name, kind, grade, unit}]` — `region` 지정: 그 지역 제공 활성 품목, **생략: 활성 제공 지역들의 활성 품목 합집합**(중복 없이 itemId 오름차순). 6장 |
 | I-2 | `GET /api/v1/prices/latest?region=` | `LatestPriceOverview` |
 | I-3 | `GET /api/v1/prices?itemId=&region=&from=&to=` | `PriceSeries` |
@@ -108,7 +108,7 @@ I-0~I-4는 **기본으로 꺼져 있다**. 켜는 곳은 두 가지뿐이다: `l
 | P5 | `changeRate` 자릿수·반올림(#5) | `changeAmount / 표시 비교가 × 100`, 소수 첫째 자리 HALF_UP(0에서 먼 쪽). API v2 예시 `100/3700 → 2.7`과 일치. 표시 비교가가 0원(저장값 < 0.5)이면 증감률만 `null` | `PriceDisplay.compare` |
 | P6 | 직전 유효가 탐색 한도(#6) | **한도 없음**(D33에 한도 없음). 시즌 품목은 수개월 전 값과 비교될 수 있다 | `PriceActualMapper.previousTraded` |
 | P7 | "과거 보관 범위 4년 이내 기준안"(#7) | **요청 기간 길이 ≤ 4년**(`to ≤ from + 4년`)으로 해석. 시작일이 오늘 기준 4년 안이어야 한다는 해석은 적용하지 않음. 미래 날짜는 허용(행이 없으면 빈 목록) | `PriceRequestParser` |
-| P8 | I-0 정렬(#2) | 지역코드 오름차순 (2026-12-07 9곳 추가로 **첫 지역이 춘천 3211에서 수원 3111로 바뀌었다**. FE는 `initialRegion`이 없으면 목록의 첫 지역을 기본값으로 고르므로 기본 지역이 바뀐다. 정렬 규칙은 바꾸지 않았고 결정을 기다린다) | `PriceCatalogMapper.activeRegions` |
+| P8 | I-0 정렬(#2) | 지역 ID 오름차순 (2026-12-07 결정. 이유: FE는 `initialRegion`이 없으면 목록의 첫 지역을 기본값으로 고르므로, 9곳을 추가해도 기본 지역이 춘천(101)으로 유지돼야 한다. 기존 5곳(춘천·강릉·청주·전주·포항, 101~105)이 앞에 오고, 새 지역(106~114: 수원·성남·고양·용인·천안·순천·안동·창원·제주)은 추가된 순서로 뒤에 붙는다. 이전의 지역코드 오름차순에서는 9곳 추가로 첫 지역이 수원 3111이 되고 춘천이 다섯 번째가 된다) | `PriceCatalogMapper.activeRegions` |
 | P9 | I-1 정렬 | itemId 오름차순 | `PriceCatalogMapper.activeItems` |
 | P10 | 지역·품목이 모두 잘못됨(R3-9) | `REGION_NOT_FOUND` 먼저 | `PriceQueryService.series` |
 | P11 | `region` 값 정규화 | 다듬지 않고 정확 일치(컬럼 `as_cs`). 공백만 있으면 누락(400) | `PriceRequestParser` |

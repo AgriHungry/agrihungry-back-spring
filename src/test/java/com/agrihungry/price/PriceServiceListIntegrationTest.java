@@ -141,23 +141,23 @@ class PriceServiceListIntegrationTest {
                 .andExpect(jsonPath("$", hasSize(0)));
     }
 
-    /** I-0 순서는 지역코드 문자열 오름차순(P8)이라 9곳이 추가되면 수원 3111이 맨 앞이다(이전에는 춘천 3211). */
+    /** I-0 순서는 지역 ID 오름차순(P8)이다: 기존 5곳(101~105)이 먼저, 새 9곳(106~114)은 추가된 순서로 뒤에 붙는다. */
     private static final List<String> I0_CODES = List.of(
-            "3111", "3112", "3138", "3145", "3211", "3214", "3311", "3411", "3511", "3613", "3711", "3714", "3814",
+            "3211", "3214", "3311", "3511", "3711", "3111", "3112", "3138", "3145", "3411", "3613", "3714", "3814",
             "3911");
 
     private static final List<String> I0_NAMES =
-            List.of("수원", "성남", "고양", "용인", "춘천", "강릉", "청주", "천안", "전주", "순천", "포항", "안동", "창원", "제주");
+            List.of("춘천", "강릉", "청주", "전주", "포항", "수원", "성남", "고양", "용인", "천안", "순천", "안동", "창원", "제주");
 
     @Test
-    @DisplayName("I-0의 첫 지역은 수원(3111)이다: 정렬 규칙(지역코드 오름차순)을 바꾸지 않은 결과이며 이전 첫 지역 춘천은 다섯 번째다")
-    void firstRegionIsNowSuwon() throws Exception {
+    @DisplayName("I-0의 첫 지역은 춘천(3211)으로 유지되고 수원(3111)은 여섯 번째다: 정렬이 지역 ID 오름차순이라 새 지역은 기존 5곳 뒤에 붙는다")
+    void firstRegionStaysChuncheon() throws Exception {
         mockMvc.perform(get("/api/v1/price-regions"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].regionCode").value("3111"))
-                .andExpect(jsonPath("$[0].name").value("수원"))
-                .andExpect(jsonPath("$[4].regionCode").value("3211"))
-                .andExpect(jsonPath("$[4].name").value("춘천"));
+                .andExpect(jsonPath("$[0].regionCode").value("3211"))
+                .andExpect(jsonPath("$[0].name").value("춘천"))
+                .andExpect(jsonPath("$[5].regionCode").value("3111"))
+                .andExpect(jsonPath("$[5].name").value("수원"));
     }
 
     @Test
