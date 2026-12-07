@@ -209,6 +209,31 @@ curl -fsS http://127.0.0.1:8080/actuator/health && bash smoke.sh https://api.agr
 - `bash dc.sh down -v`와 볼륨 삭제는 DB·세션·인증서를 지운다.
 - 설정만 되돌릴 때: `git checkout <이전 SHA> -- deploy/Caddyfile` 후 `bash dc.sh up -d --force-recreate caddy`.
 
+### 8-1. 게시글 품목을 가격 카탈로그로 (SCRUM-82)
+
+운영에서 품목을 단 글(P-4)이 404 `ITEM_NOT_FOUND`로 거절되는 것을 푼다. FE가 쓰는 가격 카탈로그(I-1)의 `itemId`로 게시글 품목을 검증하게 하는 설정이다. 이 절은 절차만 적는다. **적용은 사용자 승인 뒤에 한다.** 앱 이미지는 `prod` 거부를 없앤 커밋(SCRUM-82) 이후여야 한다. 이전 이미지는 이 값이 있으면 기동하지 않는다.
+
+**전달 경로(코드·compose 확인, 운영 호스트에서는 미실행):** `prod.env` 전체가 `env_file: ./prod.env`로 app 컨테이너 환경에 들어가고 `compose.https.yaml`의 `environment`는 `AUTH_TRUSTED_PROXIES`·`SERVER_FORWARD_HEADERS_STRATEGY`만 덮는다. 그래서 `APP_COMMUNITY_ITEMSOURCE=price-catalog` 한 줄이면 compose 수정 없이 전달된다. Spring이 `APP_COMMUNITY_ITEMSOURCE`를 `app.community.item-source`로 묶는 것은 `ItemSourceSelectionTest.environmentVariableBinds`가 확인한다. `restart`로는 파일 변경이 반영되지 않으므로 app을 다시 만든다(`up -d`).
+
+**켜기 전 확인(모두 만족해야 한다)**
+- 가격 조회 API가 이미 켜져 있다: `APP_PRICE_READAPI_ENABLED=true`, `APP_PRICE_READAPI_AVAILABILITY_SOURCE=service-list`, `APP_PRICE_READAPI_DATAORIGIN=kamis`. 꺼져 있으면 앱이 기동하지 않는다.
+- `prod.env`에 다른 `APP_COMMUNITY*` 키가 없다(특히 `APP_COMMUNITY_ITEMS_*`와 함께 지정하면 기동 실패). `bash image-env.sh check`는 이 한 줄만 허용하고 다른 `APP_COMMUNITY*` 키는 거부한다.
+- 기존 글의 `item_id`를 다시 센다(읽기 전용): `SELECT COUNT(*) FROM post WHERE item_id IS NOT NULL;`. 2026-12-07 조회는 `post` 2행 중 0건이었다. 0이 아니면 켜지 말고 그 ID가 `price_item`의 어느 품목인지부터 대조한다(`docs/price/price-read-api.md` 7장).
+- `price_item`에 활성 품목이 있다(2026-12-07: id 101·102).
+- 켜기 전 백업(SCRUM-52 가이드 6절)을 한다.
+
+**켜기**
+```bash
+cp prod.env secrets/prod.env.before-itemsource      # 되돌릴 사본(모든 비밀이 들어 있다. 권한 600 유지, 끝나면 지운다)
+echo 'APP_COMMUNITY_ITEMSOURCE=price-catalog' >> prod.env
+bash image-env.sh check                              # 이미지 설정 점검. 이 키 한 줄은 통과한다
+bash dc.sh up -d app
+bash dc.sh logs --tail 50 app                        # 기동 실패면 메시지가 원인을 말한다(조회 API가 꺼짐 등)
+```
+확인: `GET /items`(I-1)의 `itemId`로 품목을 단 글 작성(P-4)이 201이고 응답·목록의 `item`이 같은 이름으로 내려온다. 없는 `itemId`는 404 `ITEM_NOT_FOUND`다.
+
+**되돌리기:** `prod.env`에서 `APP_COMMUNITY_ITEMSOURCE` 줄을 지우고 `bash dc.sh up -d app`. 설정이 없으면 `config`(기본, 운영에서는 빈 목록)로 돌아간다. 코드로 확인한 동작: 그동안 쓴 글의 `item_id`는 DB에 그대로 남고, 조회에서는 카탈로그에 없는 ID라 `item: null`로 내려가며(`PostQueryService`) `?itemId=` 필터는 저장 값으로 계속 걸린다. `itemId`를 명시한 새 글·수정은 다시 404다. 글이 삭제되거나 값이 지워지지는 않으므로 다시 켜면 이름이 돌아온다. 앱 이미지를 SCRUM-82 이전으로 되돌릴 때는 **먼저 이 줄을 지운다**(이전 이미지는 이 값에서 기동을 거부한다).
+
 재부팅 후에는 `restart: unless-stopped`로 올라온다. 첫 배포 뒤 재부팅 시험을 한 번 하고 3-5·4절 헬스를 확인한다.
 
 ## 9. 이 변경의 검증 증거 (2026-12-03, 로컬 Windows)

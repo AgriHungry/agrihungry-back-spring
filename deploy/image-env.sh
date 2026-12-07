@@ -82,7 +82,12 @@ check_file() {
   expect_present R2_ACCESS_KEY_ID
   expect_present R2_SECRET_ACCESS_KEY
   # Spring의 relaxed binding으로 위 설정을 덮는 이름. APP_IMAGE(compose의 이미지 참조)는 해당하지 않는다.
-  bad=$(grep -Eo '^(APP_IMAGE_[A-Z0-9_]*|APP_IMAGEDELIVERY[A-Z0-9_]*|APP_COMMUNITY[A-Z0-9_]*|APP_POSTIMAGE[A-Z0-9_]*|APP_POST_IMAGE[A-Z0-9_]*|SPRING_APPLICATION_JSON)=' prod.env || true)
+  # 예외 하나: APP_COMMUNITY_ITEMSOURCE=price-catalog(SCRUM-82, 게시글 품목을 가격 카탈로그에서 읽는다). 정확히 한 줄이고 그 값일 때만 허용한다.
+  bad=$(grep -Eo '^(APP_IMAGE_[A-Z0-9_]*|APP_IMAGEDELIVERY[A-Z0-9_]*|APP_COMMUNITY[A-Z0-9_]*|APP_POSTIMAGE[A-Z0-9_]*|APP_POST_IMAGE[A-Z0-9_]*|SPRING_APPLICATION_JSON)=' prod.env     | grep -vx 'APP_COMMUNITY_ITEMSOURCE=' || true)
+  if [[ $(count_of APP_COMMUNITY_ITEMSOURCE) != 0 ]]; then
+    if [[ $(count_of APP_COMMUNITY_ITEMSOURCE) == 1 && $(value_of APP_COMMUNITY_ITEMSOURCE) == price-catalog ]]; then pass "APP_COMMUNITY_ITEMSOURCE=price-catalog"
+    else fail "APP_COMMUNITY_ITEMSOURCE는 정확히 한 줄이며 값이 'price-catalog'여야 한다(끄려면 줄을 지운다)"; fi
+  fi
   if [[ -z $bad ]]; then pass "이미지 설정을 덮는 override 키 없음"
   else fail "prod.env에서 지워야 하는 키: ${bad//$'\n'/ }"; fi
 }

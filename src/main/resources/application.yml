@@ -74,7 +74,7 @@ app:
     image-base-url: ${COMMUNITY_IMAGE_BASE_URL:}
     # W26 카탈로그 확정 전 품목 설정(app.community.items[n].id/name). 운영 기본은 비어 있다.
     # 품목 출처 app.community.item-source: config(기본, 위 items) | price-catalog(price_item, 가격 조회 I-1이 노출하는 품목만. 잠정).
-    # price-catalog는 local·test 전용이며 app.price.read-api.enabled=true가 필요하고 items는 비워야 한다. 아니면(prod 포함) 기동 실패.
+    # price-catalog는 app.price.read-api.enabled=true가 필요하고 items는 비워야 한다. 아니면 기동 실패. prod에서도 켤 수 있다(기존 post.item_id 대조가 먼저: docs/price/price-read-api.md 7장).
     item-source: config
   image:
     # 이미지 한 장 최대 바이트(확정: 20 MB). [임시] 10^6/2^20 환산은 D11 미결이라 두 해석 모두를 넘지 않는 보수적 값 20,000,000을 둔다.
