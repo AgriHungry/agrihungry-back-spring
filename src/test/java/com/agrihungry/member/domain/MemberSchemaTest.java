@@ -4,7 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.agrihungry.TestcontainersConfiguration;
-import jakarta.persistence.EntityManager;
+import com.agrihungry.member.mapper.MemberMapper;
+import com.agrihungry.member.mapper.ProfileMapper;
+import com.agrihungry.member.mapper.SocialAccountMapper;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -35,7 +37,13 @@ class MemberSchemaTest {
     private JdbcTemplate jdbc;
 
     @Autowired
-    private EntityManager em;
+    private MemberMapper members;
+
+    @Autowired
+    private SocialAccountMapper socialAccounts;
+
+    @Autowired
+    private ProfileMapper profiles;
 
     @Autowired
     private TransactionTemplate tx;
@@ -216,21 +224,22 @@ class MemberSchemaTest {
     }
 
     @Test
-    @DisplayName("엔티티를 저장하면 기본값과 KST 생성 시각이 채워지고 스키마와 매핑이 일치한다")
-    void entity_persist_mapsSchemaAndAuditsInKst() {
+    @DisplayName("매퍼로 저장하면 도메인 기본값과 KST 생성 시각이 채워지고 탈퇴하면 활성 이메일이 풀린다")
+    void mapperInsert_storesDefaultsAndKstTimestamps() {
         Long memberId = tx.execute(status -> {
             Member member = Member.builder()
                     .email("farmer@example.com")
                     .passwordHash("{bcrypt}hash")
                     .nickname("영농새내기")
                     .build();
-            em.persist(member);
-            em.persist(SocialAccount.builder()
-                    .member(member)
-                    .provider(SocialProvider.GOOGLE)
-                    .subject("sub-1")
-                    .build());
-            em.flush();
+            members.insert(member, LocalDateTime.now(KST));
+            socialAccounts.insert(
+                    SocialAccount.builder()
+                            .member(member)
+                            .provider(SocialProvider.GOOGLE)
+                            .subject("sub-1")
+                            .build(),
+                    LocalDateTime.now(KST));
             return member.getId();
         });
 
@@ -244,7 +253,7 @@ class MemberSchemaTest {
                 jdbc.queryForObject("SELECT created_at FROM member WHERE id = ?", LocalDateTime.class, memberId);
         assertThat(Duration.between(createdAt, LocalDateTime.now(KST)).abs()).isLessThan(Duration.ofMinutes(1));
 
-        tx.executeWithoutResult(status -> em.find(Member.class, memberId).withdraw(LocalDateTime.now(KST)));
+        tx.executeWithoutResult(status -> profiles.markWithdrawn(memberId, LocalDateTime.now(KST)));
         assertThat(jdbc.queryForObject("SELECT active_email FROM member WHERE id = ?", String.class, memberId))
                 .isNull();
     }

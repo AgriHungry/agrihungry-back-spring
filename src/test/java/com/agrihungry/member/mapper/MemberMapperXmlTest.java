@@ -16,16 +16,19 @@ import org.mybatis.spring.SqlSessionFactoryBean;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
 
-/** 3단계 XML이 DB 없이도 읽히는지 본다: {@code <constructor>} resultMap이 record 생성자와 맞고, 추상 메서드마다 문장이 있다. SQL 실행은 통합 테스트가 본다. */
+/** 회원 영역 매퍼 XML이 DB 없이도 읽히는지 본다: {@code <constructor>} resultMap이 생성자·필드와 맞고, 추상 메서드마다 문장이 있다. SQL 실행은 통합 테스트가 본다. */
 class MemberMapperXmlTest {
 
     @Test
-    @DisplayName("3단계 매퍼 XML 6개가 읽히고 추상 메서드마다 문장이 있다")
+    @DisplayName("회원 영역 매퍼 XML 9개가 읽히고 추상 메서드마다 문장이 있다")
     void xmlLoads() throws Exception {
         SqlSessionFactoryBean factory = new SqlSessionFactoryBean();
         factory.setDataSource(mock(DataSource.class));
         factory.setMapperLocations(
                 xml("member/FollowMapper"),
+                xml("member/MemberMapper"),
+                xml("member/MemberSignupConsentMapper"),
+                xml("member/SocialAccountMapper"),
                 xml("member/MemberPasswordMapper"),
                 xml("member/MemberSearchMapper"),
                 xml("member/ProfileImageCleanupMapper"),
@@ -35,6 +38,9 @@ class MemberMapperXmlTest {
 
         for (Class<?> mapper : List.of(
                 FollowMapper.class,
+                MemberMapper.class,
+                MemberSignupConsentMapper.class,
+                SocialAccountMapper.class,
                 MemberPasswordMapper.class,
                 MemberSearchMapper.class,
                 ProfileImageCleanupMapper.class,

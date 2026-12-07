@@ -73,7 +73,7 @@ Invoke-RestMethod http://localhost:8080/actuator/health   # status : UP
 - Spring Boot는 `.env`를 직접 읽지 않는다. IDE Run Configuration의 환경 변수(또는 EnvFile)로 주입한다. 주입하지 않으면 `application-local.yml`의 기본값(`localhost:3306`, `agrihungry`/`change-me`, Redis `localhost:6379`, 서버 포트 8080)이 쓰이므로, `.env`에서 포트·비밀번호를 바꿨다면 앱에도 같은 값을 주입해야 compose 컨테이너와 맞는다.
 - 프로필: `local`(기본) · `test` · `prod`. `SPRING_PROFILES_ACTIVE`로 지정한다.
 - 환경 변수 목록은 `.env.example`을 따른다. 실제 비밀 값은 커밋하지 않는다(공개 저장소).
-- 직접 SQL은 MyBatis 매퍼로 옮기는 중이다(1단계: 가격 조회). 새 매퍼와 이전 작업은 [MyBatis 관례](docs/db/mybatis.md)를 따른다.
+- DB 접근은 모두 MyBatis 매퍼(인터페이스 + XML)이며 JPA는 쓰지 않는다. 새 매퍼는 [MyBatis 관례](docs/db/mybatis.md)를 따른다.
 - DB 스키마는 Flyway(`src/main/resources/db/migration`)로만 관리한다. 파일명: `V<yyyyMMddHHmm>__<snake_desc>.sql`
 - 로컬 시드 데이터는 `src/main/resources/db/seed`에 두며 `local` 프로필에서만 적용된다.
 

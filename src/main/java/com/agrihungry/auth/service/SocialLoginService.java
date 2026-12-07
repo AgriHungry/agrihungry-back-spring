@@ -4,7 +4,7 @@ import com.agrihungry.auth.service.AuthService.TokenIssue;
 import com.agrihungry.auth.session.SocialSignupProofStore;
 import com.agrihungry.member.domain.Member;
 import com.agrihungry.member.domain.MemberInputPolicy;
-import com.agrihungry.member.repository.MemberRepository;
+import com.agrihungry.member.mapper.MemberMapper;
 import java.util.Optional;
 import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
@@ -34,7 +34,7 @@ public class SocialLoginService {
      */
     private static final Pattern SUBJECT = Pattern.compile("[\\x21-\\x7E]{1,255}");
 
-    private final MemberRepository members;
+    private final MemberMapper members;
     private final AuthService authService;
     private final SocialSignupProofStore signupProofs;
     private final SocialSignupEmailService signupEmail;

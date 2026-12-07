@@ -287,7 +287,7 @@ verify_stage() {
   run_check "예제 데이터: DECIMAL(14,4) 가격" equals root_sql "SELECT price FROM price_daily_actual WHERE id = 41" 1234.5678
   run_check "생성 컬럼: 활성 회원만 active_email이 채워짐" equals root_sql "SELECT GROUP_CONCAT(CONCAT(id, ':', active_email IS NOT NULL) ORDER BY id) FROM member" "101:1,102:1,103:0"
 
-  # 복원본으로 앱 기동: ddl-auto=validate 통과, Flyway가 새로 적용하는 것 없음.
+  # 복원본으로 앱 기동: Flyway 검증 통과, 새로 적용하는 것 없음.
   local booted=0
   if dc up --detach --wait --wait-timeout 420 --pull never && wait_app_ready; then
     booted=1

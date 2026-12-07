@@ -15,7 +15,7 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DataAccessException;
 
 /**
- * 커넥션을 얻지 못한 실패가 매퍼를 거쳐도 {@link DataAccessException}인지 본다(DB 없음). 비밀번호 변경·재설정·탈퇴 재인증은 이 타입을 503
+ * 커넥션을 얻지 못한 실패가 매퍼를 거쳐도 {@link DataAccessException}인지 본다(DB 없음). 로그인·access token 인증·비밀번호 변경·재설정·탈퇴 재인증은 이 타입을 503
  * {@code AUTH_STATE_UNAVAILABLE}로 바꾼다.
  */
 class MapperConnectionFailureTest {
@@ -39,5 +39,19 @@ class MapperConnectionFailureTest {
                 .isInstanceOf(DataAccessException.class)
                 .isExactlyInstanceOf(org.mybatis.spring.MyBatisSystemException.class)
                 .hasRootCauseInstanceOf(SQLException.class);
+    }
+
+    @Test
+    @DisplayName("로그인·인증의 회원 조회도 커넥션 획득 실패는 DataAccessException이다")
+    void memberLookupConnectionFailureIsDataAccessException() throws Exception {
+        DataSource dataSource = mock(DataSource.class);
+        when(dataSource.getConnection()).thenThrow(new SQLException("down", "08001"));
+        SqlSessionFactoryBean factory = new SqlSessionFactoryBean();
+        factory.setDataSource(dataSource);
+        factory.setMapperLocations(new ClassPathResource("mapper/member/MemberMapper.xml"));
+        MemberMapper mapper = new SqlSessionTemplate(factory.getObject()).getMapper(MemberMapper.class);
+
+        assertThatThrownBy(() -> mapper.findById(1)).isInstanceOf(DataAccessException.class);
+        assertThatThrownBy(() -> mapper.findActiveByEmail("a@example.com")).isInstanceOf(DataAccessException.class);
     }
 }

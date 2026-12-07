@@ -8,7 +8,7 @@ import com.agrihungry.auth.token.AccessTokenService.VerifiedAccessToken;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.member.domain.Member;
-import com.agrihungry.member.repository.MemberRepository;
+import com.agrihungry.member.mapper.MemberMapper;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -29,7 +29,7 @@ public class AccessAuthenticator {
 
     private final AccessTokenService tokens;
     private final AuthSessionStore sessions;
-    private final MemberRepository members;
+    private final MemberMapper members;
 
     public Outcome authenticate(String bearerToken) {
         return tokens.verify(bearerToken).map(this::authenticate).orElse(Outcome.UNAUTHORIZED);

@@ -25,7 +25,7 @@ import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.member.domain.Member;
 import com.agrihungry.member.domain.SocialProvider;
 import com.agrihungry.member.dto.SignupRequest.Agreements;
-import com.agrihungry.member.repository.MemberSignupConsentRepository;
+import com.agrihungry.member.mapper.MemberSignupConsentMapper;
 import com.agrihungry.member.service.MemberWithdrawalService;
 import com.agrihungry.member.service.SocialSignupService;
 import jakarta.servlet.http.Cookie;
@@ -103,7 +103,7 @@ class SocialAuthIntegrationTest {
     private SocialSignupProofStore proofs;
 
     @MockitoSpyBean
-    private MemberSignupConsentRepository consents;
+    private MemberSignupConsentMapper consents;
 
     @BeforeEach
     void setUp() {
@@ -430,7 +430,7 @@ class SocialAuthIntegrationTest {
     @DisplayName("원자성: 동의 저장이 실패하면 회원·소셜 연결도 남지 않고 소비한 증명은 되살리지 않는다")
     void consentFailureRollsBackEverything() {
         String token = needProfile("sub-1", "one@example.com");
-        doThrow(new IllegalStateException("injected failure")).when(consents).save(any());
+        doThrow(new IllegalStateException("injected failure")).when(consents).insert(any(), any());
 
         assertThatThrownBy(() -> socialSignup.signUp(token, "newbie", AGREED)).hasMessageContaining("injected failure");
 

@@ -1,6 +1,6 @@
 # 팔로우 관계 (W23·W24, SCRUM-37)
 
-> **범위**: §1~§6은 스키마(Flyway·ERD·스키마 회귀 테스트), §7은 M-10~M-13 API 구현이다. JPA 엔티티는 두지 않고 직접 SQL(MyBatis)로 접근한다. 알림(FOLLOW)·타인 좋아요 공개는 범위 밖이다.
+> **범위**: §1~§6은 스키마(Flyway·ERD·스키마 회귀 테스트), §7은 M-10~M-13 API 구현이다. 직접 SQL(MyBatis)로 접근한다. 알림(FOLLOW)·타인 좋아요 공개는 범위 밖이다.
 
 - 근거: 35 API 명세 v2 §0(삭제·커서)·§2 M-10~M-13·탈퇴 처리, 15 D14(결정완료·변경 가능)·D32(확정), 16 서비스·설계 정책(좋아요·팔로우 hard delete), 41-6 DB 규칙(`follow` 단수 테이블명, 네이밍, KST, Flyway)
 - 스키마: `src/main/resources/db/migration/V202612010935__create_follow.sql`
@@ -70,7 +70,7 @@ D32: M-1과 M-7은 `followingCount`·`followerCount`를 같은 기준으로 집�
 | --- | --- |
 | 마이그레이션 순서 | `V202612010935`는 `V202612010910`(W15) 뒤로 dev에 이미 병합됐다. 적용된 마이그레이션은 수정하지 않는다(체크섬 검증). 팔로우 스키마 변경은 dev 최신보다 높은 버전의 새 파일로 추가한다. 기본 Flyway 설정은 out-of-order를 거부하므로 새 파일은 병합 직전 dev의 최신 버전보다 높아야 한다 |
 | D14 | 팔로잉·팔로워 모두 커서(결정완료·변경 가능). 스키마는 공통 정렬 키를 제공 |
-| JPA 엔티티 | W23 API는 엔티티 없이 `FollowMapper`(MyBatis, `docs/db/mybatis.md`)를 쓴다. 이후 엔티티를 추가하면 `ddl-auto: validate`가 이 스키마와 일치해야 한다 |
+| 데이터 접근 | W23 API는 `FollowMapper`(MyBatis, `docs/db/mybatis.md`)를 쓴다 |
 
 ## 7. API 구현 (M-10~M-13)
 

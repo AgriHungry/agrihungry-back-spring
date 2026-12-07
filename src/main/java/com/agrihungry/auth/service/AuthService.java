@@ -15,7 +15,7 @@ import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.member.domain.Member;
 import com.agrihungry.member.domain.MemberInputPolicy;
-import com.agrihungry.member.repository.MemberRepository;
+import com.agrihungry.member.mapper.MemberMapper;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Clock;
@@ -38,7 +38,7 @@ public class AuthService {
 
     private static final String DUMMY_PLAIN = "dummy-password-for-constant-work";
 
-    private final MemberRepository members;
+    private final MemberMapper members;
     private final PasswordEncoder passwordEncoder;
     private final AccessTokenService accessTokens;
     private final RefreshTokenCodec refreshTokens;
@@ -50,7 +50,7 @@ public class AuthService {
     private final String dummyHash;
 
     public AuthService(
-            MemberRepository members,
+            MemberMapper members,
             PasswordEncoder passwordEncoder,
             AccessTokenService accessTokens,
             RefreshTokenCodec refreshTokens,
