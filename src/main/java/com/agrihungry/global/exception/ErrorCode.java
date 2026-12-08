@@ -127,7 +127,15 @@ public enum ErrorCode {
      * 가격 조회 API가 꺼져 있다(기본값, {@code app.price.read-api.enabled}). 명시적으로 켜기 전까지 I-0~I-4는 이 코드로만 응답한다. 켜져 있어도 I-4의 간격 라벨이 없으면 I-4는 이 코드다(잠정). API v2
      * §7 확정 코드가 아니라 BE 보호용 코드다(docs/price/price-read-api.md 0장).
      */
-    PRICE_API_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "가격 조회 API는 아직 제공하지 않습니다.");
+    PRICE_API_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "가격 조회 API는 아직 제공하지 않습니다."),
+
+    // 생성형 AI(SCRUM-106, docs/ai/README.md)
+    /** 꺼짐(기본)·키 없음·제공처 오류·연결 실패·제공처 429·도구 반복 초과·한도 저장소 장애. */
+    AI_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "AI 기능을 지금은 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."),
+    /** 회원당 하루 한도(용도별, Asia/Seoul 날짜) 초과. 제공처의 429는 {@link #AI_UNAVAILABLE}이다. */
+    AI_QUOTA_EXCEEDED(HttpStatus.TOO_MANY_REQUESTS, "오늘 사용할 수 있는 횟수를 모두 사용했습니다."),
+    /** 제공처가 제한 시간 안에 응답하지 않았다. */
+    AI_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "AI 응답이 늦어지고 있습니다. 잠시 후 다시 시도해 주세요.");
 
     private final HttpStatus status;
     private final String message;

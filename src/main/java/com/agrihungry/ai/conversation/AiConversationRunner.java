@@ -1,0 +1,190 @@
+package com.agrihungry.ai.conversation;
+
+import com.agrihungry.ai.AiClient;
+import com.agrihungry.ai.AiMessage;
+import com.agrihungry.ai.AiRequest;
+import com.agrihungry.ai.AiResponse;
+import com.agrihungry.ai.AiToolCall;
+import com.agrihungry.ai.AiToolDefinition;
+import com.agrihungry.ai.AiUsage;
+import com.agrihungry.ai.config.AiProperties;
+import com.agrihungry.ai.prompt.AiPrompt;
+import com.agrihungry.ai.prompt.AiPromptLoader;
+import com.agrihungry.ai.quota.AiQuota;
+import com.agrihungry.ai.tool.AiTool;
+import com.agrihungry.ai.tool.AiToolContext;
+import com.agrihungry.ai.tool.AiToolRegistry;
+import com.agrihungry.ai.usage.AiUsageEntry;
+import com.agrihungry.ai.usage.AiUsageRecorder;
+import com.agrihungry.ai.usage.AiUsageStatus;
+import com.agrihungry.global.exception.BusinessException;
+import com.agrihungry.global.exception.ErrorCode;
+import java.time.Clock;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * 회원의 질문 하나를 처리한다: 스위치 확인 → 하루 한도 1회 사용 → 모델 호출과 도구 실행 반복 → 사용량 기록.
+ *
+ * <ul>
+ *   <li>꺼짐·키 없음이면 한도를 쓰지 않고 기록하지 않는다.
+ *   <li>한도는 모델 호출 수가 아니라 <b>질문 하나</b>를 센다. 받아들인 질문은 뒤에 실패해도 되돌리지 않는다.
+ *   <li>도구 결과를 돌려주는 횟수가 {@code app.ai.max-tool-rounds}를 넘으면 중단하고 {@code AI_UNAVAILABLE}(기록 상태 {@code TOOL_LIMIT}).
+ *   <li>도구 하나의 실패는 요청을 끝내지 않고 모델에게 오류 결과로 돌려준다. 모델이 "지금은 알 수 없다"고 답하거나 인자를 고쳐 다시 부를 수 있고, 반복은 위 상한이 막는다.
+ *       예외 메시지는 보내지 않는다(4xx {@link BusinessException}의 사용자용 코드·문구만).
+ *   <li><b>DB 트랜잭션 안에서 부르지 않는다.</b> 외부 호출 동안 커넥션을 쥐게 된다.
+ * </ul>
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class AiConversationRunner {
+
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+
+    private final AiClient client;
+    private final AiProperties properties;
+    private final AiToolRegistry registry;
+    private final AiPromptLoader prompts;
+    private final AiQuota quota;
+    private final AiUsageRecorder recorder;
+    private final Clock clock;
+
+    /**
+     * @throws BusinessException {@code AI_UNAVAILABLE}, {@code AI_TIMEOUT}, {@code AI_QUOTA_EXCEEDED}
+     */
+    public AiConversationResult run(AiConversationRequest request) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("ai conversation must not run inside a transaction");
+        }
+        AiProperties.Profile profile = properties.profile(request.profile());
+        if (!properties.available(request.profile())) {
+            throw new BusinessException(ErrorCode.AI_UNAVAILABLE);
+        }
+        Optional<AiPrompt> prompt = prompts.forProfile(request.profile());
+        String promptVersion = prompt.map(AiPrompt::id).orElse(null);
+        List<AiToolDefinition> tools = registry.definitions(request.profile());
+        AiToolContext context = new AiToolContext(request.memberId(), OffsetDateTime.now(clock));
+
+        long started = System.nanoTime();
+        AiUsageStatus status = AiUsageStatus.ERROR;
+        AiUsage usage = AiUsage.NONE;
+        String model = profile.model();
+        String answer = null;
+        boolean accepted = false;
+        Set<String> usedTools = new LinkedHashSet<>();
+        try {
+            quota.consume(request.profile(), request.memberId());
+            accepted = true;
+
+            List<AiMessage> messages = new ArrayList<>();
+            prompt.ifPresent(p -> messages.add(new AiMessage.Instruction(p.text())));
+            messages.addAll(request.messages());
+            List<AiToolExecution> executions = new ArrayList<>();
+
+            for (int round = 0; ; round++) {
+                AiResponse response =
+                        client.chat(new AiRequest(request.profile(), messages, tools, request.responseFormat()));
+                usage = usage.plus(response.usage());
+                model = response.model();
+                if (response.toolCalls().isEmpty()) {
+                    status = AiUsageStatus.SUCCESS;
+                    answer = response.text();
+                    return new AiConversationResult(
+                            answer, response.finishReason(), List.copyOf(executions), usage, model, promptVersion);
+                }
+                if (round >= properties.maxToolRounds()) {
+                    log.warn("ai tool round limit exceeded. profile={} rounds={}", request.profile(), round);
+                    status = AiUsageStatus.TOOL_LIMIT;
+                    throw new BusinessException(ErrorCode.AI_UNAVAILABLE);
+                }
+                messages.add(new AiMessage.Assistant(response.text(), response.toolCalls()));
+                for (AiToolCall call : response.toolCalls()) {
+                    AiToolExecution execution = execute(request.profile(), context, call, usedTools);
+                    executions.add(execution);
+                    messages.add(new AiMessage.ToolResult(call.id(), execution.resultJson()));
+                }
+            }
+        } catch (BusinessException e) {
+            if (status != AiUsageStatus.TOOL_LIMIT) {
+                status = AiUsageStatus.of(e.getErrorCode());
+            }
+            throw e;
+        } finally {
+            recorder.record(new AiUsageEntry(
+                    request.memberId(),
+                    request.profile(),
+                    model,
+                    promptVersion,
+                    usage,
+                    List.copyOf(usedTools),
+                    status,
+                    (System.nanoTime() - started) / 1_000_000,
+                    accepted ? question(request.messages()) : null,
+                    answer));
+        }
+    }
+
+    private AiToolExecution execute(String profile, AiToolContext context, AiToolCall call, Set<String> usedTools) {
+        Optional<AiTool> tool = registry.find(profile, call.name());
+        if (tool.isEmpty()) {
+            return failed(call, Map.of("error", "TOOL_NOT_ALLOWED"));
+        }
+        usedTools.add(call.name());
+        if (!isJsonObject(call.argumentsJson())) {
+            return failed(call, Map.of("error", "INVALID_ARGUMENTS"));
+        }
+        try {
+            String result = tool.get().execute(context, call.argumentsJson());
+            if (result != null) {
+                return new AiToolExecution(call.name(), call.argumentsJson(), result, false);
+            }
+            log.warn("ai tool returned null. profile={} tool={}", profile, call.name());
+        } catch (BusinessException e) {
+            if (e.getErrorCode().getStatus().is4xxClientError()) {
+                return failed(call, Map.of("error", e.getErrorCode().name(), "message", e.getMessage()));
+            }
+            log.warn("ai tool failed. profile={} tool={} code={}", profile, call.name(), e.getErrorCode());
+        } catch (RuntimeException e) {
+            // 메시지에는 인자·데이터가 섞일 수 있어 남기지 않는다.
+            log.warn(
+                    "ai tool failed. profile={} tool={} cause={}",
+                    profile,
+                    call.name(),
+                    e.getClass().getName());
+        }
+        return failed(call, Map.of("error", "TOOL_FAILED"));
+    }
+
+    private static AiToolExecution failed(AiToolCall call, Map<String, String> error) {
+        return new AiToolExecution(call.name(), call.argumentsJson(), JSON.writeValueAsString(error), true);
+    }
+
+    private static boolean isJsonObject(String json) {
+        try {
+            return JSON.readTree(json).isObject();
+        } catch (JacksonException e) {
+            return false;
+        }
+    }
+
+    private static String question(List<AiMessage> messages) {
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            if (messages.get(i) instanceof AiMessage.User user) {
+                return user.text().isEmpty() ? null : user.text();
+            }
+        }
+        return null;
+    }
+}

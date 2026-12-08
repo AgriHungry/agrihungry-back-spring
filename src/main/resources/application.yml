@@ -155,6 +155,40 @@ app:
       # SCRUM-80 "적재만 하고 종료". true면 적재한 뒤 프로세스가 스스로 끝난다(성공 0, 그 밖은 0이 아닌 값). 이 실행은 HTTP 포트를 열지 않고 @Scheduled·SSE를 만들지 않으며
       # Flyway는 검증만 한다(서비스 app이 스키마를 관리). enabled=true와 함께만 허용한다. 기본 false = 지금 동작 그대로. docs/verification/SCRUM-72-be-batch-load.md 9장.
       exit-after-load: false
+  ai:
+    # 공통 AI 모듈(SCRUM-106, docs/ai/README.md). 전체·용도 스위치는 모두 기본 꺼짐(503 AI_UNAVAILABLE)이며 키가 비어 있어도 같다.
+    enabled: ${AI_ENABLED:false}
+    # 한 질문에서 도구 결과를 모델에 돌려주는 최대 횟수. 넘으면 중단한다.
+    max-tool-rounds: 3
+    provider:
+      # OpenAI Chat Completions 호환 주소(뒤에 /chat/completions를 붙인다). 비어 있으면 SSAFY GMS.
+      base-url: ${AI_BASE_URL:https://gms.ssafy.io/gmsapi/api.openai.com/v1}
+      # 비밀 값. 환경 변수로만 주입하고 커밋·로그에 남기지 않는다.
+      api-key: ${AI_API_KEY:}
+      connect-timeout: 3s
+      timeout: 20s
+      # 연결 실패·5xx만 다시 보낸다(0 또는 1).
+      max-retries: 1
+    usage-log:
+      # ai_usage_log의 질문·답 원문만 지운다(토큰 수 등은 남김). 복원본·복제본 DB로 띄울 때는 끈다.
+      content-retention: P30D
+      cleanup-enabled: true
+      cleanup-interval: PT1H
+    # 용도별 설정. tools는 등록된 AiTool 이름만(없는 이름이면 기동 실패), prompt는 ai/prompts/<name>.v<version>.md.
+    # 도구와 프롬프트는 기능 작업(SCRUM-107)이 더한다. daily-limit은 회원당 하루(Asia/Seoul) 질문 수.
+    profiles:
+      price-chat:
+        enabled: ${AI_PRICE_CHAT_ENABLED:false}
+        model: ${AI_CHAT_MODEL:gpt-4o-mini}
+        max-output-tokens: 800
+        daily-limit: 30
+        tools: []
+      crop-coaching:
+        enabled: ${AI_CROP_COACHING_ENABLED:false}
+        model: ${AI_VISION_MODEL:gpt-4o-mini}
+        max-output-tokens: 1000
+        daily-limit: 10
+        tools: []
   oauth:
     # 소셜 로그인 A-7·A-8(SCRUM-25). 기본 꺼짐(503 OAUTH_UNAVAILABLE). 제공자를 켜면 아래 두 주소와 그 제공자의 client-id·client-secret이 필요하다(없으면 기동 거부).
     # fe-callback-url: 콜백 뒤 돌아갈 FE 화면의 절대 URL(?status=만 붙인다). callback-base-url: API 공개 origin(경로 없음).
