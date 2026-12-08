@@ -20,6 +20,7 @@ import com.agrihungry.coaching.token.CropConfirmTokens;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -95,6 +96,34 @@ class CropCoachingServiceTest {
         assertThat(response.supportedItemId()).isNull();
         assertThat(response.candidates().getFirst().supportedItemId()).isNull();
         assertThat(response.marketNote()).isNull();
+        verifyNoInteractions(marketNotes);
+    }
+
+    @Test
+    @DisplayName("HIGH 둘 중 하나의 이름이 잘못되면 남은 후보로 확인을 요청하고 체크리스트를 주지 않는다")
+    void droppedHighCandidateNeedsConfirmation() {
+        when(tokens.issue(1L)).thenReturn("token");
+        when(runner.run(any()))
+                .thenReturn(new AiConversationResult(
+                        "{\"isCrop\":true,\"candidates\":[{\"name\":\"양파\",\"confidence\":\"HIGH\"},"
+                                + "{\"name\":\"마늘!\",\"confidence\":\"HIGH\"}],\"checklist\":["
+                                + "{\"category\":\"STORAGE\",\"text\":\"a\"},{\"category\":\"SORTING\",\"text\":\"b\"},"
+                                + "{\"category\":\"PACKING\",\"text\":\"c\"}]}",
+                        AiFinishReason.STOP,
+                        List.of(),
+                        AiUsage.NONE,
+                        "m",
+                        null));
+        when(items.findByName("양파")).thenReturn(Optional.empty());
+
+        CropCoachingResponse response = service.coachPhoto(1L, photo, null);
+
+        assertThat(response.status()).isEqualTo(CropCoachingResponse.Status.NEEDS_CONFIRMATION);
+        assertThat(response.candidates())
+                .extracting(CropCoachingResponse.Candidate::name)
+                .containsExactly("양파");
+        assertThat(response.confirmToken()).isEqualTo("token");
+        assertThat(response.checklist()).isEmpty();
         verifyNoInteractions(marketNotes);
     }
 

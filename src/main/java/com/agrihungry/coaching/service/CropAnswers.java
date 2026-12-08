@@ -72,16 +72,19 @@ final class CropAnswers {
     record Guess(String name, Confidence confidence) {}
 
     /** @param candidates 확신이 높은 순. @param checklist 코칭하지 않는 답(작물 아님·확신 낮음)이면 비어 있다 */
-    record Answer(boolean crop, List<Guess> candidates, List<ChecklistItem> checklist) {
+    record Answer(boolean crop, List<Guess> candidates, boolean droppedHigh, List<ChecklistItem> checklist) {
 
-        /** 확신이 높은 후보가 정확히 하나일 때만 확인 없이 코칭한다. */
+        /** 확신이 높은 후보가 정확히 하나이고 버린 HIGH 후보가 없을 때만 확인 없이 코칭한다. */
         boolean confident() {
-            return candidates.stream()
-                            .filter(c -> c.confidence() == Confidence.HIGH)
-                            .count()
-                    == 1;
+            return !droppedHigh
+                    && candidates.stream()
+                                    .filter(c -> c.confidence() == Confidence.HIGH)
+                                    .count()
+                            == 1;
         }
     }
+
+    private record Candidates(List<Guess> kept, boolean droppedHigh) {}
 
     private static final class Invalid extends RuntimeException {
 
@@ -110,19 +113,19 @@ final class CropAnswers {
     static Answer photo(AiConversationResult result) {
         JsonNode root = object(result, Set.of("isCrop", "candidates", "checklist"));
         if (!bool(root, "isCrop")) {
-            return new Answer(false, List.of(), List.of());
+            return new Answer(false, List.of(), false, List.of());
         }
-        List<Guess> candidates = candidates(array(root, "candidates"));
-        Answer answer = new Answer(true, candidates, List.of());
+        Candidates candidates = candidates(array(root, "candidates"));
+        Answer answer = new Answer(true, candidates.kept(), candidates.droppedHigh(), List.of());
         // 확신이 낮으면 확인 단계에서 다시 만들므로 이 단계의 체크리스트는 쓰지도 검사하지도 않는다.
-        return answer.confident() ? new Answer(true, candidates, checklist(root)) : answer;
+        return answer.confident() ? new Answer(true, candidates.kept(), false, checklist(root)) : answer;
     }
 
     static Answer confirmed(AiConversationResult result) {
         JsonNode root = object(result, Set.of("isCrop", "checklist"));
         return bool(root, "isCrop")
-                ? new Answer(true, List.of(), checklist(root))
-                : new Answer(false, List.of(), List.of());
+                ? new Answer(true, List.of(), false, checklist(root))
+                : new Answer(false, List.of(), false, List.of());
     }
 
     /** 앞뒤 공백을 지우고 연속 공백을 하나로 줄인 작물 이름. 길이·문자 규칙에 맞지 않으면 비어 있다. */
@@ -142,9 +145,10 @@ final class CropAnswers {
      * 확신이 높은 순(알 수 없는 값은 뒤)으로 세워 앞의 {@value #MAX_CANDIDATES}개만 검증한다. 같은 이름은 확신이 높은 하나로 친다. 잘못된 후보는 버리며, 하나도 남지 않으면 첫 사유로
      * 거부한다.
      */
-    private static List<Guess> candidates(JsonNode nodes) {
+    private static Candidates candidates(JsonNode nodes) {
         Map<String, Guess> kept = new LinkedHashMap<>();
         Invalid dropped = null;
+        boolean droppedHigh = false;
         int taken = 0;
         for (JsonNode node : nodes.valueStream()
                 .sorted(Comparator.comparingInt(CropAnswers::rank))
@@ -161,13 +165,14 @@ final class CropAnswers {
                 }
             } catch (Invalid e) {
                 dropped = dropped == null ? e : dropped;
+                droppedHigh |= rank(node) == Confidence.HIGH.ordinal();
                 taken++;
             }
         }
         if (kept.isEmpty()) {
             throw dropped == null ? new Invalid("NO_CANDIDATE") : dropped;
         }
-        return List.copyOf(kept.values());
+        return new Candidates(List.copyOf(kept.values()), droppedHigh);
     }
 
     private static int rank(JsonNode candidate) {

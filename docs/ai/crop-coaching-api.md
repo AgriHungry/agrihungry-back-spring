@@ -9,7 +9,7 @@
 ## 1. 흐름
 
 ```
-사진 단계  ──▶ COACHED              (확신이 높은 후보가 정확히 하나)
+사진 단계  ──▶ COACHED              (확신이 높은 후보가 정확히 하나, 버린 HIGH 후보 없음)
            ──▶ NEEDS_CONFIRMATION   (그 밖: 후보 + confirmToken)
            │        └─ 확인 단계(confirmToken + crop) ──▶ COACHED 또는 NOT_A_CROP
            ──▶ NOT_A_CROP           (작물이 아닌 사진)
@@ -148,6 +148,7 @@ nullable 필드는 생략하지 않고 `null`, 목록은 빈 배열이다. 예�
 - JSON 스키마(strict): 사진 단계 `{isCrop, candidates:[{name, confidence}], checklist:[{category, text}]}`, 확인 단계 `{isCrop, checklist}`.
 - 서버가 다시 검증한다: 속성·타입·열거값, 후보 이름 규칙, 체크리스트 3개 이상·항목 100자 이내, 잘리거나 거절한 답. 확신이 낮은 답의 체크리스트는 쓰지 않는다.
 - **항목 단위:** 후보는 확신이 높은 순(알 수 없는 값은 뒤)으로 세워 3개, 체크리스트는 앞의 6개를 먼저 고르고 **고른 것만** 검증한다(그 밖은 잘못돼도 무시). 고른 것 중 잘못된 항목은 그 항목만 버린다. 후보가 하나도 없거나 체크리스트가 3개 미만이 되면 답 전체를 거부한다(사유 코드는 처음 버린 항목의 것). 최상위 속성·타입이 틀리면 바로 거부한다.
+- **버린 후보 중 `HIGH`가 하나라도 있으면** 남은 `HIGH`가 하나여도 확신이 낮은 답이다(`NEEDS_CONFIRMATION`, 후보는 남은 것만). 고르지 않은(상한 밖) 후보는 보지 않는다.
 - 맞지 않으면 503 `AI_UNAVAILABLE`, 횟수를 돌려주지 않고 사용량 상태 `INVALID_RESPONSE`를 남긴다. 로그에는 사유 코드(`NOT_JSON`, `FIELDS`, `TYPE`, `ENUM`, `NO_CANDIDATE`, `CANDIDATE_NAME`, `CHECKLIST_TEXT`, `CHECKLIST_TOO_SHORT`, `TRUNCATED`, `NO_ANSWER`)만 남긴다.
 
 | 코드 | HTTP | 경우 |

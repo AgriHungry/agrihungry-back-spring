@@ -93,6 +93,16 @@ class CropAnswersTest {
         assertThat(answer.checklist()).hasSize(3);
     }
 
+    @Test
+    @DisplayName("HIGH 후보를 버렸으면 남은 HIGH가 하나여도 확신하지 않고 체크리스트를 쓰지 않는다")
+    void droppedHighCandidateIsNotConfident() {
+        CropAnswers.Answer answer = parse(photo("[" + guess("양파", "HIGH") + "," + guess("마늘!", "HIGH") + "]", LIST));
+
+        assertThat(answer.confident()).isFalse();
+        assertThat(answer.candidates()).extracting(CropAnswers.Guess::name).containsExactly("양파");
+        assertThat(answer.checklist()).isEmpty();
+    }
+
     @ParameterizedTest
     @CsvSource(
             delimiter = '|',
