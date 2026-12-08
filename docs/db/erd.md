@@ -1,15 +1,15 @@
 # 통합 ERD (SCRUM-85)
 
-BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. Figma·API v2·FE 대조 결과는 [SCRUM-85 대조 기록](../verification/SCRUM-85-erd-crosscheck.md)에 있다(2026-12-03, 기준 commit `5207747` 시점의 별도 기록이며 이 갱신에서 고치지 않았다).
+BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. Figma·API v2·FE 대조 결과는 [SCRUM-85 대조 기록](../verification/SCRUM-85-erd-crosscheck.md)에 있다(2026-12-03, 기준 commit `5207747` 시점의 별도 기록이며 이 갱신에서 고치지 않았다. 그 대조는 테이블 19개 기준이다).
 
-제출용 테이블 생성 스크립트와 초기 데이터는 [schema.sql](schema.sql)이다. 합본은 지금의 마이그레이션 전체를 담으므로, 아래 기준 commit 뒤에 추가된 `provider_revocation_outbox`까지 테이블이 22개다(이 ERD는 21개).
+제출용 테이블 생성 스크립트와 초기 데이터는 [schema.sql](schema.sql)이다.
 
 | 항목 | 값 |
 | --- | --- |
-| 기준 commit | `dev` [`a40bc77d3dbc6a581883ec0b979b38fb41d4fe0e`](https://github.com/AgriHungry/agrihungry-back-spring/tree/a40bc77d3dbc6a581883ec0b979b38fb41d4fe0e) (2026-12-06 갱신. 그 커밋의 [CI](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/47565287848/job/145815536818) 성공). 이전 판의 기준은 `5207747c1b821cfe234a1f8342fd6889304d7639`(2026-12-03, [push CI](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/47067834765) 성공)였다 |
+| 기준 commit | `dev` [`8adf443c558f03535f55ea3d2bd338124b919e80`](https://github.com/AgriHungry/agrihungry-back-spring/tree/8adf443c558f03535f55ea3d2bd338124b919e80) (2026-12-08 갱신. 갱신 시점에 그 커밋의 [push CI](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/47966472320)는 진행 중이었다(결과는 확인하지 않음)). 이전 판의 기준은 `a40bc77d3dbc6a581883ec0b979b38fb41d4fe0e`(2026-12-06, [CI](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/47565287848/job/145815536818) 성공), 그 앞은 `5207747c1b821cfe234a1f8342fd6889304d7639`(2026-12-03, [push CI](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/47067834765) 성공)였다 |
 | 원본의 우선순위 | 스키마의 원본은 [`src/main/resources/db/migration`](../../src/main/resources/db/migration)이다. 이 문서는 거기서 만든 통합 ERD이며, 어긋나면 마이그레이션이 맞다 |
-| 확인 방법 | 마이그레이션 14개를 버전 순서로 새 MySQL 8.4.13 컨테이너(포트 공개 없음, `--network none`)에 적용하고 `information_schema`를 읽었다(§9). 컬럼 상세(§5)와 인덱스·FK 표(§6.1·§6.2)는 그 결과에서 만들었다 |
-| 규모 | 애플리케이션 테이블 **21**개, 컬럼 172개, FK **27**개, PK 밖 UNIQUE 23개, 비유일 인덱스 31개, CHECK 35개, 생성 컬럼 4개. 트리거·뷰·저장 루틴 0개. 마이그레이션이 넣는 행: `price_region` 14행(5 + 2026-12-07의 9)·`price_item` 2행 |
+| 확인 방법 | 마이그레이션 16개를 버전 순서로 새 MySQL 8.4.13 컨테이너(포트 공개 없음, `--network none`)에 적용하고 `information_schema`를 읽었다(§9). 컬럼 상세(§5)와 인덱스·FK 표(§6.1·§6.2)는 그 결과에서 만들었다 |
+| 규모 | 애플리케이션 테이블 **22**개, 컬럼 187개, FK **27**개, PK 밖 UNIQUE 24개, 비유일 인덱스 35개, CHECK 44개, 생성 컬럼 4개. 트리거·뷰·저장 루틴 0개. 마이그레이션이 넣는 행: `price_region` 14행(5 + 2026-12-07의 9)·`price_item` 2행 |
 
 설계 이유와 서비스 규칙은 도메인 문서에 있다: [회원·인증](member-auth.md) · [커뮤니티](community.md) · [게시글 이미지](post-image.md) · [팔로우](follow.md) · [프로필 통계](profile.md) · [알림](notification.md) · [가격](price.md).
 
@@ -17,10 +17,10 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 
 | 구분 | 내용 |
 | --- | --- |
-| 포함 | 위 commit의 Flyway가 만드는 애플리케이션 테이블 21개와 그 제약 |
+| 포함 | 위 commit의 Flyway가 만드는 애플리케이션 테이블 22개와 그 제약 |
 | Flyway 메타 테이블 | `flyway_schema_history`는 Flyway가 자동으로 만드는 이력 테이블이라 ERD에서 뺐다. §9는 SQL을 직접 적용하므로 그 테이블이 생기지 않는다 |
 | DB 테이블 아님 | Redis 키, 객체 저장소(R2·로컬 디렉터리) 객체, 설정 기반 품목 목록(`app.community.items`), FE mock(§8) |
-| 미병합 | 2026-12-06 GitHub 조회에서 BE 저장소의 열린 PR은 0건이었다. 이 문서는 위 기준 `dev` commit의 스키마를 나타낸다 |
+| 미병합 | 2026-12-08 GitHub 조회에서 BE 저장소의 열린 PR은 0건이었다. 이 문서는 위 기준 `dev` commit의 스키마를 나타낸다 |
 | 데이터 | `V202612051000__seed_service_price_catalog`가 서비스 가격 카탈로그 `price_region` 5행(id 101~105)·`price_item` 2행(id 101·102)을 넣고, 마지막에 두 테이블의 `AUTO_INCREMENT`를 1000으로 올린다(ID 생략 INSERT가 예약 ID를 받지 않게. 규칙: [price.md](price.md) §3.3). `V202612071000__add_service_price_regions`가 `price_region` 9행(id 106~114)을 더한다(합계 14행, `AUTO_INCREMENT`는 다시 올리지 않음). 그 밖의 마이그레이션은 행을 넣지 않는다(`V202612021000`의 기존 행 백필 UPDATE만 있음). 로컬 전용 시드 디렉터리 `db/seed`에는 `.gitkeep`만 있다 |
 
 ## 2. Migration 출처
@@ -42,8 +42,9 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | 202612041600 | [create_auth_session_cleanup](../../src/main/resources/db/migration/V202612041600__create_auth_session_cleanup.sql) | `auth_session_cleanup` 생성(FK 없음, `member_id` UNIQUE). 규칙: [member-auth.md](member-auth.md) ‘탈퇴 뒤 Redis 세션 정리’ |
 | 202612051000 | [seed_service_price_catalog](../../src/main/resources/db/migration/V202612051000__seed_service_price_catalog.sql) | 스키마 변경 없음. `price_region` 5행·`price_item` 2행을 ID 명시로 삽입한 뒤 두 테이블 `AUTO_INCREMENT = 1000`(§1 ‘데이터’). FK·제약 추가 없음. 규칙: [price.md](price.md) §3.3 |
 | 202612071000 | [add_service_price_regions](../../src/main/resources/db/migration/V202612071000__add_service_price_regions.sql) | 스키마 변경 없음. `price_region` 9행(id 106~114: 수원·성남·고양·용인·천안·순천·안동·창원·제주)을 ID 명시로 삽입. `ALTER` 없음, `AUTO_INCREMENT`는 1000 그대로. 규칙: [price.md](price.md) §3.3 |
+| 202612081000 | [create_provider_revocation_outbox](../../src/main/resources/db/migration/V202612081000__create_provider_revocation_outbox.sql) | `provider_revocation_outbox` 생성(FK 없음, `(member_id, provider)` UNIQUE). 규칙: [SCRUM-27 outbox·작업자](../deployment/SCRUM-27-revocation-worker.md), [탈퇴 연결](../deployment/SCRUM-27-revocation-withdrawal.md) |
 
-202612041000·202612041500·202612041600·202612051000은 이전 판(기준 `5207747`)에서 ‘기준 commit 뒤 추가’로 따로 적었던 것이며, 이번 갱신에서 §3~§9의 표·그림·개수에 넣고 §9로 다시 확인했다.
+202612041000·202612041500·202612041600·202612051000은 이전 판(기준 `5207747`)에서 ‘기준 commit 뒤 추가’로 따로 적었던 것이며, 이번 갱신에서 §3~§9의 표·그림·개수에 넣고 §9로 다시 확인했다. 202612081000은 2026-12-08 갱신에서 넣었고, 16개 전부를 §9로 다시 확인했다.
 
 ## 3. 테이블 목록
 
@@ -52,7 +53,7 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | # | 영역 | 테이블 | 생성(변경) | BE 사용 |
 | --- | --- | --- | --- | --- |
 | 1 | 회원 | `member` | 202611301000 (202612011800) | 읽기·쓰기. 탈퇴(M-6)는 `WITHDRAWN`·`withdrawn_at`과 프로필 이미지 해제를 쓴다([member-auth.md](member-auth.md) ‘탈퇴 DB 트랜잭션’) |
-| 2 | 인증 | `social_account` | 202611301010 | 읽기·쓰기. 소셜 최초 가입이 행을 만들고(W11, HTTP 경로는 기본 꺼짐), 탈퇴가 `unlinked_at`을 채운다. M-1 `socialProviders` 읽기 |
+| 2 | 인증 | `social_account` | 202611301010 | 읽기·쓰기. 소셜 최초 가입이 행을 만들고(W11, HTTP 경로는 기본 꺼짐), 탈퇴가 `unlinked_at`을 채운다. M-1 `socialProviders` 읽기. 소셜 탈퇴 재인증(M-15~M-18, 기본 꺼짐)과 폐기 기록·작업자(기본 꺼짐)가 활성 연결을 읽는다 |
 | 3 | 회원 | `member_signup_consent` | 202612010900 (202612031000) | 가입(A-3) 쓰기 |
 | 4 | 커뮤니티 | `post` | 202612010910 | 읽기·쓰기 |
 | 5 | 커뮤니티 | `post_image` | 202612010910 (202612021000) | 읽기·쓰기 |
@@ -72,13 +73,15 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | 19 | 가격 | `price_prediction_result` | 202612011700 | 〃 |
 | 20 | 회원 | `profile_image_cleanup` | 202612041000 | 읽기·쓰기(프로필 이미지 교체·해제·탈퇴가 넣고, 삭제 작업자가 처리) |
 | 21 | 인증 | `auth_session_cleanup` | 202612041600 | 읽기·쓰기(탈퇴가 넣고, Redis 세션 정리 작업자가 처리) |
+| 22 | 인증 | `provider_revocation_outbox` | 202612081000 | 읽기·쓰기. 기본 꺼짐: `app.oauth.revocation.worker.enabled=true`일 때만 탈퇴(M-6)가 넣고, 폐기 작업자가 처리 |
 
-‘생성(변경)’은 §2의 마이그레이션 버전이다. 20·21은 이전 판 번호를 유지하려고 끝에 붙였다. 가격 테이블의 쓰기 계약은 ML 적재기 기준으로 설계되어 있다([price.md](price.md) §7). 기준 commit의 BE 적재기(`price/load`)는 설정한 입력을 기동할 때 한 번 적재하는 검증·일회성 경로이고(`prod`는 예측 적재 거부, [SCRUM-72 기록](../verification/SCRUM-72-be-batch-load.md)), 가격 조회 API는 기본 꺼짐이다.
+‘생성(변경)’은 §2의 마이그레이션 버전이다. 20~22는 이전 판 번호를 유지하려고 끝에 붙였다. 가격 테이블의 쓰기 계약은 ML 적재기 기준으로 설계되어 있다([price.md](price.md) §7). 기준 commit의 BE 적재기(`price/load`)는 설정한 입력을 기동할 때 한 번 적재하는 검증·일회성 경로이고(`prod`는 예측 적재 거부, [SCRUM-72 기록](../verification/SCRUM-72-be-batch-load.md)), 가격 조회 API는 기본 꺼짐이다.
 
 ## 4. 통합 관계도
 
 - **실선(`--`)** = DB에 있는 FK 제약. 라벨이 제약 이름이며 27개 전부다. 모든 FK는 `ON DELETE`/`ON UPDATE` 절이 없어 참조 중인 부모의 삭제·키 변경을 거부한다.
 - **점선(`..`)** = FK 없는 논리적 연관. 라벨이 `논리:`로 시작한다. DB가 참조 무결성을 보장하지 않는다(§7).
+- `provider_revocation_outbox`는 FK가 없어 선을 긋지 않고 엔터티만 두었다(이유 §6.1, 논리적 연관 §7).
 
 ```mermaid
 erDiagram
@@ -109,6 +112,7 @@ erDiagram
     post_image |o..o| post_image_cleanup : "논리: object_key"
     member |o..o{ profile_image_cleanup : "논리: member_id, profile_image_key"
     member |o..o| auth_session_cleanup : "논리: member_id"
+    provider_revocation_outbox
 
     price_region ||--o{ price_source_market : "fk_price_source_market_region"
     price_region ||--o{ price_daily_actual : "fk_price_daily_actual_region"
@@ -183,6 +187,23 @@ erDiagram
         DATETIME(6) next_attempt_at
         VARCHAR(255) last_error "NULL"
         DATETIME(6) created_at
+    }
+    provider_revocation_outbox {
+        BIGINT id PK
+        BIGINT member_id "FK 없음(논리 참조) · 탈퇴한 회원"
+        VARCHAR(20) provider "GOOGLE, NAVER"
+        VARCHAR(255) subject "utf8mb4_bin · 재가입 대조용"
+        VARCHAR(8208) token_ciphertext "NULL · 암호화한 access token, ascii_bin"
+        INT key_version "NULL · 암호문의 키 버전"
+        DATETIME(6) token_issued_at "NULL · M-16 token 수령 시각(KST)"
+        VARCHAR(20) status "PENDING, IN_FLIGHT, DONE, TERMINAL, HELD_REJOINED, NEEDS_REAUTH"
+        INT attempts "작업자가 가져간 횟수"
+        DATETIME(6) next_attempt_at "NULL · PENDING만"
+        DATETIME(6) lease_until "NULL · IN_FLIGHT 임대 만료"
+        BINARY(16) claim_token "NULL · 임대마다 새 난수"
+        VARCHAR(40) last_error "NULL · 고정 분류값"
+        DATETIME(6) created_at
+        DATETIME(6) updated_at
     }
 ```
 
@@ -400,6 +421,8 @@ erDiagram
 
 `profile_image_cleanup`·`auth_session_cleanup`의 `member_id`에는 FK가 없다. 정리 기록은 회원 행의 상태·보관·파기와 무관하게 정리가 끝날 때까지 남도록 의도한 것이다(마이그레이션 주석, §7). 시드 `V202612051000`도 FK를 추가하지 않는다.
 
+`provider_revocation_outbox.member_id`에도 FK가 없다. 마이그레이션 주석은 "`auth_session_cleanup`과 같은 이유: 회원 행의 보관·파기와 무관하게 남는다"고 적었다.
+
 ### 6.2 PK · UNIQUE · 비유일 인덱스
 
 UNIQUE는 값의 중복을 막는 제약이고, 비유일 인덱스는 조회용이라 데이터를 제한하지 않는다. 인덱스·UNIQUE가 있다고 FK가 있는 것은 아니다(`post.item_id`, `auth_session_cleanup.member_id`).
@@ -427,8 +450,9 @@ UNIQUE는 값의 중복을 막는 제약이고, 비유일 인덱스는 조회용
 | `price_prediction_result` | (id) | `uk_price_prediction_result_batch_item_region_target_interval` (batch_id, item_id, region_id, target_date, prediction_interval) | `idx_price_prediction_result_item_region_interval_batch` (item_id, region_id, prediction_interval, batch_id)<br>`idx_price_prediction_result_region_id` (region_id) |
 | `profile_image_cleanup` | (id) | `uk_profile_image_cleanup_object_key` (object_key) | `idx_profile_image_cleanup_next_attempt_at` (next_attempt_at) |
 | `auth_session_cleanup` | (id) | `uk_auth_session_cleanup_member_id` (member_id) | `idx_auth_session_cleanup_next_attempt_at` (next_attempt_at) |
+| `provider_revocation_outbox` | (id) | `uk_provider_revocation_outbox_member_provider` (member_id, provider) | `idx_provider_revocation_outbox_provider_subject_status` (provider, subject, status)<br>`idx_provider_revocation_outbox_status_lease_until` (status, lease_until)<br>`idx_provider_revocation_outbox_status_next_attempt_at` (status, next_attempt_at)<br>`idx_provider_revocation_outbox_token_issued_at` (token_issued_at) |
 
-### 6.3 CHECK (35)
+### 6.3 CHECK (44)
 
 | 테이블 | CHECK | 의미 |
 | --- | --- | --- |
@@ -467,6 +491,15 @@ UNIQUE는 값의 중복을 막는 제약이고, 비유일 인덱스는 조회용
 | `price_prediction_result` | `ck_price_prediction_result_interval_not_blank` | 간격 빈 값 금지 |
 | `profile_image_cleanup` | `ck_profile_image_cleanup_attempts` | `attempts` ≥ 0 |
 | `auth_session_cleanup` | `ck_auth_session_cleanup_attempts` | `attempts` ≥ 0 |
+| `provider_revocation_outbox` | `ck_provider_revocation_outbox_attempts` | `attempts` ≥ 0 |
+| `provider_revocation_outbox` | `ck_provider_revocation_outbox_callable` | PENDING·IN_FLIGHT는 암호문과 `token_issued_at` 필수 |
+| `provider_revocation_outbox` | `ck_provider_revocation_outbox_ciphertext` | 암호문은 PENDING·IN_FLIGHT·HELD_REJOINED에만 |
+| `provider_revocation_outbox` | `ck_provider_revocation_outbox_key_version` | 암호문과 `key_version`은 함께 있거나 함께 NULL |
+| `provider_revocation_outbox` | `ck_provider_revocation_outbox_lease` | IN_FLIGHT ↔ `lease_until`·`claim_token` 둘 다 있음 |
+| `provider_revocation_outbox` | `ck_provider_revocation_outbox_needs_reauth` | NEEDS_REAUTH는 암호문·`token_issued_at` 없음 |
+| `provider_revocation_outbox` | `ck_provider_revocation_outbox_provider` | `provider`는 GOOGLE·NAVER |
+| `provider_revocation_outbox` | `ck_provider_revocation_outbox_schedule` | PENDING ↔ `next_attempt_at` 있음 |
+| `provider_revocation_outbox` | `ck_provider_revocation_outbox_status` | `status` 여섯 값 |
 
 ### 6.4 생성 컬럼 · DEFAULT
 
@@ -477,7 +510,7 @@ UNIQUE는 값의 중복을 막는 제약이고, 비유일 인덱스는 조회용
 | `social_account.active_subject` | `unlinked_at IS NULL`일 때 `subject` (STORED) | 활성 연결에만 `(provider, subject)` 유일 |
 | `price_source_market.unknown_market_name` | `market_code_status = 'UNKNOWN'`일 때 `source_market_name` (STORED) | 코드 미확인 시장의 지역 내 유일 |
 
-DB `DEFAULT`는 `member.auth_version = 0`, `post_image.storage = 'LEGACY_PUBLIC'` 둘뿐이다. 시각 컬럼은 DEFAULT 없이 쓰는 쪽이 KST 값을 채운다(두 정리 대기열의 `attempts`·`next_attempt_at`도 DEFAULT 없음). `price_region`·`price_item`의 `AUTO_INCREMENT`는 시드 마이그레이션이 1000으로 올린다(컬럼 DEFAULT가 아닌 테이블 속성, ID를 명시한 INSERT는 막지 않음. [price.md](price.md) §3.3).
+DB `DEFAULT`는 `member.auth_version = 0`, `post_image.storage = 'LEGACY_PUBLIC'` 둘뿐이다. 시각 컬럼은 DEFAULT 없이 쓰는 쪽이 KST 값을 채운다(두 정리 대기열의 `attempts`·`next_attempt_at`, `provider_revocation_outbox`의 `status`·`attempts`·`next_attempt_at`도 DEFAULT 없음). `price_region`·`price_item`의 `AUTO_INCREMENT`는 시드 마이그레이션이 1000으로 올린다(컬럼 DEFAULT가 아닌 테이블 속성, ID를 명시한 INSERT는 막지 않음. [price.md](price.md) §3.3).
 
 ## 7. 논리적 연관 (FK 아님)
 
@@ -490,6 +523,8 @@ DB `DEFAULT`는 `member.auth_version = 0`, `post_image.storage = 'LEGACY_PUBLIC'
 | `post_image_cleanup.object_key` ↔ `post_image.object_key` | 각 테이블의 UNIQUE | 삭제 작업자가 참조 행이 없는지 다시 확인한 뒤 객체를 지운다 |
 | `profile_image_cleanup.member_id`·`object_key` ↔ `member.id`·`member.profile_image_key` | `uk_profile_image_cleanup_object_key`. FK 없음 | 교체·해제·탈퇴 트랜잭션이 이전 키를 넣는다. 삭제 작업자가 그 회원의 현재 `profile_image_key`가 아닌지 다시 확인한 뒤 객체를 지운다. 회원 행이 바뀌거나 없어도 기록은 남는다([profile.md](profile.md) §6) |
 | `auth_session_cleanup.member_id` → `member.id` (탈퇴 회원) | `uk_auth_session_cleanup_member_id`(회원당 1행). FK 없음 | 탈퇴 트랜잭션이 넣는다. 정리 작업자가 회원이 `ACTIVE`면 Redis를 건드리지 않고 행을 버린다. 회원 id는 재사용하지 않는다([member-auth.md](member-auth.md) ‘탈퇴 뒤 Redis 세션 정리’) |
+| `provider_revocation_outbox.member_id` → `member.id` (탈퇴 회원) | `uk_provider_revocation_outbox_member_provider`(회원·제공자당 1행). FK 없음 | 폐기 기록이 켜졌을 때만 탈퇴 트랜잭션이 활성 연결마다 한 행을 넣는다. 행은 탈퇴와 함께 커밋·롤백된다([SCRUM-27 탈퇴 연결](../deployment/SCRUM-27-revocation-withdrawal.md) §3) |
+| `provider_revocation_outbox (provider, subject)` ↔ `social_account (provider, active_subject)` | 두 `subject` 컬럼 모두 `utf8mb4_bin`. FK 없음 | `subject`는 재가입 대조에만 쓴다. 재가입이 확인되면 작업자가 호출하지 않고 `HELD_REJOINED`로 둔다([SCRUM-27 outbox·작업자](../deployment/SCRUM-27-revocation-worker.md)) |
 | `post_image.member_id` ↔ 첨부된 `post.member_id` | 두 FK는 각각 존재 | 본인 업로드만 새로 첨부하도록 서비스가 보장 |
 | `price_daily_actual.valid_market_count` = 그 실측의 `price_daily_actual_market` 행 수 | 복합 FK(지역 일치)만 | 적재기(ML) 책임 |
 | 실측 ↔ 예측 비교 | 둘 다 `region_id`·`item_id` FK. 서로를 참조하는 FK는 없음 | 조회 쿼리에서 결합 |
@@ -503,8 +538,9 @@ DB `DEFAULT`는 `member.auth_version = 0`, `post_image.storage = 'LEGACY_PUBLIC'
 | 저장소 | 키·식별자 | 내용·수명 |
 | --- | --- | --- |
 | Redis 세션 | `auth:session:{sid}`, `auth:session:{sid}:used`, `auth:member:{memberId}:sessions`, `auth:member:{memberId}:closed` | 세션·사용한 refresh 해시·회원별 세션 목록·탈퇴 회원의 생성 차단 표식(24시간). 최대 refresh 수명([member-auth.md](member-auth.md) §2). 탈퇴 뒤 정리할 회원은 MySQL `auth_session_cleanup`에 남고, Redis 키·세션 id·토큰 해시는 DB에 저장하지 않는다(지울 키는 처리 시점의 회원 세션 목록에서 읽음) |
-| Redis 요청 제한 | `auth:rl:login:*`, `auth:rl:password:*`, `auth:rl:availability:*`, `auth:rl:reset:*` | 고정 창 카운터·재전송 간격(1분~1시간) |
+| Redis 요청 제한 | `auth:rl:login:*`, `auth:rl:password:*`, `auth:rl:availability:*`, `auth:rl:reset:*`, `auth:rl:withdrawal-reauth:*`, `auth:rl:withdrawal-email:*` | 고정 창 카운터·재전송 간격(1분~1시간) |
 | Redis 비밀번호 재설정 | `auth:pwreset:code:*`, `auth:pwreset:proof:*` | 코드(유효 5분)·증명(10분) |
+| Redis 소셜 탈퇴 재인증(기본 꺼짐) | `auth:withdrawal-reauth:state:*`, `auth:withdrawal-reauth:pending:*`, `auth:withdrawal-reauth:proof:*` | 재인증 state(10분)·확인 기록(10분)·증명(5분). 폐기 캡처가 켜져 있으면 확인 기록·증명에 암호화한 access token과 수령 시각이 함께 있다([SCRUM-27 탈퇴 연결](../deployment/SCRUM-27-revocation-withdrawal.md) §2) |
 | 객체 저장소(R2, 로컬 개발은 디렉터리) | `profile-images/{memberId}/…`, `post-images/…` | 이미지 바이트. 메타데이터는 `member`·`post_image`, 삭제 대기는 `post_image_cleanup`(게시글 이미지)·`profile_image_cleanup`(프로필 이미지). 객체 삭제가 확인되면 대기 행을 지운다 |
 | 애플리케이션 설정 | `app.community.items[n].id/name` | 게시글 품목 태그 목록(기본 빈 목록) |
 
@@ -547,9 +583,9 @@ Q "SELECT
 docker rm -f -v $NAME
 ```
 
-기대 개수: `21 / 172 / 27 / 23 / 31 / 35 / 4`, 트리거·뷰·루틴 `0 / 0 / 0`, 시드 `14 / 2`(2026-12-07 `V202612071000`이 지역 9행을 더해 5에서 14가 됐다. 스키마 개수는 DDL이 없어 그대로다. 이 한 줄의 시드 값은 이 스크립트를 다시 돌려 얻은 것이 아니라 `ServiceCatalogMigrationTest`·`PriceServiceListIntegrationTest`의 14행 단언으로 확인했다). 나머지 개수는 2026-12-06 기준 commit의 마이그레이션 14개를 MySQL 8.4.13에 적용해 얻었다(이전 판 기준 `5207747`의 10개는 `19 / 159 / 27 / 21 / 28 / 33 / 4`).
+기대 개수: `22 / 187 / 27 / 24 / 35 / 44 / 4`, 트리거·뷰·루틴 `0 / 0 / 0`, 시드 `14 / 2`. 2026-12-08 기준 commit의 마이그레이션 16개를 MySQL 8.4.13에 적용해 얻었다(메모리를 아끼려고 `--pull=never --memory 768m`, `--performance-schema=OFF`를 더해 실행). 이전 판 기준 `a40bc77`의 14개는 `21 / 172 / 27 / 23 / 31 / 35 / 4`, 그 앞 `5207747`의 10개는 `19 / 159 / 27 / 21 / 28 / 33 / 4`였다.
 
-Flyway를 통한 적용과 제약 동작은 저장소의 스키마 테스트(`*SchemaTest`, 시드는 `ServiceCatalogMigrationTest`, Testcontainers MySQL 8.4)가 다루며 위 CI에서 실행된다. 두 정리 대기열에는 전용 `*SchemaTest`가 없고, 그 테이블을 쓰는 통합 테스트(예: `WithdrawnSessionCleanupIntegrationTest`)가 Flyway로 만든 스키마 위에서 돈다. 이 갱신(2026-12-06)에서 로컬 JDK 25와 Testcontainers MySQL·Redis로 `MemberSchemaTest`, `FollowSchemaTest`, `CommunitySchemaTest`, `PriceSchemaTest`, `ServiceCatalogMigrationTest`, `WithdrawnSessionCleanupIntegrationTest`를 실행해 67개 테스트가 실패·스킵 0으로 통과했다. 추가로 `CommonContractWebMvcTest`, `ProfileAcceptanceCrossCheckIntegrationTest`, `PriceApiIntegrationTest`를 `verify`로 실행해 44개 테스트와 Spotless 검사가 통과했다.
+Flyway를 통한 적용과 제약 동작은 저장소의 스키마 테스트(`*SchemaTest`, 시드는 `ServiceCatalogMigrationTest`, Testcontainers MySQL 8.4)가 다루며 CI에서 실행된다. 두 정리 대기열에는 전용 `*SchemaTest`가 없고, 그 테이블을 쓰는 통합 테스트(예: `WithdrawnSessionCleanupIntegrationTest`)가 Flyway로 만든 스키마 위에서 돈다. `provider_revocation_outbox`의 CHECK·유일성은 `ProviderRevocationOutboxMapperIntegrationTest`가 다룬다([SCRUM-27 outbox·작업자](../deployment/SCRUM-27-revocation-worker.md) §3). 2026-12-08 갱신에서는 이 테스트들을 실행하지 않았다. 이 갱신(2026-12-06)에서 로컬 JDK 25와 Testcontainers MySQL·Redis로 `MemberSchemaTest`, `FollowSchemaTest`, `CommunitySchemaTest`, `PriceSchemaTest`, `ServiceCatalogMigrationTest`, `WithdrawnSessionCleanupIntegrationTest`를 실행해 67개 테스트가 실패·스킵 0으로 통과했다. 추가로 `CommonContractWebMvcTest`, `ProfileAcceptanceCrossCheckIntegrationTest`, `PriceApiIntegrationTest`를 `verify`로 실행해 44개 테스트와 Spotless 검사가 통과했다.
 
 ## 10. 기존 도메인 ERD와의 차이
 
@@ -557,7 +593,7 @@ Flyway를 통한 적용과 제약 동작은 저장소의 스키마 테스트(`*S
 
 | 문서 | 차이 |
 | --- | --- |
-| [member-auth.md](member-auth.md) §1 | `member` 그림에 `profile_image_key`(202612011800)가 없다. `auth_session_cleanup`(202612041600)은 ‘탈퇴 뒤 Redis 세션 정리’에 글로만 있고 그림에 없다 |
+| [member-auth.md](member-auth.md) §1 | `member` 그림에 `profile_image_key`(202612011800)가 없다. `auth_session_cleanup`(202612041600)은 ‘탈퇴 뒤 Redis 세션 정리’에 글로만 있고 그림에 없다. `provider_revocation_outbox`(202612081000)도 ‘제공자 연결 폐기 기록’에 글로만 있다 |
 | [profile.md](profile.md) §6 | `profile_image_cleanup`(202612041000)을 글로만 설명하며 Mermaid ERD가 없다 |
 | [community.md](community.md) §1 | `post_image` 그림이 202612021000 이전 형태다(`member_id` FK·`storage`·`content_type`·`byte_size`·`expires_at` 없음, `post_id` 필수로 표시). `post_image_cleanup`이 없다 |
 | [post-image.md](post-image.md), [notification.md](notification.md) | Mermaid ERD가 없다 |
