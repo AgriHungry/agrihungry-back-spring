@@ -19,8 +19,9 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 제공자 연결 폐기 의무를 outbox에 기록한다(SCRUM-27 §10.2). <b>2단계에서는 아무도 부르지 않는다.</b> 3단계에서 {@code MemberWithdrawalService}의 탈퇴
- * 트랜잭션이 부른다. 작업자({@link ProviderRevocationWorker})의 설정·키와 무관하게 항상 있는 빈이며 키·외부 호출이 필요 없다.
+ * 제공자 연결 폐기 의무를 outbox에 기록한다(SCRUM-27 §10.2). {@code MemberWithdrawalService}의 탈퇴 트랜잭션이 폐기 기록이 켜졌을 때만
+ * ({@code app.oauth.revocation.worker.enabled=true}, {@link ProviderTokenCipher} 빈 있음) 부른다(3단계). 빈 자체는 작업자 설정·키와 무관하게 항상 있으며 키·외부
+ * 호출이 필요 없다.
  *
  * <ul>
  *   <li>{@link Propagation#MANDATORY}: 호출자 트랜잭션에 참여한다. 탈퇴가 롤백되면 기록도 사라진다. 트랜잭션 밖에서 부르면 {@code IllegalTransactionStateException}.

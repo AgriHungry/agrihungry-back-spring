@@ -94,7 +94,10 @@ abstract class OidcProviderClient implements OAuthProviderClient {
         return endpoints.issuers().contains(issuer);
     }
 
-    /** 코드를 교환하고 검증한 ID 토큰과 access token을 돌려준다. 둘 다 이 요청 안에서만 쓰고 저장하지 않는다. */
+    /**
+     * 코드를 교환하고 검증한 ID 토큰과 access token을 돌려준다. 이 클래스는 둘 다 저장하지 않는다. 탈퇴 재인증(M-16)만 access token을 결과에 실어 보내며, 호출자가 연결
+     * 일치를 확인한 뒤 암호화해 보관한다(SCRUM-27 폐기).
+     */
     Exchange exchange(String code, String redirectUri, String codeVerifier, String nonce) {
         MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
         form.add("grant_type", "authorization_code");

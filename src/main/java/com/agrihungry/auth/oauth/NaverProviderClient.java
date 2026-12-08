@@ -33,13 +33,18 @@ class NaverProviderClient extends OidcProviderClient {
      */
     @Override
     public ProviderReauthentication reauthenticate(String code, String redirectUri, String codeVerifier, String nonce) {
-        return new ProviderReauthentication(authenticate(code, redirectUri, codeVerifier, nonce), null);
+        Exchange exchange = exchange(code, redirectUri, codeVerifier, nonce);
+        // access token은 호출자가 같은 회원의 연결과 일치를 확인한 뒤에만 폐기용으로 암호화한다(SCRUM-27 §10.1).
+        return new ProviderReauthentication(profile(exchange.accessToken()), null, exchange.accessToken());
     }
 
     @Override
     public VerifiedProviderIdentity authenticate(String code, String redirectUri, String codeVerifier, String nonce) {
-        Exchange exchange = exchange(code, redirectUri, codeVerifier, nonce);
-        Map<String, Object> body = userInfo(exchange.accessToken());
+        return profile(exchange(code, redirectUri, codeVerifier, nonce).accessToken());
+    }
+
+    private VerifiedProviderIdentity profile(String accessToken) {
+        Map<String, Object> body = userInfo(accessToken);
         if (!SUCCESS_CODE.equals(body.get("resultcode")) || !(body.get("response") instanceof Map<?, ?> profile)) {
             throw new OAuthProviderException("userinfo request rejected");
         }

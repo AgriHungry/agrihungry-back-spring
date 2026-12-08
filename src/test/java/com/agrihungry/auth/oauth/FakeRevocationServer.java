@@ -24,13 +24,13 @@ import java.util.stream.Collectors;
 
 /**
  * loopback 가짜 Google·네이버 폐기 endpoint. 실제 제공자에 접속하지 않는다. 응답은 미리 넣은 순서대로, 없으면 {@link #defaultStatus}(200 빈 본문)다. 응답에 문을 달면
- * 요청을 받은 채 열릴 때까지 기다린다(임대 경합 재현용).
+ * 요청을 받은 채 열릴 때까지 기다린다(임대 경합 재현용). 탈퇴 흐름 통합 테스트(다른 패키지)도 쓰므로 생성·클라이언트·요청 목록은 공개한다.
  */
-final class FakeRevocationServer implements AutoCloseable {
+public final class FakeRevocationServer implements AutoCloseable {
 
-    record Request(String path, Map<String, String> form) {
+    public record Request(String path, Map<String, String> form) {
 
-        String token() {
+        public String token() {
             return form.get("token");
         }
     }
@@ -54,7 +54,7 @@ final class FakeRevocationServer implements AutoCloseable {
     volatile int defaultStatus = 200;
     volatile long delayMillis;
 
-    FakeRevocationServer() throws IOException {
+    public FakeRevocationServer() throws IOException {
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.setExecutor(executor);
         server.createContext("/revoke", this::handle);
@@ -63,7 +63,7 @@ final class FakeRevocationServer implements AutoCloseable {
     }
 
     /** 이 서버를 가리키는 실제 폐기 클라이언트. 네이버 자격 증명은 가짜 값이다. */
-    ProviderRevocationClient client(OAuthProperties.Client naver) {
+    public ProviderRevocationClient client(OAuthProperties.Client naver) {
         String base = "http://" + server.getAddress().getHostString() + ":"
                 + server.getAddress().getPort();
         ProviderRevocationClient.Endpoints endpoints = new ProviderRevocationClient.Endpoints(
@@ -79,7 +79,7 @@ final class FakeRevocationServer implements AutoCloseable {
         replies.addAll(Arrays.asList(next));
     }
 
-    List<Request> requests() {
+    public List<Request> requests() {
         return List.copyOf(requests);
     }
 

@@ -45,11 +45,11 @@ M-6  reauthToken 1회 소비(member/sid/auth_version 일치) → 기존 탈퇴 �
 | 키 | 필드 | 수명 [잠정] |
 | --- | --- | --- |
 | `auth:withdrawal-reauth:state:<state SHA-256>` | provider, browser, member, sid, authVersion, nonce, verifier, requestedAt, expiresAt | 10분, M-16이 소비 |
-| `auth:withdrawal-reauth:pending:<쿠키 SHA-256>` | member, sid, authVersion, provider, subject, email, expiresAt (+ codeId, codeMac, codeExpiresAt, failCount, resendAt) | 10분, M-17이 소비 |
-| `auth:withdrawal-reauth:proof:<reauthToken SHA-256>` | member, sid, authVersion, provider, subject, expiresAt | 5분, M-6이 소비 |
+| `auth:withdrawal-reauth:pending:<쿠키 SHA-256>` | member, sid, authVersion, provider, subject, email, expiresAt (+ codeId, codeMac, codeExpiresAt, failCount, resendAt) (+ 폐기 캡처 켜짐: tokenCipher, tokenReceivedAt) | 10분, M-17이 소비 |
+| `auth:withdrawal-reauth:proof:<reauthToken SHA-256>` | member, sid, authVersion, provider, subject, expiresAt (+ 폐기 캡처 켜짐: tokenCipher, tokenReceivedAt) | 5분, M-6이 소비 |
 | `auth:rl:withdrawal-reauth:member:*`, `auth:rl:withdrawal-email:{member,ip}:*` | 고정 창 카운터 | 창 길이 |
 
-원문 state·쿠키·증명·코드는 저장하지 않는다(키는 해시, 코드는 확인 기록·회원·이메일에 묶인 HMAC). 저장하는 sid는 기존 세션 키 이름과 같은 값이고 서명된 access token 없이는 쓸 수 없다. 제공자 access·refresh token은 저장하지 않는다. 만료는 주입한 `Clock`으로 판정하고 Redis TTL은 정리 상한이다. 성공 경로는 소비 시 키를 지우고, 버려진 기록은 TTL로 사라진다(별도 정리 작업 없음).
+원문 state·쿠키·증명·코드는 저장하지 않는다(키는 해시, 코드는 확인 기록·회원·이메일에 묶인 HMAC). 저장하는 sid는 기존 세션 키 이름과 같은 값이고 서명된 access token 없이는 쓸 수 없다. 제공자 원문 access·refresh token은 저장하지 않는다. 폐기 캡처(`app.oauth.revocation.worker.enabled=true`, 기본 꺼짐)가 켜져 있을 때만 같은 회원·제공자 AAD로 암호화한 access token 봉투와 수령 시각(epoch ms)을 더한다(`SCRUM-27-revocation-withdrawal.md`). 필드가 없는 기록도 그대로 받는다. 만료는 주입한 `Clock`으로 판정하고 Redis TTL은 정리 상한이다. 성공 경로는 소비 시 키를 지우고, 버려진 기록은 TTL로 사라진다(별도 정리 작업 없음).
 
 ## 3. 승인된 판단 규칙(W10)의 구현
 
@@ -82,7 +82,7 @@ M-6  reauthToken 1회 소비(member/sid/auth_version 일치) → 기존 탈퇴 �
 
 | 항목 | 상태 |
 | --- | --- |
-| **제공자 연결 폐기(token revocation)와 재시도 기록** | **설계안 작성, 미구현.** [§10 구현 계획](#10-제공자-연결-폐기-구현-계획-설계-제품-코드-없음)(M-16 같은 계정 access token만 암호화 보관 → 탈퇴 트랜잭션 안 outbox → 커밋 뒤 작업자 폐기). 즉시 재가입(D01)은 기준 계약으로 유지하고 §10.5 대안 B는 별도 후속 변경이다. 지금은 **제공자 쪽 연결 해제가 일어나지 않는다**(`social_account.unlinked_at`은 DB 해제일 뿐). 운영 스위치는 §10.7 3·4단계 구현 뒤에만 연다 |
+| **제공자 연결 폐기(token revocation)와 재시도 기록** | **§10.7 1~3단계 로컬 구현(기본 꺼짐), 4단계(운영 스위치) 미구현.** 1단계 `SCRUM-27-revocation-adapter.md`, 2단계 `SCRUM-27-revocation-worker.md`, 3단계 `SCRUM-27-revocation-withdrawal.md`. 설계는 §10(M-16 같은 계정 access token만 암호화 보관 → 탈퇴 트랜잭션 안 outbox → 커밋 뒤 작업자 폐기). 즉시 재가입(D01)은 기준 계약으로 유지하고 §10.5 대안 B는 별도 후속 변경이다. **기본 설정(`app.oauth.revocation.worker.enabled=false`)에서는 제공자를 부르지 않는다**(`social_account.unlinked_at`은 DB 해제일 뿐). 켜면 M-6 커밋 **뒤** 작업자가 `PENDING` 행만 폐기 요청한다(트랜잭션 안 호출 없음, `NEEDS_REAUTH`는 호출 없음). 소셜 재인증의 prod 활성화는 기존 가드로 차단되어 있다. 폐기 작업자·outbox 기록은 그와 별개인 opt-in이다. 운영 스위치는 §10.7 4단계 뒤에만 연다 |
 | 실제 제공자 동작 | Google의 `max_age=0`·`auth_time` 반환과 네이버 `auth_type=reauthenticate`를 실제 계정으로 확인하지 않았다(외부 접속 금지). 두 제공자 콘솔에 reauth redirect URI 등록도 하지 않았다 |
 | `email_verified_at` 설정 시점 | 소셜 A-14 성공 시 설정만 권장 로컬 구현으로 반영(SCRUM-25). 제공자 주장 취급·그 밖의 흐름·기존 행의 확인 기록은 미결(§3.8-13)이며, 값이 없는 Google 회원의 메일 대체 확인은 동작하지 않는다(§4). 실제 제공자·SMTP 발송은 확인하지 않았다 |
 | 잠정 값 | state·확인 기록 10분, 증명 5분, 코드 6자리·5분·5회·60초, M-15 회원 10회/15분, M-18 회원 5회/시간·IP 20회/시간. 팀 확인 전 |
@@ -90,7 +90,7 @@ M-6  reauthToken 1회 소비(member/sid/auth_version 일치) → 기존 탈퇴 �
 | SSE 연결 즉시 종료 | 기존 M-6과 같이 없음 |
 | 복구 지원 절차 | §4. 담당·본인 확인 기준 미정 |
 
-운영에서 켜려면 위 첫 행을 §10대로 구현(§10.7 3·4단계까지)하고 `WithdrawalReauthSettings`의 프로필 제한을 그 결정과 함께 바꾼다.
+운영에서 켜려면 위 첫 행의 남은 §10.7 4단계를 구현하고 `WithdrawalReauthSettings`의 프로필 제한을 그 결정과 함께 바꾼다.
 
 ## 7. 설정
 
@@ -144,9 +144,11 @@ PR #85 머지 뒤 추가한 회귀 테스트다. 제품 코드·`WithdrawalReaut
 - **공동 브라우저 확인 필요(미결):** 경로를 FE에 노출할 때 BE·FE가 함께, 탈퇴한 세션과 같은 회원의 다른 탭·기기에서 N-5 종료 뒤 FE가 재연결·A-5 refresh를 반복하지 않는지, 재연결이 멈추는지, 어느 화면으로 이동하는지를 브라우저에서 확인한다.
 - 운영에서 켜기 전 남은 것(§6 그대로): 배포 환경의 **제공자 연결 폐기(revocation)와 재시도 기록**, `email_verified_at`으로 **검증된 주소 저장** 시점, 제공자 콘솔의 reauth redirect URI 등록과 **실제 FE 콜백 경로**(`app.oauth.withdrawal-reauth.fe-callback-url`) 확정. 모두 미결이다.
 
-## 10. 제공자 연결 폐기 구현 계획 (설계, 제품 코드 없음)
+## 10. 제공자 연결 폐기 구현 계획 (2026-12-07 설계 원문, 현재 상태는 아래 먼저)
 
-§6 첫 행의 설계다. **이 단계에서는 제품 코드·테스트·스키마를 바꾸지 않았고 실제 제공자를 호출하지 않았다.** 권장안 채택은 사용자 승인(Notion 15 기록)을 따른다. 즉시 재가입(D01)은 기준 계약으로 유지한다(§10.5). 새 인프라(KMS·메시지 큐·분산 잠금)는 넣지 않고, 기존 MySQL·Redis·`@Scheduled` 작업자 패턴(`WithdrawnSessionCleanup`)만 쓴다.
+> **현재 상태(2026-12-08, 이 절의 과거 서술보다 우선):** §10.7 1~3단계가 로컬 구현됐다 — 1단계 어댑터·암호화 `SCRUM-27-revocation-adapter.md`, 2단계 outbox 테이블·작업자 `SCRUM-27-revocation-worker.md`, 3단계 M-16 캡처·M-6 outbox 기록 `SCRUM-27-revocation-withdrawal.md`. 모두 `app.oauth.revocation.worker.enabled`로 켜며 **기본 꺼짐**(꺼지면 token 보관·outbox 행·제공자 호출 없음). 켜면 §10.1 표대로 `PENDING`/`NEEDS_REAUTH` 행을 탈퇴 트랜잭션에서 만들고 커밋 뒤 작업자가 폐기한다. 4단계(운영 스위치)는 미구현이다. 소셜 재인증의 prod 활성화는 기존 가드로 차단되어 있고, 폐기 작업자·outbox 기록은 그와 별개인 opt-in이다. 실제 구현과 계획의 차이는 각 단계 문서가 기준이다. 아래 "제품 코드를 바꾸지 않았다"·"아직 아무 행도 만들지 않는다" 같은 문장은 **설계 작성 당시(2026-12-07)** 의 상태다.
+
+§6 첫 행의 설계다. **(설계 작성 당시) 이 단계에서는 제품 코드·테스트·스키마를 바꾸지 않았고 실제 제공자를 호출하지 않았다.** 이후 1~3단계 구현은 위 현재 상태를 본다. 권장안 채택은 사용자 승인(Notion 15 기록)을 따른다. 즉시 재가입(D01)은 기준 계약으로 유지한다(§10.5). 새 인프라(KMS·메시지 큐·분산 잠금)는 넣지 않고, 기존 MySQL·Redis·`@Scheduled` 작업자 패턴(`WithdrawnSessionCleanup`)만 쓴다.
 
 ### 10.1 범위: 무엇을 폐기하고 무엇을 못 하는가
 
@@ -157,7 +159,7 @@ PR #85 머지 뒤 추가한 회귀 테스트다. 제품 코드·`WithdrawalReaut
 | **연결이 여럿인 회원**(Google·네이버 둘 다) | **재인증한 제공자 하나만 대상.** 나머지 연결은 DB 해제만 된다(후속) |
 | **token이 없는 경우**(위 두 행, 기능을 흐름 중간에 켜 증명에 암호문이 없는 경우) | 폐기 의무를 조용히 잃지 않는다. 탈퇴 트랜잭션이 **token이 없는 활성 연결마다** outbox 행을 `NEEDS_REAUTH`(진단용 종결 상태, 암호문 없음)로 함께 넣는다. 제공자 호출은 할 수 없다(token을 다시 얻기 전까지 원격 실행 불가). 운영자가 미대상 건수와 대상을 DB에서 셀 수 있게 하는 기록이며, 다시 얻는 경로는 후속이다. 탈퇴는 그대로 진행한다 |
 
-"모든 소셜 탈퇴에서 제공자 연결을 끊는다"고 주장하지 않는다. 위 미대상 행은 FE·운영 문서에 그대로 적는다. **현재 코드는 이 설계의 영향을 받지 않는다**(아직 아무 행도 만들지 않는다).
+"모든 소셜 탈퇴에서 제공자 연결을 끊는다"고 주장하지 않는다. 위 미대상 행은 FE·운영 문서에 그대로 적는다. (설계 작성 당시에는 코드가 이 설계의 영향을 받지 않았고 아무 행도 만들지 않았다. **현재:** 3단계부터 폐기 기록을 켜면 위 표대로 행을 만들고, 기본 꺼짐이면 만들지 않는다 — `SCRUM-27-revocation-withdrawal.md`.)
 
 ### 10.2 token 보관 (암호화와 수명)
 

@@ -76,6 +76,11 @@ class ProviderRevocationWorkerConfigTest {
                     assertThat(context).hasNotFailed();
                     assertThat(context).hasSingleBean(ProviderRevocationWorker.class);
                     assertThat(context).hasSingleBean(ProviderRevocationWorkerScheduler.class);
+                    // 3단계 캡처와 작업자가 같은 검증된 암호화 빈 하나를 쓴다(키 설정 중복 없음).
+                    assertThat(context).hasSingleBean(ProviderTokenCipher.class);
+                    ProviderTokenCipher cipher = context.getBean(ProviderTokenCipher.class);
+                    assertThat(cipher.activeKeyVersion()).isEqualTo(2);
+                    assertThat(cipher.toString()).doesNotContain(KEY_1, KEY_2);
                     ProviderRevocationProperties properties = context.getBean(ProviderRevocationProperties.class);
                     assertThat(properties.worker().maxBatch()).isEqualTo(5);
                     assertThat(properties.toString()).doesNotContain(KEY_1, KEY_2);
@@ -134,6 +139,8 @@ class ProviderRevocationWorkerConfigTest {
         assertThat(context).doesNotHaveBean(ProviderRevocationWorker.class);
         assertThat(context).doesNotHaveBean(ProviderRevocationWorkerScheduler.class);
         assertThat(context).doesNotHaveBean(ProviderRevocationProperties.class);
+        // 꺼짐이면 암호화 빈이 없어 token 캡처·outbox 기록도 꺼진다.
+        assertThat(context).doesNotHaveBean(ProviderTokenCipher.class);
     }
 
     private static String stackMessages(Throwable failure) {

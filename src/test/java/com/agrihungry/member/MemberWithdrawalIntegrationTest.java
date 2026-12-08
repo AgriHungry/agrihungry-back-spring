@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mockingDetails;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -142,6 +143,7 @@ class MemberWithdrawalIntegrationTest {
     void clean() {
         reset(follows, profiles, passwords);
         for (String table : List.of(
+                "provider_revocation_outbox",
                 "notification",
                 "comment_mention",
                 "comment",
@@ -211,6 +213,10 @@ class MemberWithdrawalIntegrationTest {
                 .isOne();
         assertThat(count("SELECT COUNT(*) FROM social_account WHERE member_id = ? AND unlinked_at IS NULL", bob))
                 .isOne();
+        // SCRUM-27 3단계 기본 꺼짐(app.oauth.revocation.worker.enabled=false): 소셜 연결이 있어도 폐기 기록을 만들지 않고 연결 목록도 읽지 않는다.
+        assertThat(count("SELECT COUNT(*) FROM provider_revocation_outbox WHERE member_id = ?", alice))
+                .isZero();
+        verify(passwords, never()).findActiveSocialLinks(anyLong());
 
         // 기존 인증·조회·팔로우 경로가 탈퇴 상태를 따른다.
         send(get("/api/v1/members/me"), aliceToken).andExpect(status().isUnauthorized());

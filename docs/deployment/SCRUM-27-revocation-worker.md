@@ -2,7 +2,7 @@
 
 `SCRUM-27-social-withdrawal.md` §10.7의 2단계다. 설계·상태 분류는 그 문서 §10.2·§10.3을 따르고 여기서는 구현과 차이만 적는다. 1단계 부품은 `SCRUM-27-revocation-adapter.md`.
 
-**아직 아무도 outbox에 행을 넣지 않는다.** `MemberWithdrawalService`·재인증 증명·M-6·`WithdrawalReauthSettings`(운영 가드)는 바꾸지 않았다. 작업자는 기본 꺼짐이다. 실제 Google·네이버 호출, 제공자 콘솔 변경은 하지 않았다.
+2단계 시점에는 아무도 outbox에 행을 넣지 않았다. **3단계(`SCRUM-27-revocation-withdrawal.md`)부터 같은 스위치를 켜면 M-6 탈퇴 트랜잭션이 행을 넣는다.** `WithdrawalReauthSettings`(운영 가드)는 바꾸지 않았다. 작업자는 기본 꺼짐이다. 실제 Google·네이버 호출, 제공자 콘솔 변경은 하지 않았다.
 
 ## 1. 구성
 
@@ -59,6 +59,6 @@
 
 ## 4. 남은 일
 
-- **3단계:** M-16 token 캡처·암호화 → Redis pending/proof → `MemberWithdrawalService.withdrawOnce`에서 `recordPending`/`recordNeedsReauth` 호출, `SUBJECT_MISMATCH` 처리 결정, §10.6 롤백·커밋·재가입 경합 수용 테스트.
+- **3단계:** 구현됨 → `SCRUM-27-revocation-withdrawal.md`(암호화 빈은 이 설정이 만드는 `ProviderTokenCipher` 하나를 캡처와 작업자가 같이 쓴다).
 - **4단계:** 운영 스위치(`WithdrawalReauthSettings`), env 목록·`.env.example`, 운영 문서.
 - 미검증: 다중 인스턴스 실제 배포, 실제 제공자 응답, 스케줄러 스레드를 다른 정리 작업과 공유할 때의 지연(한 실행 최대 `max-batch` × 약 8초).
