@@ -175,14 +175,16 @@ app:
       cleanup-enabled: true
       cleanup-interval: PT1H
     # 용도별 설정. tools는 등록된 AiTool 이름만(없는 이름이면 기동 실패), prompt는 ai/prompts/<name>.v<version>.md.
-    # 도구와 프롬프트는 기능 작업(SCRUM-107)이 더한다. daily-limit은 회원당 하루(Asia/Seoul) 질문 수.
+    # 시세 질문(AI-1)의 계약은 docs/ai/chat-api.md. daily-limit은 회원당 하루(Asia/Seoul) 질문 수.
     profiles:
       price-chat:
         enabled: ${AI_PRICE_CHAT_ENABLED:false}
         model: ${AI_CHAT_MODEL:gpt-4o-mini}
         max-output-tokens: 800
         daily-limit: 30
-        tools: []
+        # 가격 도구(com.agrihungry.chat.tool). 가격 조회 API가 꺼져 있어도 등록되며 실행하면 오류 결과를 돌려준다.
+        tools: [get_latest_price, get_price_change, compare_regions]
+        prompt: { name: price-chat, version: 1 }
       crop-coaching:
         enabled: ${AI_CROP_COACHING_ENABLED:false}
         model: ${AI_VISION_MODEL:gpt-4o-mini}

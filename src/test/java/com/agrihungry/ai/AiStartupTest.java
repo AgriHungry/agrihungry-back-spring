@@ -96,6 +96,10 @@ class AiStartupTest {
     void repositoryDefaults() {
         new ApplicationContextRunner()
                 .withUserConfiguration(AiConfig.class)
+                // 설정의 가격 도구 이름만 채운다. 실제 도구 Bean의 등록은 챗봇 통합 테스트가 본다.
+                .withBean("latest", AiTool.class, () -> new RecordingTool("get_latest_price"))
+                .withBean("change", AiTool.class, () -> new RecordingTool("get_price_change"))
+                .withBean("compare", AiTool.class, () -> new RecordingTool("compare_regions"))
                 .withInitializer(started -> {
                     try {
                         // 개발자 셸의 AI_* 값과 무관하게 파일의 기본값만 본다.
@@ -120,6 +124,11 @@ class AiStartupTest {
                     });
                     assertThat(properties.profile("price-chat").dailyLimit()).isEqualTo(30);
                     assertThat(properties.profile("crop-coaching").dailyLimit()).isEqualTo(10);
+                    assertThat(properties.profile("price-chat").tools())
+                            .containsExactly("get_latest_price", "get_price_change", "compare_regions");
+                    assertThat(started.getBean(AiPromptLoader.class).forProfile("price-chat"))
+                            .hasValueSatisfying(
+                                    prompt -> assertThat(prompt.id()).isEqualTo("price-chat.v1"));
                 });
     }
 }
