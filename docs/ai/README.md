@@ -1,8 +1,9 @@
 # 생성형 AI 공통 모듈 (SCRUM-106)
 
 BE의 기능들이 SSAFY GMS(OpenAI Chat Completions 중계)를 함께 쓰는 모듈이다. 패키지는 `com.agrihungry.ai`.
-**HTTP API는 없고 기본은 꺼짐이다.** 챗봇 API(AI-1~3)·프롬프트·가격 도구는 SCRUM-107이 더한다. 실제 GMS 확인 결과는
-[SCRUM-106 확인 기록](../verification/SCRUM-106-gms-live-check.md).
+**기본은 꺼짐이다.** 모듈 자체의 HTTP API는 없다. 이를 쓰는 시세 질문(AI-1)·남은 횟수(AI-3) API와 가격 도구는 [챗봇 API](chat-api.md)(SCRUM-107)에 있고,
+사진 코칭(AI-2)은 아직 없다. 실제 GMS 확인 결과는 [SCRUM-106 확인 기록](../verification/SCRUM-106-gms-live-check.md)과
+[도구 결과 왕복 확인](../verification/SCRUM-107-gms-tool-result-check.md).
 
 ## 1. 구조
 
@@ -102,7 +103,7 @@ result.toolExecutions();  // 실행한 도구와 결과: 화면의 근거 표시
 | `app.ai.profiles.<용도>.model` | `AI_CHAT_MODEL`, `AI_VISION_MODEL` | `gpt-4o-mini` | 빈 값이면 기동 실패 |
 | `app.ai.profiles.<용도>.max-output-tokens` | — | 800(`crop-coaching` 1000) | 요청의 `max_completion_tokens` |
 | `app.ai.profiles.<용도>.daily-limit` | — | `price-chat` 30, `crop-coaching` 10 | 1 이상 |
-| `app.ai.profiles.<용도>.tools` / `prompt` | — | 비어 있음 | SCRUM-107이 더한다 |
+| `app.ai.profiles.<용도>.tools` / `prompt` | — | `price-chat`: 가격 도구 3개 / `price-chat.v1`, `crop-coaching`: 비어 있음 | [챗봇 API](chat-api.md) |
 
 호출하려면 전체 스위치, 용도 스위치, 키가 모두 있어야 한다.
 
@@ -164,3 +165,5 @@ result.toolExecutions();  // 실행한 도구와 결과: 화면의 근거 표시
 AI_LIVE_SMOKE=true AI_API_KEY="$(sed -n 's/^AI_API_KEY=//p' ~/.agrihungry/gms.env | tr -d '\r')" \
   ./mvnw test -Dtest=GmsLiveSmokeTest
 ```
+
+- 도구 결과를 돌려보내는 두 번째 호출은 `GmsLiveToolResultTest`(2번 호출)로 따로 확인한다. 위 명령의 클래스 이름만 바꾼다.
