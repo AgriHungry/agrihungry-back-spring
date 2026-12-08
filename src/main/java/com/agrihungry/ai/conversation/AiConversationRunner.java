@@ -52,6 +52,9 @@ import tools.jackson.databind.json.JsonMapper;
  *   <li>도구 결과를 돌려주는 횟수가 {@code app.ai.max-tool-rounds}를 넘으면 중단하고 {@code AI_UNAVAILABLE}(기록 상태 {@code TOOL_LIMIT}).
  *   <li>도구 하나의 실패는 요청을 끝내지 않고 모델에게 오류 결과로 돌려준다. 모델이 "지금은 알 수 없다"고 답하거나 인자를 고쳐 다시 부를 수 있고, 반복은 위 상한이 막는다.
  *       예외 메시지는 보내지 않는다(4xx {@link BusinessException}의 사용자용 코드·문구만).
+ *   <li>{@link AiConversationRequest#countsAgainstQuota()}가 {@code false}면 한도를 쓰지도 돌려주지도 않는다. 그 밖은 같다.
+ *   <li>{@link AiConversationRequest#answerValidator()}가 답을 거부하면 {@code AI_UNAVAILABLE}(횟수 반환 없음, 기록 상태 {@code INVALID_RESPONSE}, 답 원문은 기록하지 않음)이다. 로그에는
+ *       거부 사유 코드만 남긴다.
  *   <li><b>DB 트랜잭션 안에서 부르지 않는다.</b> 외부 호출 동안 커넥션을 쥐게 된다.
  * </ul>
  */
@@ -127,7 +130,9 @@ public class AiConversationRunner {
         boolean quotaExceeded = false;
         Set<String> usedTools = new LinkedHashSet<>();
         try {
-            quota.consume(request.profile(), request.memberId(), context.requestedAt());
+            if (request.countsAgainstQuota()) {
+                quota.consume(request.profile(), request.memberId(), context.requestedAt());
+            }
             accepted = true;
 
             List<AiMessage> messages = new ArrayList<>();
@@ -146,10 +151,24 @@ public class AiConversationRunner {
                 usage = usage.plus(response.usage());
                 model = response.model();
                 if (response.toolCalls().isEmpty()) {
+                    AiConversationResult result = new AiConversationResult(
+                            response.text(),
+                            response.finishReason(),
+                            List.copyOf(executions),
+                            usage,
+                            model,
+                            promptVersion);
+                    Optional<String> rejection = request.answerValidator() == null
+                            ? Optional.empty()
+                            : request.answerValidator().rejection(result);
+                    if (rejection.isPresent()) {
+                        log.warn("ai answer rejected. profile={} reason={}", request.profile(), rejection.get());
+                        status = AiUsageStatus.INVALID_RESPONSE;
+                        throw new BusinessException(ErrorCode.AI_UNAVAILABLE);
+                    }
                     status = AiUsageStatus.SUCCESS;
                     answer = response.text();
-                    return new AiConversationResult(
-                            answer, response.finishReason(), List.copyOf(executions), usage, model, promptVersion);
+                    return result;
                 }
                 if (round >= properties.maxToolRounds()) {
                     log.warn("ai tool round limit exceeded. profile={} rounds={}", request.profile(), round);
@@ -167,9 +186,9 @@ public class AiConversationRunner {
             if (e.getErrorCode() == ErrorCode.AI_QUOTA_EXCEEDED) {
                 // 거절한 요청은 기록하지 않는다. 한도를 넘긴 회원이 반복해 불러도 행이 늘지 않는다.
                 quotaExceeded = true;
-            } else if (status != AiUsageStatus.TOOL_LIMIT) {
+            } else if (status != AiUsageStatus.TOOL_LIMIT && status != AiUsageStatus.INVALID_RESPONSE) {
                 status = AiUsageStatus.of(e.getErrorCode());
-                if (accepted && e instanceof AiTransientException) {
+                if (accepted && request.countsAgainstQuota() && e instanceof AiTransientException) {
                     quota.refund(request.profile(), request.memberId(), context.requestedAt());
                 }
             }

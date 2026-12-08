@@ -25,6 +25,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.TimeoutException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
@@ -212,7 +213,10 @@ public class OpenAiCompatibleAiClient implements AiClient {
                     }
                     ObjectNode image = content.addObject();
                     image.put("type", "image_url");
-                    image.putObject("image_url").put("url", dataUrl(user.image()));
+                    ObjectNode url = image.putObject("image_url").put("url", dataUrl(user.image()));
+                    if (user.image().detail() != null) {
+                        url.put("detail", user.image().detail().name().toLowerCase(Locale.ROOT));
+                    }
                 }
             }
             case AiMessage.Assistant assistant -> {

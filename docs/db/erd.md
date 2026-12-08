@@ -45,6 +45,7 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | 202612071000 | [add_service_price_regions](../../src/main/resources/db/migration/V202612071000__add_service_price_regions.sql) | 스키마 변경 없음. `price_region` 9행(id 106~114: 수원·성남·고양·용인·천안·순천·안동·창원·제주)을 ID 명시로 삽입. `ALTER` 없음, `AUTO_INCREMENT`는 1000 그대로. 규칙: [price.md](price.md) §3.3 |
 | 202612081000 | [create_provider_revocation_outbox](../../src/main/resources/db/migration/V202612081000__create_provider_revocation_outbox.sql) | `provider_revocation_outbox` 생성(FK 없음, `(member_id, provider)` UNIQUE). 규칙: [SCRUM-27 outbox·작업자](../deployment/SCRUM-27-revocation-worker.md), [탈퇴 연결](../deployment/SCRUM-27-revocation-withdrawal.md) |
 | 202612081500 | [create_ai_usage_log](../../src/main/resources/db/migration/V202612081500__create_ai_usage_log.sql) | `ai_usage_log` 생성(`member` FK, 생성 컬럼 `content_created_at`). 규칙: [생성형 AI](../ai/README.md) §7 |
+| 202612081800 | [add_ai_usage_log_invalid_response_status](../../src/main/resources/db/migration/V202612081800__add_ai_usage_log_invalid_response_status.sql) | `ck_ai_usage_log_status`만 바꿔 `INVALID_RESPONSE`를 더함(테이블·컬럼·개수 변화 없음, 열 COMMENT는 처음 다섯 값 그대로). SCRUM-107, Testcontainers MySQL 8.4에서 적용·값 확인(§9의 `information_schema` 대조는 다시 하지 않음). 규칙: [생성형 AI](../ai/README.md) §7 |
 
 202612041000·202612041500·202612041600·202612051000은 이전 판(기준 `5207747`)에서 ‘기준 commit 뒤 추가’로 따로 적었던 것이며, 이번 갱신에서 §3~§9의 표·그림·개수에 넣고 §9로 다시 확인했다. 202612081000은 2026-12-08 갱신에서 넣었고, 16개 전부를 §9로 다시 확인했다.
 
@@ -76,7 +77,7 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | 20 | 회원 | `profile_image_cleanup` | 202612041000 | 읽기·쓰기(프로필 이미지 교체·해제·탈퇴가 넣고, 삭제 작업자가 처리) |
 | 21 | 인증 | `auth_session_cleanup` | 202612041600 | 읽기·쓰기(탈퇴가 넣고, Redis 세션 정리 작업자가 처리) |
 | 22 | 인증 | `provider_revocation_outbox` | 202612081000 | 읽기·쓰기. 기본 꺼짐: `app.oauth.revocation.worker.enabled=true`일 때만 탈퇴(M-6)가 넣고, 폐기 작업자가 처리 |
-| 23 | AI | `ai_usage_log` | 202612081500 | 쓰기(AI 질문마다 한 행), 원문 정리 작업자가 30일 지난 `question`·`answer`를 비움. 호출하는 API는 아직 없다(SCRUM-107) |
+| 23 | AI | `ai_usage_log` | 202612081500 | 쓰기(AI 질문마다 한 행), 원문 정리 작업자가 30일 지난 `question`·`answer`를 비움. 호출하는 API는 AI-1·AI-2(SCRUM-107, 기본 꺼짐) |
 
 ‘생성(변경)’은 §2의 마이그레이션 버전이다. 20~22는 이전 판 번호를 유지하려고 끝에 붙였다. 가격 테이블의 쓰기 계약은 ML 적재기 기준으로 설계되어 있다([price.md](price.md) §7). 기준 commit의 BE 적재기(`price/load`)는 설정한 입력을 기동할 때 한 번 적재하는 검증·일회성 경로이고(`prod`는 예측 적재 거부, [SCRUM-72 기록](../verification/SCRUM-72-be-batch-load.md)), 가격 조회 API는 기본 꺼짐이다.
 
@@ -529,7 +530,7 @@ UNIQUE는 값의 중복을 막는 제약이고, 비유일 인덱스는 조회용
 | `provider_revocation_outbox` | `ck_provider_revocation_outbox_schedule` | PENDING ↔ `next_attempt_at` 있음 |
 | `provider_revocation_outbox` | `ck_provider_revocation_outbox_status` | `status` 여섯 값 |
 | `ai_usage_log` | `ck_ai_usage_log_amounts` | 토큰 수·`duration_ms` ≥ 0 |
-| `ai_usage_log` | `ck_ai_usage_log_status` | `status` 다섯 값 |
+| `ai_usage_log` | `ck_ai_usage_log_status` | `status` 여섯 값(`SUCCESS`·`TIMEOUT`·`UNAVAILABLE`·`TOOL_LIMIT`·`INVALID_RESPONSE`·`ERROR`) |
 
 ### 6.4 생성 컬럼 · DEFAULT
 
