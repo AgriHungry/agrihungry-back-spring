@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agrihungry.ai.mapper.AiUsageLogMapper">
+
+    <insert id="insert">
+        INSERT INTO ai_usage_log (member_id, profile, model, prompt_version, input_tokens, output_tokens, tools,
+                                  status, duration_ms, question, answer, created_at)
+        VALUES (#{log.memberId}, #{log.profile}, #{log.model}, #{log.promptVersion,jdbcType=VARCHAR},
+                #{log.inputTokens}, #{log.outputTokens}, #{log.tools,jdbcType=VARCHAR}, #{log.status},
+                #{log.durationMs}, #{log.question,jdbcType=VARCHAR}, #{log.answer,jdbcType=VARCHAR},
+                #{log.createdAt})
+    </insert>
+
+    <!-- content_created_at은 원문이 남은 행에만 값이 있는 생성 컬럼이라 이미 비운 행을 다시 읽지 않는다. -->
+    <update id="clearContent">
+        UPDATE ai_usage_log
+        SET question = NULL,
+            answer = NULL
+        WHERE content_created_at &lt; #{cutoff}
+        ORDER BY content_created_at
+        LIMIT #{limit}
+    </update>
+</mapper>

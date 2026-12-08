@@ -17,3 +17,7 @@ spring:
 logging:
   level:
     com.agrihungry: DEBUG
+
+# 생성형 AI(SCRUM-106)는 기본 꺼짐이다. 로컬에서 써 볼 때는 환경 변수로 준다(키를 이 파일에 쓰지 않는다. docs/ai/README.md).
+#   AI_ENABLED=true  AI_API_KEY=<GMS 키>  AI_PRICE_CHAT_ENABLED=true  AI_CROP_COACHING_ENABLED=true
+#   바꿀 때만: AI_BASE_URL(기본 SSAFY GMS), AI_CHAT_MODEL, AI_VISION_MODEL(기본 gpt-4o-mini)
