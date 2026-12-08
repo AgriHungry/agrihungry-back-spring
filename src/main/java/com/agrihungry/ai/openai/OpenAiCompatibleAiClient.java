@@ -9,6 +9,7 @@ import com.agrihungry.ai.AiResponse;
 import com.agrihungry.ai.AiResponseFormat;
 import com.agrihungry.ai.AiToolCall;
 import com.agrihungry.ai.AiToolDefinition;
+import com.agrihungry.ai.AiTransientException;
 import com.agrihungry.ai.AiUsage;
 import com.agrihungry.ai.config.AiProperties;
 import com.agrihungry.global.exception.BusinessException;
@@ -41,6 +42,8 @@ import tools.jackson.databind.node.ObjectNode;
  *       429도 다시 보내지 않는다. 연결 뒤의 다른 I/O 오류도 요청이 전달됐을 수 있어 다시 보내지 않는다.
  *   <li><b>로그</b>: 용도·모델·상태·토큰 수·소요 시간만. 키, 요청·응답 본문, 사진, 예외 메시지(본문 조각이 섞일 수 있음)는 남기지 않고 예외에 원인으로 싣지도 않는다. 본문은
  *       {@code byte[]}로 넘겨 {@code RestClient}의 DEBUG 로그에도 내용이 찍히지 않게 한다.
+ *   <li><b>일시 장애</b>({@link AiTransientException}): 응답 시간 초과·504, 연결 실패, 5xx, 429. 그 밖의 4xx·redirect·읽을 수 없는 응답·다른 I/O 오류는 일시 장애로 보지 않는다. 재시도했으면
+ *       마지막 시도로 정한다.
  *   <li>redirect는 따라가지 않는다(키가 다른 주소로 가지 않게).
  * </ul>
  */
@@ -48,6 +51,7 @@ import tools.jackson.databind.node.ObjectNode;
 public class OpenAiCompatibleAiClient implements AiClient {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final int TOO_MANY_REQUESTS = 429;
     private static final int GATEWAY_TIMEOUT = 504;
 
     private final AiProperties properties;
@@ -83,6 +87,7 @@ public class OpenAiCompatibleAiClient implements AiClient {
             long started = System.nanoTime();
             String failure;
             boolean retryable;
+            boolean transientFailure;
             boolean timedOut = false;
             try {
                 Reply reply = send(body);
@@ -102,21 +107,23 @@ public class OpenAiCompatibleAiClient implements AiClient {
                 // 504는 중계가 제공처를 기다리다 끊은 것이다. 우리 쪽 시간 초과처럼 다시 보내지 않는다.
                 timedOut = reply.status() == GATEWAY_TIMEOUT;
                 retryable = reply.status() >= 500;
+                transientFailure = retryable || reply.status() == TOO_MANY_REQUESTS;
             } catch (RuntimeException e) {
                 Failure kind = classify(e, millisSince(started));
                 if (kind == Failure.TIMEOUT) {
                     logFailure(request.profile(), profile.model(), kind.name(), started, attempt);
-                    throw new BusinessException(ErrorCode.AI_TIMEOUT);
+                    throw AiTransientException.timeout();
                 }
                 failure = kind == Failure.OTHER ? e.getClass().getSimpleName() : kind.name();
                 retryable = kind == Failure.CONNECT;
+                transientFailure = retryable;
             }
             logFailure(request.profile(), profile.model(), failure, started, attempt);
             if (timedOut) {
-                throw new BusinessException(ErrorCode.AI_TIMEOUT);
+                throw AiTransientException.timeout();
             }
             if (!retryable || attempt >= properties.provider().maxRetries()) {
-                throw unavailable();
+                throw transientFailure ? AiTransientException.unavailable() : unavailable();
             }
         }
     }

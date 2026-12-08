@@ -6,6 +6,7 @@ import com.agrihungry.ai.AiRequest;
 import com.agrihungry.ai.AiResponse;
 import com.agrihungry.ai.AiToolCall;
 import com.agrihungry.ai.AiToolDefinition;
+import com.agrihungry.ai.AiTransientException;
 import com.agrihungry.ai.AiUsage;
 import com.agrihungry.ai.config.AiProperties;
 import com.agrihungry.ai.prompt.AiPrompt;
@@ -40,8 +41,8 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * <ul>
  *   <li>꺼짐·키 없음이면 한도를 쓰지 않고 기록하지 않는다.
- *   <li>한도는 모델 호출 수가 아니라 <b>질문 하나</b>를 센다. 받아들인 질문이 {@code AI_TIMEOUT}·{@code AI_UNAVAILABLE}로 끝나면 1회 돌려준다. 도구 반복 초과·그 밖의 오류는
- *       돌려주지 않는다(회원이 유도해 한도를 우회할 수 있다).
+ *   <li>한도는 모델 호출 수가 아니라 <b>질문 하나</b>를 센다. 받아들인 질문이 일시 장애({@link AiTransientException})로 끝나면 1회 돌려준다. 오류 코드가 같아도 그 밖의 실패(제공처 4xx·redirect·읽을
+ *       수 없는 응답, 도구 반복 초과 등)는 돌려주지 않는다(회원이 유도해 한도를 우회할 수 있다).
  *   <li>한도 초과로 거절한 요청은 기록하지 않는다.
  *   <li>한도의 날짜와 기록의 {@code created_at}은 질문을 받은 시각 하나로 정한다.
  *   <li>도구 결과를 돌려주는 횟수가 {@code app.ai.max-tool-rounds}를 넘으면 중단하고 {@code AI_UNAVAILABLE}(기록 상태 {@code TOOL_LIMIT}).
@@ -127,7 +128,7 @@ public class AiConversationRunner {
                 quotaExceeded = true;
             } else if (status != AiUsageStatus.TOOL_LIMIT) {
                 status = AiUsageStatus.of(e.getErrorCode());
-                if (accepted && (status == AiUsageStatus.TIMEOUT || status == AiUsageStatus.UNAVAILABLE)) {
+                if (accepted && e instanceof AiTransientException) {
                     quota.refund(request.profile(), request.memberId(), context.requestedAt());
                 }
             }

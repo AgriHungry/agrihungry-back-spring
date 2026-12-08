@@ -31,12 +31,16 @@ import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import java.io.IOException;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.JsonNode;
@@ -67,7 +71,11 @@ class AiConversationRunnerTest {
     }
 
     private AiConversationRunner runner() {
-        AiProperties properties = settings.build(gms.baseUrl());
+        return runner(gms.baseUrl());
+    }
+
+    private AiConversationRunner runner(String baseUrl) {
+        AiProperties properties = settings.build(baseUrl);
         return new AiConversationRunner(
                 new OpenAiCompatibleAiClient(properties),
                 properties,
@@ -248,6 +256,79 @@ class AiConversationRunnerTest {
 
         assertThat(recorded().status()).isEqualTo(AiUsageStatus.TIMEOUT);
         verify(quota).refund(PROFILE, MEMBER, NOW);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {429, 500, 502, 503, 504})
+    @DisplayName("제공처 429·5xx(504 포함)로 끝난 질문은 한 번 반환한다")
+    void transientStatusIsRefunded(int status) {
+        gms.always(Reply.of(status, "{}"));
+
+        assertCode(() -> runner().run(ask("q")), status == 504 ? ErrorCode.AI_TIMEOUT : ErrorCode.AI_UNAVAILABLE);
+
+        verify(quota).refund(PROFILE, MEMBER, NOW);
+    }
+
+    @Test
+    @DisplayName("연결 실패로 끝난 질문은 한 번 반환한다")
+    void connectionFailureIsRefunded() {
+        String baseUrl = gms.baseUrl();
+        gms.close();
+
+        assertCode(() -> runner(baseUrl).run(ask("q")), ErrorCode.AI_UNAVAILABLE);
+
+        verify(quota).refund(PROFILE, MEMBER, NOW);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("응답 시간 초과(헤더 전·본문 중)로 끝난 질문은 한 번 반환한다")
+    void responseTimeoutIsRefunded(boolean beforeHeaders) {
+        settings.timeout = Duration.ofMillis(400);
+        Duration late = Duration.ofSeconds(3);
+        gms.always(new Reply(
+                200,
+                FakeGmsServer.text("늦음", 1, 1),
+                beforeHeaders ? late : Duration.ZERO,
+                beforeHeaders ? Duration.ZERO : late));
+
+        assertCode(() -> runner().run(ask("q")), ErrorCode.AI_TIMEOUT);
+
+        verify(quota).refund(PROFILE, MEMBER, NOW);
+    }
+
+    static List<Reply> notTransient() {
+        return List.of(
+                Reply.of(400, "{}"),
+                Reply.of(401, "{}"),
+                Reply.of(404, "{}"),
+                Reply.of(302, ""),
+                Reply.of(200, "not-json"),
+                Reply.of(200, "{\"choices\":[]}"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("notTransient")
+    @DisplayName("제공처 4xx(429 제외)·redirect·읽을 수 없는 응답은 AI_UNAVAILABLE로 기록하되 반환하지 않는다")
+    void otherProviderFailureIsNotRefunded(Reply reply) {
+        gms.always(reply);
+
+        assertCode(() -> runner().run(ask("q")), ErrorCode.AI_UNAVAILABLE);
+
+        assertThat(recorded().status()).isEqualTo(AiUsageStatus.UNAVAILABLE);
+        verify(quota, never()).refund(anyString(), anyLong(), any());
+    }
+
+    @Test
+    @DisplayName("반환 여부는 마지막 시도로 정한다: 5xx 뒤 재시도가 4xx면 반환하지 않는다")
+    void lastAttemptDecidesRefund() {
+        gms.enqueue(Reply.of(500, "{}"));
+        gms.enqueue(Reply.of(400, "{}"));
+
+        assertCode(() -> runner().run(ask("q")), ErrorCode.AI_UNAVAILABLE);
+
+        assertThat(gms.requests()).hasSize(2);
+        verify(quota, never()).refund(anyString(), anyLong(), any());
     }
 
     @Test

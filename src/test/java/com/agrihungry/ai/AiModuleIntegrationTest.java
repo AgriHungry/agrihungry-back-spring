@@ -327,6 +327,17 @@ class AiModuleIntegrationTest {
     }
 
     @Test
+    @DisplayName("제공처 4xx로 끝난 질문은 같은 AI_UNAVAILABLE이어도 횟수를 돌려주지 않는다")
+    void providerRejectionKeepsQuota() {
+        GMS.always(FakeGmsServer.Reply.of(400, "{}"));
+
+        assertCode(() -> runner.run(ask("price-chat", member, "q")), ErrorCode.AI_UNAVAILABLE);
+
+        assertThat(quota.remaining("price-chat", member)).isEqualTo(29);
+        assertThat(rows()).singleElement().satisfies(row -> assertThat(row).containsEntry("status", "UNAVAILABLE"));
+    }
+
+    @Test
     @DisplayName("도구 반복 초과로 끝난 질문은 횟수를 돌려주지 않는다")
     void toolLimitKeepsQuota() {
         GMS.always(FakeGmsServer.Reply.of(200, FakeGmsServer.toolCall("call_x", "lookup", "{}", 1, 1)));

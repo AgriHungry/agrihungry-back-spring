@@ -9,7 +9,8 @@ public interface AiClient {
 
     /**
      * @throws com.agrihungry.global.exception.BusinessException {@code AI_UNAVAILABLE}(꺼짐·키 없음·제공처 오류·연결 실패),
-     *     {@code AI_TIMEOUT}(응답 시간 초과·제공처 504)
+     *     {@code AI_TIMEOUT}(응답 시간 초과·제공처 504). 응답 시간 초과·연결 실패·제공처 5xx·429는 하위 타입 {@link AiTransientException}으로 던진다(구현체의 의무: 이
+     *     타입일 때만 하루 횟수를 돌려준다)
      * @throws IllegalArgumentException 등록되지 않은 용도, 그 용도에 허용되지 않은 도구(코드 오류). 잘못된 JSON 스키마는 {@link AiResponseFormat}·{@link
      *     AiToolDefinition}을 만들 때 던진다
      */

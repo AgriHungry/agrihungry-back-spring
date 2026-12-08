@@ -76,7 +76,7 @@ public class AiQuota {
     }
 
     /**
-     * 시스템 탓으로 실패한 질문 한 번을 돌려준다. 저장소 오류는 경고만 남기고 던지지 않는다(호출자의 원래 예외를 바꾸지 않게). 다시 시도하지 않는다.
+     * 일시 장애({@link com.agrihungry.ai.AiTransientException})로 실패한 질문 한 번을 돌려준다. 저장소 오류는 경고만 남기고 던지지 않는다(호출자의 원래 예외를 바꾸지 않게). 다시 시도하지 않는다.
      *
      * @param requestedAt {@link #consume}에 준 시각. 자정을 넘겨도 쓴 날짜에 돌려준다
      */

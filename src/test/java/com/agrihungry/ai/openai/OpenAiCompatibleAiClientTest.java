@@ -15,6 +15,7 @@ import com.agrihungry.ai.AiResponse;
 import com.agrihungry.ai.AiResponseFormat;
 import com.agrihungry.ai.AiToolCall;
 import com.agrihungry.ai.AiToolDefinition;
+import com.agrihungry.ai.AiTransientException;
 import com.agrihungry.ai.AiUsage;
 import com.agrihungry.ai.support.AiTestSettings;
 import com.agrihungry.ai.support.FakeGmsServer;
@@ -244,7 +245,12 @@ class OpenAiCompatibleAiClientTest {
                 Reply.of(200, "{\"choices\":[]}"))) {
             gms.reset();
             gms.always(reply);
-            assertFails(ErrorCode.AI_UNAVAILABLE);
+            assertThatThrownBy(() -> client().chat(question("q")))
+                    .as("status %s", reply.status())
+                    .isInstanceOfSatisfying(BusinessException.class, e -> {
+                        assertThat(e.getErrorCode()).isEqualTo(ErrorCode.AI_UNAVAILABLE);
+                        assertThat(e instanceof AiTransientException).isEqualTo(reply.status() == 429);
+                    });
             assertThat(gms.requests()).as("status %s", reply.status()).hasSize(1);
         }
     }

@@ -10,6 +10,7 @@ BE의 기능들이 SSAFY GMS(OpenAI Chat Completions 중계)를 함께 쓰는 �
 | --- | --- | --- |
 | `AiClient` | `ai` | 모델 호출 한 번의 경계. 입출력 타입(`AiRequest`·`AiResponse`·`AiMessage`·`AiImage` 등)은 제공처 형식과 무관하다 |
 | `OpenAiCompatibleAiClient` | `ai.openai` | GMS 구현(`RestClient`). 주소·키·시간 제한·재시도·오류 변환 |
+| `AiTransientException` | `ai` | 일시 장애 표시(`BusinessException` 하위 타입). 하루 횟수를 돌려주는 기준 |
 | `AiConversationRunner` | `ai.conversation` | **회원 요청의 입구.** 하루 한도 → 프롬프트 → 호출·도구 반복 → 사용량 기록 |
 | `AiTool`·`AiToolRegistry`·`AiToolContext` | `ai.tool` | 도구 등록과 용도별 허용 |
 | `AiPromptLoader` | `ai.prompt` | `resources/ai/prompts/<이름>.v<버전>.md`를 읽어 캐시 |
@@ -18,7 +19,7 @@ BE의 기능들이 SSAFY GMS(OpenAI Chat Completions 중계)를 함께 쓰는 �
 | `AiProperties`·`AiConfig` | `ai.config` | `app.ai.*` |
 
 회원의 요청은 `AiConversationRunner`를 쓴다. `AiClient`를 직접 부르면 **한도·사용량 기록·도구 반복이 없다**(회원과 무관한 서버 작업에만).
-다른 형식의 제공처(예: Claude API)는 `AiClient` 구현체를 더하고 `AiConfig`의 빈을 바꾼다. 같은 형식의 다른 제공처는 설정만 바꾼다.
+다른 형식의 제공처(예: Claude API)는 `AiClient` 구현체를 더하고(일시 장애는 `AiTransientException`으로 던진다) `AiConfig`의 빈을 바꾼다. 같은 형식의 다른 제공처는 설정만 바꾼다.
 
 ## 2. 새 기능이 GMS를 쓰는 방법
 
@@ -129,9 +130,10 @@ result.toolExecutions();  // 실행한 도구와 결과: 화면의 근거 표시
 
 - Redis 키 `ai:quota:<용도>:<Asia/Seoul 날짜>:<memberId>`. 용도·회원별로 따로 세고 KST 자정에 새로 센다.
 - **질문 하나가 1회**다(도구 반복으로 모델을 여러 번 불러도 1회). 꺼짐·키 없음은 세지 않는다.
-- **시스템 탓 실패는 1회 돌려준다.** 받아들인 질문이 `AI_TIMEOUT` 또는 `AI_UNAVAILABLE`(제공처 오류·연결 실패·제공처 429)로 끝난 경우다.
-  `AI_UNAVAILABLE`에는 제공처 4xx·redirect·읽을 수 없는 응답도 들어간다.
-- 돌려주지 않는 경우: 성공, 도구 반복 초과(`TOOL_LIMIT`), 그 밖의 오류(회원이 유도해 한도를 우회할 수 있다).
+- **일시 장애만 1회 돌려준다.** 받아들인 질문이 응답 시간 초과(제공처 504 포함), 연결 실패, 제공처 5xx, 제공처 429로 끝난 경우다.
+  재시도했으면 마지막 시도의 결과로 정한다(500 뒤 400이면 돌려주지 않는다). 도구 반복 중 뒤의 호출이 이렇게 실패해도 돌려준다.
+- 돌려주지 않는 경우: 성공, 제공처의 그 밖의 4xx·redirect·읽을 수 없는 응답, 연결 뒤의 다른 I/O 오류(응답 없이 끊김 등), 도구 반복 초과(`TOOL_LIMIT`),
+  그 밖의 오류(회원이 유도해 한도를 우회할 수 있다). 오류 코드는 대부분 `AI_UNAVAILABLE`로 같아 코드만으로는 반환 여부를 알 수 없다.
   회원이 보낸 뒤 취소하거나 연결이 끊긴 질문도 서버는 끝까지 처리하며 그 결과의 규칙을 따른다(성공이면 센다).
 - 돌려주는 날짜는 질문을 받은 날짜다(자정을 넘겨도 같다). 0 아래로 내려가지 않는다.
   반환 중 Redis 장애가 나면 경고만 남기고 원래 오류를 그대로 돌려주며, 그 1회는 돌아오지 않는다.
@@ -143,7 +145,8 @@ result.toolExecutions();  // 실행한 도구와 결과: 화면의 근거 표시
 `ai_usage_log`([ERD](../db/erd.md))에 질문마다 한 행: 회원, 용도, 모델, 프롬프트 버전, 입력·출력 토큰 합, 실행한 도구, 결과 상태, 소요 시간, 시각, 질문·답 원문.
 
 - 상태: `SUCCESS`, `TIMEOUT`, `UNAVAILABLE`, `TOOL_LIMIT`, `ERROR`. 꺼짐·키 없음과 **한도 초과로 거절한 요청은 기록하지 않는다**(행이 무한히 늘지 않게).
-- `TIMEOUT`·`UNAVAILABLE`은 횟수를 돌려주는 결과다(토큰은 실제로 썼을 수 있다). 한도 저장소 장애로 받지 못한 요청도 `UNAVAILABLE`이며 원문이 없다.
+- `TIMEOUT`은 횟수를 돌려준 결과다. `UNAVAILABLE`은 돌려준 것(일시 장애)과 돌려주지 않은 것(4xx 등, §6)이 섞여 있어 상태만으로 구분하지 않는다
+  (실패 종류는 애플리케이션 로그의 `status=`). 돌려줘도 토큰은 실제로 썼을 수 있다. 한도 저장소 장애로 받지 못한 요청도 `UNAVAILABLE`이며 원문이 없다.
 - 시각(`created_at`)은 질문을 받은 시각이라 한도의 날짜와 같다.
 - 질문은 마지막 `User` 메시지의 글이다. 이전 대화·프롬프트·도구 인자와 결과는 저장하지 않는다. 원문은 16,000자에서 자른다.
 - **사진은 어떤 형태로도 저장하지 않는다**(열이 없다).
