@@ -39,6 +39,8 @@ npm.cmd run dev -- --port 5173 --strictPort
 | `OAUTH_DEMO_FE_ORIGIN` | `http://localhost:5173` | 허용 Origin, 콜백 base, FE 복귀 주소(`/auth/oauth/callback`, `/auth/oauth/reauth`) |
 | `OAUTH_DEMO_REVOCATION` | `false` | 폐기 캡처·outbox 켬. 작업자 첫 실행은 24시간 뒤라 시연 중 제공자를 부르지 않는다 |
 
+> 후속(SCRUM-27): 이 기록 뒤 하네스에 선택 기능이 더해졌다. 폐기 켬이면 작업자가 loopback 가짜 폐기 endpoint만 부르며 `POST /revocation/run`으로 `PENDING → DONE`을 볼 수 있다. 절차·확인 목록은 [SCRUM-27-social-browser.md](SCRUM-27-social-browser.md). 아래 §3의 결과는 그 기능 이전의 관찰이다.
+
 | 진단(loopback `127.0.0.1:18081`) | 내용 |
 | --- | --- |
 | `GET /mail?kind=signup\|withdrawal\|reset` | 메모리 메일 대역의 발송 수와 마지막 수신 주소·코드. 콘솔 로그에는 남기지 않는다 |
@@ -150,7 +152,7 @@ M-6 204 뒤 60초 동안 두 탭을 관찰했다. 한 번의 측정이다.
 | 실제 Google·네이버(`max_age=0`·`auth_time`, `auth_type=reauthenticate`, 취소 콜백, 동의 화면) | 외부 접속 범위 밖 |
 | HTTPS, `Secure`·`__Host-` 쿠키, FE와 API가 다른 origin인 배포 구성의 CORS·SameSite | 로컬 HTTP + 개발 프록시만 |
 | 실제 SMTP 전달·메일 표시 | 메모리 대역 |
-| 제공자 폐기 호출 | 앱 작업자는 실제 주소가 고정돼 있어 돌리지 않았다(outbox 행까지) |
+| 제공자 폐기 호출 | 앱 작업자는 실제 주소가 고정돼 있어 돌리지 않았다(outbox 행까지). 가짜 endpoint 실행은 후속 [SCRUM-27-social-browser.md](SCRUM-27-social-browser.md) |
 | 가입 문서를 연결한 상태(`VITE_SIGNUP_*`)의 A-9 | 설정하지 않았다 |
 | 실패 응답: A-9 503·네트워크 오류, M-6 503·결과 불명, M-15 429·503 | 이번에 장애를 주입하지 않았다 |
 | A-14의 5번째 실패 잠금, 가입 중·M-16 전의 뒤로 가기(bfcache), 콜백 URL 재사용 | 이번 범위에서 누르지 않았다 |

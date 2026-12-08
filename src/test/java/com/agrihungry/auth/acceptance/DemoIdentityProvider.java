@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 import tools.jackson.databind.ObjectMapper;
 
@@ -32,6 +33,8 @@ import tools.jackson.databind.ObjectMapper;
  *   <li><b>가짜 제공자의 인가 화면</b>({@code /authorize}·{@code /decide}): {@link FakeOidcProvider}에는 브라우저가 열 화면이 없어 여기서 더한다. 고른 값으로 다음
  *       token·userinfo 응답을 {@link FakeOidcProvider}에 정해 두고 BE 콜백으로 돌려보낸다. 응답이 하나뿐이라 <b>한 번에 한 흐름</b>만 진행한다.
  *   <li><b>진단</b>({@code /mail}·{@code /clock}·{@code /db}·{@code /shutdown}): 메모리에만 있는 메일 코드를 읽고, 서버 시계를 앞당기고, 행 상태를 센다.
+ *   <li><b>가짜 폐기 제어</b>({@code GET /revocation}·{@code POST /revocation/run}, SCRUM-27): 폐기 켬일 때만 loopback 가짜 폐기 endpoint를 부르는 작업자를
+ *       한 번 돌린다. 상태는 켬 여부·받은 요청 수·경로만 내며 token·form·암호문·subject는 내지 않는다.
  * </ul>
  */
 final class DemoIdentityProvider implements AutoCloseable {
@@ -39,6 +42,8 @@ final class DemoIdentityProvider implements AutoCloseable {
     static final String ISSUER = "https://issuer.example.test";
     static final String GOOGLE_CLIENT_ID = "fake-google-client";
     static final String NAVER_CLIENT_ID = "fake-naver-client";
+    /** 수동 실행 한 번의 행 상한. 운영 기본 {@code max-batch}와 같다. */
+    static final int MANUAL_RUN_BATCH = 20;
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -52,6 +57,11 @@ final class DemoIdentityProvider implements AutoCloseable {
     private volatile Function<String, CapturingPasswordResetMailer.Mail> mail = kind -> null;
     private volatile Supplier<Object> rows = Map::of;
     private volatile Runnable shutdown = () -> {};
+    /** 폐기 끔이면 {@code null}: 실행 요청은 호출 없이 고정 응답이다. */
+    private volatile IntSupplier revocationRun;
+
+    private volatile Supplier<List<String>> revocationPaths = List::of;
+    private volatile String lastAccessToken;
 
     DemoIdentityProvider(FakeOidcProvider tokens, OffsetClock clock, String feOrigin, int port) {
         this.tokens = tokens;
@@ -68,6 +78,8 @@ final class DemoIdentityProvider implements AutoCloseable {
         server.createContext("/clock", this::clock);
         server.createContext("/db", exchange -> json(exchange, 200, rows.get()));
         server.createContext("/shutdown", this::shutdown);
+        server.createContext("/revocation", this::revocation);
+        server.createContext("/revocation/run", this::runRevocation);
         server.start();
     }
 
@@ -80,6 +92,17 @@ final class DemoIdentityProvider implements AutoCloseable {
         this.mail = mail;
         this.rows = rows;
         this.shutdown = shutdown;
+    }
+
+    /** 폐기 켬일 때만 앱이 뜬 뒤 연결한다. {@code runDue}는 가짜 endpoint 작업자의 한 번 실행(가져간 행 수), {@code requestPaths}는 받은 폐기 요청의 경로. */
+    void connectRevocation(IntSupplier runDue, Supplier<List<String>> requestPaths) {
+        this.revocationPaths = requestPaths;
+        this.revocationRun = runDue;
+    }
+
+    /** 마지막 가짜 인가가 정한 access token. 테스트가 폐기 요청 값을 대조할 때만 쓰며 HTTP로는 내지 않는다. */
+    String lastAccessToken() {
+        return lastAccessToken;
     }
 
     private void authorize(HttpExchange exchange) throws IOException {
@@ -157,8 +180,9 @@ final class DemoIdentityProvider implements AutoCloseable {
         } else if ("stale".equals(authTime)) {
             claims.claim("auth_time", clock.instant().getEpochSecond() - 3600);
         }
-        tokens.respondIdToken(
-                tokens.sign(claims.build()), "fake-access-" + UUID.randomUUID().toString());
+        String accessToken = "fake-access-" + UUID.randomUUID();
+        lastAccessToken = accessToken;
+        tokens.respondIdToken(tokens.sign(claims.build()), accessToken);
         Map<String, Object> profile = new LinkedHashMap<>();
         profile.put("id", query.get("sub"));
         if (!email.isEmpty()) {
@@ -220,6 +244,53 @@ final class DemoIdentityProvider implements AutoCloseable {
         }
         json(exchange, 200, Map.of("stopping", true));
         new Thread(shutdown, "oauth-demo-shutdown").start();
+    }
+
+    /** {@code GET /revocation}: 켬 여부, 가짜 endpoint가 받은 요청 수와 경로만. */
+    private void revocation(HttpExchange exchange) throws IOException {
+        if (!"/revocation".equals(exchange.getRequestURI().getPath())) {
+            json(exchange, 404, Map.of("error", "not found"));
+            return;
+        }
+        if (!"GET".equals(exchange.getRequestMethod())) {
+            json(exchange, 405, Map.of("error", "GET"));
+            return;
+        }
+        List<String> paths = List.copyOf(revocationPaths.get());
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("enabled", revocationRun != null);
+        body.put("requestCount", paths.size());
+        body.put("paths", paths);
+        json(exchange, 200, body);
+    }
+
+    /** {@code POST /revocation/run}: 기한이 된 행을 최대 {@value #MANUAL_RUN_BATCH}개 처리한다. 끔이면 호출 없이 503. */
+    private void runRevocation(HttpExchange exchange) throws IOException {
+        if (!"/revocation/run".equals(exchange.getRequestURI().getPath())) {
+            json(exchange, 404, Map.of("error", "not found"));
+            return;
+        }
+        if (!"POST".equals(exchange.getRequestMethod())) {
+            json(exchange, 405, Map.of("error", "POST"));
+            return;
+        }
+        IntSupplier run = revocationRun;
+        if (run == null) {
+            json(exchange, 503, Map.of("error", "revocation unavailable"));
+            return;
+        }
+        int claimed;
+        try {
+            claimed = run.getAsInt();
+        } catch (RuntimeException e) {
+            // 원인 메시지에는 값이 섞일 수 있어 종류만 낸다.
+            json(exchange, 500, Map.of("error", e.getClass().getSimpleName()));
+            return;
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("claimed", claimed);
+        body.put("requestCount", revocationPaths.get().size());
+        json(exchange, 200, body);
     }
 
     private static Map<String, String> query(HttpExchange exchange) {

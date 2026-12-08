@@ -3,13 +3,22 @@ package com.agrihungry.auth.acceptance;
 import com.agrihungry.AgrihungryApplication;
 import com.agrihungry.TestClassExclusion;
 import com.agrihungry.TestcontainersConfiguration;
+import com.agrihungry.auth.mapper.ProviderRevocationOutboxMapper;
+import com.agrihungry.auth.oauth.FakeRevocationServer;
 import com.agrihungry.auth.oauth.OAuthConfig;
+import com.agrihungry.auth.oauth.OAuthProperties;
 import com.agrihungry.auth.oauth.ProviderEndpoints;
+import com.agrihungry.auth.oauth.ProviderRevocationProperties;
+import com.agrihungry.auth.oauth.ProviderRevocationWorker;
+import com.agrihungry.auth.oauth.ProviderRevocationWorkerScheduler;
+import com.agrihungry.auth.oauth.ProviderTokenCipher;
 import com.agrihungry.auth.support.CapturingPasswordResetMailer;
 import com.agrihungry.auth.support.FakeOidcProvider;
 import com.github.dockerjava.api.model.ExposedPort;
 import com.github.dockerjava.api.model.PortBinding;
 import com.github.dockerjava.api.model.Ports;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.security.SecureRandom;
 import java.time.Clock;
@@ -30,6 +39,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.mysql.MySQLContainer;
 import org.testcontainers.utility.DockerImageName;
@@ -38,8 +49,9 @@ import org.testcontainers.utility.DockerImageName;
  * <b>소셜 가입·소셜 탈퇴의 로컬 FE 연동 확인 전용(테스트 코드, SCRUM-28).</b> {@code PriceDemoServer}와 같은 방식이다: 새 일회용 MySQL·Redis 컨테이너를 만들고 BE를
  * {@code 127.0.0.1}의 실제 Tomcat에 띄운다. 기존 DB·Redis·서버에는 연결하지 않으며 종료하면 컨테이너를 없앤다. 제공자는 loopback 가짜
  * ({@link FakeOidcProvider} + {@link DemoIdentityProvider}의 인가 화면), 메일은 메모리 대역이다. 실제 Google·네이버·SMTP에는 접속하지 않는다.
+ * 폐기 켬({@code OAUTH_DEMO_REVOCATION=true})이면 폐기 작업자도 loopback {@link FakeRevocationServer}만 부른다(SCRUM-27).
  *
- * <p>절차: {@code docs/verification/SCRUM-28-oauth-local-rehearsal.md}.
+ * <p>절차: {@code docs/verification/SCRUM-28-oauth-local-rehearsal.md}, {@code docs/verification/SCRUM-27-social-browser.md}.
  */
 public final class OAuthDemoServer implements AutoCloseable {
 
@@ -77,19 +89,25 @@ public final class OAuthDemoServer implements AutoCloseable {
         }
     }
 
+    /** 폐기 켬에서 앱 작업자 자리를 대신하는 빈. 실제 제공자 주소의 앱 작업자 빈은 남지만 스케줄러·수동 실행 어디서도 부르지 않는다({@link #requireFakeWorker}). */
+    static final String FAKE_REVOCATION_WORKER = "oauthDemoRevocationWorker";
+
     private final ConfigurableApplicationContext context;
     private final FakeOidcProvider tokens;
     private final DemoIdentityProvider provider;
+    private final FakeRevocationServer revocation;
     private final String runId;
 
     private OAuthDemoServer(
             ConfigurableApplicationContext context,
             FakeOidcProvider tokens,
             DemoIdentityProvider provider,
+            FakeRevocationServer revocation,
             String runId) {
         this.context = context;
         this.tokens = tokens;
         this.provider = provider;
+        this.revocation = revocation;
         this.runId = runId;
     }
 
@@ -111,13 +129,19 @@ public final class OAuthDemoServer implements AutoCloseable {
         FakeOidcProvider tokens = new FakeOidcProvider();
         tokens.reset();
         DemoIdentityProvider provider = null;
+        FakeRevocationServer revocation = null;
+        ConfigurableApplicationContext context = null;
         try {
             provider = new DemoIdentityProvider(tokens, clock, options.feOrigin(), options.controlPort());
+            revocation = options.revocation() ? fakeRevocationServer() : null;
+            FakeRevocationServer fake = revocation;
             OAuthConfig.Endpoints endpoints = endpoints(tokens, provider);
             SpringApplication application = new SpringApplication(AgrihungryApplication.class, Containers.class);
-            application.addInitializers(context -> {
-                context.getBeanFactory().registerSingleton("oauthDemoTestClassExclusion", new TestClassExclusion());
-                GenericApplicationContext generic = (GenericApplicationContext) context;
+            application.addInitializers(initializing -> {
+                initializing
+                        .getBeanFactory()
+                        .registerSingleton("oauthDemoTestClassExclusion", new TestClassExclusion());
+                GenericApplicationContext generic = (GenericApplicationContext) initializing;
                 generic.registerBean("oauthDemoClock", Clock.class, () -> clock, bean -> bean.setPrimary(true));
                 generic.registerBean(
                         "oauthDemoMailer",
@@ -129,19 +153,88 @@ public final class OAuthDemoServer implements AutoCloseable {
                         OAuthConfig.Endpoints.class,
                         () -> endpoints,
                         bean -> bean.setPrimary(true));
+                if (fake != null) {
+                    // 앱 설정이 만든 암호화·outbox 매퍼·트랜잭션·시계를 그대로 쓰고 폐기 클라이언트만 loopback 가짜를 가리킨다.
+                    generic.registerBean(
+                            FAKE_REVOCATION_WORKER,
+                            ProviderRevocationWorker.class,
+                            () -> new ProviderRevocationWorker(
+                                    generic.getBean(ProviderRevocationOutboxMapper.class),
+                                    generic.getBean(TransactionTemplate.class),
+                                    clock,
+                                    generic.getBean(ProviderTokenCipher.class),
+                                    fake.client(generic.getBean(OAuthProperties.class)
+                                            .naver()),
+                                    generic.getBean(ProviderRevocationProperties.class)
+                                            .worker()
+                                            .lease()),
+                            bean -> bean.setPrimary(true));
+                }
             });
             // 명령행 인자는 환경 변수·설정 파일보다 우선한다. 개발자 셸의 설정이 이 서버를 바깥에 열거나 실제 제공자·메일을 쓰게 하지 못한다.
-            ConfigurableApplicationContext context =
-                    application.run(arguments(options, runId).toArray(String[]::new));
-            OAuthDemoServer server = new OAuthDemoServer(context, tokens, provider, runId);
+            context = application.run(arguments(options, runId).toArray(String[]::new));
+            if (fake != null) {
+                ProviderRevocationWorker worker = requireFakeWorker(context);
+                provider.connectRevocation(
+                        () -> worker.processDue(DemoIdentityProvider.MANUAL_RUN_BATCH),
+                        () -> fake.requests().stream()
+                                .map(FakeRevocationServer.Request::path)
+                                .toList());
+            }
+            OAuthDemoServer server = new OAuthDemoServer(context, tokens, provider, revocation, runId);
             provider.connect(server::nextMail, server::rows, server::close);
             return server;
         } catch (RuntimeException e) {
-            if (provider != null) {
-                provider.close();
-            }
-            tokens.close();
+            closeAll(context, revocation, provider, tokens);
             throw e;
+        }
+    }
+
+    private static FakeRevocationServer fakeRevocationServer() {
+        try {
+            return new FakeRevocationServer();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /**
+     * 스케줄러가 가짜 endpoint 작업자를 쥐었는지 기동 때 확인한다. 아니면 기동을 실패시킨다(호출자가 컨테이너까지 정리한다). 24시간 간격은 그대로지만 안전은 이 확인에 기댄다.
+     */
+    private static ProviderRevocationWorker requireFakeWorker(ConfigurableApplicationContext context) {
+        ProviderRevocationWorker fake = context.getBean(FAKE_REVOCATION_WORKER, ProviderRevocationWorker.class);
+        Object scheduled =
+                ReflectionTestUtils.getField(context.getBean(ProviderRevocationWorkerScheduler.class), "worker");
+        if (scheduled != fake || context.getBean(ProviderRevocationWorker.class) != fake) {
+            throw new IllegalStateException("폐기 작업자가 가짜 endpoint를 가리키지 않습니다.");
+        }
+        return fake;
+    }
+
+    /** 앞에서 실패해도 나머지를 닫는다. 컨테이너는 앱 컨텍스트가 닫을 때 정리된다. */
+    private static void closeAll(
+            ConfigurableApplicationContext context,
+            FakeRevocationServer revocation,
+            DemoIdentityProvider provider,
+            FakeOidcProvider tokens) {
+        try {
+            if (context != null) {
+                context.close();
+            }
+        } finally {
+            try {
+                if (revocation != null) {
+                    revocation.close();
+                }
+            } finally {
+                try {
+                    if (provider != null) {
+                        provider.close();
+                    }
+                } finally {
+                    tokens.close();
+                }
+            }
         }
     }
 
@@ -191,7 +284,8 @@ public final class OAuthDemoServer implements AutoCloseable {
         if (options.revocation()) {
             arguments.add("--app.oauth.revocation.keys.1=" + randomBase64(32));
             arguments.add("--app.oauth.revocation.active-key-version=1");
-            // 앱 작업자는 실제 제공자 주소가 고정돼 있다. 첫 실행이 간격 뒤이므로 24시간으로 두어 시연 중에는 돌지 않게 한다(outbox 행까지만 본다).
+            // 스케줄러·수동 실행 모두 loopback 가짜 endpoint 작업자를 쓴다(requireFakeWorker). 24시간 간격은 시연 중 자동 실행을 피하려는 것뿐이며
+            // 행을 처리하려면 POST /revocation/run 을 쓴다.
             arguments.add("--app.oauth.revocation.worker.interval=PT24H");
         }
         return arguments;
@@ -237,6 +331,11 @@ public final class OAuthDemoServer implements AutoCloseable {
         return provider;
     }
 
+    /** 가짜 폐기 endpoint가 받은 요청(token 포함). 테스트 대조 전용이며 HTTP로는 내지 않는다. 폐기 끔이면 빈 목록. */
+    List<FakeRevocationServer.Request> revocationRequests() {
+        return revocation == null ? List.of() : revocation.requests();
+    }
+
     String runId() {
         return runId;
     }
@@ -255,7 +354,12 @@ public final class OAuthDemoServer implements AutoCloseable {
                 "       POST " + provider.uri("/clock") + "?advanceSeconds=360 , POST " + provider.uri("/shutdown"),
                 "FE   : VITE_USE_MOCK=false VITE_OAUTH_PROVIDERS=google VITE_SOCIAL_WITHDRAWAL=true",
                 "       AGRIHUNGRY_DEV_API_PROXY_TARGET=" + url() + "  (dev server at " + options.feOrigin() + ")",
-                "REVOCATION capture/outbox: " + (options.revocation() ? "ON (worker first run after 24h)" : "off"),
+                "REVOCATION capture/outbox: "
+                        + (options.revocation()
+                                ? "ON, FAKE loopback revoke endpoint only (scheduler first run after 24h)"
+                                : "off"),
+                "       GET " + provider.uri("/revocation") + " , POST " + provider.uri("/revocation/run")
+                        + (options.revocation() ? "" : " (unavailable while off)"),
                 "RUN  : containers carry label " + RUN_LABEL + "=" + runId,
                 "STOP : POST /shutdown on TOOLS, or Ctrl+C",
                 "======================================================================");
@@ -263,9 +367,7 @@ public final class OAuthDemoServer implements AutoCloseable {
 
     @Override
     public void close() {
-        context.close();
-        provider.close();
-        tokens.close();
+        closeAll(context, revocation, provider, tokens);
     }
 
     /** 일회용 컨테이너. 로컬 compose·테스트와 같은 이미지 버전이며 포트는 loopback에만 연다. */
