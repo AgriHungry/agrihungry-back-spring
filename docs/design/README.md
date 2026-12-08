@@ -22,7 +22,15 @@
 | Gantt Chart | [gantt.md](gantt.md) | 2026-12-08 (일정은 2026-11-29 계획) | 42-1 타임라인 v2.1, Jira 상태 |
 | 화면 설계서 | [screen-design.md](screen-design.md) | 2026-12-08 | FE 라우터·README, v2 시안, Figma 서비스 와이어프레임 v2 |
 
-구현 결과물: 테이블 생성 스크립트와 초기 데이터 합본 [schema.sql](../db/schema.sql)(INSERT는 가격 카탈로그 지역 14행·품목 2행뿐).
+## 구현 결과물·결과 정리 자료
+
+| 과제 제출 항목 | 자료 | 상태(2026-12-08) |
+| --- | --- | --- |
+| DB Schema.sql | [schema.sql](../db/schema.sql) — 테이블 생성 스크립트와 초기 데이터(INSERT는 가격 카탈로그 지역 14행·품목 2행뿐) | 작성됨. 마이그레이션을 바꾸면 `bash scripts/docs/build-schema-sql.sh`로 다시 만든다 |
+| 외부 API 및 생성형 AI 활용 내용 정리 문서 | [external-api-and-ai-usage.md](external-api-and-ai-usage.md) | 작성됨. 이영후의 활용 내용은 미확인(팀원 작성 필요) |
+| 최종 README | — | 작성 전 |
+| 발표 자료 | — | 작성 전 |
+| 활용 데이터셋 | — | 작성 전(저장소에 올릴지 결정 대기) |
 
 ## 출처에 대해
 
