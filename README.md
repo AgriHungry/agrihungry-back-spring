@@ -7,6 +7,10 @@ AgriHungry 백엔드. 농산물 가격 조회·예측과 커뮤니티 기능을 
 - DB 스키마: [통합 ERD](docs/db/erd.md) (원본은 Flyway 마이그레이션)
 - 작업 관리: Jira `SCRUM` 프로젝트
 
+## 설계 문서
+
+요구사항 정의서, Use-Case Diagram, ER Diagram, WBS, Gantt Chart, 화면 설계서는 [설계 문서 목록](docs/design/README.md)에서 확인한다.
+
 ## 사전 준비
 
 | 도구 | 버전 | 비고 |
