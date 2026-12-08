@@ -5,6 +5,8 @@ import com.agrihungry.auth.mail.PasswordResetDispatcher;
 import com.agrihungry.auth.oauth.OAuthProviderClient;
 import com.agrihungry.auth.oauth.OAuthProviderException;
 import com.agrihungry.auth.oauth.ProviderReauthentication;
+import com.agrihungry.auth.oauth.ProviderTokenCipher;
+import com.agrihungry.auth.oauth.ProviderTokenCustody;
 import com.agrihungry.auth.oauth.WithdrawalReauthSettings;
 import com.agrihungry.auth.ratelimit.AuthRateLimiter;
 import com.agrihungry.auth.security.AuthenticatedMember;
@@ -41,6 +43,7 @@ import java.util.regex.Pattern;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.TransactionException;
@@ -59,7 +62,10 @@ import org.springframework.transaction.TransactionException;
  *   <li>M-17: 확인 기록을 소비하면서 같은 스크립트에서 증명을 만든다. 메일 확인 기록은 맞는 코드가 있어야 한다.
  * </ol>
  *
- * 로그에는 제공자 이름과 고정 사유·예외 종류만 남긴다(code·state·쿠키·증명·코드·식별자·이메일 없음).
+ * 로그에는 제공자 이름과 고정 사유·예외 종류만 남긴다(code·state·쿠키·증명·코드·식별자·이메일·제공자 token 없음).
+ *
+ * <p>SCRUM-27 3단계: 폐기 작업자 설정이 켜져 있으면({@link ProviderTokenCipher} 빈이 있음) M-16에서 연결 일치를 확인한 뒤에만 그 시도의 access token을 암호화해
+ * 확인 기록에 두고, M-17이 증명으로 옮긴다(M-18 메일 확인을 거쳐도 그대로). 꺼져 있으면 token을 보관하지 않는다.
  */
 @Slf4j
 @Service
@@ -78,8 +84,12 @@ public class WithdrawalReauthService {
     private final PasswordResetDispatcher mail;
     private final Clock clock;
     private final SecretKeySpec codeKey;
+    private final ObjectProvider<ProviderTokenCipher> tokenCipher;
     private final SecureRandom random = new SecureRandom();
 
+    /**
+     * @param tokenCipher 폐기 작업자 설정({@code app.oauth.revocation.worker.enabled=true})이 만든 검증된 암호화 빈. 없으면(기본) token을 보관하지 않는다
+     */
     public WithdrawalReauthService(
             WithdrawalReauthSettings settings,
             WithdrawalReauthStore store,
@@ -88,7 +98,9 @@ public class WithdrawalReauthService {
             AuthSessionStore sessions,
             PasswordResetDispatcher mail,
             Clock clock,
-            AuthProperties authProperties) {
+            AuthProperties authProperties,
+            ObjectProvider<ProviderTokenCipher> tokenCipher) {
+        this.tokenCipher = tokenCipher;
         this.settings = settings;
         this.store = store;
         this.rateLimiter = rateLimiter;
@@ -164,13 +176,15 @@ public class WithdrawalReauthService {
             if (issuer != null && !client.get().acceptsResponseIssuer(issuer)) {
                 return failed(provider, "response issuer mismatch");
             }
+            // 교환 직전 서버 시각. 실제 수령보다 늦지 않으므로 폐기 보관 상한(수령 + 50분)을 늘리지 않는다.
+            Instant tokenReceivedAt = clock.instant();
             ProviderReauthentication result = client.get()
                     .reauthenticate(
                             code,
                             settings.redirectUri(provider),
                             grant.get().codeVerifier(),
                             grant.get().nonce());
-            return verified(provider, grant.get(), result);
+            return verified(provider, grant.get(), result, tokenReceivedAt);
         } catch (OAuthProviderException e) {
             return failed(provider, e.getMessage());
         } catch (RuntimeException e) {
@@ -183,8 +197,12 @@ public class WithdrawalReauthService {
         }
     }
 
-    /** 검증한 식별이 시작한 회원·세션의 같은 제공자 계정인지 다시 확인한 뒤에만 확인 기록을 만든다. */
-    private Callback verified(SocialProvider provider, Grant grant, ProviderReauthentication result) {
+    /**
+     * 검증한 식별이 시작한 회원·세션의 같은 제공자 계정인지 다시 확인한 뒤에만 확인 기록을 만든다. 폐기 token 캡처가 켜져 있으면 <b>이 확인을 모두 통과한 뒤에만</b>
+     * access token을 그 회원·제공자로 암호화해 확인 기록에 함께 둔다. 그 밖의 경로(다른 계정·세션 종료·실패)에서는 token을 버린다.
+     */
+    private Callback verified(
+            SocialProvider provider, Grant grant, ProviderReauthentication result, Instant tokenReceivedAt) {
         VerifiedProviderIdentity identity = result.identity();
         if (identity == null
                 || identity.provider() != provider
@@ -208,11 +226,37 @@ public class WithdrawalReauthService {
         }
         boolean emailRequired =
                 provider == SocialProvider.GOOGLE && !freshLogin(result.authTime(), grant.requestedAtSecond());
-        String pendingToken = store.issuePending(binding, provider, identity.subject(), emailRequired);
+        ProviderTokenCustody custody = custody(provider, binding.memberId(), result.accessToken(), tokenReceivedAt);
+        String pendingToken = store.issuePending(binding, provider, identity.subject(), emailRequired, custody);
         if (emailRequired) {
             log.info("withdrawal reauth needs email code. provider={}", provider);
         }
         return new Callback(emailRequired ? Status.NEED_EMAIL_CODE : Status.SUCCESS, pendingToken, true);
+    }
+
+    /**
+     * 캡처가 꺼져 있거나(암호화 빈 없음) token이 없거나 암호화할 수 없는 값이면 {@code null}: 확인 기록은 token 없이 만들어지고, M-6이 그 연결을 {@code NEEDS_REAUTH}로
+     * 남긴다. token·예외 메시지는 로그에 남기지 않는다.
+     */
+    private ProviderTokenCustody custody(
+            SocialProvider provider, long memberId, String accessToken, Instant tokenReceivedAt) {
+        ProviderTokenCipher cipher = tokenCipher.getIfAvailable();
+        if (cipher == null) {
+            return null;
+        }
+        if (accessToken == null) {
+            log.warn("withdrawal reauth provider returned no access token; not kept. provider={}", provider);
+            return null;
+        }
+        try {
+            return new ProviderTokenCustody(cipher.encrypt(provider, memberId, accessToken), tokenReceivedAt);
+        } catch (RuntimeException e) {
+            log.warn(
+                    "withdrawal reauth access token not kept. provider={} cause={}",
+                    provider,
+                    e.getClass().getSimpleName());
+            return null;
+        }
     }
 
     /**

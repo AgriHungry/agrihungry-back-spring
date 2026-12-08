@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.auth.oauth.OAuthConfig;
 import com.agrihungry.auth.oauth.ProviderEndpoints;
+import com.agrihungry.auth.oauth.ProviderTokenCipher;
 import com.agrihungry.auth.support.FakeOidcProvider;
 import com.agrihungry.auth.support.MutableClock;
 import com.agrihungry.auth.support.MutableClockConfig;
@@ -32,6 +33,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
@@ -115,6 +117,9 @@ class SocialWithdrawalStreamIntegrationTest {
     @Autowired
     private NotificationStreams streams;
 
+    @Autowired
+    private ApplicationContext context;
+
     /** 쿠키·Origin을 직접 다루는 OAuth·재인증용 클라이언트. 리다이렉트는 따라가지 않는다(기본값 NEVER). */
     private final HttpClient http =
             HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
@@ -173,6 +178,12 @@ class SocialWithdrawalStreamIntegrationTest {
         assertThat(withdrawn.statusCode()).as(withdrawn.body()).isEqualTo(204);
         assertThat(jdbc.queryForObject("SELECT status FROM member WHERE id = ?", String.class, farmer))
                 .isEqualTo("WITHDRAWN");
+        // SCRUM-27 3단계 기본 꺼짐: 실제 HTTP 재인증·탈퇴에서도 token을 보관하지 않고(암호화 빈 없음) 폐기 기록을 만들지 않는다.
+        assertThat(context.getBeanProvider(ProviderTokenCipher.class).getIfAvailable())
+                .isNull();
+        assertThat(jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM provider_revocation_outbox WHERE member_id = ?", Long.class, farmer))
+                .isZero();
         // 두 세션 모두 M-6 응답 시각부터 같은 상한 안에 닫힌다(즉시 종료가 아니라 주기 재확인).
         assertThat(streamA.next(remaining(deadline))).isEqualTo(EOF);
         assertThat(streamB.next(remaining(deadline))).isEqualTo(EOF);
@@ -255,6 +266,7 @@ class SocialWithdrawalStreamIntegrationTest {
         assertThat(callback.statusCode()).isEqualTo(302);
         assertThat(callback.headers().firstValue("Location"))
                 .hasValue("https://app.example.test/withdrawal/reauth?status=SUCCESS");
+        assertNoTokenFields("auth:withdrawal-reauth:pending:*");
 
         HttpResponse<String> verified = exchange(request("/api/v1/members/me/withdrawal-verifications")
                 .header("Authorization", "Bearer " + token)
@@ -265,7 +277,17 @@ class SocialWithdrawalStreamIntegrationTest {
         assertThat(verified.statusCode()).as(verified.body()).isEqualTo(200);
         String reauthToken = JsonPath.read(verified.body(), "$.reauthToken");
         assertThat(reauthToken).hasSize(43);
+        assertNoTokenFields("auth:withdrawal-reauth:proof:*");
         return reauthToken;
+    }
+
+    /** 폐기 캡처가 꺼져 있으면(기본) 확인 기록·증명에 token 필드가 없다(이전과 같은 모양). */
+    private void assertNoTokenFields(String pattern) {
+        assertThat(redis.keys(pattern))
+                .isNotEmpty()
+                .allSatisfy(key -> assertThat(redis.opsForHash().keys(key))
+                        .contains("member", "provider", "subject")
+                        .doesNotContain("tokenCipher", "tokenReceivedAt"));
     }
 
     private HttpRequest.Builder request(String pathAndQuery) {

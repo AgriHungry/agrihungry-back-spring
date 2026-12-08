@@ -1,18 +1,31 @@
 package com.agrihungry.auth;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.times;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import com.agrihungry.TestcontainersConfiguration;
+import com.agrihungry.auth.mapper.ProviderRevocationOutboxMapper;
+import com.agrihungry.auth.oauth.FakeRevocationServer;
 import com.agrihungry.auth.oauth.OAuthConfig;
+import com.agrihungry.auth.oauth.OAuthProperties;
 import com.agrihungry.auth.oauth.ProviderEndpoints;
+import com.agrihungry.auth.oauth.ProviderReauthentication;
+import com.agrihungry.auth.oauth.ProviderRevocationOutbox;
+import com.agrihungry.auth.oauth.ProviderRevocationWorker;
+import com.agrihungry.auth.oauth.ProviderTokenCipher;
+import com.agrihungry.auth.oauth.ProviderTokenCustody;
+import com.agrihungry.auth.service.VerifiedProviderIdentity;
 import com.agrihungry.auth.session.OAuthStateStore;
 import com.agrihungry.auth.session.WithdrawalReauthStore;
 import com.agrihungry.auth.support.CapturingPasswordResetMailer;
@@ -20,21 +33,31 @@ import com.agrihungry.auth.support.CapturingPasswordResetMailerConfig;
 import com.agrihungry.auth.support.FakeOidcProvider;
 import com.agrihungry.auth.support.MutableClock;
 import com.agrihungry.auth.support.MutableClockConfig;
+import com.agrihungry.auth.token.RefreshTokenCodec;
 import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.member.domain.SocialProvider;
+import com.agrihungry.member.mapper.FollowMapper;
 import com.agrihungry.member.mapper.MemberPasswordMapper;
 import com.agrihungry.member.service.MemberWithdrawalService;
 import com.jayway.jsonpath.JsonPath;
 import com.nimbusds.jwt.JWTClaimsSet;
 import jakarta.servlet.http.Cookie;
+import java.sql.SQLException;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -42,6 +65,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.invocation.InvocationOnMock;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -51,7 +75,9 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.data.redis.connection.DataType;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
@@ -62,12 +88,16 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.util.UriComponentsBuilder;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
  * SCRUM-27 소셜 탈퇴 재인증 M-15 → M-16 → (M-18) → M-17 → M-6을 실제 MySQL·Redis(Testcontainers)와 loopback 가짜 제공자로 검증한다. ID 토큰은 실제 RS256
  * 서명·JWKS 검증을 거치고 메일은 메모리 대역에만 담긴다. 실제 제공자·메일 서버에는 접속하지 않으며 아래 자격 증명은 가짜다.
+ *
+ * <p>이 컨텍스트는 폐기 캡처(SCRUM-27 3단계, {@code app.oauth.revocation.worker.enabled=true})를 켠다. 기존 재인증 계약은 켠 상태에서도 그대로여야 하고, 새 테스트는
+ * token 캡처 → 확인 기록·증명 → M-6 outbox → (테스트가 만든 loopback 작업자) 폐기를 확인한다. 앱 스케줄러는 첫 실행이 24시간 뒤라 돌지 않는다.
  */
 @Testcontainers(disabledWithoutDocker = true)
 @Import({
@@ -91,9 +121,21 @@ import org.testcontainers.junit.jupiter.Testcontainers;
             "app.oauth.naver.client-secret=fake-naver-secret",
             "app.oauth.withdrawal-reauth.enabled=true",
             "app.oauth.withdrawal-reauth.fe-callback-url=https://app.example.test/withdrawal/reauth",
-            "app.oauth.signup-email.enabled=true"
+            "app.oauth.signup-email.enabled=true",
+            // SCRUM-27 3단계: 폐기 캡처·outbox 기록을 켠 채로 기존 재인증 계약 전체와 새 폐기 경로를 함께 확인한다. 꺼진 기본값은
+            // MemberWithdrawalIntegrationTest·SocialWithdrawalStreamIntegrationTest가 확인한다. 키는 테스트 전용 값(ASCII 32바이트, JWT
+            // 테스트 키와 다름).
+            "app.oauth.revocation.worker.enabled=true",
+            "app.oauth.revocation.keys.1=" + WithdrawalReauthIntegrationTest.REVOCATION_TEST_KEY,
+            "app.oauth.revocation.active-key-version=1",
+            // 앱의 작업자·스케줄러 빈은 만들어지지만(운영 주소 고정) 첫 실행이 간격(24시간) 뒤라 테스트 중 돌지 않는다. 새 설정 키 없이 기존 interval로 끈다.
+            // 폐기 호출은 테스트가 같은 암호화 빈과 loopback 클라이언트로 만든 작업자로만 확인한다.
+            "app.oauth.revocation.worker.interval=PT24H"
         })
 class WithdrawalReauthIntegrationTest {
+
+    /** Base64("0123456789abcdef0123456789abcdef"). 테스트 전용 폐기 키. */
+    static final String REVOCATION_TEST_KEY = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
 
     private static final FakeOidcProvider FAKE = new FakeOidcProvider();
     private static final String ISSUER = "https://issuer.example.test";
@@ -155,13 +197,32 @@ class WithdrawalReauthIntegrationTest {
     @MockitoSpyBean
     private MemberWithdrawalService withdrawals;
 
+    @MockitoSpyBean
+    private FollowMapper follows;
+
+    /** 폐기 작업자 설정이 만든 유일한 암호화 빈(M-16 캡처와 작업자가 같이 쓴다). */
+    @Autowired
+    private ProviderTokenCipher tokenCipher;
+
+    @Autowired
+    private ProviderRevocationOutboxMapper outboxMapper;
+
+    @Autowired
+    private ProviderRevocationOutbox outbox;
+
+    @Autowired
+    private TransactionTemplate tx;
+
+    /** loopback 가짜 폐기 endpoint. 실제 Google·네이버에는 접속하지 않는다. */
+    private FakeRevocationServer revocationServer;
+
     @AfterAll
     static void stopProvider() {
         FAKE.close();
     }
 
     @BeforeEach
-    void setUp() {
+    void setUp() throws Exception {
         clock.reset();
         FAKE.reset();
         mailer.reset();
@@ -170,11 +231,13 @@ class WithdrawalReauthIntegrationTest {
             return null;
         });
         deleteRows();
+        revocationServer = new FakeRevocationServer();
     }
 
     @AfterEach
     void tearDown() {
-        reset(store, withdrawals);
+        reset(store, withdrawals, follows);
+        revocationServer.close();
         deleteRows();
     }
 
@@ -672,7 +735,7 @@ class WithdrawalReauthIntegrationTest {
 
         doThrow(new DataAccessResourceFailureException("db down"))
                 .when(withdrawals)
-                .withdraw(anyLong(), anyInt(), any(SocialProvider.class), any());
+                .withdraw(anyLong(), anyInt(), any(SocialProvider.class), any(), any());
         assertProblem(withdraw(token, reauthToken), 503, "AUTH_STATE_UNAVAILABLE");
         reset(withdrawals);
         assertThat(redis.keys("auth:withdrawal-reauth:proof:*")).isEmpty();
@@ -682,7 +745,7 @@ class WithdrawalReauthIntegrationTest {
         // 콜백 단계의 저장소 장애는 FAILED이고 확인 쿠키가 없다.
         doThrow(new BusinessException(ErrorCode.AUTH_STATE_UNAVAILABLE))
                 .when(store)
-                .issuePending(any(), any(), any(), anyBoolean());
+                .issuePending(any(), any(), any(), anyBoolean(), any());
         MockHttpServletResponse callback = callbackGoogle(startReauth(token, "google"), "google-sub-1", fresh());
         assertRedirect(callback, "FAILED");
         assertThat(callback.getCookie(PENDING)).isNull();
@@ -757,7 +820,459 @@ class WithdrawalReauthIntegrationTest {
         assertThat(status(id)).isEqualTo("WITHDRAWN");
     }
 
+    // ---- SCRUM-27 3단계: token 캡처 → 확인 기록·증명 → M-6 outbox ----
+
+    @Test
+    @DisplayName("폐기 캡처(Google): 연결 일치 뒤 access token을 암호화해 확인 기록→증명→M-6 PENDING 행으로 옮긴다. 수령 시각은 M-16 값 그대로이고 원문은"
+            + " Redis·DB·로그·전달 객체에 없다")
+    void googleCaptureCarriesEncryptedTokenToPendingRow(CapturedOutput output) throws Exception {
+        long id = member("farmer@example.com", "farmer1", false);
+        link(id, SocialProvider.GOOGLE, "google-sub-1");
+        String token = loginGoogle("google-sub-1");
+        String raw = rawToken();
+
+        MockHttpServletResponse callback = callbackGoogle(startReauth(token, "google"), "google-sub-1", fresh(), raw);
+        assertRedirect(callback, "SUCCESS");
+        long receivedAt = clock.millis();
+        Cookie pending = callback.getCookie(PENDING);
+        Map<Object, Object> pendingRecord = redis.<Object, Object>opsForHash().entries(pendingKey(pending));
+        String ciphertext = (String) pendingRecord.get("tokenCipher");
+        assertThat(ciphertext).startsWith("v1:").doesNotContain(raw);
+        assertThat(pendingRecord).containsEntry("tokenReceivedAt", Long.toString(receivedAt));
+        assertThat(tokenCipher.decrypt(SocialProvider.GOOGLE, id, ciphertext)).isEqualTo(raw);
+        assertThat(redis.getExpire(pendingKey(pending))).isBetween(1L, WithdrawalReauthStore.PENDING_TTL.toSeconds());
+
+        // M-17·M-6을 늦게 해도 수령 시각은 바뀌지 않는다(보관 상한 50분을 다시 세지 않는다).
+        clock.advance(Duration.ofMinutes(3));
+        MockHttpServletResponse verified = verify(token, "{}", pending);
+        assertThat(verified.getStatus()).isEqualTo(200);
+        String reauthToken = JsonPath.read(verified.getContentAsString(), "$.reauthToken");
+        assertThat(redis.hasKey(pendingKey(pending))).isFalse();
+        assertThat(redis.<Object, Object>opsForHash().entries(proofKey(reauthToken)))
+                .containsEntry("tokenCipher", ciphertext)
+                .containsEntry("tokenReceivedAt", Long.toString(receivedAt));
+        assertThat(redis.getExpire(proofKey(reauthToken))).isBetween(1L, WithdrawalReauthStore.PROOF_TTL.toSeconds());
+        assertNoRawTokenInRedis(raw);
+
+        clock.advance(Duration.ofMinutes(1));
+        assertThat(withdraw(token, reauthToken).getStatus()).isEqualTo(204);
+
+        OutboxRow row = outboxRow(id, SocialProvider.GOOGLE);
+        assertThat(row.status()).isEqualTo("PENDING");
+        assertThat(row.subject()).isEqualTo("google-sub-1");
+        assertThat(row.ciphertext()).isEqualTo(ciphertext);
+        assertThat(row.keyVersion()).isEqualTo(1);
+        assertThat(row.issuedAt()).isEqualTo(kstMicros(Instant.ofEpochMilli(receivedAt)));
+        assertThat(count("SELECT COUNT(*) FROM provider_revocation_outbox WHERE member_id = ?", id))
+                .isOne();
+        assertThat(count(
+                        "SELECT COUNT(*) FROM provider_revocation_outbox WHERE token_ciphertext LIKE ? OR subject LIKE ?",
+                        "%" + raw + "%",
+                        "%" + raw + "%"))
+                .isZero();
+        assertThat(redis.keys("auth:withdrawal-reauth:*")).isEmpty();
+        // 응답 시점까지 제공자 호출은 없다(작업자만 부른다).
+        assertThat(revocationServer.requests()).isEmpty();
+
+        ProviderTokenCustody custody = new ProviderTokenCustody(ciphertext, Instant.ofEpochMilli(receivedAt));
+        assertThat(List.of(
+                        new ProviderReauthentication(
+                                        new VerifiedProviderIdentity(
+                                                SocialProvider.GOOGLE, "google-sub-1", null, false),
+                                        null,
+                                        raw)
+                                .toString(),
+                        custody.toString(),
+                        new WithdrawalReauthStore.ProvenIdentity(SocialProvider.GOOGLE, "google-sub-1", custody)
+                                .toString()))
+                .allSatisfy(text -> assertThat(text).doesNotContain(raw, ciphertext));
+        assertThat(output.getAll()).doesNotContain(raw, ciphertext);
+    }
+
+    @Test
+    @DisplayName("폐기 작업자(Google): M-6 트랜잭션 중에는 동시에 돈 작업자도 가져갈 행·호출이 없고, 커밋 뒤 같은 암호화 빈의 loopback 작업자가 원문 token으로 정확히"
+            + " 한 번 POST /revoke → DONE·암호문 삭제")
+    void googleRevocationRunsOnlyAfterCommit(CapturedOutput output) throws Exception {
+        long id = member("farmer@example.com", "farmer1", false);
+        link(id, SocialProvider.GOOGLE, "google-sub-1");
+        String token = loginGoogle("google-sub-1");
+        String raw = rawToken();
+        String reauthToken = googleProof(token, "google-sub-1", raw);
+        ProviderRevocationWorker worker = loopbackWorker();
+
+        // 탈퇴 트랜잭션의 마지막 문장 직후(커밋 전): 행은 이 트랜잭션에만 보이고, 다른 스레드의 작업자는 가져가지 못한다.
+        List<Long> rowsInTx = new ArrayList<>();
+        List<Integer> claimedDuringTx = new ArrayList<>();
+        doAnswer(invocation -> {
+                    Object result = callMapper(invocation);
+                    rowsInTx.add(count("SELECT COUNT(*) FROM provider_revocation_outbox WHERE member_id = ?", id));
+                    claimedDuringTx.add(CompletableFuture.supplyAsync(() -> worker.processDue(10))
+                            .get(20, TimeUnit.SECONDS));
+                    return result;
+                })
+                .when(follows)
+                .deleteAllByFollowing(id);
+
+        assertThat(withdraw(token, reauthToken).getStatus()).isEqualTo(204);
+        assertThat(rowsInTx).containsExactly(1L);
+        assertThat(claimedDuringTx).containsExactly(0);
+        assertThat(revocationServer.requests()).isEmpty();
+        assertThat(outboxRow(id, SocialProvider.GOOGLE).status()).isEqualTo("PENDING");
+
+        assertThat(worker.processDue(10)).isOne();
+        assertThat(revocationServer.requests())
+                .extracting(FakeRevocationServer.Request::path, FakeRevocationServer.Request::form)
+                .containsExactly(tuple("/revoke", Map.of("token", raw)));
+        OutboxRow done = outboxRow(id, SocialProvider.GOOGLE);
+        assertThat(done.status()).isEqualTo("DONE");
+        assertThat(done.ciphertext()).isNull();
+        assertThat(done.keyVersion()).isNull();
+        assertThat(worker.processDue(10)).isZero();
+        assertThat(revocationServer.requests()).hasSize(1);
+        assertThat(output.getAll()).doesNotContain(raw);
+    }
+
+    @Test
+    @DisplayName("롤백: M-6 트랜잭션이 outbox 기록 뒤 실패하면 PENDING 행도 함께 사라진다. 503, 회원 ACTIVE·연결 유지, 작업자 호출 0")
+    void withdrawalFailureAfterOutboxWriteLeavesNoJob() throws Exception {
+        long id = member("farmer@example.com", "farmer1", false);
+        link(id, SocialProvider.GOOGLE, "google-sub-1");
+        String token = loginGoogle("google-sub-1");
+        String reauthToken = googleProof(token, "google-sub-1", rawToken());
+        List<Long> rowsInTx = new ArrayList<>();
+        doAnswer(invocation -> {
+                    callMapper(invocation);
+                    rowsInTx.add(count(
+                            "SELECT COUNT(*) FROM provider_revocation_outbox WHERE member_id = ? AND status = 'PENDING'",
+                            id));
+                    throw new DataAccessResourceFailureException("injected failure after outbox write");
+                })
+                .when(follows)
+                .deleteAllByFollowing(id);
+
+        assertProblem(withdraw(token, reauthToken), 503, "AUTH_STATE_UNAVAILABLE");
+
+        assertThat(rowsInTx).containsExactly(1L);
+        assertThat(status(id)).isEqualTo("ACTIVE");
+        assertThat(count("SELECT COUNT(*) FROM provider_revocation_outbox")).isZero();
+        assertThat(count("SELECT COUNT(*) FROM social_account WHERE member_id = ? AND unlinked_at IS NULL", id))
+                .isOne();
+        assertThat(count("SELECT COUNT(*) FROM auth_session_cleanup WHERE member_id = ?", id))
+                .isZero();
+        assertThat(loopbackWorker().processDue(10)).isZero();
+        assertThat(revocationServer.requests()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("교착 재시도: 첫 시도가 outbox 기록 뒤 교착이면 전체 롤백되고, 재시도는 같은 암호문·M-16 수령 시각으로 PENDING 한 행만 남긴다")
+    void deadlockRetryRecordsSingleJobWithCapturedIssuedAt() throws Exception {
+        long id = member("farmer@example.com", "farmer1", false);
+        link(id, SocialProvider.GOOGLE, "google-sub-1");
+        String token = loginGoogle("google-sub-1");
+        MockHttpServletResponse callback =
+                callbackGoogle(startReauth(token, "google"), "google-sub-1", fresh(), rawToken());
+        assertRedirect(callback, "SUCCESS");
+        // Redis에는 epoch ms로 남는다.
+        Instant receivedAt = Instant.ofEpochMilli(clock.millis());
+        String ciphertext = pendingCipher(callback.getCookie(PENDING));
+        clock.advance(Duration.ofMinutes(2));
+        String reauthToken =
+                JsonPath.read(verify(token, "{}", callback.getCookie(PENDING)).getContentAsString(), "$.reauthToken");
+        doAnswer(invocation -> {
+                    callMapper(invocation);
+                    throw new CannotAcquireLockException(
+                            "injected deadlock", new SQLException("Deadlock found", "40001", 1213));
+                })
+                .doAnswer(WithdrawalReauthIntegrationTest::callMapper)
+                .when(follows)
+                .deleteAllByFollowing(id);
+
+        assertThat(withdraw(token, reauthToken).getStatus()).isEqualTo(204);
+
+        org.mockito.Mockito.verify(follows, times(2)).deleteAllByFollowing(id);
+        assertThat(count("SELECT COUNT(*) FROM provider_revocation_outbox WHERE member_id = ?", id))
+                .isOne();
+        OutboxRow row = outboxRow(id, SocialProvider.GOOGLE);
+        assertThat(row.status()).isEqualTo("PENDING");
+        assertThat(row.ciphertext()).isEqualTo(ciphertext);
+        assertThat(row.issuedAt()).isEqualTo(kstMicros(receivedAt)).isNotEqualTo(kstMicros(clock.instant()));
+        assertThat(status(id)).isEqualTo("WITHDRAWN");
+    }
+
+    @Test
+    @DisplayName(
+            "메일 대체(NEED_EMAIL_CODE): 같은 계정의 token은 M-16에서 보관되고 M-18 발급·틀린 코드를 거쳐 M-17 코드 확인까지 그대로 옮겨져 PENDING 행이 된다")
+    void emailFallbackKeepsCapturedTokenThroughVerify() throws Exception {
+        long id = member("farmer@example.com", "farmer1", true);
+        link(id, SocialProvider.GOOGLE, "google-sub-1");
+        String token = loginGoogle("google-sub-1");
+        String raw = rawToken();
+        MockHttpServletResponse callback = callbackGoogle(startReauth(token, "google"), "google-sub-1", c -> {}, raw);
+        assertRedirect(callback, "NEED_EMAIL_CODE");
+        Cookie pending = callback.getCookie(PENDING);
+        String receivedAt = Long.toString(clock.millis());
+        String ciphertext = pendingCipher(pending);
+
+        assertThat(emailCode(token, pending).getStatus()).isEqualTo(202);
+        String code = mailer.awaitWithdrawal(5_000).code();
+        assertProblem(verify(token, codeBody(other(code)), pending), 400, "EMAIL_CODE_INVALID");
+        assertThat(redis.<Object, Object>opsForHash().entries(pendingKey(pending)))
+                .containsEntry("tokenCipher", ciphertext)
+                .containsEntry("tokenReceivedAt", receivedAt);
+
+        MockHttpServletResponse verified = verify(token, codeBody(code), pending);
+        assertThat(verified.getStatus()).isEqualTo(200);
+        String reauthToken = JsonPath.read(verified.getContentAsString(), "$.reauthToken");
+        assertThat(redis.<Object, Object>opsForHash().entries(proofKey(reauthToken)))
+                .containsEntry("tokenCipher", ciphertext)
+                .containsEntry("tokenReceivedAt", receivedAt);
+        assertThat(withdraw(token, reauthToken).getStatus()).isEqualTo(204);
+
+        OutboxRow row = outboxRow(id, SocialProvider.GOOGLE);
+        assertThat(row.status()).isEqualTo("PENDING");
+        assertThat(tokenCipher.decrypt(SocialProvider.GOOGLE, id, row.ciphertext()))
+                .isEqualTo(raw);
+    }
+
+    @Test
+    @DisplayName(
+            "네이버: 같은 id 재인증의 access token(프로필 조회에 쓴 그 값)을 PENDING으로 보관하고, 커밋 뒤 loopback 작업자가 client_id·client_secret·"
+                    + "token·token_type_hint로 한 번 폐기한다")
+    void naverCaptureRevokesWithClientCredentials() throws Exception {
+        long id = member("naver@example.com", "naver1", false);
+        link(id, SocialProvider.NAVER, "naver-id");
+        String token = loginNaver("naver-id");
+        String raw = rawToken();
+
+        MockHttpServletResponse callback = callbackNaver(startReauth(token, "naver"), "naver-id", raw);
+        assertRedirect(callback, "SUCCESS");
+        assertThat(FAKE.userInfoAuthorizations.getLast()).isEqualTo("Bearer " + raw);
+        String reauthToken =
+                JsonPath.read(verify(token, "{}", callback.getCookie(PENDING)).getContentAsString(), "$.reauthToken");
+        assertThat(withdraw(token, reauthToken).getStatus()).isEqualTo(204);
+        OutboxRow row = outboxRow(id, SocialProvider.NAVER);
+        assertThat(row.status()).isEqualTo("PENDING");
+        assertThat(row.subject()).isEqualTo("naver-id");
+        assertThat(tokenCipher.decrypt(SocialProvider.NAVER, id, row.ciphertext()))
+                .isEqualTo(raw);
+        assertThat(revocationServer.requests()).isEmpty();
+
+        assertThat(loopbackWorker().processDue(10)).isOne();
+        assertThat(revocationServer.requests())
+                .extracting(FakeRevocationServer.Request::path, FakeRevocationServer.Request::form)
+                .containsExactly(tuple(
+                        "/oauth2/revoke",
+                        Map.of(
+                                "client_id", "fake-naver-client",
+                                "client_secret", "fake-naver-secret",
+                                "token", raw,
+                                "token_type_hint", "access_token")));
+        assertThat(outboxRow(id, SocialProvider.NAVER).status()).isEqualTo("DONE");
+    }
+
+    @Test
+    @DisplayName("진단 기록: Google 재인증 탈퇴의 다른 연결(네이버)과 비밀번호 탈퇴의 소셜 연결은 NEEDS_REAUTH(암호문·수령 시각 없음)이고 작업자는 PENDING 한 건만"
+            + " 호출한다")
+    void otherLinksAndPasswordWithdrawalRecordNeedsReauth() throws Exception {
+        long social = member("farmer@example.com", "farmer1", false);
+        link(social, SocialProvider.GOOGLE, "google-sub-1");
+        link(social, SocialProvider.NAVER, "naver-id");
+        String socialToken = loginGoogle("google-sub-1");
+        String raw = rawToken();
+        assertThat(withdraw(socialToken, googleProof(socialToken, "google-sub-1", raw))
+                        .getStatus())
+                .isEqualTo(204);
+
+        long password = member("pw@example.com", "pwuser", false);
+        jdbc.update("UPDATE member SET password_hash = ? WHERE id = ?", passwordEncoder.encode(PASSWORD), password);
+        link(password, SocialProvider.GOOGLE, "google-pw-sub");
+        String passwordToken = JsonPath.read(
+                send(post("/api/v1/auth/login")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"email\":\"pw@example.com\",\"password\":\"" + PASSWORD + "\"}"))
+                        .getContentAsString(),
+                "$.accessToken");
+        assertThat(send(withdrawRequest(passwordToken, "{\"agreed\":true,\"password\":\"" + PASSWORD + "\"}"))
+                        .getStatus())
+                .isEqualTo(204);
+
+        assertThat(outboxRow(social, SocialProvider.GOOGLE).status()).isEqualTo("PENDING");
+        for (OutboxRow row :
+                List.of(outboxRow(social, SocialProvider.NAVER), outboxRow(password, SocialProvider.GOOGLE))) {
+            assertThat(row.status()).isEqualTo("NEEDS_REAUTH");
+            assertThat(row.ciphertext()).isNull();
+            assertThat(row.keyVersion()).isNull();
+            assertThat(row.issuedAt()).isNull();
+        }
+        assertThat(outboxRow(password, SocialProvider.GOOGLE).subject()).isEqualTo("google-pw-sub");
+        assertThat(count("SELECT COUNT(*) FROM provider_revocation_outbox")).isEqualTo(3);
+
+        assertThat(loopbackWorker().processDue(10)).isOne();
+        assertThat(revocationServer.requests())
+                .extracting(FakeRevocationServer.Request::form)
+                .containsExactly(Map.of("token", raw));
+        assertThat(count("SELECT COUNT(*) FROM provider_revocation_outbox WHERE status = 'NEEDS_REAUTH'"))
+                .isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName(
+            "이전 기록 호환: token 필드가 없는 확인 기록·증명(캡처 이전·롤링 배포)도 그대로 통과하고, 그 연결은 NEEDS_REAUTH로 남는다(필드가 되살아나지 않고 호출" + " 없음)")
+    void legacyRecordsWithoutTokenFieldsWithdrawAsNeedsReauth() throws Exception {
+        long first = member("first@example.com", "first1", false);
+        link(first, SocialProvider.GOOGLE, "google-sub-1");
+        String firstToken = loginGoogle("google-sub-1");
+        MockHttpServletResponse callback =
+                callbackGoogle(startReauth(firstToken, "google"), "google-sub-1", fresh(), rawToken());
+        Cookie pending = callback.getCookie(PENDING);
+        redis.opsForHash().delete(pendingKey(pending), "tokenCipher", "tokenReceivedAt");
+        String firstProof = JsonPath.read(verify(firstToken, "{}", pending).getContentAsString(), "$.reauthToken");
+        assertThat(redis.<Object, Object>opsForHash().keys(proofKey(firstProof)))
+                .isNotEmpty()
+                .doesNotContain("tokenCipher", "tokenReceivedAt");
+        assertThat(withdraw(firstToken, firstProof).getStatus()).isEqualTo(204);
+
+        long second = member("second@example.com", "second1", false);
+        link(second, SocialProvider.GOOGLE, "google-sub-2");
+        String secondToken = loginGoogle("google-sub-2");
+        String secondProof = googleProof(secondToken, "google-sub-2", rawToken());
+        redis.opsForHash().delete(proofKey(secondProof), "tokenCipher", "tokenReceivedAt");
+        assertThat(withdraw(secondToken, secondProof).getStatus()).isEqualTo(204);
+
+        for (long memberId : List.of(first, second)) {
+            assertThat(status(memberId)).isEqualTo("WITHDRAWN");
+            OutboxRow row = outboxRow(memberId, SocialProvider.GOOGLE);
+            assertThat(row.status()).isEqualTo("NEEDS_REAUTH");
+            assertThat(row.ciphertext()).isNull();
+        }
+        assertThat(loopbackWorker().processDue(10)).isZero();
+        assertThat(revocationServer.requests()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("불일치: 증명 제공자의 기존 폐기 기록이 다른 식별자면 REAUTH_TOKEN_INVALID로 전체 롤백(회원 ACTIVE·기존 행 그대로). 남의 계정 콜백과 잠금 안에서 해제된"
+            + " 연결은 token을 보관·기록하지 않는다")
+    void mismatchFailsClosedWithoutStoringOtherToken(CapturedOutput output) throws Exception {
+        long id = member("farmer@example.com", "farmer1", false);
+        link(id, SocialProvider.GOOGLE, "google-sub-1");
+        long other = member("other@example.com", "other1", false);
+        link(other, SocialProvider.GOOGLE, "google-sub-2");
+        String token = loginGoogle("google-sub-1");
+
+        // 남의 연결로 돌아온 재인증: FAILED이고 그 token은 어디에도 남지 않는다.
+        String strangerRaw = rawToken();
+        assertRedirect(callbackGoogle(startReauth(token, "google"), "google-sub-2", fresh(), strangerRaw), "FAILED");
+        assertThat(redis.keys("auth:withdrawal-reauth:pending:*")).isEmpty();
+
+        // 합성 상황: 같은 회원·제공자에 다른 식별자의 기록이 이미 있다.
+        tx.executeWithoutResult(s -> outbox.recordNeedsReauth(id, SocialProvider.GOOGLE, "google-sub-legacy"));
+        String raw = rawToken();
+        assertProblem(withdraw(token, googleProof(token, "google-sub-1", raw)), 400, "REAUTH_TOKEN_INVALID");
+        assertThat(status(id)).isEqualTo("ACTIVE");
+        assertThat(count("SELECT COUNT(*) FROM social_account WHERE member_id = ? AND unlinked_at IS NULL", id))
+                .isOne();
+        OutboxRow kept = outboxRow(id, SocialProvider.GOOGLE);
+        assertThat(kept.subject()).isEqualTo("google-sub-legacy");
+        assertThat(kept.status()).isEqualTo("NEEDS_REAUTH");
+        assertThat(kept.ciphertext()).isNull();
+        assertThat(count("SELECT COUNT(*) FROM provider_revocation_outbox")).isOne();
+
+        // 증명 뒤 연결이 해제되면 잠금 안 재확인에서 거부되고 기록도 없다.
+        jdbc.update("DELETE FROM provider_revocation_outbox");
+        String unlinkedProof = googleProof(token, "google-sub-1", rawToken());
+        jdbc.update("UPDATE social_account SET unlinked_at = NOW(6) WHERE member_id = ?", id);
+        assertProblem(withdraw(token, unlinkedProof), 400, "REAUTH_TOKEN_INVALID");
+        assertThat(count("SELECT COUNT(*) FROM provider_revocation_outbox")).isZero();
+        assertThat(status(other)).isEqualTo("ACTIVE");
+
+        assertThat(loopbackWorker().processDue(10)).isZero();
+        assertThat(revocationServer.requests()).isEmpty();
+        assertThat(output.getAll()).doesNotContain(raw, strangerRaw);
+    }
+
     // ---- 도우미 ----
+
+    /** Google M-15 → M-16(새 auth_time, 이 access token) SUCCESS → M-17 {}. 반환은 reauthToken. */
+    private String googleProof(String token, String subject, String accessToken) throws Exception {
+        MockHttpServletResponse callback = callbackGoogle(startReauth(token, "google"), subject, fresh(), accessToken);
+        assertRedirect(callback, "SUCCESS");
+        MockHttpServletResponse verified = verify(token, "{}", callback.getCookie(PENDING));
+        assertThat(verified.getStatus()).as(verified.getContentAsString()).isEqualTo(200);
+        return JsonPath.read(verified.getContentAsString(), "$.reauthToken");
+    }
+
+    /** 앱과 같은 암호화 빈·outbox로, 폐기 요청만 loopback 가짜 endpoint로 보내는 작업자. 네이버 자격 증명은 가짜다. */
+    private ProviderRevocationWorker loopbackWorker() {
+        return new ProviderRevocationWorker(
+                outboxMapper,
+                tx,
+                clock,
+                tokenCipher,
+                revocationServer.client(new OAuthProperties.Client(true, "fake-naver-client", "fake-naver-secret")),
+                Duration.ofMinutes(1));
+    }
+
+    /** 테스트마다 다른 제공자 access token 원문. 로그·저장소에 이 값이 나타나면 안 된다. */
+    private static String rawToken() {
+        return "ya29.raw-" + UUID.randomUUID();
+    }
+
+    private static String pendingKey(Cookie pending) {
+        return "auth:withdrawal-reauth:pending:" + RefreshTokenCodec.hash(pending.getValue());
+    }
+
+    private static String proofKey(String reauthToken) {
+        return "auth:withdrawal-reauth:proof:" + RefreshTokenCodec.hash(reauthToken);
+    }
+
+    private String pendingCipher(Cookie pending) {
+        Object ciphertext = redis.opsForHash().get(pendingKey(pending), "tokenCipher");
+        assertThat(ciphertext).isNotNull();
+        return ciphertext.toString();
+    }
+
+    /** Redis의 모든 HASH·문자열 값과 키 이름에 원문 token이 없다. */
+    private void assertNoRawTokenInRedis(String raw) {
+        for (String key : redis.keys("*")) {
+            assertThat(key).doesNotContain(raw);
+            DataType type = redis.type(key);
+            if (type == DataType.HASH) {
+                assertThat(redis.opsForHash().values(key))
+                        .allSatisfy(value -> assertThat(value.toString()).doesNotContain(raw));
+            } else if (type == DataType.STRING) {
+                assertThat(String.valueOf(redis.opsForValue().get(key))).doesNotContain(raw);
+            }
+        }
+    }
+
+    private record OutboxRow(
+            String status, String subject, String ciphertext, Integer keyVersion, LocalDateTime issuedAt) {}
+
+    private OutboxRow outboxRow(long memberId, SocialProvider provider) {
+        return jdbc.queryForObject(
+                "SELECT status, subject, token_ciphertext, key_version, token_issued_at"
+                        + " FROM provider_revocation_outbox WHERE member_id = ? AND provider = ?",
+                (rs, rowNum) -> new OutboxRow(
+                        rs.getString(1),
+                        rs.getString(2),
+                        rs.getString(3),
+                        rs.getObject(4, Integer.class),
+                        rs.getObject(5, LocalDateTime.class)),
+                memberId,
+                provider.name());
+    }
+
+    /** outbox 저장 형식(KST, µs). */
+    private static LocalDateTime kstMicros(Instant instant) {
+        return LocalDateTime.ofInstant(instant, ClockConfig.KST).truncatedTo(ChronoUnit.MICROS);
+    }
+
+    private static Object callMapper(InvocationOnMock invocation) throws Throwable {
+        return mockingDetails(invocation.getMock())
+                .getMockCreationSettings()
+                .getDefaultAnswer()
+                .answer(invocation);
+    }
 
     private record Reauth(
             MockHttpServletResponse response, String provider, Map<String, String> query, Cookie cookie) {}
@@ -785,16 +1300,26 @@ class WithdrawalReauthIntegrationTest {
 
     private MockHttpServletResponse callbackGoogle(Reauth flow, String subject, Consumer<JWTClaimsSet.Builder> change)
             throws Exception {
+        return callbackGoogle(flow, subject, change, "fake-access-token");
+    }
+
+    /** 교환 응답의 access token을 정한 Google 콜백(폐기 캡처 추적용). */
+    private MockHttpServletResponse callbackGoogle(
+            Reauth flow, String subject, Consumer<JWTClaimsSet.Builder> change, String accessToken) throws Exception {
         JWTClaimsSet.Builder builder =
                 new JWTClaimsSet.Builder(idToken(flow.query.get("nonce"), "fake-google-client", subject));
         change.accept(builder);
-        FAKE.respondIdToken(FAKE.sign(builder.build()));
+        FAKE.respondIdToken(FAKE.sign(builder.build()), accessToken);
         return send(callbackRequest(flow));
     }
 
     private MockHttpServletResponse callbackNaver(Reauth flow, String profileId) throws Exception {
+        return callbackNaver(flow, profileId, "fake-access-token");
+    }
+
+    private MockHttpServletResponse callbackNaver(Reauth flow, String profileId, String accessToken) throws Exception {
         FAKE.respondUserInfo(naverProfile(profileId));
-        FAKE.respondIdToken(FAKE.sign(idToken(flow.query.get("nonce"), "fake-naver-client", "oidc-sub")));
+        FAKE.respondIdToken(FAKE.sign(idToken(flow.query.get("nonce"), "fake-naver-client", "oidc-sub")), accessToken);
         return send(callbackRequest(flow));
     }
 
@@ -1012,6 +1537,7 @@ class WithdrawalReauthIntegrationTest {
 
     private void deleteRows() {
         for (String table : List.of(
+                "provider_revocation_outbox",
                 "post_like",
                 "follow",
                 "member_signup_consent",

@@ -1,5 +1,7 @@
 package com.agrihungry.auth.session;
 
+import com.agrihungry.auth.oauth.ProviderTokenCipher;
+import com.agrihungry.auth.oauth.ProviderTokenCustody;
 import com.agrihungry.auth.token.RefreshTokenCodec;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
@@ -7,6 +9,7 @@ import com.agrihungry.member.domain.SocialProvider;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
@@ -25,10 +28,14 @@ import org.springframework.stereotype.Component;
  *   <li>{@code auth:withdrawal-reauth:state:<state 해시>} HASH: provider, browser(시작 쿠키 해시), member, sid, authVersion, nonce,
  *       verifier(PKCE), requestedAt(epoch 초), expiresAt. M-15가 만들고 M-16이 한 번 소비한다.
  *   <li>{@code auth:withdrawal-reauth:pending:<확인 쿠키 해시>} HASH: member, sid, authVersion, provider, subject, email(메일 확인 필요
- *       '1'), expiresAt. 메일 확인 발급은 같은 HASH의 codeId·codeMac·codeExpiresAt·failCount·resendAt이다. M-16이 만들고 M-17이 소비한다.
- *   <li>{@code auth:withdrawal-reauth:proof:<reauthToken 해시>} HASH: member, sid, authVersion, provider, subject, expiresAt. M-17이
- *       확인 기록을 소비하면서 같은 스크립트에서 만들고 M-6이 한 번 소비한다.
+ *       '1'), expiresAt, (선택) tokenCipher·tokenReceivedAt. 메일 확인 발급은 같은 HASH의 codeId·codeMac·codeExpiresAt·failCount·resendAt이다.
+ *       M-16이 만들고 M-17이 소비한다.
+ *   <li>{@code auth:withdrawal-reauth:proof:<reauthToken 해시>} HASH: member, sid, authVersion, provider, subject, expiresAt, (선택)
+ *       tokenCipher·tokenReceivedAt. M-17이 확인 기록을 소비하면서 같은 스크립트에서 만들고 M-6이 한 번 소비한다.
  * </ul>
+ *
+ * (선택) 필드는 폐기 token 캡처(SCRUM-27 3단계, {@code app.oauth.revocation.worker.enabled})가 켜져 있을 때만 있다: 같은 회원·제공자 AAD로 암호화한 제공자
+ * access token 봉투와 서버 수령 시각(epoch ms). 원문 token은 저장하지 않는다. 필드가 없는 기록(꺼짐·이전 기록)도 그대로 받고 token 없는 기록으로 다룬다.
  *
  * 모든 기록은 시작한 회원·세션(sid)·{@code auth_version}에 묶이며, 읽기·소비 스크립트가 셋을 함께 대조한다. 다르면 기록을 남겨 두어 다른 세션이 남의 기록을 태우지 못하게
  * 한다. state·쿠키·증명 원문과 코드 원문은 저장하지 않는다(키는 SHA-256, 코드는 호출자가 만든 HMAC). sid는 세션 키 이름과 같은 값으로, 서명된 access token 없이는 쓸 수
@@ -58,6 +65,7 @@ public class WithdrawalReauthStore {
 
     private static final String PREFIX = "auth:withdrawal-reauth:";
     private static final Pattern TOKEN = Pattern.compile("[A-Za-z0-9_-]{43}");
+    private static final Pattern RECEIVED_AT = Pattern.compile("[1-9][0-9]{0,14}");
 
     /** KEYS: state. ARGV: provider, browser, member, sid, authVersion, nonce, verifier, requestedAt, expiresAt, ttl. */
     private static final String ISSUE_STATE = """
@@ -84,10 +92,16 @@ public class WithdrawalReauthStore {
             return {v[4], v[5], v[6], v[7], v[8], v[9]}
             """;
 
-    /** KEYS: pending. ARGV: member, sid, authVersion, provider, subject, email('0'|'1'), expiresAt, ttl. */
+    /**
+     * KEYS: pending. ARGV: member, sid, authVersion, provider, subject, email('0'|'1'), expiresAt, ttl, tokenCipher, tokenReceivedAt.
+     * 마지막 두 값은 폐기 token 캡처가 켜져 있고 보관할 token이 있을 때만 비어 있지 않으며, 비어 있으면 필드를 만들지 않는다(이전 기록과 같은 모양).
+     */
     private static final String ISSUE_PENDING = """
             redis.call('HSET', KEYS[1], 'member', ARGV[1], 'sid', ARGV[2], 'authVersion', ARGV[3], 'provider', ARGV[4],
               'subject', ARGV[5], 'email', ARGV[6], 'expiresAt', ARGV[7])
+            if ARGV[9] ~= '' and ARGV[10] ~= '' then
+              redis.call('HSET', KEYS[1], 'tokenCipher', ARGV[9], 'tokenReceivedAt', ARGV[10])
+            end
             redis.call('EXPIRE', KEYS[1], ARGV[8])
             return 1
             """;
@@ -142,11 +156,12 @@ public class WithdrawalReauthStore {
      * KEYS: pending, proof. ARGV: now, member, sid, authVersion, codeMac(OAuth 확인이면 빈 값), codeId, maxFailures, proofExpiresAt, proofTtl.
      * 확인 기록을 소비하고 같은 스크립트에서 일회용 증명을 만든다. 결과 {상태, 값}: 1 발급, -1 없음·만료, -2 바인딩 불일치(남김), -3 실패 한도 소진(값: 다음
      * 발급까지 ms), -4 코드 만료, -5 메일 확인이 필요한데 코드 없음, -6 메일 확인이 필요 없는데 코드 있음, 0 불일치·발급 없음·무효·읽은 뒤 다른 발급으로 바뀜. 불일치만
-     * 실패 횟수를 올린다.
+     * 실패 횟수를 올린다. 폐기 token 필드(tokenCipher·tokenReceivedAt)는 둘 다 있을 때만 그대로 증명으로 옮긴다(값·수령 시각을 바꾸지 않는다). 없는 이전 기록은 token
+     * 없는 증명이 된다. 증명 수명은 늘리지 않는다. 결과 목록의 모양은 바뀌지 않았다.
      */
     private static final String ISSUE_PROOF = """
             local p = redis.call('HMGET', KEYS[1], 'expiresAt', 'member', 'sid', 'authVersion', 'email', 'codeMac',
-              'codeExpiresAt', 'codeId', 'resendAt', 'provider', 'subject')
+              'codeExpiresAt', 'codeId', 'resendAt', 'provider', 'subject', 'tokenCipher', 'tokenReceivedAt')
             if not p[1] then return {-1, 0} end
             local now = tonumber(ARGV[1])
             if tonumber(p[1]) <= now then
@@ -174,16 +189,20 @@ public class WithdrawalReauthStore {
             redis.call('DEL', KEYS[1])
             redis.call('HSET', KEYS[2], 'member', p[2], 'sid', p[3], 'authVersion', p[4], 'provider', p[10],
               'subject', p[11], 'expiresAt', ARGV[8])
+            if p[12] and p[13] then
+              redis.call('HSET', KEYS[2], 'tokenCipher', p[12], 'tokenReceivedAt', p[13])
+            end
             redis.call('EXPIRE', KEYS[2], ARGV[9])
             return {1, 0}
             """;
 
     /**
-     * KEYS: proof. ARGV: now, member, sid, authVersion. 일치하면 삭제하고 provider, subject. 없음·만료면 빈 목록(만료는 지운다). 다른 회원·세션·버전이면
-     * 남겨 두고 빈 목록.
+     * KEYS: proof. ARGV: now, member, sid, authVersion. 일치하면 삭제하고 {provider, subject, tokenCipher, tokenReceivedAt}(token 필드가 없는
+     * 기록은 빈 문자열. Lua 표에 nil을 넣으면 목록이 잘리므로 빈 값으로 채운다). 없음·만료면 빈 목록(만료는 지운다). 다른 회원·세션·버전이면 남겨 두고 빈 목록.
      */
     private static final String CONSUME_PROOF = """
-            local p = redis.call('HMGET', KEYS[1], 'expiresAt', 'member', 'sid', 'authVersion', 'provider', 'subject')
+            local p = redis.call('HMGET', KEYS[1], 'expiresAt', 'member', 'sid', 'authVersion', 'provider', 'subject',
+              'tokenCipher', 'tokenReceivedAt')
             if not p[1] then return {} end
             if tonumber(p[1]) <= tonumber(ARGV[1]) then
               redis.call('DEL', KEYS[1])
@@ -191,7 +210,7 @@ public class WithdrawalReauthStore {
             end
             if p[2] ~= ARGV[2] or p[3] ~= ARGV[3] or p[4] ~= ARGV[4] then return {} end
             redis.call('DEL', KEYS[1])
-            return {p[5], p[6]}
+            return {p[5], p[6], p[7] or '', p[8] or ''}
             """;
 
     private static final RedisScript<Long> ISSUE_STATE_SCRIPT = new DefaultRedisScript<>(ISSUE_STATE, Long.class);
@@ -285,6 +304,20 @@ public class WithdrawalReauthStore {
      * @return 확인 쿠키에 넣을 원문. 저장·로그에 남기지 않는다
      */
     public String issuePending(Binding binding, SocialProvider provider, String subject, boolean emailRequired) {
+        return issuePending(binding, provider, subject, emailRequired, null);
+    }
+
+    /**
+     * {@link #issuePending(Binding, SocialProvider, String, boolean)}에 폐기용 token 암호문·수령 시각을 더한다(SCRUM-27 3단계). 수명은 같다.
+     *
+     * @param custody 같은 회원·제공자로 암호화한 token. 캡처가 꺼져 있거나 보관할 token이 없으면 {@code null}(필드를 만들지 않는다)
+     */
+    public String issuePending(
+            Binding binding,
+            SocialProvider provider,
+            String subject,
+            boolean emailRequired,
+            ProviderTokenCustody custody) {
         String token = newToken();
         execute(
                 "issue-pending",
@@ -297,7 +330,9 @@ public class WithdrawalReauthStore {
                 subject,
                 emailRequired ? "1" : "0",
                 Long.toString(clock.millis() + PENDING_TTL.toMillis()),
-                Long.toString(PENDING_TTL.toSeconds()));
+                Long.toString(PENDING_TTL.toSeconds()),
+                custody == null ? "" : custody.ciphertext(),
+                custody == null ? "" : Long.toString(custody.tokenReceivedAt().toEpochMilli()));
         return token;
     }
 
@@ -419,12 +454,33 @@ public class WithdrawalReauthStore {
         try {
             return Optional.of(new ProvenIdentity(
                     SocialProvider.valueOf(found.get(0).toString()),
-                    found.get(1).toString()));
+                    found.get(1).toString(),
+                    custody(found)));
         } catch (RuntimeException e) {
             log.error(
                     "withdrawal reauth proof malformed. cause={}", e.getClass().getSimpleName());
             throw new BusinessException(ErrorCode.AUTH_STATE_UNAVAILABLE);
         }
+    }
+
+    /**
+     * 소비한 증명의 폐기 token 필드. 둘 다 없으면(캡처 꺼짐·이전 기록) {@code null}. 형식이 틀리면 token 없는 증명으로 다룬다(탈퇴는 막지 않고, 호출자가 진단 기록을
+     * 남긴다). 값은 로그에 남기지 않는다.
+     */
+    private static ProviderTokenCustody custody(List<?> found) {
+        String ciphertext =
+                found.size() > 2 && found.get(2) != null ? found.get(2).toString() : "";
+        String receivedAt =
+                found.size() > 3 && found.get(3) != null ? found.get(3).toString() : "";
+        if (ciphertext.isEmpty() && receivedAt.isEmpty()) {
+            return null;
+        }
+        long millis = RECEIVED_AT.matcher(receivedAt).matches() ? Long.parseLong(receivedAt) : 0;
+        if (millis <= 0 || !ProviderTokenCipher.isEnvelope(ciphertext)) {
+            log.warn("withdrawal reauth proof token custody malformed; ignored");
+            return null;
+        }
+        return new ProviderTokenCustody(ciphertext, Instant.ofEpochMilli(millis));
     }
 
     /** 확인 쿠키 원문의 SHA-256. 메일 코드 HMAC을 이 확인 기록에 묶는 데 쓴다. */
@@ -570,12 +626,20 @@ public class WithdrawalReauthStore {
         }
     }
 
-    /** 소비한 증명이 가리키는 제공자 식별. 탈퇴 트랜잭션이 잠금 안에서 활성 연결과 다시 대조한다. */
-    public record ProvenIdentity(SocialProvider provider, String subject) {
+    /**
+     * 소비한 증명이 가리키는 제공자 식별. 탈퇴 트랜잭션이 잠금 안에서 활성 연결과 다시 대조한다.
+     *
+     * @param custody 폐기용 token 암호문·수령 시각. 캡처가 꺼져 있었거나 이전 기록·형식 오류면 {@code null}
+     */
+    public record ProvenIdentity(SocialProvider provider, String subject, ProviderTokenCustody custody) {
+
+        public ProvenIdentity(SocialProvider provider, String subject) {
+            this(provider, subject, null);
+        }
 
         @Override
         public String toString() {
-            return "ProvenIdentity[provider=" + provider + "]";
+            return "ProvenIdentity[provider=" + provider + ", custody=" + (custody != null) + "]";
         }
     }
 }

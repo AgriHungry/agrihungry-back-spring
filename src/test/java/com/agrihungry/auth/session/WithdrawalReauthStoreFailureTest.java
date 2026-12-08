@@ -77,6 +77,55 @@ class WithdrawalReauthStoreFailureTest {
         }
     }
 
+    /** 증명 소비 스크립트가 미리 정한 목록을 돌려준다. */
+    private static final class FixedRedis extends StringRedisTemplate {
+        private final List<?> result;
+
+        FixedRedis(List<?> result) {
+            this.result = result;
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public <T> T execute(RedisScript<T> script, List<String> keys, Object... args) {
+            return (T) result;
+        }
+    }
+
+    @Test
+    @DisplayName("SCRUM-27 증명 token 필드: 이전 2칸 결과·빈 필드는 token 없음, 봉투·수령 시각이 맞을 때만 보관, 하나라도 틀리면 token 없음(값 비노출)")
+    void consumeProofReadsOptionalTokenFields() {
+        String envelope = "v1:" + "A".repeat(16) + ":" + "B".repeat(40);
+        assertThat(consumed(List.of("GOOGLE", "sub")).custody()).isNull();
+        assertThat(consumed(List.of("GOOGLE", "sub", "", "")).custody()).isNull();
+
+        WithdrawalReauthStore.ProvenIdentity proven = consumed(List.of("NAVER", "sub", envelope, "1765155600123"));
+        assertThat(proven.provider()).isEqualTo(SocialProvider.NAVER);
+        assertThat(proven.subject()).isEqualTo("sub");
+        assertThat(proven.custody().ciphertext()).isEqualTo(envelope);
+        assertThat(proven.custody().tokenReceivedAt()).isEqualTo(java.time.Instant.ofEpochMilli(1765155600123L));
+        assertThat(proven.toString()).doesNotContain(envelope, "sub", "1765155600123");
+
+        for (List<String> malformed : List.of(
+                List.of("GOOGLE", "sub", envelope, ""),
+                List.of("GOOGLE", "sub", "", "1765155600123"),
+                List.of("GOOGLE", "sub", envelope, "0"),
+                List.of("GOOGLE", "sub", envelope, "-5"),
+                List.of("GOOGLE", "sub", envelope, "12x"),
+                List.of("GOOGLE", "sub", "raw-provider-token", "1765155600123"),
+                List.of("GOOGLE", "sub", "v0:" + "A".repeat(16) + ":" + "B".repeat(40), "1765155600123"))) {
+            WithdrawalReauthStore.ProvenIdentity identity = consumed(malformed);
+            assertThat(identity.subject()).isEqualTo("sub");
+            assertThat(identity.custody()).as(malformed.toString()).isNull();
+        }
+    }
+
+    private static WithdrawalReauthStore.ProvenIdentity consumed(List<?> scriptResult) {
+        return new WithdrawalReauthStore(new FixedRedis(scriptResult), new MutableClock())
+                .consumeProof(TOKEN, BINDING)
+                .orElseThrow();
+    }
+
     private static void assertUnavailable(ThrowingCallable call) {
         assertThatThrownBy(call)
                 .isInstanceOfSatisfying(

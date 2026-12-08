@@ -31,9 +31,11 @@ class GoogleProviderClient extends OidcProviderClient {
 
     @Override
     public ProviderReauthentication reauthenticate(String code, String redirectUri, String codeVerifier, String nonce) {
-        Jwt idToken = exchange(code, redirectUri, codeVerifier, nonce).idToken();
+        Exchange exchange = exchange(code, redirectUri, codeVerifier, nonce);
+        Jwt idToken = exchange.idToken();
+        // access token은 호출자가 같은 회원의 연결과 일치를 확인한 뒤에만 폐기용으로 암호화한다(SCRUM-27 §10.1).
         return new ProviderReauthentication(
-                identity(idToken), authTime(idToken.getClaims().get("auth_time")));
+                identity(idToken), authTime(idToken.getClaims().get("auth_time")), exchange.accessToken());
     }
 
     @Override

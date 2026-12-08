@@ -69,8 +69,10 @@ public class WithdrawalService {
         }
         ProvenIdentity proven = proofs.consumeProof(reauthToken, WithdrawalReauthService.binding(member))
                 .orElseThrow(() -> new BusinessException(ErrorCode.REAUTH_TOKEN_INVALID));
+        // 원문 token은 여기까지 오지 않는다. 암호문·수령 시각만 탈퇴 트랜잭션의 outbox 기록으로 넘긴다(캡처가 꺼져 있으면 무시된다).
         guarded("withdraw", () -> {
-            withdrawals.withdraw(member.memberId(), member.authVersion(), proven.provider(), proven.subject());
+            withdrawals.withdraw(
+                    member.memberId(), member.authVersion(), proven.provider(), proven.subject(), proven.custody());
             return null;
         });
     }

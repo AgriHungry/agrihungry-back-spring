@@ -83,7 +83,12 @@ public final class FakeOidcProvider implements AutoCloseable {
     }
 
     public void respondIdToken(String idToken) {
-        respondToken(200, Map.of("access_token", "fake-access-token", "token_type", "bearer", "id_token", idToken));
+        respondIdToken(idToken, "fake-access-token");
+    }
+
+    /** 이번 교환이 돌려줄 access token을 정한다(폐기 캡처 테스트가 고유 값을 추적한다). */
+    public void respondIdToken(String idToken, String accessToken) {
+        respondToken(200, Map.of("access_token", accessToken, "token_type", "bearer", "id_token", idToken));
     }
 
     public void respondUserInfo(Map<String, Object> body) {

@@ -1,6 +1,7 @@
 package com.agrihungry.member.mapper;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -46,6 +47,21 @@ public interface MemberPasswordMapper {
      */
     int countActiveSocialLink(
             @Param("memberId") long memberId, @Param("provider") String provider, @Param("subject") String subject);
+
+    /** 활성(해제되지 않은) 소셜 연결 하나. subject는 로그에 남기지 않는다. */
+    record ActiveSocialLink(String provider, String subject) {
+
+        @Override
+        public String toString() {
+            return "ActiveSocialLink[provider=" + provider + "]";
+        }
+    }
+
+    /**
+     * SCRUM-27 폐기 기록. 이 회원의 활성 소셜 연결 전체(제공자·id 순). 탈퇴 트랜잭션이 회원 행 잠금 뒤, 연결을 해제하기 <b>전에</b> 부른다(연결 행은 그 잠금 안에서만
+     * 해제된다).
+     */
+    List<ActiveSocialLink> findActiveSocialLinks(@Param("memberId") long memberId);
 
     /** 이 회원에게 그 제공자의 활성 연결이 있는지 센다(M-15 시작 전 확인). */
     int countActiveProviderLinks(@Param("memberId") long memberId, @Param("provider") String provider);

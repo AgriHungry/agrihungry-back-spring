@@ -19,7 +19,8 @@ import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * 제공자 access token을 잠시 보관하려고 암호화한다(SCRUM-27 §10.2). 아직 어디에도 연결하지 않은 독립 부품이며 빈이 아니다.
+ * 제공자 access token을 잠시 보관하려고 암호화한다(SCRUM-27 §10.2). {@code app.oauth.revocation.worker.enabled=true}일 때만
+ * {@link ProviderRevocationWorkerConfig}가 검증한 키로 빈 하나를 만들고, M-16 캡처(암호화)와 작업자(복호화)가 같은 빈을 쓴다. 꺼져 있으면 빈이 없다.
  *
  * <p>AES-256-GCM, 호출마다 새 96비트 난수 nonce, 128비트 태그. 저장 형식은 {@code v<keyVersion>:<nonce>:<ciphertext+tag>}(둘 다 패딩 없는
  * Base64url). AAD는 {@code provider-revocation|<PROVIDER>|<memberId>|<keyVersion>}이라 다른 회원·제공자·버전으로 옮긴 암호문은 풀리지 않는다.
@@ -171,6 +172,16 @@ public final class ProviderTokenCipher {
 
     public int activeKeyVersion() {
         return activeKeyVersion;
+    }
+
+    /**
+     * 봉투 형식({@code v<버전>:<nonce>:<암호문>}, 길이 상한)만 본다. 키·태그는 확인하지 않는다(복호화는 작업자만 한다). Redis에서 읽은 값을 outbox에 넘기기 전 형식
+     * 점검용이다.
+     */
+    public static boolean isEnvelope(String envelope) {
+        return envelope != null
+                && envelope.length() <= MAX_ENVELOPE_CHARS
+                && ENVELOPE.matcher(envelope).matches();
     }
 
     private static void requireBinding(SocialProvider provider, long memberId) {

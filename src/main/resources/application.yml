@@ -182,10 +182,11 @@ app:
       enabled: ${OAUTH_WITHDRAWAL_REAUTH_ENABLED:false}
       fe-callback-url: ${OAUTH_WITHDRAWAL_REAUTH_FE_CALLBACK_URL:}
     revocation:
-      # 제공자 연결 폐기 outbox 작업자(SCRUM-27 2단계). 기본 꺼짐 = 키를 읽지 않고 제공자를 부르지 않는다. 아직 outbox에 행을 넣는 경로가 없다(3단계).
+      # 제공자 연결 폐기 outbox 작업자(SCRUM-27 2단계)와 M-16 token 캡처·M-6 outbox 기록(3단계)의 단일 스위치. 기본 꺼짐 = 키를 읽지 않고 token을
+      # 보관하지 않으며 outbox에 행을 넣지 않고 제공자를 부르지 않는다. 운영 차단(WithdrawalReauthSettings)은 별개다(4단계).
       # 켜면 키가 필요하다(없거나 틀리면 기동 거부): APP_OAUTH_REVOCATION_KEYS_<version>(Base64 32바이트, JWT 키와 다름)과
       # APP_OAUTH_REVOCATION_ACTIVEKEYVERSION. 비밀 값이므로 이 파일에 두지 않는다. 제공자 주소는 코드 고정값, 네이버 자격 증명은 위 naver를 쓴다.
-      # 절차: docs/deployment/SCRUM-27-revocation-worker.md
+      # 절차: docs/deployment/SCRUM-27-revocation-worker.md, SCRUM-27-revocation-withdrawal.md
       worker:
         enabled: ${OAUTH_REVOCATION_WORKER_ENABLED:false}
         interval: PT1M

@@ -80,6 +80,7 @@ erDiagram
 - **`Propagation.NEVER`:** 바깥 트랜잭션에서 부르면 `IllegalTransactionStateException`이다. 바깥 트랜잭션에 참여하면 교착 재시도를 할 수 없고, 커밋 전에 이미지 객체를 지우게 된다.
 - **한 트랜잭션:** 회원 행 `FOR UPDATE`·활성 확인(이미 탈퇴면 401 `AUTH_UNAUTHORIZED`) → 프로필 이미지 키·URL 해제와 `profile_image_cleanup` 기록 → `WITHDRAWN` → 활성 `social_account` 해제 → `auth_session_cleanup` 기록 → 이 회원이 누른 `post_like` 삭제 → 팔로우 양방향 삭제. 게시글·댓글과 다른 회원의 좋아요·관계는 남긴다. 상태·소셜 변경은 직접 SQL(MyBatis 매퍼)이다.
 - **교착:** `DeadlockRetryTransaction`으로 전체를 최대 3회 실행한다. 모두 교착이면 예외가 나가고 커밋된 쓰기는 없다. Redis 세션 정리와 이미지 객체 삭제는 커밋 뒤에만 시도하며 실패하면 각 대기열 작업자가 다시 처리한다.
+- **제공자 연결 폐기 기록(현재, SCRUM-27 3단계, 기본 꺼짐):** `app.oauth.revocation.worker.enabled=true`일 때만, 같은 트랜잭션에서 회원 행 잠금 뒤·소셜 해제 전에 활성 연결마다 `provider_revocation_outbox` 한 행을 넣는다. 소셜 재인증 증명과 같은 제공자·식별자이고 M-16에서 암호화한 access token이 있으면 `PENDING`, 그 밖(비밀번호 탈퇴·다른 제공자·token 없는 증명)은 `NEEDS_REAUTH`. 행은 탈퇴와 함께 커밋·롤백되고, 제공자 호출은 커밋 뒤 작업자만 한다. 꺼져 있으면(기본) 이전과 같다. 소셜 재인증의 prod 활성화는 기존 가드로 차단되어 있으며, 이 기록·작업자는 그와 별개인 opt-in이다. 상세: [SCRUM-27 3단계](../deployment/SCRUM-27-revocation-withdrawal.md)
 
 **M-6 비밀번호 계정 경로** (`POST /api/v1/members/me/withdrawal`, `auth/service/WithdrawalService`)
 
@@ -101,10 +102,10 @@ erDiagram
 | 항목 | 상태 |
 | --- | --- |
 | 소셜 재인증: M-15~M-18, 증명 발급·검증(W10) | 구현했으나 **기본 꺼짐이고 prod에서는 켤 수 없다**. 운영에서는 비밀번호 없는 계정이 아직 탈퇴할 수 없다. 상세·미결은 [SCRUM-27 소셜 탈퇴 문서](../deployment/SCRUM-27-social-withdrawal.md) |
-| 제공자 연결 폐기와 재시도 기록 | 없음(보류). 원문 제공자 자격 증명 보관·재시도 정책 미결. `social_account.unlinked_at`은 DB 해제일 뿐이다 |
+| 제공자 연결 폐기와 재시도 기록 | (이전: 없음·보류.) **현재:** 로컬 구현, 기본 꺼짐 — 위 ‘제공자 연결 폐기 기록’과 [3단계 문서](../deployment/SCRUM-27-revocation-withdrawal.md). 소셜 재인증의 prod 활성화는 기존 가드로 차단되어 있고, 작업자·기록은 별개인 opt-in이다. 꺼져 있으면 `social_account.unlinked_at`은 DB 해제일 뿐이다 |
 | SSE 연결의 즉시 종료 | 없음. 기존 연결의 주기적 재확인에 맡긴다(이 작업에서 검증하지 않음) |
 
-제공자 연결 폐기의 재시도 기록은 API v2 탈퇴 처리가 같은 DB 트랜잭션에 요구하므로, 제공자 연동을 만들 때 이 트랜잭션에 더해야 한다.
+제공자 연결 폐기의 재시도 기록은 API v2 탈퇴 처리가 같은 DB 트랜잭션에 요구하므로, 제공자 연동을 만들 때 이 트랜잭션에 더해야 한다(SCRUM-27 3단계에서 opt-in으로 더했다).
 
 ### 탈퇴 뒤 Redis 세션 정리 (W13, SCRUM-27)
 
