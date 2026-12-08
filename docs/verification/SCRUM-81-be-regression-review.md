@@ -4,6 +4,7 @@
 - 범위: 정상 인증 수명주기, 게시글 소유자 권한, 공개한 오류 계약에 대한 **기존 테스트 매핑**. 소스·테스트·계약 문서를 읽기만 했다. 코드 변경, 외부 대상 트래픽, commit·push는 없다.
 - 규칙: 저장소에 `CLAUDE.md`·`AGENTS.md`는 없어 `README.md`와 PR 템플릿을 따랐다. ECC는 이 저장소에 없어 형제 저장소 `agrihungry-ml`(worktree `herring`)의 `.claude` 고정본(revision `4adeee6732a12d1540f49a4d50a38ce8c97f9a53`, `verification-loop/SKILL.md` SHA-256이 `ECC-PROVENANCE.md`와 일치)을 읽고, diff 검토와 로컬·대상 환경 분리 보고만 적용했다.
 - **Codex 독립 검증:** 기존 테스트 92개를 실행했다. 아래 표는 전체 테스트 매핑이며, 실행한 네 클래스와 결과는 5절에 기록했다.
+- **2026-12-08 갱신:** 이 문서는 12/02 `0a99ecb` 기준 기록으로 그대로 둔다. `aa54809` 기준 사전 회귀 매핑과 §4 공백 재확인은 [`SCRUM-81-pre-qa-regression-2026-12-08.md`](SCRUM-81-pre-qa-regression-2026-12-08.md)에 있다. 92개 결과는 12/02 증거일 뿐 현재 커밋의 결과가 아니다.
 
 ## 1. 정상 인증 수명주기
 
