@@ -20,8 +20,12 @@ public class TestcontainersConfiguration {
     @Bean
     @ServiceConnection
     MySQLContainer mysqlContainer() {
+        // 캐시된 테스트 컨텍스트마다 MySQL이 떠 있어, CI 실행기의 커널 AIO 한도(fs.aio-max-nr)를 다 쓰면 io_setup EAGAIN으로 기동에 실패한다. 네이티브 AIO를 끈다.
         return new MySQLContainer(DockerImageName.parse("mysql:8.4"))
-                .withCommand("--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci")
+                .withCommand(
+                        "--character-set-server=utf8mb4",
+                        "--collation-server=utf8mb4_0900_ai_ci",
+                        "--innodb-use-native-aio=0")
                 .withStartupTimeoutSeconds(MYSQL_STARTUP_TIMEOUT_SECONDS);
     }
 

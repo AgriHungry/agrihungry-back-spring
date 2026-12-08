@@ -69,6 +69,8 @@ public class PriceQueryService {
      */
     static final int PREDICTION_DISPLAY_MAX_AGE_DAYS = 7;
 
+    private static final int BASE_LOOKBACK_YEARS = 4;
+
     private final PriceCatalogMapper catalog;
     private final PriceActualMapper actuals;
     private final PricePredictionMapper predictionRows;
@@ -153,6 +155,52 @@ public class PriceQueryService {
                 prices);
     }
 
+    /** 한 지역의 최신 관측. {@code latest}는 행이 없으면 {@code null}. */
+    public record RegionLatest(PriceRegion region, DailyPrice latest) {}
+
+    /** 한 품목을 제공하는 활성 지역들의 최신 관측. */
+    public record RegionComparison(String source, String priceType, List<RegionLatest> regions) {}
+
+    /** 최신 관측과 비교 대상. 없는 값은 {@code null}. */
+    public record LatestAndBase(String source, String priceType, DailyPrice latest, DailyPrice base) {}
+
+    /** 품목을 제공하는 활성 지역들의 최신 관측(상태 무관). 제공하는 지역이 없으면 {@code regions}가 비어 있다. 모두 한 시점에서 읽는다. */
+    public RegionComparison latestByRegion(long itemId) {
+        ItemRow item = activeItem(itemId);
+        List<RegionLatest> regions = catalog.activeRegions().stream()
+                .filter(region -> availability.isAvailable(region, item))
+                .map(region -> new RegionLatest(
+                        new PriceRegion(region.regionCode(), region.name()), latestDaily(region, item)))
+                .toList();
+        return new RegionComparison(gate.dataOrigin().source(), PriceResponses.PRICE_TYPE, regions);
+    }
+
+    /**
+     * 최신 관측과, 그 관측일의 {@code days}일 전 날짜(포함) 이전의 가장 가까운 {@code TRADED} 관측 한 행. 둘을 한 시점에서 읽는다. 최신 관측이 {@code TRADED}가 아니면 대상을
+     * 찾지 않고, 대상 날짜에서 {@value #BASE_LOOKBACK_YEARS}년(I-3의 최대 조회 기간)보다 오래된 행은 쓰지 않는다. 지역·품목·조합 검사는 I-3과 같다.
+     */
+    public LatestAndBase latestAndBase(String regionCode, long itemId, int days) {
+        RegionRow region = activeRegion(regionCode);
+        ItemRow item = offeredItem(region, itemId);
+        DailyPrice latest = latestDaily(region, item);
+        DailyPrice base = null;
+        if (latest != null && latest.status() == PriceStatus.TRADED) {
+            LocalDate target = latest.date().minusDays(days);
+            // previousTraded는 before 미만이라 하루를 더한다.
+            base = actuals.previousTraded(region.id(), item.id(), target.plusDays(1))
+                    .filter(point -> !point.date().isBefore(target.minusYears(BASE_LOOKBACK_YEARS)))
+                    .map(point -> new DailyPrice(point.date(), PriceDisplay.price(point.price()), PriceStatus.TRADED))
+                    .orElse(null);
+        }
+        return new LatestAndBase(gate.dataOrigin().source(), PriceResponses.PRICE_TYPE, latest, base);
+    }
+
+    private DailyPrice latestDaily(RegionRow region, ItemRow item) {
+        return actuals.latest(region.id(), item.id())
+                .map(row -> new DailyPrice(row.date(), PriceDisplay.price(row.price()), row.status()))
+                .orElse(null);
+    }
+
     /**
      * I-4. 지역·품목·조합 검사는 I-3과 같다. 설정한 간격 라벨의 결과가 있는 최신 {@code SUCCEEDED} 배치 하나(W7)만 읽고 배치를 섞지 않는다. 그런 배치가
      * 없거나 그 배치의 기준일이 표시 기한({@link #PREDICTION_DISPLAY_MAX_AGE_DAYS})을 지났으면 배치 필드는 모두 {@code null}이고, 배치는 있으나 요청 기간에 점이 없으면 배치
@@ -197,13 +245,17 @@ public class PriceQueryService {
     }
 
     private ItemRow offeredItem(RegionRow region, long itemId) {
-        ItemRow item = catalog.findItem(itemId)
-                .filter(ItemRow::active)
-                .orElseThrow(() -> new BusinessException(ErrorCode.ITEM_NOT_FOUND));
+        ItemRow item = activeItem(itemId);
         if (!availability.isAvailable(region, item)) {
             throw new BusinessException(ErrorCode.ITEM_NOT_AVAILABLE_IN_REGION);
         }
         return item;
+    }
+
+    private ItemRow activeItem(long itemId) {
+        return catalog.findItem(itemId)
+                .filter(ItemRow::active)
+                .orElseThrow(() -> new BusinessException(ErrorCode.ITEM_NOT_FOUND));
     }
 
     private RegionRow activeRegion(String regionCode) {

@@ -8,7 +8,7 @@
 ## 요약
 
 - 개발 과정에서는 생성형 AI 코딩 도구를 썼다. 먼저 볼 것은 [사람이 정하거나 승인한 지점](#22-개발-과정의-활용-방식)(2.2)과 [검증한 방법과 한계](#25-ai-산출물을-검증한-방법과-한계)(2.5)다.
-- **서비스 기능의 생성형 AI는 기획 완료, 구현 예정(2026-12-08 기준)이다.** 과제 명세의 AI 기능(F1316·F1317)은 지금 운영 중인 서비스에 아직 없고, "생성형 AI API를 서버 단에서 호출"하는 부분도 아직 구현하지 않았다.
+- **서비스 기능의 생성형 AI는 일부만 구현했고 운영에는 아직 없다(2026-12-08 기준).** BE에 "생성형 AI API를 서버 단에서 호출"하는 공통 모듈과 챗봇 시세 질문 API를 구현했으며 기본 꺼짐이다. FE 화면과 사진 코칭(F1317)은 아직 없다([2.1](#21-서비스-기능-시세-질문-be-구현-운영-꺼짐)).
 - [팀원별 활용 방식](#26-팀원별-활용-방식)(2.6) 중 이영후 쪽은 작성 예정이다.
 
 ## 1. 외부 API
@@ -22,6 +22,7 @@
 | Google OAuth(OpenID Connect) | 소셜 로그인·가입, 탈퇴 본인 재확인. 연결 폐기는 작업자만 있고 폐기 대상을 넣는 경로가 아직 없다 | BE(브라우저는 제공자 화면으로 이동만 한다) | `OAUTH_GOOGLE_CLIENT_ID`, `OAUTH_GOOGLE_CLIENT_SECRET`(켜기 `OAUTH_GOOGLE_ENABLED`) | 시도마다 state·nonce·PKCE 값을 새로 만든다. 탈퇴 재인증은 `prod`에서 켤 수 없다. 실제 제공자 왕복은 BE 저장소 검증에 없다(가짜 제공자) | **꺼짐** | [OAuth 롤아웃](../deployment/SCRUM-25-oauth-rollout.md), [소셜 탈퇴](../deployment/SCRUM-27-social-withdrawal.md), [폐기 작업자](../deployment/SCRUM-27-revocation-worker.md) |
 | 네이버 로그인(OAuth) | 위와 같음 | BE | `OAUTH_NAVER_CLIENT_ID`, `OAUTH_NAVER_CLIENT_SECRET`(켜기 `OAUTH_NAVER_ENABLED`) | 신규 가입은 항상 이메일 코드 확인이 필요하다. 그 밖은 위와 같음 | **꺼짐** | 위와 같음 |
 | Cloudflare R2(S3 호환 객체 저장소) | 프로필 사진, 게시글 이미지 저장 | BE | `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, 게시글용 `POST_IMAGE_R2_*` | 버킷은 비공개이고 이미지는 앱 경로로 전달한다. 키가 빠지면 기동을 거부한다 | 프로필 사진: 사용 중(2026-12-06 운영 확인, 저장소 밖 작업 기록). 게시글 이미지: 2026-12-04 기록은 꺼짐, 이후 상태 미확인 | [비공개 버킷 전달](../deployment/SCRUM-32-private-bucket-delivery.md), [프로필 이미지 배포 절차](../deployment/SCRUM-38-r2-profile-image-rollout.md) |
+| SSAFY GMS(생성형 AI, OpenAI 중계) | 챗봇 시세 질문([2.1](#21-서비스-기능-시세-질문-be-구현-운영-꺼짐)) | BE | `AI_API_KEY`(켜기 `AI_ENABLED`, `AI_PRICE_CHAT_ENABLED`) | 회원당 하루 30회, 호출당 20초·질문당 최대 45초. 제공처의 쿼터·보관 정책은 미확인 | **꺼짐**(운영에서 켠 적 없음) | [공통 AI 모듈](../ai/README.md) |
 
 - 운영 주소: FE `https://app.agrimate.site`, API `https://api.agrimate.site`.
 - BE 설정에는 `KAMIS_API_KEY`가 선언돼 있지만 BE 코드는 읽지 않고 KAMIS를 호출하지 않는다([배포 준비](../deployment/SCRUM-52-deployment-preparation.md)).
@@ -33,9 +34,20 @@
 
 ## 2. 생성형 AI 활용
 
-### 2.1 서비스 기능: 기획 완료, 구현 예정
+### 2.1 서비스 기능: 시세 질문 BE 구현, 운영 꺼짐
 
-생성형 AI 기능은 기획 완료, 구현 예정(2026-12-08 기준)이다. 지금 운영 중인 서비스가 실행 중에 부르는 생성형 AI API는 없다(세 저장소의 소스·의존성에서 관련 SDK·호출을 찾지 못했다).
+지금 운영 중인 서비스가 실행 중에 부르는 생성형 AI API는 없다. 아래는 BE 저장소의 구현 상태다(2026-12-08, SCRUM-106·107). 전체·용도 스위치가 모두 기본 꺼짐이다.
+
+| 항목 | 내용 |
+| --- | --- |
+| 제공처 | SSAFY GMS(OpenAI Chat Completions 중계), 모델 `gpt-4o-mini`(설정). BE 서버만 호출하며 키는 서버 환경 변수 `AI_API_KEY`다 |
+| 기능 | **챗봇 시세 질문**: 회원이 "춘천 양파값 지난주보다 올랐어?"처럼 묻으면 AI가 질문을 해석해 서버 도구(최신 가격, 가격 변화, 지역 비교)를 부르고 쉬운 말로 설명한다. 숫자·근거·차트 링크는 서버가 도구 결과로 만든다. 하루 30회 |
+| 프롬프트 | [`src/main/resources/ai/prompts/price-chat.v2.md`](../../src/main/resources/ai/prompts/price-chat.v2.md)(버전 파일. 사용량 기록에 `price-chat.v2`를 남긴다). v2는 지원 품목 목록을 프롬프트에서 빼고 도구 결과로 확인하게 했다. 이전 판 [`v1`](../../src/main/resources/ai/prompts/price-chat.v1.md)은 남겨 둔다 |
+| 외부로 가는 자료 | 회원이 쓴 질문·대화, 프롬프트, 가격 도구 결과. 회원 식별 정보는 넣지 않는다 |
+| 과제 대응 | **F1316(AI 식단 분석)의 바탕 기능**이다. 서버가 계산하고 AI가 설명하는 구조까지이며 "내 기록 분석"은 아직 아니다. 관심 작물 기능이 생기면 "내 관심 작물 브리핑" 도구를 더해 완성한다 |
+| 아직 없는 것 | FE 화면, 사진 출하 준비 코칭(F1317 대응), 관심 작물 브리핑, 운영 반영 |
+| 확인한 것 | 가짜 GMS를 쓴 API 테스트, 실제 GMS의 [글·도구 호출·사진](../verification/SCRUM-106-gms-live-check.md)과 [도구 결과 왕복](../verification/SCRUM-107-gms-tool-result-check.md). 실제 모델이 위 프롬프트로 한 답의 품질은 확인하지 않았다 |
+| 명세 | [챗봇 API](../ai/chat-api.md), [공통 AI 모듈](../ai/README.md) |
 
 가격 예측은 생성형 AI가 아니라 통계·ML 모델이다.
 

@@ -18,6 +18,7 @@ public final class AiTestSettings {
     public Duration timeout = Duration.ofSeconds(5);
     public int maxRetries = 1;
     public int maxToolRounds = 3;
+    public Duration maxConversationTime = Duration.ofSeconds(45);
     public int dailyLimit = 30;
     public List<String> tools = List.of();
     public AiProperties.Prompt prompt;
@@ -27,6 +28,7 @@ public final class AiTestSettings {
                 enabled,
                 new AiProperties.Provider(baseUrl, apiKey, connectTimeout, timeout, maxRetries),
                 maxToolRounds,
+                maxConversationTime,
                 Map.of(
                         PROFILE,
                         new AiProperties.Profile(profileEnabled, "gpt-4o-mini", 321, dailyLimit, tools, prompt)),

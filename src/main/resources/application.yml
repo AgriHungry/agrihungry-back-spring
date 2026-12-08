@@ -160,6 +160,8 @@ app:
     enabled: ${AI_ENABLED:false}
     # 한 질문에서 도구 결과를 모델에 돌려주는 최대 횟수. 넘으면 중단한다.
     max-tool-rounds: 3
+    # 질문 하나의 전체 시간 예산(모델 호출·재시도·도구 실행 합). 넘으면 AI_TIMEOUT이며 횟수를 돌려준다. 앞단(프록시·클라이언트)의 시간 제한보다 짧게 둔다.
+    max-conversation-time: 45s
     provider:
       # OpenAI Chat Completions 호환 주소(뒤에 /chat/completions를 붙인다). 비어 있으면 SSAFY GMS.
       base-url: ${AI_BASE_URL:https://gms.ssafy.io/gmsapi/api.openai.com/v1}
@@ -175,14 +177,16 @@ app:
       cleanup-enabled: true
       cleanup-interval: PT1H
     # 용도별 설정. tools는 등록된 AiTool 이름만(없는 이름이면 기동 실패), prompt는 ai/prompts/<name>.v<version>.md.
-    # 도구와 프롬프트는 기능 작업(SCRUM-107)이 더한다. daily-limit은 회원당 하루(Asia/Seoul) 질문 수.
+    # 시세 질문(AI-1)의 계약은 docs/ai/chat-api.md. daily-limit은 회원당 하루(Asia/Seoul) 질문 수.
     profiles:
       price-chat:
         enabled: ${AI_PRICE_CHAT_ENABLED:false}
         model: ${AI_CHAT_MODEL:gpt-4o-mini}
         max-output-tokens: 800
         daily-limit: 30
-        tools: []
+        # 가격 도구(com.agrihungry.chat.tool). 가격 조회 API가 꺼져 있어도 등록되며 실행하면 오류 결과를 돌려준다.
+        tools: [get_latest_price, get_price_change, compare_regions]
+        prompt: { name: price-chat, version: 2 }
       crop-coaching:
         enabled: ${AI_CROP_COACHING_ENABLED:false}
         model: ${AI_VISION_MODEL:gpt-4o-mini}

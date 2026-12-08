@@ -35,6 +35,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -84,6 +85,20 @@ class AiConversationRunnerTest {
                 quota,
                 recorder,
                 clock);
+    }
+
+    /** 경과 시간 대역을 쓰는 실행기. */
+    private AiConversationRunner runner(AtomicLong nanos) {
+        AiProperties properties = settings.build(gms.baseUrl());
+        return new AiConversationRunner(
+                new OpenAiCompatibleAiClient(properties),
+                properties,
+                new AiToolRegistry(List.of(lookup, unlisted), properties),
+                new AiPromptLoader(properties),
+                quota,
+                recorder,
+                clock,
+                nanos::get);
     }
 
     private static AiConversationRequest ask(String question) {
@@ -398,6 +413,53 @@ class AiConversationRunnerTest {
 
         verifyNoInteractions(quota, recorder);
         assertThat(gms.requests()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("질문 전체 시간 예산을 넘기면 다음 모델 호출 없이 AI_TIMEOUT으로 끝내고 횟수를 돌려준다")
+    void conversationBudgetStopsNextCall() {
+        AtomicLong nanos = new AtomicLong();
+        lookup.behavior = arguments -> {
+            nanos.addAndGet(Duration.ofSeconds(45).toNanos());
+            return "{}";
+        };
+        gms.enqueue(FakeGmsServer.toolCall("call_1", "lookup", "{}", 3, 2));
+        gms.enqueue(FakeGmsServer.text("답", 1, 1));
+
+        assertCode(() -> runner(nanos).run(ask("q")), ErrorCode.AI_TIMEOUT);
+
+        assertThat(gms.requests()).hasSize(1);
+        assertThat(recorded().status()).isEqualTo(AiUsageStatus.TIMEOUT);
+        assertThat(recorded().usage()).isEqualTo(new AiUsage(3, 2));
+        verify(quota).refund(PROFILE, MEMBER, NOW);
+    }
+
+    @Test
+    @DisplayName("예산이 남아 있으면 다음 호출을 한다")
+    void conversationBudgetNotYetExceeded() {
+        AtomicLong nanos = new AtomicLong();
+        lookup.behavior = arguments -> {
+            nanos.addAndGet(Duration.ofSeconds(40).toNanos());
+            return "{}";
+        };
+        gms.enqueue(FakeGmsServer.toolCall("call_1", "lookup", "{}", 1, 1));
+        gms.enqueue(FakeGmsServer.text("답", 1, 1));
+
+        assertThat(runner(nanos).run(ask("q")).text()).isEqualTo("답");
+    }
+
+    @Test
+    @DisplayName("호출 하나의 응답 제한도 남은 예산을 넘지 않는다")
+    void callTimeoutIsCappedByRemainingBudget() {
+        settings.timeout = Duration.ofSeconds(10);
+        settings.maxConversationTime = Duration.ofMillis(500);
+        gms.always(new Reply(200, FakeGmsServer.text("늦음", 1, 1), Duration.ofSeconds(4), Duration.ZERO));
+        long started = System.nanoTime();
+
+        assertCode(() -> runner().run(ask("q")), ErrorCode.AI_TIMEOUT);
+
+        assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(3));
+        verify(quota).refund(PROFILE, MEMBER, NOW);
     }
 
     @Test

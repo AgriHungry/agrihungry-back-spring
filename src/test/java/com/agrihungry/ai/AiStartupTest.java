@@ -84,7 +84,8 @@ class AiStartupTest {
             "app.ai.profiles.ai-test.daily-limit=0",
             "app.ai.profiles.ai-test.model=",
             "app.ai.provider.max-retries=2",
-            "app.ai.max-tool-rounds=-1"
+            "app.ai.max-tool-rounds=-1",
+            "app.ai.max-conversation-time=0s"
         }) {
             context.withPropertyValues(invalid)
                     .run(started -> assertThat(started).as(invalid).hasFailed());
@@ -96,6 +97,10 @@ class AiStartupTest {
     void repositoryDefaults() {
         new ApplicationContextRunner()
                 .withUserConfiguration(AiConfig.class)
+                // 설정의 가격 도구 이름만 채운다. 실제 도구 Bean의 등록은 챗봇 통합 테스트가 본다.
+                .withBean("latest", AiTool.class, () -> new RecordingTool("get_latest_price"))
+                .withBean("change", AiTool.class, () -> new RecordingTool("get_price_change"))
+                .withBean("compare", AiTool.class, () -> new RecordingTool("compare_regions"))
                 .withInitializer(started -> {
                     try {
                         // 개발자 셸의 AI_* 값과 무관하게 파일의 기본값만 본다.
@@ -120,6 +125,17 @@ class AiStartupTest {
                     });
                     assertThat(properties.profile("price-chat").dailyLimit()).isEqualTo(30);
                     assertThat(properties.profile("crop-coaching").dailyLimit()).isEqualTo(10);
+                    assertThat(properties.profile("price-chat").tools())
+                            .containsExactly("get_latest_price", "get_price_change", "compare_regions");
+                    assertThat(started.getBean(AiPromptLoader.class).forProfile("price-chat"))
+                            .hasValueSatisfying(prompt -> {
+                                assertThat(prompt.id()).isEqualTo("price-chat.v2");
+                                // 지원 품목은 프롬프트에 적지 않고 도구로 확인한다.
+                                assertThat(prompt.text())
+                                        .contains("supportedItems", "supportedRegions")
+                                        .doesNotContain("양파", "후지");
+                            });
+                    assertThat(properties.maxConversationTime()).isEqualTo(java.time.Duration.ofSeconds(45));
                 });
     }
 }

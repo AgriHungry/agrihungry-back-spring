@@ -21,6 +21,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpTimeoutException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -44,6 +45,7 @@ import tools.jackson.databind.node.ObjectNode;
  *       {@code byte[]}로 넘겨 {@code RestClient}의 DEBUG 로그에도 내용이 찍히지 않게 한다.
  *   <li><b>일시 장애</b>({@link AiTransientException}): 응답 시간 초과·504, 연결 실패, 5xx, 429. 그 밖의 4xx·redirect·읽을 수 없는 응답·다른 I/O 오류는 일시 장애로 보지 않는다. 재시도했으면
  *       마지막 시도로 정한다.
+ *   <li><b>시간 제한</b>: {@link AiRequest#timeLimit()}이 있으면 재시도까지 합쳐 그 안에서 끝낸다. 시도마다의 응답 제한은 {@code provider.timeout}과 남은 시간 중 작은 값이다.
  *   <li>redirect는 따라가지 않는다(키가 다른 주소로 가지 않게).
  * </ul>
  */
@@ -56,18 +58,24 @@ public class OpenAiCompatibleAiClient implements AiClient {
 
     private final AiProperties properties;
     private final URI endpoint;
+    private final HttpClient transport;
     private final RestClient http;
 
     public OpenAiCompatibleAiClient(AiProperties properties) {
         this.properties = properties;
         AiProperties.Provider provider = properties.provider();
         this.endpoint = URI.create(provider.baseUrl().replaceAll("/+$", "") + "/chat/completions");
-        JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(HttpClient.newBuilder()
+        this.transport = HttpClient.newBuilder()
                 .connectTimeout(provider.connectTimeout())
                 .followRedirects(HttpClient.Redirect.NEVER)
-                .build());
-        factory.setReadTimeout(provider.timeout());
-        this.http = RestClient.builder().requestFactory(factory).build();
+                .build();
+        this.http = restClient(provider.timeout());
+    }
+
+    private RestClient restClient(Duration readTimeout) {
+        JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(transport);
+        factory.setReadTimeout(readTimeout);
+        return RestClient.builder().requestFactory(factory).build();
     }
 
     @Override
@@ -83,14 +91,28 @@ public class OpenAiCompatibleAiClient implements AiClient {
         }
         byte[] body = JSON.writeValueAsBytes(body(request, profile));
 
+        long requested = System.nanoTime();
         for (int attempt = 0; ; attempt++) {
             long started = System.nanoTime();
+            Duration timeout = properties.provider().timeout();
+            RestClient client = http;
+            if (request.timeLimit() != null) {
+                Duration remaining = request.timeLimit().minusNanos(started - requested);
+                if (remaining.toMillis() <= 0) {
+                    throw AiTransientException.timeout();
+                }
+                if (remaining.compareTo(timeout) < 0) {
+                    // 연결(HttpClient)은 함께 쓰고 응답 제한만 줄인다.
+                    timeout = remaining;
+                    client = restClient(remaining);
+                }
+            }
             String failure;
             boolean retryable;
             boolean transientFailure;
             boolean timedOut = false;
             try {
-                Reply reply = send(body);
+                Reply reply = send(client, body);
                 if (reply.status() >= 200 && reply.status() < 300) {
                     AiResponse response = parse(reply.body(), profile.model());
                     log.info(
@@ -109,7 +131,7 @@ public class OpenAiCompatibleAiClient implements AiClient {
                 retryable = reply.status() >= 500;
                 transientFailure = retryable || reply.status() == TOO_MANY_REQUESTS;
             } catch (RuntimeException e) {
-                Failure kind = classify(e, millisSince(started));
+                Failure kind = classify(e, millisSince(started), timeout);
                 if (kind == Failure.TIMEOUT) {
                     logFailure(request.profile(), profile.model(), kind.name(), started, attempt);
                     throw AiTransientException.timeout();
@@ -128,8 +150,8 @@ public class OpenAiCompatibleAiClient implements AiClient {
         }
     }
 
-    private Reply send(byte[] body) {
-        return http.post()
+    private Reply send(RestClient client, byte[] body) {
+        return client.post()
                 .uri(endpoint)
                 .headers(headers -> headers.setBearerAuth(properties.provider().apiKey()))
                 .contentType(MediaType.APPLICATION_JSON)
@@ -268,7 +290,7 @@ public class OpenAiCompatibleAiClient implements AiClient {
         return node.isString() ? node.stringValue() : null;
     }
 
-    private Failure classify(Throwable error, long elapsedMillis) {
+    private static Failure classify(Throwable error, long elapsedMillis, Duration timeout) {
         boolean io = false;
         for (Throwable t = error; t != null; t = t.getCause()) {
             // HttpConnectTimeoutException은 HttpTimeoutException의 하위 타입이라 먼저 본다.
@@ -283,7 +305,7 @@ public class OpenAiCompatibleAiClient implements AiClient {
             io |= t instanceof IOException;
         }
         // 본문을 읽는 중의 시간 제한은 스트림이 닫힌 I/O 오류로 올 수 있다.
-        if (io && elapsedMillis >= properties.provider().timeout().toMillis()) {
+        if (io && elapsedMillis >= timeout.toMillis()) {
             return Failure.TIMEOUT;
         }
         return Failure.OTHER;
