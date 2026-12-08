@@ -134,7 +134,7 @@ public enum ErrorCode {
     AI_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "AI 기능을 지금은 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."),
     /** 회원당 하루 한도(용도별, Asia/Seoul 날짜) 초과. 제공처의 429는 {@link #AI_UNAVAILABLE}이다. */
     AI_QUOTA_EXCEEDED(HttpStatus.TOO_MANY_REQUESTS, "오늘 사용할 수 있는 횟수를 모두 사용했습니다."),
-    /** 제공처가 제한 시간 안에 응답하지 않았다. */
+    /** 제공처가 제한 시간 안에 응답하지 않았거나 504를 돌려줬다. */
     AI_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "AI 응답이 늦어지고 있습니다. 잠시 후 다시 시도해 주세요.");
 
     private final HttpStatus status;

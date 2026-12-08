@@ -25,6 +25,7 @@ import java.io.IOException;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
@@ -191,6 +192,44 @@ class OpenAiCompatibleAiClientTest {
         gms.enqueue(FakeGmsServer.text("두 번째", 1, 1));
         assertThat(client().chat(question("q")).text()).isEqualTo("두 번째");
         assertThat(gms.requests()).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("제공처 504는 다시 보내지 않고 AI_TIMEOUT")
+    void gatewayTimeoutIsNotRetried() {
+        gms.always(Reply.of(504, "{}"));
+        assertFails(ErrorCode.AI_TIMEOUT);
+        assertThat(gms.requests()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("502도 한 번 다시 보내고, 재시도의 504는 AI_TIMEOUT")
+    void badGatewayRetriesThenGatewayTimeout() {
+        gms.enqueue(Reply.of(502, "{}"));
+        gms.enqueue(Reply.of(504, "{}"));
+        assertFails(ErrorCode.AI_TIMEOUT);
+        assertThat(gms.requests()).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("글도 도구 호출도 없는 Assistant 메시지는 만들 수 없다")
+    void emptyAssistantMessageIsRejected() {
+        assertThatThrownBy(() -> new AiMessage.Assistant(null)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new AiMessage.Assistant(null, List.of())).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new AiMessage.Assistant(null, null)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @DisplayName("JSON 객체가 아닌 스키마는 응답 형식·도구 정의를 만들 때 거부한다")
+    void invalidSchemaIsRejectedAtConstruction() {
+        for (String schema : Arrays.asList(null, "", "not json", "[]", "\"text\"", "{} {}", "{\"type\":")) {
+            assertThatThrownBy(() -> new AiResponseFormat("name", schema))
+                    .as("format %s", schema)
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> new AiToolDefinition("lookup", "d", schema))
+                    .as("tool %s", schema)
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
     }
 
     @Test

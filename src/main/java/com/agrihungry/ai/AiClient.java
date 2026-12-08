@@ -9,8 +9,9 @@ public interface AiClient {
 
     /**
      * @throws com.agrihungry.global.exception.BusinessException {@code AI_UNAVAILABLE}(꺼짐·키 없음·제공처 오류·연결 실패),
-     *     {@code AI_TIMEOUT}(응답 시간 초과)
-     * @throws IllegalArgumentException 등록되지 않은 용도, 그 용도에 허용되지 않은 도구, 잘못된 JSON 스키마(코드 오류)
+     *     {@code AI_TIMEOUT}(응답 시간 초과·제공처 504)
+     * @throws IllegalArgumentException 등록되지 않은 용도, 그 용도에 허용되지 않은 도구(코드 오류). 잘못된 JSON 스키마는 {@link AiResponseFormat}·{@link
+     *     AiToolDefinition}을 만들 때 던진다
      */
     AiResponse chat(AiRequest request);
 }

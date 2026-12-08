@@ -65,7 +65,7 @@ public record AiProperties(
      * @param apiKey 비밀 값. 비어 있으면 호출하지 않는다
      * @param connectTimeout TCP·TLS 연결 제한
      * @param timeout 요청을 보낸 뒤 응답을 기다리는 제한
-     * @param maxRetries 연결 실패·5xx에 한한 재시도 횟수(0 또는 1)
+     * @param maxRetries 연결 실패·504가 아닌 5xx에 한한 재시도 횟수(0 또는 1)
      */
     public record Provider(
             String baseUrl,

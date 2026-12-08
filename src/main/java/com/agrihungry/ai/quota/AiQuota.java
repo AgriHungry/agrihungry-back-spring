@@ -6,7 +6,9 @@ import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -34,6 +36,12 @@ public class AiQuota {
             return c
             """, Long.class);
 
+    /** KEYS: 카운터. 값이 있고 0보다 클 때만 줄인다(없는 키를 만들지 않고 만료도 그대로). */
+    private static final RedisScript<Long> REFUND = new DefaultRedisScript<>("""
+            if tonumber(redis.call('GET', KEYS[1]) or '0') <= 0 then return 0 end
+            return redis.call('DECR', KEYS[1])
+            """, Long.class);
+
     /** 날짜가 키에 있으므로 만료는 지난 키를 치우기 위한 값이다. 하루보다 길면 된다. */
     private static final Duration KEY_TTL = Duration.ofHours(48);
 
@@ -44,15 +52,16 @@ public class AiQuota {
     /**
      * 질문 한 번을 쓴다.
      *
+     * @param requestedAt 질문을 받은 시각. 이 시각의 Asia/Seoul 날짜에서 센다
      * @throws BusinessException 한도를 넘으면 {@code AI_QUOTA_EXCEEDED}, 저장소 오류면 {@code AI_UNAVAILABLE}
      */
-    public void consume(String profile, long memberId) {
+    public void consume(String profile, long memberId, OffsetDateTime requestedAt) {
         int limit = properties.profile(profile).dailyLimit();
         Long result;
         try {
             result = redis.execute(
                     CONSUME,
-                    List.of(key(profile, memberId)),
+                    List.of(key(profile, memberId, requestedAt.toInstant())),
                     Integer.toString(limit),
                     Long.toString(KEY_TTL.toSeconds()));
         } catch (DataAccessException e) {
@@ -67,6 +76,22 @@ public class AiQuota {
     }
 
     /**
+     * 시스템 탓으로 실패한 질문 한 번을 돌려준다. 저장소 오류는 경고만 남기고 던지지 않는다(호출자의 원래 예외를 바꾸지 않게). 다시 시도하지 않는다.
+     *
+     * @param requestedAt {@link #consume}에 준 시각. 자정을 넘겨도 쓴 날짜에 돌려준다
+     */
+    public void refund(String profile, long memberId, OffsetDateTime requestedAt) {
+        try {
+            redis.execute(REFUND, List.of(key(profile, memberId, requestedAt.toInstant())));
+        } catch (RuntimeException e) {
+            log.warn(
+                    "ai quota refund failed. profile={} cause={}",
+                    profile,
+                    e.getClass().getSimpleName());
+        }
+    }
+
+    /**
      * 오늘 남은 질문 수.
      *
      * @throws BusinessException 저장소 오류면 {@code AI_UNAVAILABLE}
@@ -75,16 +100,16 @@ public class AiQuota {
         int limit = properties.profile(profile).dailyLimit();
         String used;
         try {
-            used = redis.opsForValue().get(key(profile, memberId));
+            used = redis.opsForValue().get(key(profile, memberId, clock.instant()));
         } catch (DataAccessException e) {
             throw unavailable("remaining", e);
         }
         return used == null ? limit : Math.max(0, limit - Integer.parseInt(used));
     }
 
-    private String key(String profile, long memberId) {
-        LocalDate today = LocalDate.ofInstant(clock.instant(), ClockConfig.KST);
-        return "ai:quota:" + profile + ":" + today + ":" + memberId;
+    private static String key(String profile, long memberId, Instant at) {
+        LocalDate day = LocalDate.ofInstant(at, ClockConfig.KST);
+        return "ai:quota:" + profile + ":" + day + ":" + memberId;
     }
 
     private static BusinessException unavailable(String operation, DataAccessException e) {

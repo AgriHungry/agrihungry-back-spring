@@ -3,8 +3,12 @@ package com.agrihungry.ai.conversation;
 import static com.agrihungry.ai.support.AiTestSettings.PROFILE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -25,6 +29,7 @@ import com.agrihungry.ai.usage.AiUsageStatus;
 import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
+import java.io.IOException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -35,11 +40,13 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /** 가짜 GMS + 실제 클라이언트로 도구 반복·오류 처리·기록 내용을 확인한다. 한도와 기록 저장소는 대역이다(실물은 통합 테스트). */
 class AiConversationRunnerTest {
 
     private static final long MEMBER = 42L;
+    private static final OffsetDateTime NOW = OffsetDateTime.parse("2026-12-08T12:00:00+09:00");
 
     private final FakeGmsServer gms = new FakeGmsServer();
     private final AiTestSettings settings = new AiTestSettings();
@@ -95,7 +102,8 @@ class AiConversationRunnerTest {
         assertThat(result.promptVersion()).isEqualTo("ai-test.v1");
         assertThat(result.toolExecutions())
                 .containsExactly(new AiToolExecution("lookup", "{\"item\":\"onion\"}", "{\"price\":1000}", false));
-        verify(quota).consume(PROFILE, MEMBER);
+        verify(quota).consume(PROFILE, MEMBER, NOW);
+        verify(quota, never()).refund(anyString(), anyLong(), any());
 
         JsonNode first = gms.requests().getFirst().json();
         assertThat(first.path("messages").path(0).path("content").stringValue()).contains("테스트용 도우미");
@@ -126,7 +134,7 @@ class AiConversationRunnerTest {
 
         RecordingTool.Call call = lookup.calls.getFirst();
         assertThat(call.context().memberId()).isEqualTo(MEMBER);
-        assertThat(call.context().requestedAt()).isEqualTo(OffsetDateTime.parse("2026-12-08T12:00:00+09:00"));
+        assertThat(call.context().requestedAt()).isEqualTo(NOW);
         // 모델에 알려 주는 입력에도 회원 식별자는 없다.
         assertThat(gms.requests().getFirst().body()).doesNotContain("memberId").doesNotContain("\"42\"");
     }
@@ -142,6 +150,7 @@ class AiConversationRunnerTest {
         assertThat(lookup.calls).hasSize(3);
         assertThat(recorded().status()).isEqualTo(AiUsageStatus.TOOL_LIMIT);
         assertThat(recorded().usage()).isEqualTo(new AiUsage(4, 4));
+        verify(quota, never()).refund(anyString(), anyLong(), any());
     }
 
     @Test
@@ -194,15 +203,15 @@ class AiConversationRunnerTest {
     }
 
     @Test
-    @DisplayName("한도 초과는 제공처를 부르지 않고 AI_QUOTA_EXCEEDED, 질문 원문 없이 기록한다")
+    @DisplayName("한도 초과는 제공처를 부르지 않고 AI_QUOTA_EXCEEDED, 기록도 반환도 하지 않는다")
     void quotaExceeded() {
-        doThrow(new BusinessException(ErrorCode.AI_QUOTA_EXCEEDED)).when(quota).consume(PROFILE, MEMBER);
+        doThrow(new BusinessException(ErrorCode.AI_QUOTA_EXCEEDED)).when(quota).consume(PROFILE, MEMBER, NOW);
 
         assertCode(() -> runner().run(ask("q")), ErrorCode.AI_QUOTA_EXCEEDED);
 
         assertThat(gms.requests()).isEmpty();
-        assertThat(recorded().status()).isEqualTo(AiUsageStatus.QUOTA_EXCEEDED);
-        assertThat(recorded().question()).isNull();
+        verifyNoInteractions(recorder);
+        verify(quota, never()).refund(anyString(), anyLong(), any());
     }
 
     @Test
@@ -215,6 +224,86 @@ class AiConversationRunnerTest {
         assertThat(recorded().status()).isEqualTo(AiUsageStatus.UNAVAILABLE);
         assertThat(recorded().question()).isEqualTo("q");
         assertThat(recorded().answer()).isNull();
+        verify(quota).refund(PROFILE, MEMBER, NOW);
+    }
+
+    @Test
+    @DisplayName("한도 저장소 장애로 받지 못한 질문은 UNAVAILABLE로 기록하되 반환하지 않는다")
+    void notAcceptedIsNotRefunded() {
+        doThrow(new BusinessException(ErrorCode.AI_UNAVAILABLE)).when(quota).consume(PROFILE, MEMBER, NOW);
+
+        assertCode(() -> runner().run(ask("q")), ErrorCode.AI_UNAVAILABLE);
+
+        assertThat(recorded().status()).isEqualTo(AiUsageStatus.UNAVAILABLE);
+        assertThat(recorded().question()).isNull();
+        verify(quota, never()).refund(anyString(), anyLong(), any());
+    }
+
+    @Test
+    @DisplayName("제공처 504는 AI_TIMEOUT으로 한 번 반환한다")
+    void timeoutIsRefunded() {
+        gms.always(Reply.of(504, "{}"));
+
+        assertCode(() -> runner().run(ask("q")), ErrorCode.AI_TIMEOUT);
+
+        assertThat(recorded().status()).isEqualTo(AiUsageStatus.TIMEOUT);
+        verify(quota).refund(PROFILE, MEMBER, NOW);
+    }
+
+    @Test
+    @DisplayName("그 밖의 오류는 ERROR로 기록하고 반환하지 않는다")
+    void otherErrorIsNotRefunded() {
+        doThrow(new IllegalStateException("boom")).when(quota).consume(PROFILE, MEMBER, NOW);
+
+        assertThatThrownBy(() -> runner().run(ask("q"))).isInstanceOf(IllegalStateException.class);
+
+        assertThat(recorded().status()).isEqualTo(AiUsageStatus.ERROR);
+        verify(quota, never()).refund(anyString(), anyLong(), any());
+    }
+
+    @Test
+    @DisplayName("문구가 없는 4xx 업무 예외는 코드의 기본 문구로 돌려주고 요청은 성공한다")
+    void businessErrorWithoutMessage() {
+        lookup.behavior = arguments -> {
+            throw new BusinessException(ErrorCode.ITEM_NOT_FOUND, null);
+        };
+        gms.enqueue(FakeGmsServer.toolCall("call_1", "lookup", "{}", 1, 1));
+        gms.enqueue(FakeGmsServer.text("답", 1, 1));
+
+        AiConversationResult result = runner().run(ask("q"));
+
+        assertThat(result.text()).isEqualTo("답");
+        JsonNode sent = JsonMapper.builder().build().readTree(toolContentSent());
+        assertThat(sent.path("error").stringValue()).isEqualTo("ITEM_NOT_FOUND");
+        assertThat(sent.path("message").stringValue()).isEqualTo(ErrorCode.ITEM_NOT_FOUND.getMessage());
+    }
+
+    @Test
+    @DisplayName("선언하지 않은 checked 예외를 던지는 도구도 요청을 끝내지 않는다")
+    void sneakyCheckedExceptionBecomesResult() {
+        lookup.behavior = arguments -> sneaky(new IOException("INTERNAL-DETAIL"));
+        gms.enqueue(FakeGmsServer.toolCall("call_1", "lookup", "{}", 1, 1));
+        gms.enqueue(FakeGmsServer.text("답", 1, 1));
+
+        assertThat(runner().run(ask("q")).text()).isEqualTo("답");
+        assertThat(toolContentSent()).isEqualTo("{\"error\":\"TOOL_FAILED\"}");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T extends Throwable> String sneaky(Throwable error) throws T {
+        throw (T) error;
+    }
+
+    @Test
+    @DisplayName("인자 검사에서 걸려 실행하지 않은 도구는 기록의 tools에 넣지 않는다")
+    void rejectedArgumentsAreNotRecordedAsUsed() {
+        gms.enqueue(FakeGmsServer.toolCall("call_1", "lookup", "not json", 1, 1));
+        gms.enqueue(FakeGmsServer.text("답", 1, 1));
+
+        runner().run(ask("q"));
+
+        assertThat(lookup.calls).isEmpty();
+        assertThat(recorded().tools()).isEmpty();
     }
 
     @Test

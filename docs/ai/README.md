@@ -74,7 +74,7 @@ result.toolExecutions();  // 실행한 도구와 결과: 화면의 근거 표시
 
 - 사진: `new AiMessage.User(text, new AiImage(bytes, "image/jpeg"))`. JPEG·PNG·WebP·GIF.
 - JSON 답: 네 번째 인자 `new AiResponseFormat("name", schemaJson)`(strict). 모든 객체에 `"additionalProperties": false`와 전체 `required`가 필요하다.
-  받은 JSON은 기능 코드가 다시 검증한다. `finishReason()`이 `LENGTH`면 잘린 답이다.
+  스키마가 JSON 객체가 아니면 만들 때 `IllegalArgumentException`이다. 받은 JSON은 기능 코드가 다시 검증한다. `finishReason()`이 `LENGTH`면 잘린 답이다.
 - 남은 횟수: `AiQuota.remaining(용도, memberId)`.
 
 ### 기능 코드가 지킬 것
@@ -93,7 +93,7 @@ result.toolExecutions();  // 실행한 도구와 결과: 화면의 근거 표시
 | `app.ai.provider.api-key` | `AI_API_KEY` | 빈 값 | 비어 있으면 호출하지 않는다 |
 | `app.ai.provider.connect-timeout` | — | `3s` | 연결 제한 |
 | `app.ai.provider.timeout` | — | `20s` | 응답 제한(재시도가 있으면 전체 시간은 더 길 수 있다) |
-| `app.ai.provider.max-retries` | — | `1` | 연결 실패·5xx만. 0 또는 1 |
+| `app.ai.provider.max-retries` | — | `1` | 연결 실패·504가 아닌 5xx만. 0 또는 1 |
 | `app.ai.max-tool-rounds` | — | `3` | 도구 결과를 돌려주는 최대 횟수(모델 호출은 최대 4번) |
 | `app.ai.usage-log.content-retention` | — | `P30D` | 원문 보관 기간 |
 | `app.ai.usage-log.cleanup-enabled` / `cleanup-interval` | — | `true` / `PT1H` | 원문 정리. 복원본·복제본 DB에서는 끈다 |
@@ -109,13 +109,14 @@ result.toolExecutions();  // 실행한 도구와 결과: 화면의 근거 표시
 
 | 코드 | HTTP | 경우 |
 | --- | --- | --- |
-| `AI_UNAVAILABLE` | 503 | 꺼짐·키 없음, 제공처 5xx·429·4xx·redirect·읽을 수 없는 응답, 연결 실패, 도구 반복 초과, 한도 저장소(Redis) 장애 |
-| `AI_TIMEOUT` | 504 | 제한 시간 안에 응답을 받지 못함 |
+| `AI_UNAVAILABLE` | 503 | 꺼짐·키 없음, 제공처 5xx(504 제외)·429·4xx·redirect·읽을 수 없는 응답, 연결 실패, 도구 반복 초과, 한도 저장소(Redis) 장애 |
+| `AI_TIMEOUT` | 504 | 제한 시간 안에 응답을 받지 못함, 제공처 504 |
 | `AI_QUOTA_EXCEEDED` | 429 | 회원당 하루 한도 초과(`Retry-After`는 보내지 않는다) |
 
-- 재시도는 **연결 실패와 5xx만 한 번**이다. 시간 초과는 제공처가 처리 중일 수 있어(대기·과금이 두 배) 다시 보내지 않고, 429는 다시 보내면 상황이 나빠진다.
+- 재시도는 **연결 실패와 504가 아닌 5xx(500·502·503 등)만 한 번**이다. 시간 초과(제공처 504 포함)는 제공처가 처리 중일 수 있어(대기·과금이 두 배) 다시 보내지 않고, 429는 다시 보내면 상황이 나빠진다.
 - 도구 하나의 실패는 요청을 끝내지 않는다. 모델에게 `{"error":"TOOL_FAILED"}` 등을 돌려줘 답하게 하고, 반복은 `max-tool-rounds`가 막는다.
-  예외 메시지는 보내지 않으며 4xx `BusinessException`만 코드와 사용자용 문구를 보낸다.
+  예외 메시지는 보내지 않으며 4xx `BusinessException`만 코드와 사용자용 문구(없으면 코드의 기본 문구)를 보낸다.
+  `Error`(메모리 부족 등)는 잡지 않는다.
 
 ## 5. 로그와 키
 
@@ -127,8 +128,13 @@ result.toolExecutions();  // 실행한 도구와 결과: 화면의 근거 표시
 ## 6. 하루 한도
 
 - Redis 키 `ai:quota:<용도>:<Asia/Seoul 날짜>:<memberId>`. 용도·회원별로 따로 세고 KST 자정에 새로 센다.
-- **질문 하나가 1회**다(도구 반복으로 모델을 여러 번 불러도 1회). 받아들인 질문은 제공처 오류·시간 초과로 끝나도 되돌리지 않는다.
-  꺼짐·키 없음은 세지 않는다.
+- **질문 하나가 1회**다(도구 반복으로 모델을 여러 번 불러도 1회). 꺼짐·키 없음은 세지 않는다.
+- **시스템 탓 실패는 1회 돌려준다.** 받아들인 질문이 `AI_TIMEOUT` 또는 `AI_UNAVAILABLE`(제공처 오류·연결 실패·제공처 429)로 끝난 경우다.
+  `AI_UNAVAILABLE`에는 제공처 4xx·redirect·읽을 수 없는 응답도 들어간다.
+- 돌려주지 않는 경우: 성공, 도구 반복 초과(`TOOL_LIMIT`), 그 밖의 오류(회원이 유도해 한도를 우회할 수 있다).
+  회원이 보낸 뒤 취소하거나 연결이 끊긴 질문도 서버는 끝까지 처리하며 그 결과의 규칙을 따른다(성공이면 센다).
+- 돌려주는 날짜는 질문을 받은 날짜다(자정을 넘겨도 같다). 0 아래로 내려가지 않는다.
+  반환 중 Redis 장애가 나면 경고만 남기고 원래 오류를 그대로 돌려주며, 그 1회는 돌아오지 않는다.
 - **Redis를 쓸 수 없으면 막는다**(`AI_UNAVAILABLE`). 한도 없이 호출하면 외부 비용이 상한 없이 나갈 수 있다. 기존 요청 제한도 통과시키지 않는다.
 - Redis 데이터가 지워지면 그날의 횟수도 0부터 다시 센다.
 
@@ -136,7 +142,9 @@ result.toolExecutions();  // 실행한 도구와 결과: 화면의 근거 표시
 
 `ai_usage_log`([ERD](../db/erd.md))에 질문마다 한 행: 회원, 용도, 모델, 프롬프트 버전, 입력·출력 토큰 합, 실행한 도구, 결과 상태, 소요 시간, 시각, 질문·답 원문.
 
-- 상태: `SUCCESS`, `QUOTA_EXCEEDED`, `TIMEOUT`, `UNAVAILABLE`, `TOOL_LIMIT`, `ERROR`. 꺼짐·키 없음은 기록하지 않는다. 한도 초과 행에는 원문이 없다.
+- 상태: `SUCCESS`, `TIMEOUT`, `UNAVAILABLE`, `TOOL_LIMIT`, `ERROR`. 꺼짐·키 없음과 **한도 초과로 거절한 요청은 기록하지 않는다**(행이 무한히 늘지 않게).
+- `TIMEOUT`·`UNAVAILABLE`은 횟수를 돌려주는 결과다(토큰은 실제로 썼을 수 있다). 한도 저장소 장애로 받지 못한 요청도 `UNAVAILABLE`이며 원문이 없다.
+- 시각(`created_at`)은 질문을 받은 시각이라 한도의 날짜와 같다.
 - 질문은 마지막 `User` 메시지의 글이다. 이전 대화·프롬프트·도구 인자와 결과는 저장하지 않는다. 원문은 16,000자에서 자른다.
 - **사진은 어떤 형태로도 저장하지 않는다**(열이 없다).
 - 원문(`question`·`answer`)은 30일이 지나면 정리 작업이 NULL로 바꾼다(1시간 간격이라 최대 그만큼 늦다). 행과 토큰 수는 남는다.

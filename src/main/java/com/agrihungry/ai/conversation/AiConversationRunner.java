@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
@@ -39,7 +40,10 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * <ul>
  *   <li>꺼짐·키 없음이면 한도를 쓰지 않고 기록하지 않는다.
- *   <li>한도는 모델 호출 수가 아니라 <b>질문 하나</b>를 센다. 받아들인 질문은 뒤에 실패해도 되돌리지 않는다.
+ *   <li>한도는 모델 호출 수가 아니라 <b>질문 하나</b>를 센다. 받아들인 질문이 {@code AI_TIMEOUT}·{@code AI_UNAVAILABLE}로 끝나면 1회 돌려준다. 도구 반복 초과·그 밖의 오류는
+ *       돌려주지 않는다(회원이 유도해 한도를 우회할 수 있다).
+ *   <li>한도 초과로 거절한 요청은 기록하지 않는다.
+ *   <li>한도의 날짜와 기록의 {@code created_at}은 질문을 받은 시각 하나로 정한다.
  *   <li>도구 결과를 돌려주는 횟수가 {@code app.ai.max-tool-rounds}를 넘으면 중단하고 {@code AI_UNAVAILABLE}(기록 상태 {@code TOOL_LIMIT}).
  *   <li>도구 하나의 실패는 요청을 끝내지 않고 모델에게 오류 결과로 돌려준다. 모델이 "지금은 알 수 없다"고 답하거나 인자를 고쳐 다시 부를 수 있고, 반복은 위 상한이 막는다.
  *       예외 메시지는 보내지 않는다(4xx {@link BusinessException}의 사용자용 코드·문구만).
@@ -83,9 +87,10 @@ public class AiConversationRunner {
         String model = profile.model();
         String answer = null;
         boolean accepted = false;
+        boolean quotaExceeded = false;
         Set<String> usedTools = new LinkedHashSet<>();
         try {
-            quota.consume(request.profile(), request.memberId());
+            quota.consume(request.profile(), request.memberId(), context.requestedAt());
             accepted = true;
 
             List<AiMessage> messages = new ArrayList<>();
@@ -117,22 +122,31 @@ public class AiConversationRunner {
                 }
             }
         } catch (BusinessException e) {
-            if (status != AiUsageStatus.TOOL_LIMIT) {
+            if (e.getErrorCode() == ErrorCode.AI_QUOTA_EXCEEDED) {
+                // 거절한 요청은 기록하지 않는다. 한도를 넘긴 회원이 반복해 불러도 행이 늘지 않는다.
+                quotaExceeded = true;
+            } else if (status != AiUsageStatus.TOOL_LIMIT) {
                 status = AiUsageStatus.of(e.getErrorCode());
+                if (accepted && (status == AiUsageStatus.TIMEOUT || status == AiUsageStatus.UNAVAILABLE)) {
+                    quota.refund(request.profile(), request.memberId(), context.requestedAt());
+                }
             }
             throw e;
         } finally {
-            recorder.record(new AiUsageEntry(
-                    request.memberId(),
-                    request.profile(),
-                    model,
-                    promptVersion,
-                    usage,
-                    List.copyOf(usedTools),
-                    status,
-                    (System.nanoTime() - started) / 1_000_000,
-                    accepted ? question(request.messages()) : null,
-                    answer));
+            if (!quotaExceeded) {
+                recorder.record(new AiUsageEntry(
+                        request.memberId(),
+                        request.profile(),
+                        model,
+                        promptVersion,
+                        usage,
+                        List.copyOf(usedTools),
+                        status,
+                        (System.nanoTime() - started) / 1_000_000,
+                        accepted ? question(request.messages()) : null,
+                        answer,
+                        context.requestedAt()));
+            }
         }
     }
 
@@ -141,10 +155,10 @@ public class AiConversationRunner {
         if (tool.isEmpty()) {
             return failed(call, Map.of("error", "TOOL_NOT_ALLOWED"));
         }
-        usedTools.add(call.name());
         if (!isJsonObject(call.argumentsJson())) {
             return failed(call, Map.of("error", "INVALID_ARGUMENTS"));
         }
+        usedTools.add(call.name());
         try {
             String result = tool.get().execute(context, call.argumentsJson());
             if (result != null) {
@@ -153,10 +167,13 @@ public class AiConversationRunner {
             log.warn("ai tool returned null. profile={} tool={}", profile, call.name());
         } catch (BusinessException e) {
             if (e.getErrorCode().getStatus().is4xxClientError()) {
-                return failed(call, Map.of("error", e.getErrorCode().name(), "message", e.getMessage()));
+                String message = Objects.requireNonNullElse(
+                        e.getMessage(), e.getErrorCode().getMessage());
+                return failed(call, Map.of("error", e.getErrorCode().name(), "message", message));
             }
             log.warn("ai tool failed. profile={} tool={} code={}", profile, call.name(), e.getErrorCode());
-        } catch (RuntimeException e) {
+        } catch (Exception e) {
+            // RuntimeException이 아니어도 잡는다(선언 없이 던진 checked 예외). Error는 잡지 않는다.
             // 메시지에는 인자·데이터가 섞일 수 있어 남기지 않는다.
             log.warn(
                     "ai tool failed. profile={} tool={} cause={}",

@@ -37,7 +37,7 @@ import tools.jackson.databind.node.ObjectNode;
  * OpenAI Chat Completions 호환 제공처(SSAFY GMS) 구현.
  *
  * <ul>
- *   <li><b>재시도</b>: 연결 실패와 5xx만 {@code provider.max-retries}(기본 1)번. 응답 시간 초과는 제공처가 처리 중일 수 있어 다시 보내지 않고(대기 시간·과금이 두 배),
+ *   <li><b>재시도</b>: 연결 실패와 504가 아닌 5xx만 {@code provider.max-retries}(기본 1)번. 504는 {@code AI_TIMEOUT}이다. 응답 시간 초과는 제공처가 처리 중일 수 있어 다시 보내지 않고(대기 시간·과금이 두 배),
  *       429도 다시 보내지 않는다. 연결 뒤의 다른 I/O 오류도 요청이 전달됐을 수 있어 다시 보내지 않는다.
  *   <li><b>로그</b>: 용도·모델·상태·토큰 수·소요 시간만. 키, 요청·응답 본문, 사진, 예외 메시지(본문 조각이 섞일 수 있음)는 남기지 않고 예외에 원인으로 싣지도 않는다. 본문은
  *       {@code byte[]}로 넘겨 {@code RestClient}의 DEBUG 로그에도 내용이 찍히지 않게 한다.
@@ -48,6 +48,7 @@ import tools.jackson.databind.node.ObjectNode;
 public class OpenAiCompatibleAiClient implements AiClient {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final int GATEWAY_TIMEOUT = 504;
 
     private final AiProperties properties;
     private final URI endpoint;
@@ -82,6 +83,7 @@ public class OpenAiCompatibleAiClient implements AiClient {
             long started = System.nanoTime();
             String failure;
             boolean retryable;
+            boolean timedOut = false;
             try {
                 Reply reply = send(body);
                 if (reply.status() >= 200 && reply.status() < 300) {
@@ -97,6 +99,8 @@ public class OpenAiCompatibleAiClient implements AiClient {
                     return response;
                 }
                 failure = "HTTP_" + reply.status();
+                // 504는 중계가 제공처를 기다리다 끊은 것이다. 우리 쪽 시간 초과처럼 다시 보내지 않는다.
+                timedOut = reply.status() == GATEWAY_TIMEOUT;
                 retryable = reply.status() >= 500;
             } catch (RuntimeException e) {
                 Failure kind = classify(e, millisSince(started));
@@ -108,6 +112,9 @@ public class OpenAiCompatibleAiClient implements AiClient {
                 retryable = kind == Failure.CONNECT;
             }
             logFailure(request.profile(), profile.model(), failure, started, attempt);
+            if (timedOut) {
+                throw new BusinessException(ErrorCode.AI_TIMEOUT);
+            }
             if (!retryable || attempt >= properties.provider().maxRetries()) {
                 throw unavailable();
             }
@@ -144,7 +151,7 @@ public class OpenAiCompatibleAiClient implements AiClient {
                 ObjectNode function = node.putObject("function");
                 function.put("name", tool.name());
                 function.put("description", tool.description());
-                function.set("parameters", schema(tool.parametersSchema()));
+                function.set("parameters", JSON.readTree(tool.parametersSchema()));
             }
         }
         AiResponseFormat format = request.responseFormat();
@@ -154,7 +161,7 @@ public class OpenAiCompatibleAiClient implements AiClient {
             ObjectNode schema = node.putObject("json_schema");
             schema.put("name", format.name());
             schema.put("strict", true);
-            schema.set("schema", schema(format.jsonSchema()));
+            schema.set("schema", JSON.readTree(format.jsonSchema()));
         }
         return root;
     }
@@ -202,14 +209,6 @@ public class OpenAiCompatibleAiClient implements AiClient {
 
     private static String dataUrl(AiImage image) {
         return "data:" + image.mimeType() + ";base64," + Base64.getEncoder().encodeToString(image.data());
-    }
-
-    private static JsonNode schema(String json) {
-        JsonNode node = JSON.readTree(json);
-        if (!node.isObject()) {
-            throw new IllegalArgumentException("json schema must be an object");
-        }
-        return node;
     }
 
     private static AiResponse parse(byte[] body, String configuredModel) {

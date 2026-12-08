@@ -1,8 +1,7 @@
 package com.agrihungry.ai.usage;
 
 import com.agrihungry.ai.mapper.AiUsageLogMapper;
-import java.time.Clock;
-import java.time.LocalDateTime;
+import com.agrihungry.global.config.ClockConfig;
 import java.time.temporal.ChronoUnit;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -21,7 +20,6 @@ public class AiUsageRecorder {
     private static final int MAX_TOOLS_CHARS = 500;
 
     private final AiUsageLogMapper logs;
-    private final Clock clock;
 
     public void record(AiUsageEntry entry) {
         try {
@@ -37,7 +35,10 @@ public class AiUsageRecorder {
                     entry.durationMs(),
                     truncate(entry.question(), MAX_CONTENT_CHARS),
                     truncate(entry.answer(), MAX_CONTENT_CHARS),
-                    LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS)));
+                    entry.requestedAt()
+                            .atZoneSameInstant(ClockConfig.KST)
+                            .toLocalDateTime()
+                            .truncatedTo(ChronoUnit.MICROS)));
         } catch (RuntimeException e) {
             // 예외 메시지에는 바인딩 값(원문)이 섞일 수 있어 종류만 남긴다.
             log.warn(

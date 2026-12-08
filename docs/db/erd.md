@@ -21,7 +21,7 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | 포함 | 위 commit의 Flyway가 만드는 애플리케이션 테이블 22개와 SCRUM-106의 `ai_usage_log`, 그 제약 |
 | Flyway 메타 테이블 | `flyway_schema_history`는 Flyway가 자동으로 만드는 이력 테이블이라 ERD에서 뺐다. §9는 SQL을 직접 적용하므로 그 테이블이 생기지 않는다 |
 | DB 테이블 아님 | Redis 키, 객체 저장소(R2·로컬 디렉터리) 객체, 설정 기반 품목 목록(`app.community.items`), FE mock(§8) |
-| 미병합 | 2026-12-08 GitHub 조회에서 BE 저장소의 열린 PR은 0건이었다. 이 문서는 위 기준 `dev` commit의 스키마를 나타낸다 |
+| 미병합 | SCRUM-106의 `ai_usage_log`(`V202612081500`)는 아직 `dev`에 병합되지 않았다(2026-12-08 GitHub 조회: 열린 PR은 [#103](https://github.com/AgriHungry/agrihungry-back-spring/pull/103) 1건). 이 문서는 위 기준 `dev` commit의 스키마에 그 테이블을 더해 나타낸다 |
 | 데이터 | `V202612051000__seed_service_price_catalog`가 서비스 가격 카탈로그 `price_region` 5행(id 101~105)·`price_item` 2행(id 101·102)을 넣고, 마지막에 두 테이블의 `AUTO_INCREMENT`를 1000으로 올린다(ID 생략 INSERT가 예약 ID를 받지 않게. 규칙: [price.md](price.md) §3.3). `V202612071000__add_service_price_regions`가 `price_region` 9행(id 106~114)을 더한다(합계 14행, `AUTO_INCREMENT`는 다시 올리지 않음). 그 밖의 마이그레이션은 행을 넣지 않는다(`V202612021000`의 기존 행 백필 UPDATE만 있음). 로컬 전용 시드 디렉터리 `db/seed`에는 `.gitkeep`만 있다 |
 
 ## 2. Migration 출처
@@ -224,7 +224,7 @@ erDiagram
         INT input_tokens
         INT output_tokens
         VARCHAR(500) tools "NULL · 쉼표 구분"
-        VARCHAR(20) status "SUCCESS, QUOTA_EXCEEDED, TIMEOUT, UNAVAILABLE, TOOL_LIMIT, ERROR"
+        VARCHAR(20) status "SUCCESS, TIMEOUT, UNAVAILABLE, TOOL_LIMIT, ERROR"
         BIGINT duration_ms
         TEXT question "NULL · 30일 뒤 삭제"
         TEXT answer "NULL · 30일 뒤 삭제"
@@ -529,7 +529,7 @@ UNIQUE는 값의 중복을 막는 제약이고, 비유일 인덱스는 조회용
 | `provider_revocation_outbox` | `ck_provider_revocation_outbox_schedule` | PENDING ↔ `next_attempt_at` 있음 |
 | `provider_revocation_outbox` | `ck_provider_revocation_outbox_status` | `status` 여섯 값 |
 | `ai_usage_log` | `ck_ai_usage_log_amounts` | 토큰 수·`duration_ms` ≥ 0 |
-| `ai_usage_log` | `ck_ai_usage_log_status` | `status` 여섯 값 |
+| `ai_usage_log` | `ck_ai_usage_log_status` | `status` 다섯 값 |
 
 ### 6.4 생성 컬럼 · DEFAULT
 

@@ -167,7 +167,7 @@ app:
       api-key: ${AI_API_KEY:}
       connect-timeout: 3s
       timeout: 20s
-      # 연결 실패·5xx만 다시 보낸다(0 또는 1).
+      # 연결 실패·504가 아닌 5xx만 다시 보낸다(0 또는 1).
       max-retries: 1
     usage-log:
       # ai_usage_log의 질문·답 원문만 지운다(토큰 수 등은 남김). 복원본·복제본 DB로 띄울 때는 끈다.

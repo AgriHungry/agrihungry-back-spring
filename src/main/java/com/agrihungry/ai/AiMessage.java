@@ -36,10 +36,13 @@ public sealed interface AiMessage {
         }
     }
 
-    /** @param text 도구만 부른 응답이면 {@code null} */
+    /** @param text 도구만 부른 응답이면 {@code null}. 도구 호출도 없는데 {@code null}이면 만들 수 없다 */
     record Assistant(String text, List<AiToolCall> toolCalls) implements AiMessage {
         public Assistant {
             toolCalls = toolCalls == null ? List.of() : List.copyOf(toolCalls);
+            if (text == null && toolCalls.isEmpty()) {
+                throw new IllegalArgumentException("assistant message needs text or tool calls");
+            }
         }
 
         public Assistant(String text) {
