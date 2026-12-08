@@ -46,4 +46,6 @@
 
 1. §2 공백 4(OpenAPI의 엔드포인트별 오류 상태·code)는 **열려 있다**. `/v3/api-docs` 생성 문서를 아직 확인하지 않았다.
 
+> **후속(2026-12-08 추가):** 공백 4 중 8개 연산(A-4·A-5·A-6, P-1·P-2·P-4·P-5·P-6)의 생성 문서 확인과 보강은 [`SCRUM-81-openapi-contract-2026-12-08.md`](SCRUM-81-openapi-contract-2026-12-08.md)에 기록한다. 나머지 연산은 여전히 열려 있다. 위 내용은 당시 기록 그대로 둔다.
+
 **판정 경계.** MockMvc와 Testcontainers만 쓰는 BE 단독 테스트다. 실제 FE·브라우저·HTTPS·소셜 제공자·SMTP·R2·배포 환경은 증명하지 않으며, SCRUM-55 통합 인수나 최종 QA 판정이 아니다. 대상 환경 검증: **NOT PERFORMED**.

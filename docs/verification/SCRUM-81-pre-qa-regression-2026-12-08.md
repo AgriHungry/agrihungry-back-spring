@@ -131,6 +131,8 @@
 | 4 | OpenAPI의 엔드포인트별 오류 상태·code | `AgrihungryApplicationTests.openApi_isServed`는 `/v3/api-docs` 200·제목·`bearerAuth` 스킴·Swagger UI 200만 확인한다. `src/main` 컨트롤러에서 명시적 `@ApiResponse`·`@SecurityRequirement` 설정은 찾지 못했다. 다만 springdoc이 응답을 추론할 수 있으므로 생성된 문서에 오류 응답이 없다는 뜻은 아니다. 생성 문서는 열어 보지 않았다 | **미검증(열림)**. Swagger 검증 안 함 |
 
 > **후속(2026-12-08 추가):** 공백 1·2·3을 겨냥한 테스트 보강은 [`SCRUM-81-regression-gap-followup-2026-12-08.md`](SCRUM-81-regression-gap-followup-2026-12-08.md)에 따로 기록한다(실행 결과는 그 문서에서 관리). 위 표와 이 문서의 나머지 내용은 `aa54809` 기준 당시 기록 그대로 둔다. 공백 4는 여전히 열려 있다.
+>
+> **후속(2026-12-08 추가):** 공백 4 중 8개 연산의 생성 문서 확인·보강은 [`SCRUM-81-openapi-contract-2026-12-08.md`](SCRUM-81-openapi-contract-2026-12-08.md)에 기록한다(나머지 연산은 열림).
 
 네 항목 모두 "테스트로 확인되지 않음"이지 결함 확인이 아니다. 4번은 고칠지 판단하기 전에 생성 문서부터 읽어야 한다. 이 문서는 계약·문서화 방침을 새로 정하거나 바꾸지 않는다.
 
