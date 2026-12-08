@@ -2,6 +2,8 @@
 
 BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. Figma·API v2·FE 대조 결과는 [SCRUM-85 대조 기록](../verification/SCRUM-85-erd-crosscheck.md)에 있다(2026-12-03, 기준 commit `5207747` 시점의 별도 기록이며 이 갱신에서 고치지 않았다).
 
+제출용 테이블 생성 스크립트와 초기 데이터는 [schema.sql](schema.sql)이다. 합본은 지금의 마이그레이션 전체를 담으므로, 아래 기준 commit 뒤에 추가된 `provider_revocation_outbox`까지 테이블이 22개다(이 ERD는 21개).
+
 | 항목 | 값 |
 | --- | --- |
 | 기준 commit | `dev` [`a40bc77d3dbc6a581883ec0b979b38fb41d4fe0e`](https://github.com/AgriHungry/agrihungry-back-spring/tree/a40bc77d3dbc6a581883ec0b979b38fb41d4fe0e) (2026-12-06 갱신. 그 커밋의 [CI](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/47565287848/job/145815536818) 성공). 이전 판의 기준은 `5207747c1b821cfe234a1f8342fd6889304d7639`(2026-12-03, [push CI](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/47067834765) 성공)였다 |

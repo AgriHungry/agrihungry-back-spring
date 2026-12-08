@@ -22,6 +22,8 @@
 | Gantt Chart | [gantt.md](gantt.md) | 2026-12-08 (일정은 2026-11-29 계획) | 42-1 타임라인 v2.1, Jira 상태 |
 | 화면 설계서 | [screen-design.md](screen-design.md) | 2026-12-08 | FE 라우터·README, v2 시안, Figma 서비스 와이어프레임 v2 |
 
+구현 결과물: 테이블 생성 스크립트와 초기 데이터 합본 [schema.sql](../db/schema.sql)(INSERT는 가격 카탈로그 지역 14행·품목 2행뿐).
+
 ## 출처에 대해
 
 - `35 API 명세 v2`, `16 서비스·설계 정책`, `42 WBS`, `42-1 타임라인`, 기획 문서는 Notion 문서다. 2026-12-08에 내보낸 사본을 읽었고, 사본은 이 저장소에 없다.
