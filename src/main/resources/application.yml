@@ -181,6 +181,16 @@ app:
       # <callback-base-url>/api/v1/auth/oauth2/{google|naver}/reauth/callback을 따로 등록한다. 절차: docs/deployment/SCRUM-27-social-withdrawal.md
       enabled: ${OAUTH_WITHDRAWAL_REAUTH_ENABLED:false}
       fe-callback-url: ${OAUTH_WITHDRAWAL_REAUTH_FE_CALLBACK_URL:}
+    revocation:
+      # 제공자 연결 폐기 outbox 작업자(SCRUM-27 2단계). 기본 꺼짐 = 키를 읽지 않고 제공자를 부르지 않는다. 아직 outbox에 행을 넣는 경로가 없다(3단계).
+      # 켜면 키가 필요하다(없거나 틀리면 기동 거부): APP_OAUTH_REVOCATION_KEYS_<version>(Base64 32바이트, JWT 키와 다름)과
+      # APP_OAUTH_REVOCATION_ACTIVEKEYVERSION. 비밀 값이므로 이 파일에 두지 않는다. 제공자 주소는 코드 고정값, 네이버 자격 증명은 위 naver를 쓴다.
+      # 절차: docs/deployment/SCRUM-27-revocation-worker.md
+      worker:
+        enabled: ${OAUTH_REVOCATION_WORKER_ENABLED:false}
+        interval: PT1M
+        max-batch: 20
+        lease: PT1M
   auth:
     jwt:
       # 폴백 없음: 환경 변수가 없으면 기동하지 않는다. Base64, 디코딩 후 32바이트 이상.

@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agrihungry.auth.mapper.ProviderRevocationOutboxMapper">
+
+    <resultMap id="stored" type="com.agrihungry.auth.mapper.ProviderRevocationOutboxMapper$Stored">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="subject" column="subject" javaType="java.lang.String"/>
+            <arg name="status" column="status" javaType="java.lang.String"/>
+            <arg name="tokenCiphertext" column="token_ciphertext" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="due" type="com.agrihungry.auth.mapper.ProviderRevocationOutboxMapper$Due">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="memberId" column="member_id" javaType="_long"/>
+            <arg name="provider" column="provider" javaType="java.lang.String"/>
+            <arg name="subject" column="subject" javaType="java.lang.String"/>
+            <arg name="tokenCiphertext" column="token_ciphertext" javaType="java.lang.String"/>
+            <arg name="attempts" column="attempts" javaType="_int"/>
+        </constructor>
+    </resultMap>
+
+    <!-- 이미 있으면 아무 열도 바꾸지 않는다(기존 암호문·수령 시각을 덮어쓰지 않는다). -->
+    <insert id="insertIfAbsent">
+        INSERT INTO provider_revocation_outbox
+            (member_id, provider, subject, token_ciphertext, key_version, token_issued_at, status, attempts,
+             next_attempt_at, created_at, updated_at)
+        VALUES (#{memberId}, #{provider}, #{subject}, #{tokenCiphertext,jdbcType=VARCHAR}, #{keyVersion,jdbcType=INTEGER},
+                #{tokenIssuedAt,jdbcType=TIMESTAMP}, #{status}, 0, #{nextAttemptAt,jdbcType=TIMESTAMP}, #{now}, #{now})
+        ON DUPLICATE KEY UPDATE id = id
+    </insert>
+
+    <!-- 잠금 읽기: 호출자 트랜잭션의 스냅샷 뒤에 커밋된 기존 행도 본다(insertIfAbsent가 이미 그 행을 잠갔다). -->
+    <select id="selectByMemberAndProvider" resultMap="stored">
+        SELECT id, subject, status, token_ciphertext FROM provider_revocation_outbox
+        WHERE member_id = #{memberId} AND provider = #{provider}
+        FOR UPDATE
+    </select>
+
+    <!-- 정리는 잠금 조회(SKIP LOCKED) → 잠근 id만 갱신. 조건 UPDATE로 훑으면 다른 작업자가 잡은 행을 기다리게 된다. -->
+    <select id="lockExpired" resultType="java.lang.Long">
+        SELECT id FROM provider_revocation_outbox
+        WHERE token_ciphertext IS NOT NULL AND token_issued_at &lt;= #{expiredAt}
+        ORDER BY id LIMIT #{limit} FOR UPDATE SKIP LOCKED
+    </select>
+
+    <!-- 대입은 왼쪽부터 적용되므로 바뀌기 전 status를 보는 last_error를 먼저 쓴다. -->
+    <update id="expireIds">
+        UPDATE provider_revocation_outbox
+        SET last_error = IF(status = 'HELD_REJOINED', last_error, 'EXPIRED_UNCONFIRMED'),
+            status = IF(status = 'HELD_REJOINED', 'HELD_REJOINED', 'TERMINAL'),
+            token_ciphertext = NULL, key_version = NULL, next_attempt_at = NULL, lease_until = NULL, claim_token = NULL,
+            updated_at = #{now}
+        WHERE token_ciphertext IS NOT NULL
+          AND id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </update>
+
+    <select id="lockAbandoned" resultType="java.lang.Long">
+        SELECT id FROM provider_revocation_outbox
+        WHERE status = 'IN_FLIGHT' AND lease_until &lt; #{now} AND attempts &gt;= #{maxAttempts}
+        ORDER BY id LIMIT #{limit} FOR UPDATE SKIP LOCKED
+    </select>
+
+    <update id="exhaustIds">
+        UPDATE provider_revocation_outbox
+        SET last_error = 'RETRIES_EXHAUSTED', status = 'TERMINAL',
+            token_ciphertext = NULL, key_version = NULL, next_attempt_at = NULL, lease_until = NULL, claim_token = NULL,
+            updated_at = #{now}
+        WHERE status = 'IN_FLIGHT'
+          AND id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </update>
+
+    <select id="lockNextDue" resultMap="due">
+        SELECT id, member_id, provider, subject, token_ciphertext, attempts FROM provider_revocation_outbox
+        WHERE ((status = 'PENDING' AND next_attempt_at &lt;= #{now}) OR (status = 'IN_FLIGHT' AND lease_until &lt; #{now}))
+          AND attempts &lt; #{maxAttempts} AND token_issued_at &gt; #{expiredAt}
+        ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED
+    </select>
+
+    <update id="claim">
+        UPDATE provider_revocation_outbox
+        SET status = 'IN_FLIGHT', claim_token = #{claimToken}, lease_until = #{leaseUntil}, next_attempt_at = NULL,
+            attempts = attempts + 1, updated_at = #{now}
+        WHERE id = #{id}
+    </update>
+
+    <update id="finish">
+        UPDATE provider_revocation_outbox
+        SET status = #{status}, last_error = #{reason,jdbcType=VARCHAR},
+            token_ciphertext = IF(#{keepCiphertext}, token_ciphertext, NULL),
+            key_version = IF(#{keepCiphertext}, key_version, NULL),
+            next_attempt_at = #{nextAttemptAt,jdbcType=TIMESTAMP}, lease_until = NULL, claim_token = NULL,
+            updated_at = #{now}
+        WHERE id = #{id} AND status = 'IN_FLIGHT' AND claim_token = #{claimToken}
+    </update>
+
+    <select id="selectStillOwned" resultType="java.lang.Integer">
+        SELECT 1 FROM provider_revocation_outbox
+        WHERE id = #{id} AND status = 'IN_FLIGHT' AND claim_token = #{claimToken}
+          AND lease_until &gt; #{now} AND token_issued_at &gt; #{expiredAt}
+    </select>
+
+    <!-- 앞 조건은 uk_social_account_provider_active_subject 색인용, 뒤 조건은 바이트 비교(utf8mb4_bin의 끝 공백 무시를 막는다). -->
+    <select id="selectOtherActiveLink" resultType="java.lang.Integer">
+        SELECT 1 FROM social_account
+        WHERE provider = #{provider} AND active_subject = #{subject}
+          AND CAST(active_subject AS BINARY) = CAST(#{subject} AS BINARY)
+          AND member_id &lt;&gt; #{memberId}
+        LIMIT 1
+    </select>
+</mapper>
