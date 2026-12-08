@@ -1,6 +1,6 @@
 # 소셜 계정 탈퇴 재인증 M-15~M-18·M-6 `reauthToken` (SCRUM-27, W10·W13)
 
-비밀번호 없는 소셜 계정이 M-6으로 탈퇴하기 위한 제공자 재인증 경로다. **기본은 꺼짐이고 `local`·`test` 프로필에서만 켤 수 있다.** `prod` 프로필에서 켜면 기동을 거부한다(§6 제공자 연결 폐기 미결). 이 작업에서는 실제 Google·네이버 접속, 제공자 콘솔 변경, 운영 설정·배포, Jira·Notion 변경을 하지 않았다. 검증은 loopback 가짜 제공자, 메모리 메일 대역, Testcontainers(MySQL 8.4·Redis 7.4)뿐이다.
+비밀번호 없는 소셜 계정이 M-6으로 탈퇴하기 위한 제공자 재인증 경로다. **기본은 꺼짐이다.** `local`·`test`는 켜기만 하면 된다. **현재(2026-12-08, §10.7 4단계):** `prod`가 활성이면 폐기 작업자가 검증된 키로 실제 켜져 있고 OAuth·FE 주소가 loopback이 아닌 https일 때만 기동하며, 그 밖에는 기동을 거부한다(`SCRUM-27-revocation-rollout.md`). 기동 통과는 운영 검증이 아니며 실제 제공자·콘솔·FE·운영 활성화는 하지 않았다. (4단계 전에는 `prod`에서 켜면 무조건 기동 거부였다.) 이 작업에서는 실제 Google·네이버 접속, 제공자 콘솔 변경, 운영 설정·배포, Jira·Notion 변경을 하지 않았다. 검증은 loopback 가짜 제공자, 메모리 메일 대역, Testcontainers(MySQL 8.4·Redis 7.4)뿐이다.
 
 FE 화면은 고경민 [SCRUM-28](https://rhrudals312.atlassian.net/browse/SCRUM-28) 범위다. 아래 §5는 FE 연동에 필요한 BE 동작만 적는다.
 
@@ -82,7 +82,7 @@ M-6  reauthToken 1회 소비(member/sid/auth_version 일치) → 기존 탈퇴 �
 
 | 항목 | 상태 |
 | --- | --- |
-| **제공자 연결 폐기(token revocation)와 재시도 기록** | **§10.7 1~3단계 로컬 구현(기본 꺼짐), 4단계(운영 스위치) 미구현.** 1단계 `SCRUM-27-revocation-adapter.md`, 2단계 `SCRUM-27-revocation-worker.md`, 3단계 `SCRUM-27-revocation-withdrawal.md`. 설계는 §10(M-16 같은 계정 access token만 암호화 보관 → 탈퇴 트랜잭션 안 outbox → 커밋 뒤 작업자 폐기). 즉시 재가입(D01)은 기준 계약으로 유지하고 §10.5 대안 B는 별도 후속 변경이다. **기본 설정(`app.oauth.revocation.worker.enabled=false`)에서는 제공자를 부르지 않는다**(`social_account.unlinked_at`은 DB 해제일 뿐). 켜면 M-6 커밋 **뒤** 작업자가 `PENDING` 행만 폐기 요청한다(트랜잭션 안 호출 없음, `NEEDS_REAUTH`는 호출 없음). 소셜 재인증의 prod 활성화는 기존 가드로 차단되어 있다. 폐기 작업자·outbox 기록은 그와 별개인 opt-in이다. 운영 스위치는 §10.7 4단계 뒤에만 연다 |
+| **제공자 연결 폐기(token revocation)와 재시도 기록** | **현재: §10.7 1~4단계 코드 구현(모두 기본 꺼짐). 4단계는 prod opt-in 기동 가드와 env·문서(`SCRUM-27-revocation-rollout.md`)이며 운영 활성화가 아니다. 실제 제공자 응답·콘솔 등록·FE 콜백 화면·운영 SMTP 확인은 미결이다.** (아래는 3단계 시점 서술을 유지한다.) **§10.7 1~3단계 로컬 구현(기본 꺼짐), 4단계(운영 스위치) 미구현.** 1단계 `SCRUM-27-revocation-adapter.md`, 2단계 `SCRUM-27-revocation-worker.md`, 3단계 `SCRUM-27-revocation-withdrawal.md`. 설계는 §10(M-16 같은 계정 access token만 암호화 보관 → 탈퇴 트랜잭션 안 outbox → 커밋 뒤 작업자 폐기). 즉시 재가입(D01)은 기준 계약으로 유지하고 §10.5 대안 B는 별도 후속 변경이다. **기본 설정(`app.oauth.revocation.worker.enabled=false`)에서는 제공자를 부르지 않는다**(`social_account.unlinked_at`은 DB 해제일 뿐). 켜면 M-6 커밋 **뒤** 작업자가 `PENDING` 행만 폐기 요청한다(트랜잭션 안 호출 없음, `NEEDS_REAUTH`는 호출 없음). 소셜 재인증의 prod 활성화는 기존 가드로 차단되어 있다. 폐기 작업자·outbox 기록은 그와 별개인 opt-in이다. 운영 스위치는 §10.7 4단계 뒤에만 연다 |
 | 실제 제공자 동작 | Google의 `max_age=0`·`auth_time` 반환과 네이버 `auth_type=reauthenticate`를 실제 계정으로 확인하지 않았다(외부 접속 금지). 두 제공자 콘솔에 reauth redirect URI 등록도 하지 않았다 |
 | `email_verified_at` 설정 시점 | 소셜 A-14 성공 시 설정만 권장 로컬 구현으로 반영(SCRUM-25). 제공자 주장 취급·그 밖의 흐름·기존 행의 확인 기록은 미결(§3.8-13)이며, 값이 없는 Google 회원의 메일 대체 확인은 동작하지 않는다(§4). 실제 제공자·SMTP 발송은 확인하지 않았다 |
 | 잠정 값 | state·확인 기록 10분, 증명 5분, 코드 6자리·5분·5회·60초, M-15 회원 10회/15분, M-18 회원 5회/시간·IP 20회/시간. 팀 확인 전 |
@@ -90,13 +90,13 @@ M-6  reauthToken 1회 소비(member/sid/auth_version 일치) → 기존 탈퇴 �
 | SSE 연결 즉시 종료 | 기존 M-6과 같이 없음 |
 | 복구 지원 절차 | §4. 담당·본인 확인 기준 미정 |
 
-운영에서 켜려면 위 첫 행의 남은 §10.7 4단계를 구현하고 `WithdrawalReauthSettings`의 프로필 제한을 그 결정과 함께 바꾼다.
+(4단계 전 문장) 운영에서 켜려면 위 첫 행의 남은 §10.7 4단계를 구현하고 `WithdrawalReauthSettings`의 프로필 제한을 그 결정과 함께 바꾼다. **현재:** 4단계 코드 가드는 구현됐다(prod = 작업자 실제 켜짐·검증된 키·https 주소). 운영에서 실제로 켜는 판단은 위 표의 미결 항목과 `SCRUM-27-revocation-rollout.md` 점검표를 모두 확인한 뒤 따로 한다. 즉시 재가입(D01)과 남는 지연 폐기 경합(§10.5)은 그대로이며 해소되지 않았다.
 
 ## 7. 설정
 
 | 키 (env) | 기본 | 설명 |
 | --- | --- | --- |
-| `app.oauth.withdrawal-reauth.enabled` (`OAUTH_WITHDRAWAL_REAUTH_ENABLED`) | `false` | `true`는 `local`·`test` 프로필 + 켠 제공자 1개 이상일 때만. `prod`면 기동 실패 |
+| `app.oauth.withdrawal-reauth.enabled` (`OAUTH_WITHDRAWAL_REAUTH_ENABLED`) | `false` | `true`는 켠 제공자 1개 이상 + 활성 프로필이 `local`·`test`·`prod` 중에서만(없거나 그 밖이면 기동 실패). `prod`가 섞이면 폐기 작업자 실제 켜짐·검증된 키·loopback이 아닌 https 주소도 필요(§10.7 4단계, `SCRUM-27-revocation-rollout.md`) |
 | `app.oauth.withdrawal-reauth.fe-callback-url` (`OAUTH_WITHDRAWAL_REAUTH_FE_CALLBACK_URL`) | 빈 값 | 켜면 필수. https 절대 URL(로컬은 loopback http), query·fragment 없음 |
 | 제공자 콘솔 | — | `<app.oauth.callback-base-url>/api/v1/auth/oauth2/{google\|naver}/reauth/callback`을 로그인 콜백과 별도로 등록 |
 | 메일 | `app.password-reset.mail.*` | 꺼져 있으면 M-18은 503 `REAUTH_UNAVAILABLE`(기동은 막지 않는다) |
@@ -107,7 +107,8 @@ M-6  reauthToken 1회 소비(member/sid/auth_version 일치) → 기존 탈퇴 �
 | --- | --- |
 | `WithdrawalReauthIntegrationTest` (Testcontainers + loopback 가짜 제공자 + 메모리 메일) | Google 새 `auth_time` 끝까지(M-15 매개변수·쿠키, 교환 redirect URI·PKCE, 콜백 쿠키, M-17, M-6 204, 기록 정리, 로그 비노출); `auth_time` 없음·요청 전·문자열·소수·M-15와 같은 초·미래(+30초 포함) → `NEED_EMAIL_CODE`; 고정 시계 경계(`googleAuthTimeExactBoundaries`: 같은 초·서버 현재보다 미래 → `NEED_EMAIL_CODE`, 다음 초 → `SUCCESS`); 성공 경로는 시계를 시작 초보다 앞당긴 뒤 발급(미래 claim 없음); subject 바이트 비교(`subjectComparedByteForByte`: 끝 공백·대소문자·다른 제공자 0건, 증명 발급 뒤 합성 subject 변경 → M-6 400·회원 유지); A-5 같은 세션 복구(`sameSessionRecoversAccessViaRefresh`); M-15 Bearer 인증과 시작 응답 200 단언(오류 연쇄 방지); 메일 대체 끝까지(검증 주소, 재발송 429, 틀린 코드, M-6 204); 검증 주소 없음 503·본문 주소 거부; 코드 실패 한도·만료; 네이버 같은 id SUCCESS·다른 id(남의 연결 포함) FAILED; 다른 제공자·다른 계정·쿠키 없음/다름/재사용; 다른 세션·다른 회원의 확인 쿠키·증명 거부와 시작 세션 종료 뒤 콜백 FAILED; state·확인 기록·증명 만료와 M-17 재사용; 증명 소비 뒤 연결 해제의 잠금 안 재확인; 증명 소비 실패 503(증명 유지)·소비 뒤 DB 실패 503(증명 소멸, 회원 유지)·콜백 저장 실패 FAILED; Origin·인증·본문 경계; 비밀번호 경로 유지 |
 | `MemberWithdrawalIntegrationTest.socialReauthDisabledByDefault` | 기본 꺼짐 계약(503·400, 기록 없음, 회원 유지). 기존 비밀번호 경로 테스트는 그대로 |
-| `WithdrawalReauthSettingsTest` | 기본 꺼짐, prod·비허용 프로필 기동 거부, 제공자·FE 주소 검증, `auth_time` 해석 |
+| `WithdrawalReauthSettingsTest` | 기본 꺼짐, 프로필 규칙(없음·모르는 프로필 거부, prod 섞임은 작업자 준비 요구, local·test는 묻지 않음), 제공자·FE 주소 검증, `auth_time` 해석 |
+| `WithdrawalReauthProductionGuardTest` (4단계) | 실제 컨텍스트 기동으로 prod opt-in 가드: 예시 env 기본값, 작업자 빈 없음·스위치만 true 거부, 키 오류 거부, 섞인·모르는 프로필, https 주소, 같은 암호화 빈 공유. `SCRUM-27-revocation-rollout.md` §4 |
 | `WithdrawalReauthStoreFailureTest` | 모든 저장소 작업의 Redis 오류·결과 없음 → 503, 형식 오류 값은 Redis 미호출 |
 | `MemberMapperXmlTest` | 추가한 매퍼 문장 로드 |
 
@@ -146,7 +147,7 @@ PR #85 머지 뒤 추가한 회귀 테스트다. 제품 코드·`WithdrawalReaut
 
 ## 10. 제공자 연결 폐기 구현 계획 (2026-12-07 설계 원문, 현재 상태는 아래 먼저)
 
-> **현재 상태(2026-12-08, 이 절의 과거 서술보다 우선):** §10.7 1~3단계가 로컬 구현됐다 — 1단계 어댑터·암호화 `SCRUM-27-revocation-adapter.md`, 2단계 outbox 테이블·작업자 `SCRUM-27-revocation-worker.md`, 3단계 M-16 캡처·M-6 outbox 기록 `SCRUM-27-revocation-withdrawal.md`. 모두 `app.oauth.revocation.worker.enabled`로 켜며 **기본 꺼짐**(꺼지면 token 보관·outbox 행·제공자 호출 없음). 켜면 §10.1 표대로 `PENDING`/`NEEDS_REAUTH` 행을 탈퇴 트랜잭션에서 만들고 커밋 뒤 작업자가 폐기한다. 4단계(운영 스위치)는 미구현이다. 소셜 재인증의 prod 활성화는 기존 가드로 차단되어 있고, 폐기 작업자·outbox 기록은 그와 별개인 opt-in이다. 실제 구현과 계획의 차이는 각 단계 문서가 기준이다. 아래 "제품 코드를 바꾸지 않았다"·"아직 아무 행도 만들지 않는다" 같은 문장은 **설계 작성 당시(2026-12-07)** 의 상태다.
+> **현재 상태(2026-12-08, 이 절의 과거 서술보다 우선):** §10.7 1~3단계가 로컬 구현됐다 — 1단계 어댑터·암호화 `SCRUM-27-revocation-adapter.md`, 2단계 outbox 테이블·작업자 `SCRUM-27-revocation-worker.md`, 3단계 M-16 캡처·M-6 outbox 기록 `SCRUM-27-revocation-withdrawal.md`. 모두 `app.oauth.revocation.worker.enabled`로 켜며 **기본 꺼짐**(꺼지면 token 보관·outbox 행·제공자 호출 없음). 켜면 §10.1 표대로 `PENDING`/`NEEDS_REAUTH` 행을 탈퇴 트랜잭션에서 만들고 커밋 뒤 작업자가 폐기한다. **4단계(2026-12-08)도 코드로 구현됐다** — `SCRUM-27-revocation-rollout.md`: prod 소셜 재인증은 작업자가 검증된 키로 실제 켜져 있고 OAuth·FE 주소가 loopback이 아닌 https일 때만 기동한다(기본 꺼짐, 운영 활성화·실제 제공자 확인은 하지 않음). 폐기 작업자·outbox 기록은 재인증 없이도 켤 수 있는 opt-in이다. 실제 구현과 계획의 차이는 각 단계 문서가 기준이다. 아래 "제품 코드를 바꾸지 않았다"·"아직 아무 행도 만들지 않는다" 같은 문장은 **설계 작성 당시(2026-12-07)** 의 상태다.
 
 §6 첫 행의 설계다. **(설계 작성 당시) 이 단계에서는 제품 코드·테스트·스키마를 바꾸지 않았고 실제 제공자를 호출하지 않았다.** 이후 1~3단계 구현은 위 현재 상태를 본다. 권장안 채택은 사용자 승인(Notion 15 기록)을 따른다. 즉시 재가입(D01)은 기준 계약으로 유지한다(§10.5). 새 인프라(KMS·메시지 큐·분산 잠금)는 넣지 않고, 기존 MySQL·Redis·`@Scheduled` 작업자 패턴(`WithdrawnSessionCleanup`)만 쓴다.
 
@@ -237,7 +238,7 @@ D01은 대기 없는 즉시 재가입을 허용한다(`docs/db/member-auth.md` �
    - 본뜰 기존 파일: `auth/session/WithdrawnSessionCleanup.java`, `WithdrawnSessionCleanupScheduler.java`, `resources/mapper/auth/SessionCleanupMapper.xml`, `V202612041600__create_auth_session_cleanup.sql`. `MemberMapperXmlTest`에 문장 로드 추가.
 3. **캡처·전달·탈퇴 트랜잭션 연결** (A 기준, `NEEDS_REAUTH` 행 포함)
    - `auth/oauth/OidcProviderClient.java`(`Exchange.accessToken`은 이미 있음), `GoogleProviderClient.java`(지금은 access token을 버림), `NaverProviderClient.java`, `ProviderReauthentication.java`(token 필드, `toString` 비노출), `auth/service/WithdrawalReauthService.java`(`verified`에서 일치 뒤 암호화), `auth/session/WithdrawalReauthStore.java`(pending·proof 필드와 Lua, `ProvenIdentity`), `auth/service/WithdrawalService.java`, `member/service/MemberWithdrawalService.java`(`withdrawOnce`에서 행 삽입).
-4. **운영 스위치와 문서 정리**
+4. **운영 스위치와 문서 정리** — (현재: 구현됨, `SCRUM-27-revocation-rollout.md`. 아래 대안 B는 여전히 이 계획 밖이다)
    - `auth/oauth/WithdrawalReauthSettings.java`(운영 허용 조건 = 폐기 키·작업자 켜짐), `docs/db/member-auth.md`(재가입·탈퇴 트랜잭션·‘제공자 연결 폐기 보류’ 행), `MemberWithdrawalService` 클래스 주석(“제공자 연결 폐기는 여기에 없다”), 이 문서 §6·§7·§9 끝 항목.
    - (별도 후속, 이 계획 밖) 대안 B를 채택하면 `member/service/SocialSignupService.java`(가입 쓰기 트랜잭션의 잠금 읽기·거절), `global/exception/ErrorCode.java`, D01 문서·FE 안내를 함께 바꾼다.
 
