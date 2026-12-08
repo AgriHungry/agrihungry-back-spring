@@ -822,6 +822,146 @@ class AuthIntegrationTest {
     }
 
     // =====================================================================================
+    // 일반 가입(HTTP) → 같은 회원 A-4 → A-5 → A-6 단일 흐름
+    // =====================================================================================
+
+    @Test
+    @DisplayName("HTTP로 가입한 회원은 자동 로그인 없이 저장되고, 그 회원으로 로그인·재발급 회전·로그아웃하면 현재 세션만 닫혀 이후 access·refresh가 401이다")
+    void signupThenLoginRefreshLogout_sameMember() throws Exception {
+        String signupEmail = "newfarmer@example.com";
+        // 기본 테스트 설정은 승인 문서 버전이 없으므로 documentVersion 없이 필수 동의만 보낸다(MemberSignupIntegrationTest와 같은 계약).
+        MvcResult signup = mockMvc.perform(post("/api/v1/members")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\" NewFarmer@Example.COM \",\"password\":\"" + PASSWORD
+                                + "\",\"nickname\":\"새농부\","
+                                + "\"agreements\":{\"terms\":true,\"privacy\":true,\"marketing\":true}}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.email").value(signupEmail))
+                .andExpect(header().doesNotExist("Set-Cookie"))
+                .andReturn();
+        String signupBody = signup.getResponse().getContentAsString();
+        long signedUpId = ((Number) JsonPath.read(signupBody, "$.memberId")).longValue();
+        assertThat(signedUpId).isNotEqualTo(memberId);
+        assertThat(signup.getResponse().getHeader("Location")).isEqualTo("/api/v1/members/" + signedUpId);
+        assertThat(signupBody).doesNotContain(PASSWORD).doesNotContainIgnoringCase("token");
+
+        Map<String, Object> row =
+                jdbc.queryForMap("SELECT email, role, status, auth_version FROM member WHERE id = ?", signedUpId);
+        assertThat(row.get("email")).isEqualTo(signupEmail);
+        assertThat(row.get("role")).isEqualTo("USER");
+        assertThat(row.get("status")).isEqualTo("ACTIVE");
+        assertThat(((Number) row.get("auth_version")).intValue()).isZero();
+        Map<String, Object> consent =
+                jdbc.queryForMap("SELECT * FROM member_signup_consent WHERE member_id = ?", signedUpId);
+        assertThat(((Number) consent.get("terms_accepted")).intValue()).isEqualTo(1);
+        assertThat(((Number) consent.get("privacy_accepted")).intValue()).isEqualTo(1);
+        assertThat(((Number) consent.get("marketing_accepted")).intValue()).isEqualTo(1);
+        assertThat(consent.get("accepted_at")).isNotNull();
+        assertThat(consent).containsEntry("document_version", null);
+        // 가입은 로그인하지 않는다: 세션이 없다.
+        assertThat(keys("auth:session:*")).isEmpty();
+        assertThat(redis.hasKey("auth:member:" + signedUpId + ":sessions")).isFalse();
+
+        // A-4: 가입한 그 회원으로 로그인한다.
+        MvcResult loggedIn = login(signupEmail, PASSWORD)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.tokenType").value("Bearer"))
+                .andExpect(jsonPath("$.expiresIn").value(1800))
+                .andReturn();
+        Tokens t = tokensFrom(loggedIn);
+        assertThat(loggedIn.getResponse().getHeader("Set-Cookie"))
+                .startsWith(COOKIE + "=" + t.refresh())
+                .contains("HttpOnly")
+                .contains("SameSite=Lax")
+                .contains("Path=/api/v1/auth")
+                .contains("Max-Age=1209600");
+        VerifiedAccessToken claims = accessTokens.verify(t.access()).orElseThrow();
+        assertThat(claims.memberId()).isEqualTo(signedUpId);
+        assertThat(claims.sessionId()).isEqualTo(t.sid());
+        assertThat(claims.authVersion()).isZero();
+        assertThat(claims.expired()).isFalse();
+        String sessionKey = "auth:session:" + t.sid();
+        String indexKey = "auth:member:" + signedUpId + ":sessions";
+        assertThat(redis.opsForHash().entries(sessionKey))
+                .containsEntry("memberId", String.valueOf(signedUpId))
+                .containsEntry("refreshHash", RefreshTokenCodec.hash(t.refresh()));
+        assertThat(redis.opsForSet().members(indexKey)).containsExactly(t.sid());
+        mockMvc.perform(get(PROTECTED).header("Authorization", "Bearer " + t.access()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.memberId").value(signedUpId))
+                .andExpect(jsonPath("$.sessionId").value(t.sid()));
+
+        // 같은 회원의 다른 기기. 로그아웃은 현재 기기만 닫아야 한다.
+        Tokens otherDevice = loginOk(signupEmail);
+        assertThat(otherDevice.sid()).isNotEqualTo(t.sid());
+
+        // A-5: 회전. 같은 세션에 새 refresh·새 access, 이전 refresh 해시는 used로 옮겨진다.
+        clock.advance(Duration.ofMinutes(5));
+        MvcResult refreshed = refresh(t.refresh())
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.tokenType").value("Bearer"))
+                .andExpect(jsonPath("$.expiresIn").value(1800))
+                .andReturn();
+        Tokens rotated = tokensFrom(refreshed);
+        assertThat(rotated.refresh()).isNotEqualTo(t.refresh());
+        assertThat(rotated.access()).isNotEqualTo(t.access());
+        assertThat(rotated.sid()).isEqualTo(t.sid());
+        assertThat(refreshed.getResponse().getHeader("Set-Cookie"))
+                .startsWith(COOKIE + "=" + rotated.refresh())
+                .contains("Path=/api/v1/auth")
+                .contains("Max-Age=1209600");
+        VerifiedAccessToken rotatedClaims =
+                accessTokens.verify(rotated.access()).orElseThrow();
+        assertThat(rotatedClaims.memberId()).isEqualTo(signedUpId);
+        assertThat(rotatedClaims.sessionId()).isEqualTo(t.sid());
+        assertThat(rotatedClaims.expiresAt()).isEqualTo(expectedExpiry());
+        assertThat(redis.opsForHash().get(sessionKey, "refreshHash"))
+                .isEqualTo(RefreshTokenCodec.hash(rotated.refresh()));
+        assertThat(redis.opsForSet().members(sessionKey + ":used"))
+                .containsExactly(RefreshTokenCodec.hash(t.refresh()));
+        mockMvc.perform(get(PROTECTED).header("Authorization", "Bearer " + rotated.access()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.memberId").value(signedUpId));
+
+        // A-6: 회전된 자격 증명으로 로그아웃한다.
+        MvcResult loggedOut = logout(rotated.access(), rotated.refresh())
+                .andExpect(status().isNoContent())
+                .andReturn();
+        assertThat(loggedOut.getResponse().getHeader("Set-Cookie"))
+                .startsWith(COOKIE + "=;")
+                .contains("Max-Age=0")
+                .contains("Path=/api/v1/auth");
+        assertThat(redis.hasKey(sessionKey)).isFalse();
+        assertThat(redis.hasKey(sessionKey + ":used")).isFalse();
+        assertThat(redis.opsForSet().members(indexKey)).containsExactly(otherDevice.sid());
+
+        // 로그아웃 후: 이 세션의 access(회전 전·후 모두 아직 만료 전)와 refresh(회전 전·후)는 401 AUTH_UNAUTHORIZED다.
+        assertThat(accessTokens.verify(rotated.access()).orElseThrow().expired())
+                .isFalse();
+        assertThat(accessTokens.verify(t.access()).orElseThrow().expired()).isFalse();
+        expectProtected(rotated.access(), "AUTH_UNAUTHORIZED");
+        expectProtected(t.access(), "AUTH_UNAUTHORIZED");
+        for (String stale : new String[] {rotated.refresh(), t.refresh()}) {
+            refresh(stale)
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.code").value("AUTH_UNAUTHORIZED"));
+        }
+        assertThat(redis.hasKey(sessionKey)).isFalse();
+
+        // 다른 기기와 회원 행은 그대로다(전체 폐기 아님).
+        mockMvc.perform(get(PROTECTED).header("Authorization", "Bearer " + otherDevice.access()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.memberId").value(signedUpId))
+                .andExpect(jsonPath("$.sessionId").value(otherDevice.sid()));
+        refresh(otherDevice.refresh()).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject(
+                        "SELECT status = 'ACTIVE' AND auth_version = 0 FROM member WHERE id = ?",
+                        Boolean.class,
+                        signedUpId))
+                .isTrue();
+    }
+
+    // =====================================================================================
     // CORS · Origin 없는 A-6
     // =====================================================================================
 

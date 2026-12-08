@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -16,6 +17,9 @@ import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.auth.session.AuthSessionStore;
 import com.agrihungry.auth.support.MutableClock;
 import com.agrihungry.auth.support.MutableClockConfig;
+import com.agrihungry.auth.token.AccessTokenService;
+import com.agrihungry.auth.token.AccessTokenService.IssuedAccessToken;
+import com.agrihungry.auth.token.AccessTokenService.VerifiedAccessToken;
 import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
@@ -54,6 +58,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.ResultMatcher;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
@@ -95,6 +100,9 @@ class PostApiIntegrationTest {
 
     @Autowired
     private PostCommandService commandService;
+
+    @Autowired
+    private AccessTokenService accessTokens;
 
     @MockitoSpyBean
     private AuthSessionStore sessionStore;
@@ -606,11 +614,47 @@ class PostApiIntegrationTest {
     @DisplayName("쓰기: 관리자 권한은 DB의 최신 역할로 판단하므로 강등된 관리자는 타인 글을 삭제할 수 없다")
     void delete_adminRoleReadFromDatabase() throws Exception {
         long id = insertPost(author, "FREE", null, "남의 글", "c", base);
+        Map<String, Object> before = postRow(id);
         jdbc.update("UPDATE member SET role = 'USER' WHERE id = ?", admin);
         // 토큰은 발급 시점 역할을 담지 않으므로(인증 필터가 매 요청 DB에서 역할을 읽는다) 403이어야 한다.
-        send(delete(POSTS + "/" + id), adminToken, null).andExpect(status().isForbidden());
+        send(delete(POSTS + "/" + id), adminToken, null).andExpect(forbiddenProblem());
         assertThat(jdbc.queryForObject("SELECT deleted_at IS NULL FROM post WHERE id = ?", Boolean.class, id))
                 .isTrue();
+        assertThat(postRow(id)).isEqualTo(before);
+    }
+
+    @Test
+    @DisplayName("쓰기: 살아 있는 세션의 만료된 access로 작성·수정·삭제하면 쓰기 전에 401 AUTH_TOKEN_EXPIRED이고 행이 그대로다")
+    void writes_expiredLiveSessionTokenIsRejectedBeforeWrite() throws Exception {
+        long id = insertPost(author, "FREE", null, "원본", "내용", base);
+        Map<String, Object> before = postRow(id);
+        long postsBefore = count("post");
+
+        // 로그인으로 만든 실제 Redis 세션의 sid·authVersion을 그대로 써서, 같은 토큰 서비스로 명시한 시각에 발급한다.
+        VerifiedAccessToken live = accessTokens.verify(authorToken).orElseThrow();
+        assertThat(live.memberId()).isEqualTo(author);
+        assertThat(live.authVersion()).isZero(); // member()가 auth_version 0으로 넣었다
+        assertThat(redis.opsForHash().entries("auth:session:" + live.sessionId()))
+                .containsEntry("memberId", String.valueOf(author))
+                .containsEntry("authVersion", "0");
+        IssuedAccessToken minted = accessTokens.issue(author, live.sessionId(), live.authVersion());
+        // verify는 now >= exp를 만료로 본다. exp 시각 정각으로 옮긴다(sleep 없음, 테스트 시계만).
+        clock.setTo(minted.expiresAt());
+        assertThat(accessTokens.verify(minted.value()).orElseThrow().expired()).isTrue();
+
+        send(post(POSTS), minted.value(), validBody("FREE")).andExpect(expiredProblem());
+        send(patch(POSTS + "/" + id), minted.value(), "{\"title\":\"바뀜\"}").andExpect(expiredProblem());
+        send(delete(POSTS + "/" + id), minted.value(), null).andExpect(expiredProblem());
+
+        assertThat(count("post")).isEqualTo(postsBefore);
+        assertThat(postRow(id)).isEqualTo(before);
+        assertThat(redis.hasKey("auth:session:" + live.sessionId())).isTrue();
+
+        // 대조: 같은 토큰을 exp 1초 전에 쓰면 수정이 성공한다. 위 401의 원인은 세션·버전이 아니라 만료뿐이다.
+        clock.setTo(minted.expiresAt().minusSeconds(1));
+        send(patch(POSTS + "/" + id), minted.value(), "{\"title\":\"바뀜\"}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("바뀜"));
     }
 
     // =====================================================================================
@@ -621,15 +665,18 @@ class PostApiIntegrationTest {
     @DisplayName("수정: 작성자만 가능하고 비회원 401, 다른 회원·관리자 403이다")
     void update_ownerOnly() throws Exception {
         long id = insertPost(author, "FREE", null, "원본", "내용", base);
+        Map<String, Object> before = postRow(id);
         String body = "{\"title\":\"바뀜\"}";
 
         send(patch(POSTS + "/" + id), null, body).andExpect(status().isUnauthorized());
         send(patch(POSTS + "/" + id), otherToken, body)
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("AUTH_FORBIDDEN"));
-        send(patch(POSTS + "/" + id), adminToken, body).andExpect(status().isForbidden());
+        // 관리자도 타인의 글은 수정할 수 없다(삭제와 다르다).
+        send(patch(POSTS + "/" + id), adminToken, body).andExpect(forbiddenProblem());
         assertThat(jdbc.queryForObject("SELECT title FROM post WHERE id = ?", String.class, id))
                 .isEqualTo("원본");
+        assertThat(postRow(id)).isEqualTo(before);
 
         send(patch(POSTS + "/" + id), authorToken, body)
                 .andExpect(status().isOk())
@@ -959,6 +1006,35 @@ class PostApiIntegrationTest {
                 .getResponse()
                 .getContentAsString();
         return JsonPath.read(body, "$.accessToken");
+    }
+
+    /** 서비스 권한 검사가 낸 403 ProblemDetail(RFC 9457 + code). */
+    private static ResultMatcher forbiddenProblem() {
+        return problem(403, "AUTH_FORBIDDEN");
+    }
+
+    /** 인증 필터가 살아 있는 세션의 만료 access에 낸 401 ProblemDetail. */
+    private static ResultMatcher expiredProblem() {
+        return problem(401, "AUTH_TOKEN_EXPIRED");
+    }
+
+    private static ResultMatcher problem(int httpStatus, String code) {
+        return result -> {
+            status().is(httpStatus).match(result);
+            content()
+                    .contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+                    .match(result);
+            jsonPath("$.status").value(httpStatus).match(result);
+            jsonPath("$.code").value(code).match(result);
+        };
+    }
+
+    /** 쓰기 거부 전후 비교용. 사용자에게 보이는 값과 변경·삭제 시각을 모두 담는다. */
+    private Map<String, Object> postRow(long id) {
+        return jdbc.queryForMap(
+                "SELECT member_id, category, item_id, title, content, edited_at, updated_at, deleted_at"
+                        + " FROM post WHERE id = ?",
+                id);
     }
 
     private long count(String table) {
