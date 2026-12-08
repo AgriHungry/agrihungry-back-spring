@@ -8,6 +8,7 @@ import com.agrihungry.member.domain.SocialProvider;
 import java.math.BigInteger;
 import java.time.Instant;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
@@ -17,11 +18,16 @@ class WithdrawalReauthSettingsTest {
 
     private static final String FE = "https://app.example.test/withdrawal/reauth";
 
+    /** 꺼져 있거나 local·test만 활성이면 작업자 준비를 묻지 않는다. */
+    private static final BooleanSupplier NOT_ASKED = () -> {
+        throw new AssertionError("작업자 준비를 묻지 않아야 한다");
+    };
+
     @Test
     @DisplayName("기본 꺼짐: 제공자가 켜져 있어도 재인증 클라이언트가 없고 프로필 검사도 하지 않는다")
     void disabledByDefault() {
-        WithdrawalReauthSettings settings =
-                new WithdrawalReauthSettings(new WithdrawalReauthProperties(false, ""), oauth(true), env("prod"));
+        WithdrawalReauthSettings settings = new WithdrawalReauthSettings(
+                new WithdrawalReauthProperties(false, ""), oauth(true), env("prod"), NOT_ASKED);
 
         assertThat(settings.enabled()).isFalse();
         assertThat(settings.client(SocialProvider.GOOGLE)).isEmpty();
@@ -29,17 +35,20 @@ class WithdrawalReauthSettingsTest {
     }
 
     @Test
-    @DisplayName("켬: prod 프로필이 섞이거나 local·test가 아니면 기동을 거부한다")
-    void enabledOnlyInLocalOrTest() {
-        for (String[] profiles : new String[][] {{"prod"}, {"test", "prod"}, {"local", "prod"}, {}, {"staging"}}) {
-            assertThatThrownBy(() -> new WithdrawalReauthSettings(
-                            new WithdrawalReauthProperties(true, FE), oauth(true), env(profiles)))
+    @DisplayName("켬: local·test만 활성이면 폐기 작업자 없이 켜진다(이전 동작). 프로필 없음·모르는 프로필은 거부, prod가 섞이면 작업자 준비를 요구한다")
+    void enabledProfileRules() {
+        for (String[] profiles : new String[][] {{}, {"staging"}, {"test", "staging"}, {"prod", "staging"}}) {
+            assertThatThrownBy(() -> settings(FE, oauth(true), () -> true, profiles))
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining("prod 제외");
+                    .hasMessageContaining("local·test·prod");
+        }
+        for (String[] profiles : new String[][] {{"prod"}, {"test", "prod"}, {"local", "prod"}}) {
+            assertThatThrownBy(() -> settings(FE, oauth(true), () -> false, profiles))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("폐기 작업자");
         }
         for (String profile : new String[] {"local", "test"}) {
-            WithdrawalReauthSettings settings =
-                    new WithdrawalReauthSettings(new WithdrawalReauthProperties(true, FE), oauth(true), env(profile));
+            WithdrawalReauthSettings settings = settings(FE, oauth(true), NOT_ASKED, profile);
             assertThat(settings.enabled()).isTrue();
             assertThat(settings.client(SocialProvider.GOOGLE)).isPresent();
             assertThat(settings.redirectUri(SocialProvider.NAVER))
@@ -50,8 +59,7 @@ class WithdrawalReauthSettingsTest {
     @Test
     @DisplayName("켬: 켠 제공자가 없거나 FE 주소가 규칙에 어긋나면 기동을 거부하고 값은 메시지에 넣지 않는다")
     void enabledRequiresProviderAndValidUrl() {
-        assertThatThrownBy(() -> new WithdrawalReauthSettings(
-                        new WithdrawalReauthProperties(true, FE), oauth(false), env("test")))
+        assertThatThrownBy(() -> settings(FE, oauth(false), () -> true, "test"))
                 .isInstanceOf(IllegalStateException.class);
         for (String bad : new String[] {
             "",
@@ -61,8 +69,7 @@ class WithdrawalReauthSettingsTest {
             "https://user@app.example.test/x",
             "javascript:alert(1)"
         }) {
-            assertThatThrownBy(() -> new WithdrawalReauthSettings(
-                            new WithdrawalReauthProperties(true, bad), oauth(true), env("test")))
+            assertThatThrownBy(() -> settings(bad, oauth(true), () -> true, "test"))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageNotContaining("evil");
         }
@@ -84,6 +91,12 @@ class WithdrawalReauthSettingsTest {
                     .as(String.valueOf(unusable))
                     .isNull();
         }
+    }
+
+    private static WithdrawalReauthSettings settings(
+            String feCallbackUrl, OAuthSettings oauth, BooleanSupplier workerReady, String... profiles) {
+        return new WithdrawalReauthSettings(
+                new WithdrawalReauthProperties(true, feCallbackUrl), oauth, env(profiles), workerReady);
     }
 
     private static OAuthSettings oauth(boolean googleEnabled) {

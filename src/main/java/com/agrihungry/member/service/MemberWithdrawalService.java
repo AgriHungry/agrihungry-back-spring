@@ -32,7 +32,9 @@ import org.springframework.transaction.annotation.Transactional;
  * <p><b>호출 전제:</b> 호출자가 본인 재인증(비밀번호 또는 일회용 {@code reauthToken})과 동의를 이미 확인했어야 한다. 이 서비스는 증명을 대조하지 않는다. 비밀번호로 재인증한
  * 호출자(M-6)는 {@link #withdraw(long, int)}로 대조한 {@code auth_version}을 넘겨 잠금 안에서 다시 확인받는다. 제공자 연결 폐기 호출과 SSE 연결의 즉시 종료는
  * 여기에 없다(docs/db/member-auth.md의 ‘탈퇴 DB 트랜잭션’). 폐기 <b>의무 기록</b>(SCRUM-27 3단계)은 {@code app.oauth.revocation.worker.enabled=true}일
- * 때만 같은 트랜잭션에서 남기고(아래 1-1), 제공자 호출은 커밋 뒤 작업자({@code ProviderRevocationWorker})만 한다. 꺼져 있으면(기본) 이전과 같다.
+ * 때만 같은 트랜잭션에서 남기고(아래 1-1), 제공자 호출은 커밋 뒤 작업자({@code ProviderRevocationWorker})만 한다. 꺼져 있으면(기본) 이전과 같다. prod에서
+ * 소셜 재인증을 켜려면 이 기록·작업자가 실제로 켜져 있어야 한다(SCRUM-27 4단계 {@code WithdrawalReauthSettings}). 이 서비스의 트랜잭션 내용은 4단계에서 바뀌지
+ * 않았다.
  *
  * <h2>한 트랜잭션</h2>
  *
