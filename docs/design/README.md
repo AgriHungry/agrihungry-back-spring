@@ -1,6 +1,6 @@
 # 설계 문서
 
-- 기준일: 2026-12-08 (ERD는 2026-12-06 갱신본)
+- 기준일: 2026-12-08 (ERD는 2026-12-08 갱신본)
 - 대상: AgriHungry(농산물 소매가격 조회·예측과 커뮤니티) 자율 주제
 
 ## 계획과 실제가 다른 곳
@@ -17,7 +17,7 @@
 | --- | --- | --- | --- |
 | 요구사항 정의서 | [requirements.md](requirements.md) | 2026-12-08 | 과제 명세, 35 API 명세 v2, 16 서비스·설계 정책, 기획 문서, 컨트롤러 |
 | Use-Case Diagram | [use-case.md](use-case.md) | 2026-12-08 | 35 API 명세 v2, 컨트롤러, FE 라우터 |
-| ER Diagram | [../db/erd.md](../db/erd.md) | 2026-12-06 갱신(`dev` `a40bc77`) | Flyway 마이그레이션. 도메인별 설명은 `docs/db/` |
+| ER Diagram | [../db/erd.md](../db/erd.md) | 2026-12-08 갱신(`dev` `8adf443`) | Flyway 마이그레이션. 도메인별 설명은 `docs/db/` |
 | WBS | [wbs.md](wbs.md) | 2026-12-08 | 42 MVP WBS(계획), Jira 상태, 커밋 이력 |
 | Gantt Chart | [gantt.md](gantt.md) | 2026-12-08 (일정은 2026-11-29 계획) | 42-1 타임라인 v2.1, Jira 상태 |
 | 화면 설계서 | [screen-design.md](screen-design.md) | 2026-12-08 | FE 라우터·README, v2 시안, Figma 서비스 와이어프레임 v2 |
