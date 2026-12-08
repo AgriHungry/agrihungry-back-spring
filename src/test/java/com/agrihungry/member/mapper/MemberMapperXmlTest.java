@@ -3,6 +3,7 @@ package com.agrihungry.member.mapper;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
+import com.agrihungry.auth.mapper.ProviderRevocationOutboxMapper;
 import com.agrihungry.auth.mapper.SessionCleanupMapper;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -20,7 +21,7 @@ import org.springframework.core.io.Resource;
 class MemberMapperXmlTest {
 
     @Test
-    @DisplayName("회원 영역 매퍼 XML 9개가 읽히고 추상 메서드마다 문장이 있다")
+    @DisplayName("회원 영역 매퍼 XML 10개가 읽히고 추상 메서드마다 문장이 있다")
     void xmlLoads() throws Exception {
         SqlSessionFactoryBean factory = new SqlSessionFactoryBean();
         factory.setDataSource(mock(DataSource.class));
@@ -33,7 +34,8 @@ class MemberMapperXmlTest {
                 xml("member/MemberSearchMapper"),
                 xml("member/ProfileImageCleanupMapper"),
                 xml("member/ProfileMapper"),
-                xml("auth/SessionCleanupMapper"));
+                xml("auth/SessionCleanupMapper"),
+                xml("auth/ProviderRevocationOutboxMapper"));
         Configuration configuration = factory.getObject().getConfiguration();
 
         for (Class<?> mapper : List.of(
@@ -45,7 +47,8 @@ class MemberMapperXmlTest {
                 MemberSearchMapper.class,
                 ProfileImageCleanupMapper.class,
                 ProfileMapper.class,
-                SessionCleanupMapper.class)) {
+                SessionCleanupMapper.class,
+                ProviderRevocationOutboxMapper.class)) {
             assertThat(Arrays.stream(mapper.getDeclaredMethods())
                             .filter(method -> !method.isSynthetic() && Modifier.isAbstract(method.getModifiers())))
                     .extracting(Method::getName)

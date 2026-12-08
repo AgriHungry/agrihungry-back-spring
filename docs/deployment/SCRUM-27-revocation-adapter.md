@@ -39,5 +39,5 @@
 
 ## 3. 남은 일
 
-- 2단계(outbox·작업자)·3단계(token 캡처·탈퇴 트랜잭션 연결)·4단계(운영 스위치·키 설정 `app.oauth.revocation.*`·`.env.example`)는 계획 문서 §10.7을 따른다. 키 설정·빈 연결은 그때 추가한다.
+- 2단계(outbox·작업자, 키 설정 `app.oauth.revocation.*`·기본 꺼짐 빈 연결)는 `SCRUM-27-revocation-worker.md`. 3단계(token 캡처·탈퇴 트랜잭션 연결)·4단계(운영 스위치·`.env.example`)는 계획 문서 §10.7을 따른다.
 - 실제 제공자 응답(Google 400 의미, 네이버 200·`invalid_client` 형식)은 실제 계정으로 확인하지 않았다.
