@@ -1,0 +1,18 @@
+-- AgriHungry DB Schema.sql (과제 제출용 합본)
+--
+-- 이 파일은 직접 고치지 않는다. 원본은 src/main/resources/db/migration 의 Flyway 마이그레이션이며,
+-- 어긋나면 마이그레이션이 옳다.
+--
+-- 만든 방법: bash scripts/docs/build-schema-sql.sh
+--   마이그레이션을 버전 순서로 내용 변경 없이 이어 붙이고, 각 파일 앞에 파일 이름 주석을 둔다.
+--   이 머리말은 scripts/docs/schema-sql-header.sql 이다. 마이그레이션을 더하거나 바꾸면 다시 만든다.
+-- 기준 커밋: 처음 만든 때의 dev d403801. 지금 담긴 범위는 아래의 파일 이름 주석을 본다.
+--
+-- 적용 방법: 빈 MySQL 8.4 데이터베이스에 적용한다.
+--   mysql --default-character-set=utf8mb4 -u <계정> -p <데이터베이스> < schema.sql
+--   데이터베이스 기본 문자셋은 utf8mb4, 콜레이션은 utf8mb4_0900_ai_ci 를 쓴다(compose.yaml 과 같다).
+--   이 방법은 flyway_schema_history 를 만들지 않는다. 이렇게 만든 데이터베이스에 애플리케이션을 연결해 쓰지 말고,
+--   애플리케이션 실행용 데이터베이스는 Flyway 에 맡긴다.
+--
+-- 초기 데이터: 가격 카탈로그(지역 price_region 14행, 품목 price_item 2행)의 INSERT 만 있다.
+--   가격 관측값, 회원, 게시글 같은 운영 데이터는 없다.
