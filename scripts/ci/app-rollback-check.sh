@@ -2,7 +2,7 @@
 # SCRUM-79: GitHub-hosted runner의 pull_request 전용 "이전 앱 버전 격리 재배포" 점검. 로컬·운영 호스트에서 실행하지 않는다.
 # (.github/workflows/app-rollback-check.yml이 단계별로 호출한다.)
 #
-# 하는 일: 현재 소스와 고정된 이전 커밋의 이미지를 각각 빌드하고, 일회용 compose 스택에 현재 앱을 띄워 합성 계정의 가입·로그인·
+# 하는 일: 현재 소스와 이전 커밋(PR head와 PR base의 유일한 공통 조상, rollback-source-check.sh)의 이미지를 각각 빌드하고, 일회용 compose 스택에 현재 앱을 띄워 합성 계정의 가입·로그인·
 #   M-5 비밀번호 변경·세션 전환을 확인한 뒤, 같은 MySQL·Redis를 둔 채 app 서비스만 이전 이미지로 다시 만들어 헬스, DB·Redis 동일성,
 #   Flyway 이력 불변, 새·옛 비밀번호 로그인, 현재 버전이 남긴 세션의 재발급을 확인한다. 하나라도 FAIL·UNKNOWN이면 실패로 끝난다.
 # 격리: app·MySQL·Redis는 이 실행의 Docker internal 네트워크 하나에만 붙고 호스트 포트를 게시하지 않는다.
@@ -22,6 +22,8 @@
 
 # shellcheck source=scripts/ci/deploy-stack-check.sh
 source "$(dirname "${BASH_SOURCE[0]}")/deploy-stack-check.sh"   # set -Eeuo pipefail, umask 077 포함
+# shellcheck source=scripts/ci/rollback-source-check.sh
+source "$(dirname "${BASH_SOURCE[0]}")/rollback-source-check.sh"   # resolve_previous_sha(읽기 전용 git)
 
 RUN_KEY="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT:-1}"
 PROJECT="agrihungry-rollback-$RUN_KEY"
@@ -29,10 +31,10 @@ PROJECT="agrihungry-rollback-$RUN_KEY"
 STACK_DIR="$RUNNER_TEMP/$PROJECT"
 WORK_DIR="$RUNNER_TEMP/$PROJECT-work"   # 합성 자격 증명·응답·스냅숏. 700, 업로드하지 않고 cleanup에서 지운다.
 
-# 이전 버전: PR #63의 dev 병합 커밋. 가격 제공 목록 시드 마이그레이션(V202612051000)을 처음 포함한 dev first-parent 커밋이다.
-# 마이그레이션이 추가되면 check_sources가 실패하므로 그때마다 이 값을 갱신해야 한다.
-# 근거와 갱신 조건: docs/verification/SCRUM-79-isolated-app-rollback.md
-PREVIOUS_SHA=2315431842df8c78314f5737ad7dc2c1c8fa879f
+# 이전 버전: 고정값이 아니다. build·rollback·verify 단계마다 resolve_previous가 PR head(CURRENT_SHA)와
+# PR base(PR_BASE_SHA, pull_request 이벤트의 base.sha)의 유일한 공통 조상으로 정한다. 입력이 같으므로 단계마다 같은 커밋이다.
+# 마이그레이션 tree가 다르면 build 단계에서 실패한다. 근거: docs/verification/SCRUM-79-isolated-app-rollback.md §12
+PREVIOUS_SHA=""
 CURRENT_IMAGE="agrihungry-be:rollback-$RUN_KEY-current"
 PREVIOUS_IMAGE="agrihungry-be:rollback-$RUN_KEY-previous"
 # shellcheck disable=SC2034  # source한 스크립트의 write_env·cleanup이 쓴다.
@@ -66,19 +68,25 @@ finish_checks() {
 }
 
 # ---------------------------------------------------------------- build
+# PR head·base로 이전 커밋을 정한다. HEAD = CURRENT_SHA, 공통 조상 하나, 이전 ≠ 현재, 조상 관계, 마이그레이션 tree 동일은
+# resolve_previous_sha가 확인하고, 어긋나면 SHA 없이 실패한다(고정 SHA·HEAD로 대신하지 않는다).
+resolve_previous() {
+  PREVIOUS_SHA=$(resolve_previous_sha "${CURRENT_SHA:-}" "${PR_BASE_SHA:-}" "$MIGRATION_DIR") \
+    || die "이전 버전 소스를 정하지 못했다(위 ::error:: 줄). 다른 커밋으로 대신하지 않는다."
+  [[ $PREVIOUS_SHA =~ ^[0-9a-f]{40}$ && $PREVIOUS_SHA != "$CURRENT_SHA" ]] || die "이전 버전 SHA가 올바르지 않다"
+}
+
 check_sources() {
-  local head previous_tree current_tree path
-  head=$(git rev-parse HEAD)
-  [[ $head == "${CURRENT_SHA:?CURRENT_SHA 없음(PR head SHA)}" ]] || die "체크아웃한 커밋이 PR head와 다르다: $head"
-  [[ $head != "$PREVIOUS_SHA" ]] || die "현재 커밋이 이전 버전과 같다"
-  [[ $(git rev-parse --verify "$PREVIOUS_SHA^{commit}") == "$PREVIOUS_SHA" ]] || die "이전 커밋이 없다(checkout fetch-depth: 0 필요)"
-  git merge-base --is-ancestor "$PREVIOUS_SHA" HEAD || die "이전 커밋이 현재 커밋의 조상이 아니다"
-  previous_tree=$(git rev-parse "$PREVIOUS_SHA:$MIGRATION_DIR")
+  local current_tree path
+  [[ $(git rev-parse HEAD) == "$CURRENT_SHA" ]] || die "체크아웃한 커밋이 PR head와 다르다"
   current_tree=$(git rev-parse "HEAD:$MIGRATION_DIR")
-  [[ $previous_tree == "$current_tree" ]] \
+  [[ $(git rev-parse "$PREVIOUS_SHA:$MIGRATION_DIR") == "$current_tree" ]] \
     || die "Flyway 마이그레이션이 두 버전에서 다르다. 앱만 되돌리는 이 점검의 범위가 아니다."
   [[ -z $(git status --porcelain -- "$MIGRATION_DIR" src pom.xml Dockerfile deploy) ]] || die "작업 트리가 커밋과 다르다"
   log "Flyway 마이그레이션 동일: $MIGRATION_DIR tree $current_tree"
+  [[ -z ${GITHUB_STEP_SUMMARY:-} ]] \
+    || printf -- '- 이전 소스: PR base `%s`와 PR head `%s`의 merge-base `%s`, 마이그레이션 tree `%s`\n' \
+      "$PR_BASE_SHA" "$CURRENT_SHA" "$PREVIOUS_SHA" "$current_tree" >> "$GITHUB_STEP_SUMMARY"
   for path in src/main/resources pom.xml Dockerfile deploy src/main/java; do
     if [[ $(git rev-parse "$PREVIOUS_SHA:$path") == $(git rev-parse "HEAD:$path") ]]; then
       log "  $path: 동일"
@@ -682,6 +690,10 @@ cleanup_run() {
 rollback_usage() { log "사용법: $0 {build|deploy|exercise|rollback|verify|diagnose|cleanup}"; }
 
 rollback_main() {
+  # 이전 SHA를 쓰는 단계만 정한다. diagnose·cleanup은 SHA 없이도 돌아야 한다(앞 단계의 선택 실패 뒤에도 정리).
+  case "${1:-}" in
+    build | rollback | verify) resolve_previous ;;
+  esac
   case "${1:-}" in
     build) build_both ;;
     deploy) deploy_current ;;

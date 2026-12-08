@@ -14,6 +14,8 @@ on:
       - deploy/**
       - scripts/ci/deploy-stack-check.sh
       - scripts/ci/app-rollback-check.sh
+      - scripts/ci/rollback-source-check.sh
+      - scripts/verify/scrum79-rollback-baseline/**
       - .github/workflows/app-rollback-check.yml
 
 permissions:
@@ -29,13 +31,19 @@ jobs:
     timeout-minutes: 30
     env:
       CURRENT_SHA: ${{ github.event.pull_request.head.sha }}
+      # 이전 버전 = CURRENT_SHA와 이 값의 유일한 merge-base(scripts/ci/rollback-source-check.sh). 고정 SHA를 쓰지 않는다.
+      PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
     steps:
-      # 병합 커밋이 아니라 PR head를 받아 "현재" 소스 SHA를 분명히 한다. 이전 커밋을 꺼내려면 전체 이력이 필요하다.
+      # 병합 커밋이 아니라 PR head를 받아 "현재" 소스 SHA를 분명히 한다. merge-base와 이전 커밋을 꺼내려면 전체 이력이 필요하다.
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
+
+      # 이전 소스 선택 규칙의 오프라인 시험(임시 합성 git 저장소만, Docker·네트워크·자격 증명 없음)
+      - name: Test previous-source selection (synthetic git fixtures)
+        run: bash scripts/verify/scrum79-rollback-baseline/offline_test.sh
 
       - name: Build current and previous images
         run: bash scripts/ci/app-rollback-check.sh build
