@@ -37,6 +37,7 @@ class GmsLiveToolResultTest {
                     Duration.ofSeconds(30),
                     0),
             3,
+            Duration.ofSeconds(45),
             Map.of(
                     PROFILE,
                     new AiProperties.Profile(

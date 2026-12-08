@@ -14,7 +14,9 @@ import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.price.config.PriceReadApiGate;
 import com.agrihungry.price.domain.PriceDataOrigin;
 import com.agrihungry.price.domain.PriceStatus;
+import com.agrihungry.price.dto.PriceResponses.DailyPrice;
 import com.agrihungry.price.dto.PriceResponses.LatestPriceOverview;
+import com.agrihungry.price.dto.PriceResponses.PriceRegion;
 import com.agrihungry.price.dto.PriceResponses.PriceSeries;
 import com.agrihungry.price.mapper.PriceActualMapper;
 import com.agrihungry.price.mapper.PriceActualMapper.ActualRow;
@@ -87,6 +89,58 @@ class PriceQueryServiceTest {
 
         assertThat(declared.latest("9001").source()).isEqualTo(origin.source());
         assertThat(declared.series("9001", 1, D20, D20).source()).isEqualTo(origin.source());
+    }
+
+    @Test
+    @DisplayName("비교 대상은 기간을 읽지 않고 기준일 이하의 가장 가까운 TRADED 한 행만 읽는다")
+    void latestAndBase_readsOneRow() {
+        when(actuals.latest(10, 1))
+                .thenReturn(Optional.of(new ActualRow(1, D20, PriceStatus.TRADED, new BigDecimal("3800.5"))));
+        // previousTraded는 before 미만이므로 11-13(포함)을 찾으려면 11-14를 준다.
+        when(actuals.previousTraded(10, 1, LocalDate.of(2026, 11, 14)))
+                .thenReturn(Optional.of(new TradedPoint(LocalDate.of(2026, 11, 13), new BigDecimal("3700"))));
+
+        PriceQueryService.LatestAndBase found = service.latestAndBase("9001", 1, 7);
+
+        assertThat(found.latest()).isEqualTo(new DailyPrice(D20, 3801L, PriceStatus.TRADED));
+        assertThat(found.base()).isEqualTo(new DailyPrice(LocalDate.of(2026, 11, 13), 3700L, PriceStatus.TRADED));
+        assertThat(found.source()).isEqualTo("KAMIS");
+        verify(actuals, never()).series(anyLong(), anyLong(), any(), any());
+    }
+
+    @Test
+    @DisplayName("비교 대상은 4년보다 오래되면 쓰지 않고, 최신이 값 없음·관측 없음이면 찾지 않는다")
+    void latestAndBase_limits() {
+        assertThat(service.latestAndBase("9001", 1, 7).latest()).isNull();
+        when(actuals.latest(10, 1)).thenReturn(Optional.of(new ActualRow(1, D20, PriceStatus.MISSING, null)));
+        assertThat(service.latestAndBase("9001", 1, 7).base()).isNull();
+        verify(actuals, never()).previousTraded(anyLong(), anyLong(), any());
+
+        when(actuals.latest(10, 1))
+                .thenReturn(Optional.of(new ActualRow(1, D20, PriceStatus.TRADED, new BigDecimal("1"))));
+        LocalDate oldest = D20.minusDays(7).minusYears(4);
+        when(actuals.previousTraded(anyLong(), anyLong(), any()))
+                .thenReturn(Optional.of(new TradedPoint(oldest, BigDecimal.ONE)))
+                .thenReturn(Optional.of(new TradedPoint(oldest.minusDays(1), BigDecimal.ONE)));
+        assertThat(service.latestAndBase("9001", 1, 7).base()).isNotNull();
+        assertThat(service.latestAndBase("9001", 1, 7).base()).isNull();
+    }
+
+    @Test
+    @DisplayName("지역별 최신 관측은 품목을 제공하는 활성 지역만 담고 source는 선언을 따른다")
+    void latestByRegion_offeringRegionsOnly() {
+        RegionRow other = new RegionRow(12, "9003", "미제공지역", true);
+        when(catalog.activeRegions()).thenReturn(List.of(REGION, other));
+
+        PriceQueryService.RegionComparison found =
+                service(PriceDataOrigin.SYNTHETIC).latestByRegion(1);
+
+        assertThat(found.source()).isEqualTo("SYNTHETIC");
+        assertThat(found.regions())
+                .containsExactly(new PriceQueryService.RegionLatest(new PriceRegion("9001", "테스트지역"), null));
+
+        when(availability.isAvailable(REGION, ITEM)).thenReturn(false);
+        assertThat(service.latestByRegion(1).regions()).isEmpty();
     }
 
     @Test

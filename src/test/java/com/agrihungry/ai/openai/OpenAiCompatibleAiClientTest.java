@@ -302,6 +302,21 @@ class OpenAiCompatibleAiClientTest {
     }
 
     @Test
+    @DisplayName("호출의 시간 제한은 재시도까지 합쳐 적용한다")
+    void timeLimitCoversRetry() {
+        settings.timeout = Duration.ofSeconds(10);
+        gms.enqueue(new Reply(500, "{}", Duration.ofMillis(300), Duration.ZERO));
+        gms.always(new Reply(200, FakeGmsServer.text("늦음", 1, 1), Duration.ofSeconds(4), Duration.ZERO));
+        AiRequest limited =
+                new AiRequest(PROFILE, List.of(new AiMessage.User("q")), List.of(), null, Duration.ofMillis(900));
+        long started = System.nanoTime();
+
+        assertCode(() -> client().chat(limited), ErrorCode.AI_TIMEOUT);
+
+        assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(3));
+    }
+
+    @Test
     @DisplayName("용도에 허용되지 않은 도구 정의와 없는 용도는 보내지 않는다")
     void rejectsUnlistedToolAndUnknownProfile() {
         AiToolDefinition other = new AiToolDefinition("other", "d", "{\"type\":\"object\"}");

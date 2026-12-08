@@ -1,5 +1,6 @@
 package com.agrihungry.chat.tool;
 
+import com.agrihungry.price.dto.PriceResponses.DailyPrice;
 import com.agrihungry.price.dto.PriceResponses.Item;
 import com.agrihungry.price.dto.PriceResponses.Latest;
 import com.agrihungry.price.dto.PriceResponses.PriceRegion;
@@ -19,10 +20,15 @@ final class PriceResults {
         return latest == null ? NO_OBSERVATION : latest.status().name();
     }
 
+    static String status(DailyPrice latest) {
+        return latest == null ? NO_OBSERVATION : latest.status().name();
+    }
+
     record LatestResult(
             Item item,
             PriceRegion region,
             String priceType,
+            String source,
             String priceTypeLabel,
             String status,
             LocalDate observedAt,
@@ -32,6 +38,7 @@ final class PriceResults {
             Item item,
             PriceRegion region,
             String priceType,
+            String source,
             String priceTypeLabel,
             int days,
             String basis,
@@ -57,6 +64,7 @@ final class PriceResults {
     record CompareResult(
             Item item,
             String priceType,
+            String source,
             String priceTypeLabel,
             int pricedRegionCount,
             Long averagePrice,

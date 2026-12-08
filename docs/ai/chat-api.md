@@ -41,7 +41,7 @@
     {
       "itemId": 101, "itemName": "양파", "regionCode": "3211", "regionName": "춘천",
       "basis": "2026-12-07 관측과 2026-11-30 관측 비교(7일 전 이전의 가장 가까운 관측)",
-      "observedAt": "2026-12-07", "priceType": "RETAIL",
+      "observedAt": "2026-12-07", "priceType": "RETAIL", "source": "KAMIS", "priceTypeLabel": "KAMIS 소매가",
       "price": 2300, "unit": "1kg",
       "basePrice": 2000, "baseObservedAt": "2026-11-30", "change": 300
     }
@@ -60,8 +60,12 @@
 | `evidence[].price` | 원 단위 정수(표시 규칙은 가격 API와 같다). 값 없음(`MISSING` 등)·관측 없음이면 `null` |
 | `evidence[].unit` | `1kg`, `10개` |
 | `evidence[].priceType` | 가격 API와 같은 `RETAIL` |
+| `evidence[].source` | 자료 출처. 가격 API의 `source` 선언과 같은 `KAMIS` 또는 `SYNTHETIC` |
+| `evidence[].priceTypeLabel` | 사용자에게 보일 가격 종류: `KAMIS 소매가` 또는 `시험용 합성 자료(실제 가격 아님)` |
 | `evidence[].basePrice`·`baseObservedAt` | 변화 조회의 비교 대상. 그 밖의 근거이거나 대상이 없으면 `null` |
 | `evidence[].change` | `price − basePrice`(원, 부호 포함). 어느 한쪽이 `null`이면 `null` |
+
+**FE는 `source`가 `SYNTHETIC`인 근거에 시험용 자료라는 표시를 해야 한다**(`priceTypeLabel`을 그대로 써도 된다). 실제 가격처럼 보여 주지 않는다. `answer`의 문장에 그 말이 있다고 가정하지 않는다.
 
 nullable 필드는 생략하지 않는다. 가격과 무관한 질문처럼 도구를 쓰지 않은 답은 `evidence`·`links`가 빈 배열이다.
 
@@ -82,9 +86,9 @@ nullable 필드는 생략하지 않는다. 가격과 무관한 질문처럼 도�
 | `AUTH_*` | 401·503 | 기존 인증 규칙 |
 | `AI_QUOTA_EXCEEDED` | 429 | 하루 한도(기본 30, Asia/Seoul 날짜) 초과 |
 | `AI_UNAVAILABLE` | 503 | 꺼짐·키 없음, 제공처 장애, 도구 반복 초과, 한도 저장소 장애 |
-| `AI_TIMEOUT` | 504 | 응답 시간 초과 |
+| `AI_TIMEOUT` | 504 | 응답 시간 초과, 질문당 시간 예산 초과 |
 
-횟수를 돌려주는 조건은 [공통 모듈 §6](README.md#6-하루-한도)과 같다. 도구 반복이 있어 응답에 수 초 이상 걸릴 수 있다(스트리밍 없음).
+횟수를 돌려주는 조건은 [공통 모듈 §6](README.md#6-하루-한도)과 같다. 도구 반복이 있어 응답에 수 초 이상 걸릴 수 있다(스트리밍 없음). 시간 제한은 **호출당 20초, 질문당 최대 45초**다([공통 모듈의 시간 제한](README.md#시간-제한)). FE의 요청 제한은 45초보다 길게 둔다.
 
 ## 2. AI-3 `GET /api/v1/ai/usage`
 
@@ -102,7 +106,9 @@ nullable 필드는 생략하지 않는다. 가격과 무관한 질문처럼 도�
 
 ## 3. 도구
 
-프롬프트 [`price-chat.v1.md`](../../src/main/resources/ai/prompts/price-chat.v1.md)와 함께 모델에 알려 준다. 가격은 I-0~I-3의 서비스(`PriceQueryService`)에서 읽으며 HTTP로 자신을 부르지 않는다. 회원 데이터는 쓰지 않는다.
+프롬프트 [`price-chat.v2.md`](../../src/main/resources/ai/prompts/price-chat.v2.md)와 함께 모델에 알려 준다. 가격은 I-0~I-3의 서비스(`PriceQueryService`)에서 읽으며 HTTP로 자신을 부르지 않는다. 회원 데이터는 쓰지 않는다. 도구 하나의 가격 조회는 한 읽기 트랜잭션(한 시점)이며(`get_price_change`·`compare_regions`는 서비스의 묶음 조회) 모델을 부르는 동안에는 트랜잭션이 없다. 품목·지역 이름을 해석하는 조회는 그 앞의 별도 트랜잭션이다.
+
+프롬프트에는 지원 품목·지역 목록이 없다. 지원 여부는 도구 결과로만 정해진다. `price-chat.v1.md`는 이전 사용량 기록이 가리키는 내용으로 남긴다.
 
 | 도구 | 인자 | 결과 |
 | --- | --- | --- |
@@ -114,7 +120,7 @@ nullable 필드는 생략하지 않는다. 가격과 무관한 질문처럼 도�
 
 **상태:** `TRADED`, `MISSING`, `COLLECTION_FAILED`(저장된 값 그대로), `NO_OBSERVATION`(행 없음). 값이 없으면 다른 날짜의 값으로 채우지 않는다.
 
-**변화의 비교 기준:** 최신 관측과, 그 **관측일에서 `days`일 전 날짜(포함) 이전의 가장 가까운 `TRADED` 관측**. 오늘이 아니라 최신 관측일에서 센다. 최신 관측에 값이 없으면 비교하지 않는다. 탐색은 4년까지다. 수집이 끊긴 구간이 있으면 비교 대상이 `days`보다 훨씬 오래될 수 있으며 두 날짜를 모두 알려 준다. 증감 계산은 가격 API와 같다(표시 정수의 차이, 증감률 소수 첫째 자리).
+**변화의 비교 기준:** 최신 관측과, 그 **관측일에서 `days`일 전 날짜(포함) 이전의 가장 가까운 `TRADED` 관측**. 오늘이 아니라 최신 관측일에서 센다. 최신 관측에 값이 없으면 비교하지 않는다. 비교 대상은 기간을 읽지 않고 한 행만 조회하며, 4년보다 오래되면 쓰지 않는다. 수집이 끊긴 구간이 있으면 비교 대상이 `days`보다 훨씬 오래될 수 있으며 두 날짜를 모두 알려 준다. 증감 계산은 가격 API와 같다(표시 정수의 차이, 증감률 소수 첫째 자리).
 
 **지역 비교의 계산:** 가격이 있는 지역만으로 평균(표시 정수의 산술 평균, HALF_UP)·순위(비싼 순, 같은 값은 같은 순위)·최고·최저를 낸다. 관측일이 다른 지역도 함께 계산하며 날짜를 각각 준다.
 
@@ -123,12 +129,12 @@ nullable 필드는 생략하지 않는다. 가격과 무관한 질문처럼 도�
 | `error` | 경우 | 추가 필드 |
 | --- | --- | --- |
 | `UNSUPPORTED_ITEM`·`AMBIGUOUS_ITEM` | 지원하지 않거나 여러 품목에 맞음 | `supportedItems` |
-| `UNSUPPORTED_REGION` | 지원하지 않는 지역 | `supportedRegions` |
-| `ITEM_NOT_AVAILABLE_IN_REGION` | 제공 목록에 없는 조합 | |
+| `UNSUPPORTED_REGION`·`AMBIGUOUS_REGION` | 지원하지 않거나 여러 지역에 맞음 | `supportedRegions` |
+| `ITEM_NOT_AVAILABLE_IN_REGION` | 제공 목록에 없는 조합. `compare_regions`는 제공하는 지역이 하나도 없을 때 | |
 | `INVALID_DAYS` | `days`가 1~30의 정수가 아님 | |
 | `PRICE_API_UNAVAILABLE` | `app.price.read-api.enabled`가 꺼짐 | |
 
-가격 조회 API가 꺼져 있어도 앱은 뜨고 도구는 등록된다. 가격 자료의 출처 선언이 `synthetic`이면 도구 결과가 "KAMIS 소매가" 대신 "시험용 합성 자료"라고 알린다.
+가격 조회 API가 꺼져 있어도 앱은 뜨고 도구는 등록된다. 가격 자료의 출처 선언이 `synthetic`이면 도구 결과와 `evidence`가 "KAMIS 소매가" 대신 "시험용 합성 자료"라고 알린다. 출처는 읽은 행이 아니라 가격 API의 설정 선언이다.
 
 ## 4. 한계
 

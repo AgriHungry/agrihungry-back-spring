@@ -8,11 +8,9 @@ import com.agrihungry.price.domain.PriceDisplay.Comparison;
 import com.agrihungry.price.domain.PriceStatus;
 import com.agrihungry.price.dto.PriceResponses.DailyPrice;
 import com.agrihungry.price.dto.PriceResponses.Item;
-import com.agrihungry.price.dto.PriceResponses.Latest;
 import com.agrihungry.price.dto.PriceResponses.PriceRegion;
-import com.agrihungry.price.dto.PriceResponses.PriceSeries;
+import com.agrihungry.price.service.PriceQueryService.LatestAndBase;
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
@@ -21,7 +19,7 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * 가격 변화. <b>비교 기준:</b> 최신 관측과, 그 관측일에서 {@code days}일 전 날짜(포함) 이전의 가장 가까운 가격 있는({@code TRADED}) 관측. 최신 관측에 가격이 없으면 비교하지
- * 않는다(D33과 같다). 비교 대상 탐색은 I-3의 최대 조회 기간(4년)까지다. 증감 계산은 가격 API와 같은 {@link PriceDisplay}를 쓴다.
+ * 않는다(D33과 같다). 비교 대상 탐색은 I-3의 최대 조회 기간(4년)까지다. 두 관측은 {@code PriceQueryService.latestAndBase}가 한 시점에서 한 행씩 읽는다. 증감 계산은 가격 API와 같은 {@link PriceDisplay}를 쓴다.
  */
 @Component
 @RequiredArgsConstructor
@@ -29,7 +27,6 @@ class GetPriceChangeTool implements PriceTool {
 
     static final int DEFAULT_DAYS = 7;
     static final int MAX_DAYS = 30;
-    private static final int LOOKBACK_YEARS = 4;
 
     private final PriceCatalog catalog;
 
@@ -63,26 +60,20 @@ class GetPriceChangeTool implements PriceTool {
             Item item = catalog.item(arguments);
             PriceRegion region = catalog.region(arguments);
             int days = days(arguments.path("days"));
-            LocalDate today = context.requestedAt().toLocalDate();
-            PriceSeries series = catalog.series(region, item, today, today);
-            Latest latest = series.latest();
+            catalog.requireOffered(region, item);
+            LatestAndBase found = catalog.prices().latestAndBase(region.regionCode(), item.itemId(), days);
+            DailyPrice latest = found.latest();
+            DailyPrice base = found.base();
 
-            DailyPrice base = null;
             String basis;
             if (latest == null) {
                 basis = "관측 없음";
             } else if (latest.status() != PriceStatus.TRADED) {
                 basis = "최신 관측일에 가격이 없어 비교하지 않음";
+            } else if (base == null) {
+                basis = latest.date() + " 기준 " + days + "일 전 이전의 비교할 관측 없음";
             } else {
-                LocalDate target = latest.date().minusDays(days);
-                // 날짜 내림차순이므로 첫 TRADED 행이 가장 가깝다.
-                base = catalog.series(region, item, target.minusYears(LOOKBACK_YEARS), target).prices().stream()
-                        .filter(p -> p.status() == PriceStatus.TRADED)
-                        .findFirst()
-                        .orElse(null);
-                basis = base == null
-                        ? latest.date() + " 기준 " + days + "일 전 이전의 비교할 관측 없음"
-                        : latest.date() + " 관측과 " + base.date() + " 관측 비교(" + days + "일 전 이전의 가장 가까운 관측)";
+                basis = latest.date() + " 관측과 " + base.date() + " 관측 비교(" + days + "일 전 이전의 가장 가까운 관측)";
             }
             Comparison comparison = base == null
                     ? Comparison.NONE
@@ -91,8 +82,9 @@ class GetPriceChangeTool implements PriceTool {
             return new ChangeResult(
                     item,
                     region,
-                    series.priceType(),
-                    PriceCatalog.priceTypeLabel(series.source()),
+                    found.priceType(),
+                    found.source(),
+                    PriceCatalog.priceTypeLabel(found.source()),
                     days,
                     basis,
                     PriceResults.status(latest),

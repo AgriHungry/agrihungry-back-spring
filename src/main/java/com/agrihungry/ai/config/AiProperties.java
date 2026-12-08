@@ -13,6 +13,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *
  * @param enabled 전체 스위치
  * @param maxToolRounds 한 질문에서 도구 결과를 모델에 돌려주는 최대 횟수
+ * @param maxConversationTime 질문 하나의 전체 시간 예산(모델 호출·재시도·도구 실행 합). 운영 앞단의 시간 제한보다 짧게 둔다
  * @param profiles 용도 이름별 설정
  */
 @ConfigurationProperties(prefix = "app.ai")
@@ -20,6 +21,7 @@ public record AiProperties(
         @DefaultValue("false") boolean enabled,
         @DefaultValue Provider provider,
         @DefaultValue("3") int maxToolRounds,
+        @DefaultValue("45s") Duration maxConversationTime,
         Map<String, Profile> profiles,
         @DefaultValue UsageLog usageLog) {
 
@@ -31,6 +33,9 @@ public record AiProperties(
     public AiProperties {
         profiles = profiles == null ? Map.of() : Map.copyOf(profiles);
         require(maxToolRounds >= 0 && maxToolRounds <= MAX_TOOL_ROUNDS, "max-tool-rounds는 0~10이어야 합니다.");
+        require(
+                maxConversationTime != null && maxConversationTime.toMillis() > 0,
+                "max-conversation-time은 0보다 커야 합니다.");
         profiles.forEach((name, profile) -> {
             require(PROFILE_NAME.matcher(name).matches(), "용도 이름은 소문자·숫자·하이픈 40자 이내여야 합니다: " + name);
             String key = "profiles." + name + ".";

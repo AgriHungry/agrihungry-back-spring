@@ -3,9 +3,13 @@ package com.agrihungry.chat.tool;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.agrihungry.ai.tool.AiToolContext;
@@ -18,6 +22,9 @@ import com.agrihungry.price.dto.PriceResponses.Latest;
 import com.agrihungry.price.dto.PriceResponses.PriceRegion;
 import com.agrihungry.price.dto.PriceResponses.PriceSeries;
 import com.agrihungry.price.service.PriceQueryService;
+import com.agrihungry.price.service.PriceQueryService.LatestAndBase;
+import com.agrihungry.price.service.PriceQueryService.RegionComparison;
+import com.agrihungry.price.service.PriceQueryService.RegionLatest;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -60,7 +67,39 @@ class PriceToolsTest {
         when(service.series(anyString(), anyLong(), any(), any()))
                 .thenAnswer(call ->
                         series(call.getArgument(0), call.getArgument(1), call.getArgument(2), call.getArgument(3)));
+        // 묶음 조회의 실제 규칙은 PriceQueryServiceTest와 통합 테스트가 검증한다.
+        doAnswer(call -> comparison(call.getArgument(0))).when(service).latestByRegion(anyLong());
+        doAnswer(call -> latestAndBase(call.getArgument(0), call.getArgument(1), call.getArgument(2)))
+                .when(service)
+                .latestAndBase(anyString(), anyLong(), anyInt());
         catalog = catalog(service);
+    }
+
+    private String source = "KAMIS";
+
+    private DailyPrice newest(String region, long itemId, LocalDate onOrBefore, boolean tradedOnly) {
+        return rows.getOrDefault(region + ":" + itemId, List.of()).stream()
+                .filter(p -> onOrBefore == null || !p.date().isAfter(onOrBefore))
+                .filter(p -> !tradedOnly || p.status() == PriceStatus.TRADED)
+                .max(Comparator.comparing(DailyPrice::date))
+                .orElse(null);
+    }
+
+    private RegionComparison comparison(long itemId) {
+        return new RegionComparison(
+                source,
+                "RETAIL",
+                REGIONS.stream()
+                        .map(r -> new RegionLatest(r, newest(r.regionCode(), itemId, null, false)))
+                        .toList());
+    }
+
+    private LatestAndBase latestAndBase(String region, long itemId, int days) {
+        DailyPrice latest = newest(region, itemId, null, false);
+        DailyPrice base = latest == null || latest.status() != PriceStatus.TRADED
+                ? null
+                : newest(region, itemId, latest.date().minusDays(days), true);
+        return new LatestAndBase(source, "RETAIL", latest, base);
     }
 
     @Test
@@ -303,6 +342,72 @@ class PriceToolsTest {
     }
 
     @Test
+    @DisplayName("변화·지역 비교는 기간 조회(series) 없이 가격 서비스의 묶음 조회 한 번만 쓴다")
+    void changeAndCompareUseOneBundledRead() {
+        traded("3211", ONION, "2026-11-30", 1800);
+        traded("3211", ONION, "2026-12-07", 2000);
+
+        change("{\"item\":\"양파\",\"region\":\"춘천\"}");
+        new CompareRegionsTool(catalog).execute(CONTEXT, "{\"item\":\"양파\"}");
+
+        verify(service).latestAndBase("3211", 101, 7);
+        verify(service).latestByRegion(101);
+        verify(service, never()).series(anyString(), anyLong(), any(), any());
+    }
+
+    @Test
+    @DisplayName("지역 이름이 둘 이상에 맞으면 고르지 않고 AMBIGUOUS_REGION과 지원 지역 목록을 돌려준다")
+    void ambiguousRegion() {
+        when(service.regions()).thenReturn(List.of(new PriceRegion("2401", "광주"), new PriceRegion("3112", "광주")));
+
+        for (String region : List.of("광주", "광주시")) {
+            JsonNode result = latest("{\"item\":\"양파\",\"region\":\"" + region + "\"}");
+            assertThat(result.path("error").stringValue()).isEqualTo("AMBIGUOUS_REGION");
+            assertThat(strings(result.path("supportedRegions"))).containsExactly("광주", "광주");
+        }
+        // 코드는 하나만 가리킨다.
+        assertThat(latest("{\"item\":\"양파\",\"region\":\"3112\"}").has("error")).isFalse();
+    }
+
+    @Test
+    @DisplayName("세 도구의 근거에는 자료 출처와 그에 맞는 가격 종류 설명이 있다")
+    void evidenceCarriesSource() {
+        traded("3211", ONION, "2026-12-07", 2000);
+        for (String declared : List.of("KAMIS", "SYNTHETIC")) {
+            source = declared;
+            when(service.series(anyString(), anyLong(), any(), any()))
+                    .thenAnswer(call ->
+                            series(call.getArgument(0), call.getArgument(1), call.getArgument(2), call.getArgument(3)));
+            for (PriceTool tool : List.of(
+                    new GetLatestPriceTool(catalog),
+                    new GetPriceChangeTool(catalog),
+                    new CompareRegionsTool(catalog))) {
+                JsonNode result = JSON.readTree(tool.execute(CONTEXT, "{\"item\":\"양파\",\"region\":\"춘천\"}"));
+                assertThat(tool.evidence(result)).isNotEmpty().allSatisfy(e -> {
+                    assertThat(e.source()).isEqualTo(declared);
+                    assertThat(e.priceTypeLabel()).isEqualTo(PriceCatalog.priceTypeLabel(declared));
+                });
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("지역 비교: 품목을 제공하는 지역이 없으면 시험용 자료로 표시하지 않고 오류 결과다")
+    void compareWithoutOfferingRegion() {
+        doAnswer(call -> new RegionComparison("KAMIS", "RETAIL", List.of()))
+                .when(service)
+                .latestByRegion(anyLong());
+        when(service.items(anyString())).thenReturn(List.of());
+        CompareRegionsTool tool = new CompareRegionsTool(catalog);
+
+        JsonNode result = JSON.readTree(tool.execute(CONTEXT, "{\"item\":\"양파\"}"));
+
+        assertThat(result.path("error").stringValue()).isEqualTo("ITEM_NOT_AVAILABLE_IN_REGION");
+        assertThat(result.has("priceTypeLabel")).isFalse();
+        assertThat(tool.evidence(result)).isEmpty();
+    }
+
+    @Test
     @DisplayName("합성 자료는 KAMIS 값으로 부르지 않는다")
     void syntheticSourceLabel() {
         assertThat(PriceCatalog.priceTypeLabel("KAMIS")).isEqualTo("KAMIS 소매가");
@@ -351,6 +456,6 @@ class PriceToolsTest {
         List<DailyPrice> within = all.stream()
                 .filter(p -> !p.date().isBefore(from) && !p.date().isAfter(to))
                 .toList();
-        return new PriceSeries(new ItemRef(itemId, "x"), region, "1kg", "KAMIS", "RETAIL", "KRW", null, latest, within);
+        return new PriceSeries(new ItemRef(itemId, "x"), region, "1kg", source, "RETAIL", "KRW", null, latest, within);
     }
 }

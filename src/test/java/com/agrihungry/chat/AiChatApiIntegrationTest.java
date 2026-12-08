@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -12,14 +14,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.ai.support.FakeGmsServer;
+import com.agrihungry.ai.tool.AiToolContext;
 import com.agrihungry.auth.support.MutableClock;
 import com.agrihungry.auth.support.MutableClockConfig;
 import com.agrihungry.chat.support.ChatApiClient;
+import com.agrihungry.chat.tool.PriceTool;
+import com.agrihungry.price.service.RegionItemAvailability;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,7 +43,9 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -74,6 +84,12 @@ class AiChatApiIntegrationTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @MockitoSpyBean
+    private RegionItemAvailability availability;
+
+    @Autowired
+    private List<PriceTool> tools;
 
     @Autowired
     private JdbcTemplate jdbc;
@@ -125,6 +141,8 @@ class AiChatApiIntegrationTest {
                 .andExpect(jsonPath("$.evidence[0].basis").value("최신 관측"))
                 .andExpect(jsonPath("$.evidence[0].observedAt").value("2026-12-07"))
                 .andExpect(jsonPath("$.evidence[0].priceType").value("RETAIL"))
+                .andExpect(jsonPath("$.evidence[0].source").value("SYNTHETIC"))
+                .andExpect(jsonPath("$.evidence[0].priceTypeLabel").value("시험용 합성 자료(실제 가격 아님)"))
                 .andExpect(jsonPath("$.evidence[0].price").value(2346))
                 .andExpect(jsonPath("$.evidence[0].unit").value("1kg"))
                 .andExpect(jsonPath("$.evidence[0].basePrice").value(nullValue()))
@@ -144,7 +162,7 @@ class AiChatApiIntegrationTest {
         assertThat(toolResult.path("item").path("unit").stringValue()).isEqualTo("1kg");
         assertThat(toolResult.path("priceTypeLabel").stringValue()).contains("합성");
         assertThat(jdbc.queryForMap("SELECT prompt_version, tools, status FROM ai_usage_log"))
-                .containsEntry("prompt_version", "price-chat.v1")
+                .containsEntry("prompt_version", "price-chat.v2")
                 .containsEntry("tools", "get_latest_price")
                 .containsEntry("status", "SUCCESS");
     }
@@ -301,6 +319,64 @@ class AiChatApiIntegrationTest {
                 .andExpect(jsonPath("$.profiles['price-chat'].remaining").value(0));
         api.usage(api.newMemberToken())
                 .andExpect(jsonPath("$.profiles['price-chat'].remaining").value(3));
+    }
+
+    @Test
+    @DisplayName("지역 비교 도중에 적재가 커밋돼도 한 읽기 트랜잭션의 한 시점만 본다")
+    void compareReadsOneSnapshot() {
+        List<Boolean> readOnly = commitDuringRead(() -> {
+            for (String region :
+                    jdbc.queryForList("SELECT source_region_code FROM price_region WHERE active", String.class)) {
+                traded(region, 101, "2026-12-07", "2000");
+            }
+        });
+
+        JsonNode result = run("compare_regions", "{\"item\":\"양파\"}");
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM price_daily_actual", Integer.class))
+                .isEqualTo(14);
+        assertThat(result.path("regions").size()).isEqualTo(14);
+        assertThat(result.path("pricedRegionCount").intValue()).isZero();
+        assertThat(readOnly).hasSize(14).containsOnly(true);
+        assertThat(TransactionSynchronizationManager.isActualTransactionActive())
+                .isFalse();
+    }
+
+    @Test
+    @DisplayName("가격 변화의 최신 관측과 비교 대상은 같은 시점에서 읽는다")
+    void changeReadsOneSnapshot() {
+        traded("3211", 101, "2026-12-07", "2300");
+        commitDuringRead(() -> traded("3211", 101, "2026-11-30", "2000"));
+
+        JsonNode result = run("get_price_change", "{\"item\":\"양파\",\"region\":\"춘천\"}");
+
+        assertThat(result.path("price").longValue()).isEqualTo(2300);
+        assertThat(result.path("basePrice").isNull()).isTrue();
+    }
+
+    /** 첫 조합 확인(트랜잭션의 첫 조회 뒤) 때 다른 연결로 {@code write}를 커밋한다. 돌려주는 목록은 조합 확인마다의 "읽기 전용 트랜잭션 안인가"다. */
+    private List<Boolean> commitDuringRead(Runnable write) {
+        List<Boolean> readOnly = new ArrayList<>();
+        AtomicBoolean written = new AtomicBoolean();
+        doAnswer(call -> {
+                    readOnly.add(TransactionSynchronizationManager.isActualTransactionActive()
+                            && TransactionSynchronizationManager.isCurrentTransactionReadOnly());
+                    if (written.compareAndSet(false, true)) {
+                        // 다른 스레드라 도구의 트랜잭션에 참여하지 않는다.
+                        CompletableFuture.runAsync(write).join();
+                    }
+                    return call.callRealMethod();
+                })
+                .when(availability)
+                .isAvailable(any(), any());
+        return readOnly;
+    }
+
+    private JsonNode run(String name, String arguments) {
+        PriceTool tool =
+                tools.stream().filter(t -> t.name().equals(name)).findFirst().orElseThrow();
+        return JSON.readTree(
+                tool.execute(new AiToolContext(1L, OffsetDateTime.parse("2026-12-08T12:00+09:00")), arguments));
     }
 
     /** {@code request}번째(0부터) GMS 요청에 실린 {@code index}번째 도구 결과. */

@@ -84,7 +84,8 @@ class AiStartupTest {
             "app.ai.profiles.ai-test.daily-limit=0",
             "app.ai.profiles.ai-test.model=",
             "app.ai.provider.max-retries=2",
-            "app.ai.max-tool-rounds=-1"
+            "app.ai.max-tool-rounds=-1",
+            "app.ai.max-conversation-time=0s"
         }) {
             context.withPropertyValues(invalid)
                     .run(started -> assertThat(started).as(invalid).hasFailed());
@@ -127,8 +128,14 @@ class AiStartupTest {
                     assertThat(properties.profile("price-chat").tools())
                             .containsExactly("get_latest_price", "get_price_change", "compare_regions");
                     assertThat(started.getBean(AiPromptLoader.class).forProfile("price-chat"))
-                            .hasValueSatisfying(
-                                    prompt -> assertThat(prompt.id()).isEqualTo("price-chat.v1"));
+                            .hasValueSatisfying(prompt -> {
+                                assertThat(prompt.id()).isEqualTo("price-chat.v2");
+                                // 지원 품목은 프롬프트에 적지 않고 도구로 확인한다.
+                                assertThat(prompt.text())
+                                        .contains("supportedItems", "supportedRegions")
+                                        .doesNotContain("양파", "후지");
+                            });
+                    assertThat(properties.maxConversationTime()).isEqualTo(java.time.Duration.ofSeconds(45));
                 });
     }
 }

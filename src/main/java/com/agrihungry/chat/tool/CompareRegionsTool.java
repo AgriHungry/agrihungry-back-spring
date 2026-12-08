@@ -4,16 +4,16 @@ import com.agrihungry.ai.tool.AiToolContext;
 import com.agrihungry.chat.dto.ChatResponse.Evidence;
 import com.agrihungry.chat.tool.PriceResults.CompareResult;
 import com.agrihungry.chat.tool.PriceResults.RegionPrice;
+import com.agrihungry.price.dto.PriceResponses.DailyPrice;
 import com.agrihungry.price.dto.PriceResponses.Item;
-import com.agrihungry.price.dto.PriceResponses.Latest;
 import com.agrihungry.price.dto.PriceResponses.PriceRegion;
-import com.agrihungry.price.dto.PriceResponses.PriceSeries;
+import com.agrihungry.price.service.PriceQueryService.RegionComparison;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -50,7 +50,7 @@ class CompareRegionsTool implements PriceTool {
                 """;
     }
 
-    private record Observed(PriceRegion region, Latest latest) {
+    private record Observed(PriceRegion region, DailyPrice latest) {
 
         Long price() {
             return latest == null ? null : latest.price();
@@ -61,19 +61,14 @@ class CompareRegionsTool implements PriceTool {
     public String execute(AiToolContext context, String argumentsJson) {
         return catalog.run(argumentsJson, arguments -> {
             Item item = catalog.item(arguments);
-            LocalDate today = context.requestedAt().toLocalDate();
-            List<Observed> observed = new ArrayList<>();
-            String priceType = null;
-            String source = null;
-            for (PriceRegion region : catalog.prices().regions()) {
-                if (!catalog.offers(region, item)) {
-                    continue;
-                }
-                PriceSeries series = catalog.prices().series(region.regionCode(), item.itemId(), today, today);
-                priceType = series.priceType();
-                source = series.source();
-                observed.add(new Observed(region, series.latest()));
+            // 모든 지역을 한 읽기 트랜잭션에서 읽는다.
+            RegionComparison comparison = catalog.prices().latestByRegion(item.itemId());
+            if (comparison.regions().isEmpty()) {
+                throw new PriceCatalog.Rejected("ITEM_NOT_AVAILABLE_IN_REGION", "이 품목의 시세를 제공하는 지역이 없습니다.", Map.of());
             }
+            List<Observed> observed = new ArrayList<>(comparison.regions().stream()
+                    .map(r -> new Observed(r.region(), r.latest()))
+                    .toList());
             observed.sort(Comparator.comparing(Observed::price, Comparator.nullsLast(Comparator.<Long>reverseOrder())));
 
             List<Long> priced = observed.stream()
@@ -99,8 +94,9 @@ class CompareRegionsTool implements PriceTool {
                     .toList();
             return new CompareResult(
                     item,
-                    priceType,
-                    PriceCatalog.priceTypeLabel(source),
+                    comparison.priceType(),
+                    comparison.source(),
+                    PriceCatalog.priceTypeLabel(comparison.source()),
                     priced.size(),
                     average,
                     named(observed, priced.isEmpty() ? null : priced.getFirst()),

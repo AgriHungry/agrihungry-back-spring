@@ -13,6 +13,8 @@ public record ChatResponse(String answer, List<Evidence> evidence, List<Link> li
      * 답의 근거 한 건(품목 × 지역).
      *
      * @param basis 비교 기준 설명
+     * @param source 가격 API의 자료 출처 선언({@code KAMIS}·{@code SYNTHETIC}). {@code SYNTHETIC}은 시험용 합성 자료라 실제 가격이 아니다
+     * @param priceTypeLabel {@code source}를 반영한 사용자용 가격 종류 설명
      * @param observedAt 관측일. 관측이 없으면 {@code null}
      * @param price {@code observedAt}의 원 단위 정수 가격. 값 없음({@code MISSING} 등)·관측 없음이면 {@code null}
      * @param basePrice 변화 비교 대상의 가격. 변화 비교가 아니거나 대상이 없으면 {@code null}
@@ -26,6 +28,8 @@ public record ChatResponse(String answer, List<Evidence> evidence, List<Link> li
             String basis,
             LocalDate observedAt,
             String priceType,
+            String source,
+            String priceTypeLabel,
             Long price,
             String unit,
             Long basePrice,

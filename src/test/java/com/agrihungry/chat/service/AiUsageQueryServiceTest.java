@@ -61,6 +61,7 @@ class AiUsageQueryServiceTest {
                 enabled,
                 new AiProperties.Provider(null, key, Duration.ofSeconds(1), Duration.ofSeconds(1), 0),
                 3,
+                Duration.ofSeconds(45),
                 Map.of(
                         "price-chat", new AiProperties.Profile(chatEnabled, "m", 800, 30, null, null),
                         "crop-coaching", new AiProperties.Profile(false, "m", 800, 10, null, null)),

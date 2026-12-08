@@ -54,6 +54,7 @@ class GetLatestPriceTool implements PriceTool {
                     item,
                     region,
                     series.priceType(),
+                    series.source(),
                     PriceCatalog.priceTypeLabel(series.source()),
                     PriceResults.status(latest),
                     latest == null ? null : latest.date(),

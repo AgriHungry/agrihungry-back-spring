@@ -21,6 +21,7 @@ import com.agrihungry.ai.usage.AiUsageStatus;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -29,8 +30,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import lombok.RequiredArgsConstructor;
+import java.util.function.LongSupplier;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.core.JacksonException;
@@ -45,6 +47,8 @@ import tools.jackson.databind.json.JsonMapper;
  *       수 없는 응답, 도구 반복 초과 등)는 돌려주지 않는다(회원이 유도해 한도를 우회할 수 있다).
  *   <li>한도 초과로 거절한 요청은 기록하지 않는다.
  *   <li>한도의 날짜와 기록의 {@code created_at}은 질문을 받은 시각 하나로 정한다.
+ *   <li>질문 하나의 시간은 {@code app.ai.max-conversation-time}까지다. 다음 모델 호출 전에 넘었으면 부르지 않고 {@link AiTransientException#timeout()}(횟수 반환)이며, 각 호출에는 남은 시간을
+ *       {@link AiRequest#timeLimit()}으로 준다. 실행 중인 도구는 끊지 않는다.
  *   <li>도구 결과를 돌려주는 횟수가 {@code app.ai.max-tool-rounds}를 넘으면 중단하고 {@code AI_UNAVAILABLE}(기록 상태 {@code TOOL_LIMIT}).
  *   <li>도구 하나의 실패는 요청을 끝내지 않고 모델에게 오류 결과로 돌려준다. 모델이 "지금은 알 수 없다"고 답하거나 인자를 고쳐 다시 부를 수 있고, 반복은 위 상한이 막는다.
  *       예외 메시지는 보내지 않는다(4xx {@link BusinessException}의 사용자용 코드·문구만).
@@ -53,7 +57,6 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class AiConversationRunner {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -65,6 +68,39 @@ public class AiConversationRunner {
     private final AiQuota quota;
     private final AiUsageRecorder recorder;
     private final Clock clock;
+    private final LongSupplier nanoTime;
+
+    @Autowired
+    public AiConversationRunner(
+            AiClient client,
+            AiProperties properties,
+            AiToolRegistry registry,
+            AiPromptLoader prompts,
+            AiQuota quota,
+            AiUsageRecorder recorder,
+            Clock clock) {
+        this(client, properties, registry, prompts, quota, recorder, clock, System::nanoTime);
+    }
+
+    /** @param nanoTime 경과 시간을 재는 단조 시계. {@code clock}(벽시계)은 보정으로 뛸 수 있어 쓰지 않는다 */
+    AiConversationRunner(
+            AiClient client,
+            AiProperties properties,
+            AiToolRegistry registry,
+            AiPromptLoader prompts,
+            AiQuota quota,
+            AiUsageRecorder recorder,
+            Clock clock,
+            LongSupplier nanoTime) {
+        this.client = client;
+        this.properties = properties;
+        this.registry = registry;
+        this.prompts = prompts;
+        this.quota = quota;
+        this.recorder = recorder;
+        this.clock = clock;
+        this.nanoTime = nanoTime;
+    }
 
     /**
      * @throws BusinessException {@code AI_UNAVAILABLE}, {@code AI_TIMEOUT}, {@code AI_QUOTA_EXCEEDED}
@@ -82,7 +118,7 @@ public class AiConversationRunner {
         List<AiToolDefinition> tools = registry.definitions(request.profile());
         AiToolContext context = new AiToolContext(request.memberId(), OffsetDateTime.now(clock));
 
-        long started = System.nanoTime();
+        long started = nanoTime.getAsLong();
         AiUsageStatus status = AiUsageStatus.ERROR;
         AiUsage usage = AiUsage.NONE;
         String model = profile.model();
@@ -100,8 +136,13 @@ public class AiConversationRunner {
             List<AiToolExecution> executions = new ArrayList<>();
 
             for (int round = 0; ; round++) {
-                AiResponse response =
-                        client.chat(new AiRequest(request.profile(), messages, tools, request.responseFormat()));
+                Duration remaining = properties.maxConversationTime().minusNanos(nanoTime.getAsLong() - started);
+                if (remaining.toMillis() <= 0) {
+                    log.warn("ai conversation time limit exceeded. profile={} rounds={}", request.profile(), round);
+                    throw AiTransientException.timeout();
+                }
+                AiResponse response = client.chat(
+                        new AiRequest(request.profile(), messages, tools, request.responseFormat(), remaining));
                 usage = usage.plus(response.usage());
                 model = response.model();
                 if (response.toolCalls().isEmpty()) {
@@ -143,7 +184,7 @@ public class AiConversationRunner {
                         usage,
                         List.copyOf(usedTools),
                         status,
-                        (System.nanoTime() - started) / 1_000_000,
+                        (nanoTime.getAsLong() - started) / 1_000_000,
                         accepted ? question(request.messages()) : null,
                         answer,
                         context.requestedAt()));

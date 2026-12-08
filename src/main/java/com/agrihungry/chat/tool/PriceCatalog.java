@@ -87,29 +87,33 @@ class PriceCatalog {
     PriceRegion region(JsonNode arguments) {
         List<PriceRegion> regions = prices().regions();
         String wanted = text(arguments, "region");
-        return regions.stream()
+        List<PriceRegion> matches = regions.stream()
                 .filter(r -> wanted.equals(r.regionCode())
                         || wanted.equals(compact(r.name()))
                         || wanted.equals(compact(r.name()) + "시"))
-                .findFirst()
-                .orElseThrow(() -> new Rejected(
-                        "UNSUPPORTED_REGION",
-                        "아직 시세를 제공하지 않는 지역입니다.",
-                        Map.of(
-                                "supportedRegions",
-                                regions.stream().map(PriceRegion::name).toList())));
+                .toList();
+        if (matches.size() == 1) {
+            return matches.getFirst();
+        }
+        boolean ambiguous = matches.size() > 1;
+        throw new Rejected(
+                ambiguous ? "AMBIGUOUS_REGION" : "UNSUPPORTED_REGION",
+                ambiguous ? "지역이 여러 곳에 해당합니다." : "아직 시세를 제공하지 않는 지역입니다.",
+                Map.of(
+                        "supportedRegions",
+                        regions.stream().map(PriceRegion::name).toList()));
     }
 
-    /** 그 지역에서 품목을 제공하는가. */
-    boolean offers(PriceRegion region, Item item) {
-        return prices().items(region.regionCode()).stream().anyMatch(i -> i.itemId() == item.itemId());
+    /** 그 지역에서 품목을 제공하지 않으면 오류 결과로 중단한다. */
+    void requireOffered(PriceRegion region, Item item) {
+        if (prices().items(region.regionCode()).stream().noneMatch(i -> i.itemId() == item.itemId())) {
+            throw new Rejected("ITEM_NOT_AVAILABLE_IN_REGION", "해당 지역에서 제공하지 않는 품목입니다.", Map.of());
+        }
     }
 
     /** 조합을 확인한 뒤 {@code from~to}의 실측과 최신 관측을 읽는다. */
     PriceSeries series(PriceRegion region, Item item, LocalDate from, LocalDate to) {
-        if (!offers(region, item)) {
-            throw new Rejected("ITEM_NOT_AVAILABLE_IN_REGION", "해당 지역에서 제공하지 않는 품목입니다.", Map.of());
-        }
+        requireOffered(region, item);
         return prices().series(region.regionCode(), item.itemId(), from, to);
     }
 
@@ -129,6 +133,8 @@ class PriceCatalog {
                 basis,
                 date(values.path("observedAt")),
                 result.path("priceType").stringValue(),
+                result.path("source").stringValue(),
+                result.path("priceTypeLabel").stringValue(),
                 number(values.path("price")),
                 item.path("unit").stringValue(),
                 number(values.path("basePrice")),

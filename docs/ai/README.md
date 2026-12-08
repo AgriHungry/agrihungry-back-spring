@@ -94,25 +94,35 @@ result.toolExecutions();  // 실행한 도구와 결과: 화면의 근거 표시
 | `app.ai.provider.base-url` | `AI_BASE_URL` | `https://gms.ssafy.io/gmsapi/api.openai.com/v1` | 뒤에 `/chat/completions`를 붙인다 |
 | `app.ai.provider.api-key` | `AI_API_KEY` | 빈 값 | 비어 있으면 호출하지 않는다 |
 | `app.ai.provider.connect-timeout` | — | `3s` | 연결 제한 |
-| `app.ai.provider.timeout` | — | `20s` | 응답 제한(재시도가 있으면 전체 시간은 더 길 수 있다) |
+| `app.ai.provider.timeout` | — | `20s` | **호출(시도)당** 응답 제한. 질문의 남은 시간이 더 짧으면 그만큼만 기다린다 |
 | `app.ai.provider.max-retries` | — | `1` | 연결 실패·504가 아닌 5xx만. 0 또는 1 |
 | `app.ai.max-tool-rounds` | — | `3` | 도구 결과를 돌려주는 최대 횟수(모델 호출은 최대 4번) |
+| `app.ai.max-conversation-time` | — | `45s` | **질문당** 전체 시간 예산(모델 호출·재시도·도구 실행 합). [시간 제한](#시간-제한) |
 | `app.ai.usage-log.content-retention` | — | `P30D` | 원문 보관 기간 |
 | `app.ai.usage-log.cleanup-enabled` / `cleanup-interval` | — | `true` / `PT1H` | 원문 정리. 복원본·복제본 DB에서는 끈다 |
 | `app.ai.profiles.<용도>.enabled` | `AI_PRICE_CHAT_ENABLED`, `AI_CROP_COACHING_ENABLED` | `false` | 용도 스위치 |
 | `app.ai.profiles.<용도>.model` | `AI_CHAT_MODEL`, `AI_VISION_MODEL` | `gpt-4o-mini` | 빈 값이면 기동 실패 |
 | `app.ai.profiles.<용도>.max-output-tokens` | — | 800(`crop-coaching` 1000) | 요청의 `max_completion_tokens` |
 | `app.ai.profiles.<용도>.daily-limit` | — | `price-chat` 30, `crop-coaching` 10 | 1 이상 |
-| `app.ai.profiles.<용도>.tools` / `prompt` | — | `price-chat`: 가격 도구 3개 / `price-chat.v1`, `crop-coaching`: 비어 있음 | [챗봇 API](chat-api.md) |
+| `app.ai.profiles.<용도>.tools` / `prompt` | — | `price-chat`: 가격 도구 3개 / `price-chat.v2`, `crop-coaching`: 비어 있음 | [챗봇 API](chat-api.md) |
 
 호출하려면 전체 스위치, 용도 스위치, 키가 모두 있어야 한다.
+
+### 시간 제한
+
+**호출당 20초, 질문당 최대 45초**(기본값).
+
+- 다음 모델 호출 전에 질문의 예산을 넘었으면 부르지 않고 `AI_TIMEOUT`이다. 일시 장애와 같이 하루 횟수를 돌려준다.
+- 각 호출(재시도 포함)의 응답 제한은 `provider.timeout`과 남은 예산 중 작은 값이다(`AiRequest.timeLimit`).
+- 실행 중인 도구(DB 조회)는 끊지 않으며 한도·사용량 기록 시간은 예산 밖이다. 그만큼 응답이 45초를 넘을 수 있다.
+- 45초는 앞단보다 먼저 끝내기 위한 값이다. 저장소의 [`deploy/Caddyfile`](../../deploy/Caddyfile)에는 `reverse_proxy`의 응답 시간 제한이나 서버 쓰기 제한 지시가 없다(Caddy의 기본은 응답 대기 제한 없음. 운영에서 재지 않았다). 앞단에 제한을 두거나 CDN·로드밸런서를 더하면 이 값을 그보다 짧게 맞춘다.
 
 ## 4. 오류
 
 | 코드 | HTTP | 경우 |
 | --- | --- | --- |
 | `AI_UNAVAILABLE` | 503 | 꺼짐·키 없음, 제공처 5xx(504 제외)·429·4xx·redirect·읽을 수 없는 응답, 연결 실패, 도구 반복 초과, 한도 저장소(Redis) 장애 |
-| `AI_TIMEOUT` | 504 | 제한 시간 안에 응답을 받지 못함, 제공처 504 |
+| `AI_TIMEOUT` | 504 | 제한 시간 안에 응답을 받지 못함, 질문당 시간 예산 초과, 제공처 504 |
 | `AI_QUOTA_EXCEEDED` | 429 | 회원당 하루 한도 초과(`Retry-After`는 보내지 않는다) |
 
 - 재시도는 **연결 실패와 504가 아닌 5xx(500·502·503 등)만 한 번**이다. 시간 초과(제공처 504 포함)는 제공처가 처리 중일 수 있어(대기·과금이 두 배) 다시 보내지 않고, 429는 다시 보내면 상황이 나빠진다.
@@ -131,7 +141,7 @@ result.toolExecutions();  // 실행한 도구와 결과: 화면의 근거 표시
 
 - Redis 키 `ai:quota:<용도>:<Asia/Seoul 날짜>:<memberId>`. 용도·회원별로 따로 세고 KST 자정에 새로 센다.
 - **질문 하나가 1회**다(도구 반복으로 모델을 여러 번 불러도 1회). 꺼짐·키 없음은 세지 않는다.
-- **일시 장애만 1회 돌려준다.** 받아들인 질문이 응답 시간 초과(제공처 504 포함), 연결 실패, 제공처 5xx, 제공처 429로 끝난 경우다.
+- **일시 장애만 1회 돌려준다.** 받아들인 질문이 응답 시간 초과(제공처 504·질문당 시간 예산 초과 포함), 연결 실패, 제공처 5xx, 제공처 429로 끝난 경우다.
   재시도했으면 마지막 시도의 결과로 정한다(500 뒤 400이면 돌려주지 않는다). 도구 반복 중 뒤의 호출이 이렇게 실패해도 돌려준다.
 - 돌려주지 않는 경우: 성공, 제공처의 그 밖의 4xx·redirect·읽을 수 없는 응답, 연결 뒤의 다른 I/O 오류(응답 없이 끊김 등), 도구 반복 초과(`TOOL_LIMIT`),
   그 밖의 오류(회원이 유도해 한도를 우회할 수 있다). 오류 코드는 대부분 `AI_UNAVAILABLE`로 같아 코드만으로는 반환 여부를 알 수 없다.
