@@ -1,9 +1,9 @@
 # 생성형 AI 공통 모듈 (SCRUM-106)
 
 BE의 기능들이 SSAFY GMS(OpenAI Chat Completions 중계)를 함께 쓰는 모듈이다. 패키지는 `com.agrihungry.ai`.
-**기본은 꺼짐이다.** 모듈 자체의 HTTP API는 없다. 이를 쓰는 시세 질문(AI-1)·남은 횟수(AI-3) API와 가격 도구는 [챗봇 API](chat-api.md)(SCRUM-107)에 있고,
-사진 코칭(AI-2)은 아직 없다. 실제 GMS 확인 결과는 [SCRUM-106 확인 기록](../verification/SCRUM-106-gms-live-check.md)과
-[도구 결과 왕복 확인](../verification/SCRUM-107-gms-tool-result-check.md).
+**기본은 꺼짐이다.** 모듈 자체의 HTTP API는 없다. 이를 쓰는 시세 질문(AI-1)·남은 횟수(AI-3) API와 가격 도구는 [챗봇 API](chat-api.md)(SCRUM-107)에,
+사진 출하 준비 코칭(AI-2)은 [사진 코칭 API](crop-coaching-api.md)에 있다. 실제 GMS 확인 결과는 [SCRUM-106 확인 기록](../verification/SCRUM-106-gms-live-check.md)과
+[도구 결과 왕복 확인](../verification/SCRUM-107-gms-tool-result-check.md), [사진 + JSON 스키마 확인](../verification/SCRUM-107-gms-crop-coaching-check.md).
 
 ## 1. 구조
 
@@ -75,6 +75,11 @@ result.toolExecutions();  // 실행한 도구와 결과: 화면의 근거 표시
 ```
 
 - 사진: `new AiMessage.User(text, new AiImage(bytes, "image/jpeg"))`. JPEG·PNG·WebP·GIF.
+- 사진의 해상도: `new AiImage(bytes, mime, AiImage.Detail.LOW)`(`LOW`·`HIGH`·`AUTO`)는 요청의 `image_url.detail`이 된다. 생략하면 넣지 않는다(제공처 기본).
+  제공처는 `detail`에 따라 사진의 입력 토큰을 다르게 센다. 사진 코칭은 비용을 줄이려 `low`가 기본이다([측정](../verification/SCRUM-107-gms-crop-coaching-check.md)).
+- 답 검증: `.validatedBy(result -> Optional.of("사유코드"))`로 거부하면 `AI_UNAVAILABLE`, 횟수 반환 없음, 기록 상태 `INVALID_RESPONSE`(답 원문은 남기지 않음)다.
+  사유 코드는 로그에 남으므로 모델의 글을 담지 않는다.
+- 횟수를 쓰지 않는 실행: `.withoutQuota()`. **이미 1회를 쓴 요청의 이어지는 단계에만**, 서버가 그 자격(예: 일회용 토큰)을 확인한 뒤에 쓴다. 쓰지 않았으므로 돌려주지도 않는다.
 - JSON 답: 네 번째 인자 `new AiResponseFormat("name", schemaJson)`(strict). 모든 객체에 `"additionalProperties": false`와 전체 `required`가 필요하다.
   스키마가 JSON 객체가 아니면 만들 때 `IllegalArgumentException`이다. 받은 JSON은 기능 코드가 다시 검증한다. `finishReason()`이 `LENGTH`면 잘린 답이다.
 - 남은 횟수: `AiQuota.remaining(용도, memberId)`.
@@ -104,7 +109,8 @@ result.toolExecutions();  // 실행한 도구와 결과: 화면의 근거 표시
 | `app.ai.profiles.<용도>.model` | `AI_CHAT_MODEL`, `AI_VISION_MODEL` | `gpt-4o-mini` | 빈 값이면 기동 실패 |
 | `app.ai.profiles.<용도>.max-output-tokens` | — | 800(`crop-coaching` 1000) | 요청의 `max_completion_tokens` |
 | `app.ai.profiles.<용도>.daily-limit` | — | `price-chat` 30, `crop-coaching` 10 | 1 이상 |
-| `app.ai.profiles.<용도>.tools` / `prompt` | — | `price-chat`: 가격 도구 3개 / `price-chat.v2`, `crop-coaching`: 비어 있음 | [챗봇 API](chat-api.md) |
+| `app.ai.profiles.<용도>.tools` / `prompt` | — | `price-chat`: 가격 도구 3개 / `price-chat.v2`, `crop-coaching`: 도구 없음 / `crop-coaching.v1` | [챗봇 API](chat-api.md) |
+| `app.ai.crop-coaching.*` | — | 10MB, 50,000,000픽셀, 768px, `low`, 10분 | 사진 처리와 확인 토큰. [사진 코칭 API](crop-coaching-api.md) |
 
 호출하려면 전체 스위치, 용도 스위치, 키가 모두 있어야 한다.
 
@@ -155,7 +161,8 @@ result.toolExecutions();  // 실행한 도구와 결과: 화면의 근거 표시
 
 `ai_usage_log`([ERD](../db/erd.md))에 질문마다 한 행: 회원, 용도, 모델, 프롬프트 버전, 입력·출력 토큰 합, 실행한 도구, 결과 상태, 소요 시간, 시각, 질문·답 원문.
 
-- 상태: `SUCCESS`, `TIMEOUT`, `UNAVAILABLE`, `TOOL_LIMIT`, `ERROR`. 꺼짐·키 없음과 **한도 초과로 거절한 요청은 기록하지 않는다**(행이 무한히 늘지 않게).
+- 상태: `SUCCESS`, `TIMEOUT`, `UNAVAILABLE`, `TOOL_LIMIT`, `INVALID_RESPONSE`, `ERROR`. `INVALID_RESPONSE`는 답을 받았지만 기능이 요구한 형식이 아니어서 버린 질문이다
+  (`V202612081800`이 CHECK만 바꿨다. 기존 다섯 값은 그대로 허용하므로 이전 애플리케이션 이미지로 되돌려도 그 쓰기는 막히지 않는다). 꺼짐·키 없음과 **한도 초과로 거절한 요청은 기록하지 않는다**(행이 무한히 늘지 않게).
 - `TIMEOUT`은 횟수를 돌려준 결과다. `UNAVAILABLE`은 돌려준 것(일시 장애)과 돌려주지 않은 것(4xx 등, §6)이 섞여 있어 상태만으로 구분하지 않는다
   (실패 종류는 애플리케이션 로그의 `status=`). 돌려줘도 토큰은 실제로 썼을 수 있다. 한도 저장소 장애로 받지 못한 요청도 `UNAVAILABLE`이며 원문이 없다.
 - 시각(`created_at`)은 질문을 받은 시각이라 한도의 날짜와 같다.
@@ -176,4 +183,5 @@ AI_LIVE_SMOKE=true AI_API_KEY="$(sed -n 's/^AI_API_KEY=//p' ~/.agrihungry/gms.en
   ./mvnw test -Dtest=GmsLiveSmokeTest
 ```
 
+- 사진 + JSON 스키마와 `detail` low·high는 `GmsLiveCropCoachingTest`(2번 호출, [기록](../verification/SCRUM-107-gms-crop-coaching-check.md))로 확인한다. 위 명령의 클래스 이름만 바꾼다.
 - 도구 결과를 돌려보내는 두 번째 호출은 `GmsLiveToolResultTest`(2번 호출)로 따로 확인한다. 위 명령의 클래스 이름만 바꾼다.

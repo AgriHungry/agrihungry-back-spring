@@ -88,7 +88,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     }
 
     /*
-     * multipart 파싱 오류. multipart를 받는 API는 이미지 업로드(M-3)뿐이므로 이미지 오류 코드로 응답한다. 새 multipart API가 생기면 경로별로 나눈다.
+     * multipart 파싱 오류. multipart를 받는 API(프로필·게시글 이미지 업로드, AI 사진 코칭)는 모두 이미지를 받으므로 이미지 오류 코드로 응답한다. 새 multipart API가 생기면 경로별로 나눈다.
      */
 
     /** 컨테이너 multipart 한도({@code spring.servlet.multipart.*}) 초과. 애플리케이션 검증({@code app.image.max-bytes})과 같은 413. */

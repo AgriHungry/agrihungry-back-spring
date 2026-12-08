@@ -9,6 +9,7 @@ import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Function;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
@@ -82,6 +83,15 @@ class PriceCatalog {
                 ambiguous ? "AMBIGUOUS_ITEM" : "UNSUPPORTED_ITEM",
                 ambiguous ? "품목이 여러 개에 해당합니다." : "아직 시세를 제공하지 않는 품목입니다.",
                 Map.of("supportedItems", items));
+    }
+
+    /** {@link #item}과 같은 해석. 지원하지 않거나 여럿이면 비어 있다. */
+    Optional<Item> findItem(Map<String, String> arguments) {
+        try {
+            return Optional.of(item(JSON.valueToTree(arguments)));
+        } catch (Rejected e) {
+            return Optional.empty();
+        }
     }
 
     PriceRegion region(JsonNode arguments) {

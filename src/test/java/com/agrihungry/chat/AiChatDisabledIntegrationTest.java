@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.chat.support.ChatApiClient;
+import com.agrihungry.coaching.support.CoachingRequests;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -40,12 +41,20 @@ class AiChatDisabledIntegrationTest {
     private PasswordEncoder passwordEncoder;
 
     @Test
-    @DisplayName("꺼져 있으면 AI-1은 503 AI_UNAVAILABLE, AI-3은 available=false와 남은 횟수")
+    @DisplayName("꺼져 있으면 AI-1·AI-2는 503 AI_UNAVAILABLE, AI-3은 available=false와 남은 횟수")
     void disabled() throws Exception {
         ChatApiClient api = new ChatApiClient(mockMvc, jdbc, redis, passwordEncoder);
         String token = api.newMemberToken();
 
         api.ask(token, "춘천 양파값")
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("AI_UNAVAILABLE"));
+        CoachingRequests coaching = new CoachingRequests(mockMvc);
+        // 꺼져 있으면 사진을 읽지 않고, 확인 토큰도 보지 않는다.
+        coaching.photo(token, new byte[] {1, 2, 3}, null)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("AI_UNAVAILABLE"));
+        coaching.confirm(token, "A".repeat(43), "양파", null)
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("AI_UNAVAILABLE"));
         api.usage(token)

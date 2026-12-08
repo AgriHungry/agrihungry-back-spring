@@ -26,6 +26,9 @@ spring:
       # 컨테이너 단계 상한. 파일 한도는 app.image.max-bytes와 같게 두고, 요청 한도는 multipart 경계·헤더 여유만 더한다.
       max-file-size: 20000000B
       max-request-size: 20100000B
+      # SCRUM-107: 이 크기까지의 파일은 임시 파일을 만들지 않고 메모리에 둔다. AI 사진 코칭의 사진(10 MB 이하)이 디스크에 쓰이지 않게 한다.
+      # 서블릿의 multipart 설정은 하나라 다른 이미지 업로드에도 적용된다(그보다 큰 파일만 임시 파일).
+      file-size-threshold: 10000000B
 
 # SCRUM-41. 값의 이유와 매퍼 관례는 docs/db/mybatis.md.
 mybatis:
@@ -193,6 +196,18 @@ app:
         max-output-tokens: 1000
         daily-limit: 10
         tools: []
+        prompt: { name: crop-coaching, version: 1 }
+    # 사진 출하 준비 코칭(AI-2)의 사진 처리·확인 토큰. 계약은 docs/ai/crop-coaching-api.md. 사진은 저장하지 않는다.
+    crop-coaching:
+      # 올릴 수 있는 사진 한 장(10 MB, 같은 값 허용). 초과는 413 IMAGE_TOO_LARGE.
+      max-image-bytes: 10000000
+      # 디코드하기 전에 거절하는 픽셀 수(가로×세로).
+      max-image-pixels: 50000000
+      # 모델에 보내는 JPEG의 긴 변 상한(px).
+      max-edge: 768
+      # 제공처의 image_url.detail: low | high | auto. low가 입력 토큰이 적다.
+      image-detail: low
+      confirm-token-ttl: 10m
   oauth:
     # 소셜 로그인 A-7·A-8(SCRUM-25). 기본 꺼짐(503 OAUTH_UNAVAILABLE). 제공자를 켜면 아래 두 주소와 그 제공자의 client-id·client-secret이 필요하다(없으면 기동 거부).
     # fe-callback-url: 콜백 뒤 돌아갈 FE 화면의 절대 URL(?status=만 붙인다). callback-base-url: API 공개 origin(경로 없음).

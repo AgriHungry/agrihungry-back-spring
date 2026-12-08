@@ -29,10 +29,20 @@ public class ImageUploadValidator {
     public record ValidatedImage(byte[] bytes, ImageFormat format) {}
 
     public ValidatedImage validate(MultipartFile file) {
+        return validate(file, maxBytes, "JPEG, PNG, WebP 이미지만 업로드할 수 있습니다.");
+    }
+
+    /**
+     * 기능별 한도가 더 작은 경우. 공통 한도보다 크게 줄 수는 없다. 형식 판정은 같으며(WebP 포함) 기능이 받지 않는 형식은 기능이 거절한다.
+     *
+     * @param formatMessage 시그니처가 맞지 않을 때의 안내
+     */
+    public ValidatedImage validate(MultipartFile file, long featureMaxBytes, String formatMessage) {
+        long limit = Math.min(featureMaxBytes, maxBytes);
         if (file == null || file.isEmpty()) {
             throw invalid("이미지 파일이 필요합니다.");
         }
-        if (file.getSize() > maxBytes) {
+        if (file.getSize() > limit) {
             throw tooLarge();
         }
         byte[] bytes;
@@ -44,10 +54,10 @@ public class ImageUploadValidator {
         if (bytes.length == 0) {
             throw invalid("이미지 파일이 필요합니다.");
         }
-        if (bytes.length > maxBytes) {
+        if (bytes.length > limit) {
             throw tooLarge();
         }
-        ImageFormat format = ImageFormat.sniff(bytes).orElseThrow(() -> invalid("JPEG, PNG, WebP 이미지만 업로드할 수 있습니다."));
+        ImageFormat format = ImageFormat.sniff(bytes).orElseThrow(() -> invalid(formatMessage));
         return new ValidatedImage(bytes, format);
     }
 

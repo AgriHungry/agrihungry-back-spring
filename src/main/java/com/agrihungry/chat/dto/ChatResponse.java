@@ -37,7 +37,15 @@ public record ChatResponse(String answer, List<Evidence> evidence, List<Link> li
             Long change) {}
 
     /** @param route FE 가격 화면 경로({@code /prices?region=..&item=..}) */
-    public record Link(String label, String route) {}
+    public record Link(String label, String route) {
+
+        /** 근거의 품목·지역 가격 차트. */
+        public static Link chart(Evidence evidence) {
+            return new Link(
+                    evidence.regionName() + " " + evidence.itemName() + " 가격 차트 보기",
+                    "/prices?region=" + evidence.regionCode() + "&item=" + evidence.itemId());
+        }
+    }
 
     @Override
     public String toString() {
