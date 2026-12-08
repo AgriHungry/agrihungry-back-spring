@@ -21,6 +21,15 @@ app:
     # 세션 정리 재시도 스케줄러는 끄고 작업을 직접 호출한다.
     session-cleanup:
       enabled: false
+  ai:
+    # 개발자 셸의 AI_* 값과 무관하게 기본 테스트는 AI가 꺼져 있고 외부로 나가지 않는다. AI 테스트는 로컬 가짜 서버를 직접 지정한다.
+    enabled: false
+    provider:
+      base-url: http://127.0.0.1:1
+      api-key: ""
+    usage-log:
+      # 원문 정리 스케줄러는 끄고 작업을 직접 호출한다.
+      cleanup-enabled: false
   oauth:
     # 개발자 셸의 OAUTH_* 값과 무관하게 기본 테스트는 소셜 로그인이 꺼져 있다. OAuth 테스트는 로컬 가짜 제공자만 쓴다.
     google:
