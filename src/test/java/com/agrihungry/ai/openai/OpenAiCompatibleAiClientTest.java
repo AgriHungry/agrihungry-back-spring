@@ -150,6 +150,35 @@ class OpenAiCompatibleAiClientTest {
     }
 
     @Test
+    @DisplayName("사진의 detail을 고르면 image_url.detail에 소문자로 넣고, 고르지 않으면 넣지 않는다")
+    void imageDetail() {
+        byte[] image = {1, 2, 3};
+        for (AiImage.Detail detail :
+                new AiImage.Detail[] {null, AiImage.Detail.LOW, AiImage.Detail.HIGH, AiImage.Detail.AUTO}) {
+            gms.reset();
+
+            client().chat(new AiRequest(
+                    PROFILE, List.of(new AiMessage.User("작물", new AiImage(image, "image/jpeg", detail)))));
+
+            JsonNode url = gms.requests()
+                    .getFirst()
+                    .json()
+                    .path("messages")
+                    .path(0)
+                    .path("content")
+                    .path(1)
+                    .path("image_url");
+            assertThat(url.path("url").stringValue()).startsWith("data:image/jpeg;base64,");
+            if (detail == null) {
+                assertThat(url.has("detail")).isFalse();
+            } else {
+                assertThat(url.path("detail").stringValue())
+                        .isEqualTo(detail.name().toLowerCase(java.util.Locale.ROOT));
+            }
+        }
+    }
+
+    @Test
     @DisplayName("JSON 응답 형식은 strict json_schema로 요청한다")
     void jsonSchemaFormat() {
         client().chat(new AiRequest(

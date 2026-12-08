@@ -193,6 +193,20 @@ app:
         max-output-tokens: 1000
         daily-limit: 10
         tools: []
+        prompt: { name: crop-coaching, version: 1 }
+    # 사진 출하 준비 코칭(AI-2)의 사진 처리·확인 토큰. 계약은 docs/ai/crop-coaching-api.md. 사진은 저장하지 않는다.
+    crop-coaching:
+      # 올릴 수 있는 사진 한 장(10 MB, 같은 값 허용). 초과는 413 IMAGE_TOO_LARGE.
+      max-image-bytes: 10000000
+      # 디코드하기 전에 거절하는 픽셀 수(가로×세로).
+      max-image-pixels: 50000000
+      # 모델에 보내는 JPEG의 긴 변 상한(px).
+      max-edge: 768
+      # 제공처의 image_url.detail: low | high | auto. low가 입력 토큰이 적다.
+      image-detail: low
+      confirm-token-ttl: 10m
+      # 동시에 처리(디코드)하는 사진 수(인스턴스당). 자리가 없으면 기다리지 않고 503 AI_UNAVAILABLE(횟수 미차감).
+      max-concurrent-decodes: 2
   oauth:
     # 소셜 로그인 A-7·A-8(SCRUM-25). 기본 꺼짐(503 OAUTH_UNAVAILABLE). 제공자를 켜면 아래 두 주소와 그 제공자의 client-id·client-secret이 필요하다(없으면 기동 거부).
     # fe-callback-url: 콜백 뒤 돌아갈 FE 화면의 절대 URL(?status=만 붙인다). callback-base-url: API 공개 origin(경로 없음).

@@ -94,11 +94,6 @@ public class PriceChatService {
     }
 
     private static List<Link> links(List<Evidence> evidence) {
-        return evidence.stream()
-                .map(e -> new Link(
-                        e.regionName() + " " + e.itemName() + " 가격 차트 보기",
-                        "/prices?region=" + e.regionCode() + "&item=" + e.itemId()))
-                .distinct()
-                .toList();
+        return evidence.stream().map(Link::chart).distinct().toList();
     }
 }

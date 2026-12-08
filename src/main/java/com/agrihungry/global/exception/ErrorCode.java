@@ -134,6 +134,8 @@ public enum ErrorCode {
     AI_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "AI 기능을 지금은 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."),
     /** 회원당 하루 한도(용도별, Asia/Seoul 날짜) 초과. 제공처의 429는 {@link #AI_UNAVAILABLE}이다. */
     AI_QUOTA_EXCEEDED(HttpStatus.TOO_MANY_REQUESTS, "오늘 사용할 수 있는 횟수를 모두 사용했습니다."),
+    /** AI-2 확인 단계: 없음·만료·사용됨이거나 다른 회원의 확인 토큰. 구분하지 않는다(docs/ai/crop-coaching-api.md). */
+    AI_CONFIRM_TOKEN_INVALID(HttpStatus.BAD_REQUEST, "확인 시간이 지났거나 이미 사용했습니다. 사진을 다시 올려 주세요."),
     /** 제공처가 제한 시간 안에 응답하지 않았거나 504를 돌려줬다. */
     AI_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "AI 응답이 늦어지고 있습니다. 잠시 후 다시 시도해 주세요.");
 

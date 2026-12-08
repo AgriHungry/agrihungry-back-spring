@@ -1,6 +1,6 @@
 # AI 도우미 API: 시세 질문(AI-1)·남은 횟수(AI-3) (SCRUM-107)
 
-> **상태: BE 구현. 기본 꺼짐**(`app.ai.enabled`·`app.ai.profiles.price-chat.enabled`가 모두 `false`, 키 없음). 운영에서 켠 적은 없다. 사진 출하 준비 코칭(AI-2)과 FE 화면은 아직 없다.
+> **상태: BE 구현. 기본 꺼짐**(`app.ai.enabled`·`app.ai.profiles.price-chat.enabled`가 모두 `false`, 키 없음). 운영에서 켠 적은 없다. 사진 출하 준비 코칭(AI-2)은 [사진 코칭 API](crop-coaching-api.md)에 있고 FE 화면은 아직 없다.
 
 - 근거: Notion "18 AI 농사 도우미(챗봇) 기획" 4.1·5.2·6장, Jira SCRUM-107(작업 지시로 전달). 기획의 API 초안에 없던 것은 [5장](#5-기획-초안에-더한-것)에 적는다.
 - 코드: `com.agrihungry.chat`. 호출·한도·기록은 [공통 AI 모듈](README.md)을 쓴다.
@@ -102,7 +102,7 @@ nullable 필드는 생략하지 않는다. 가격과 무관한 질문처럼 도�
 - 설정한 용도 전부를 담는다. `remaining`은 로그인한 회원의 오늘 남은 횟수다.
 - `available`은 전체 스위치·용도 스위치·키가 모두 있을 때 `true`다. 제공처가 지금 응답하는지는 확인하지 않는다.
 - 한도 저장소(Redis)를 읽지 못하면 503 `AI_UNAVAILABLE`이다(인증도 Redis를 쓰므로 Redis 전체 장애면 인증의 503이 먼저다).
-- `crop-coaching`(AI-2)은 아직 API가 없다. 스위치를 켜면 `available`이 `true`가 되므로 AI-2 전에는 켜지 않는다.
+- `crop-coaching`의 `remaining`은 남은 사진 수다. [AI-2](crop-coaching-api.md)의 확인 단계는 횟수를 쓰지 않으며 0이어도 이미 받은 토큰으로 할 수 있다.
 
 ## 3. 도구
 

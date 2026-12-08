@@ -9,6 +9,8 @@ public enum AiUsageStatus {
     UNAVAILABLE,
     /** 도구 반복 상한 초과. */
     TOOL_LIMIT,
+    /** 답은 받았지만 기능이 요구한 형식이 아니어서 버렸다. */
+    INVALID_RESPONSE,
     /** 그 밖의 실패. */
     ERROR;
 

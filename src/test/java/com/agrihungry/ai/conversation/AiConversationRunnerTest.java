@@ -479,6 +479,48 @@ class AiConversationRunnerTest {
         return messages.path(messages.size() - 1).path("content").stringValue();
     }
 
+    @Test
+    @DisplayName("횟수를 쓰지 않는 실행: 한도를 쓰지도, 일시 장애에 돌려주지도 않고 기록은 남긴다")
+    void withoutQuotaNeitherConsumesNorRefunds() {
+        gms.enqueue(Reply.of(429, "{}"));
+
+        assertCode(() -> runner().run(ask("q").withoutQuota()), ErrorCode.AI_UNAVAILABLE);
+
+        verify(quota, never()).consume(anyString(), anyLong(), any());
+        verify(quota, never()).refund(anyString(), anyLong(), any());
+        assertThat(recorded().status()).isEqualTo(AiUsageStatus.UNAVAILABLE);
+        assertThat(recorded().question()).isEqualTo("q");
+    }
+
+    @Test
+    @DisplayName("기본 요청은 그대로 한도를 쓴다(price-chat 경로)")
+    void defaultRequestCountsAgainstQuota() {
+        AiConversationRequest request = ask("q");
+
+        assertThat(request.countsAgainstQuota()).isTrue();
+        assertThat(request.answerValidator()).isNull();
+        runner().run(request);
+
+        verify(quota).consume(PROFILE, MEMBER, NOW);
+    }
+
+    @Test
+    @DisplayName("기능이 거부한 답: AI_UNAVAILABLE, 횟수 반환 없음, INVALID_RESPONSE로 기록하고 답 원문은 남기지 않는다")
+    void rejectedAnswer() {
+        gms.enqueue(FakeGmsServer.text("RAW-MODEL-TEXT", 7, 3));
+
+        assertCode(
+                () -> runner().run(ask("q").validatedBy(result -> java.util.Optional.of("NOT_JSON"))),
+                ErrorCode.AI_UNAVAILABLE);
+
+        verify(quota).consume(PROFILE, MEMBER, NOW);
+        verify(quota, never()).refund(anyString(), anyLong(), any());
+        AiUsageEntry entry = recorded();
+        assertThat(entry.status()).isEqualTo(AiUsageStatus.INVALID_RESPONSE);
+        assertThat(entry.answer()).isNull();
+        assertThat(entry.usage()).isEqualTo(new AiUsage(7, 3));
+    }
+
     private static void assertCode(org.assertj.core.api.ThrowableAssert.ThrowingCallable call, ErrorCode code) {
         assertThatThrownBy(call)
                 .isInstanceOfSatisfying(
