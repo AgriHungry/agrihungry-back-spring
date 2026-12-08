@@ -65,6 +65,16 @@ class ImageUploadValidatorTest {
     }
 
     @Test
+    @DisplayName("기능별 한도로 거절하면 실제로 적용한 한도를 안내하고, 공통 경로는 공통 한도를 안내한다")
+    void tooLargeNamesTheAppliedLimit() {
+        MockMultipartFile big = file(Arrays.copyOf(PNG, 17), "image/png", "a.png");
+
+        assertThatThrownBy(() -> validator.validate(big, 12, "형식")).hasMessage("이미지는 최대 12바이트까지 업로드할 수 있습니다.");
+        assertThatThrownBy(() -> validator.validate(big, 100, "형식")).hasMessage("이미지는 최대 16바이트까지 업로드할 수 있습니다.");
+        assertThatThrownBy(() -> validator.validate(big)).hasMessage("이미지는 최대 16바이트까지 업로드할 수 있습니다.");
+    }
+
+    @Test
     @DisplayName("max-bytes는 필수 양수이고 local 저장소는 디렉터리를 요구한다. 기본 저장소는 none이다")
     void propertiesValidation() {
         assertThatThrownBy(() -> new ImageProperties(null, null, null, null))

@@ -26,7 +26,7 @@ import org.springframework.stereotype.Component;
  * <ul>
  *   <li>키에 회원 ID가 있어 다른 회원의 토큰은 찾지 못하며 소비되지도 않는다. 토큰 원문은 저장하지 않는다(SHA-256).
  *   <li>{@link #claim}은 확인과 삭제가 한 스크립트라 동시 요청 중 하나만 성공한다.
- *   <li>{@link #restore}는 일시 장애로 코칭을 만들지 못했을 때만 부른다. 남은 수명보다 길게 되살리지 않는다.
+ *   <li>{@link #restore}는 일시 장애로 코칭을 만들지 못했을 때만 부른다. 남은 수명보다 길게 되살리지 않으며 같은 토큰은 {@value #MAX_RESTORES}번까지만 되살린다. 값은 되살린 횟수다.
  *   <li>Redis를 쓸 수 없으면 {@code AI_UNAVAILABLE}이다.
  * </ul>
  */
@@ -35,13 +35,17 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class CropConfirmTokens {
 
-    /** KEYS: 토큰. 있으면 지우고 남은 수명(ms), 없으면 -1. */
-    private static final RedisScript<Long> CLAIM = new DefaultRedisScript<>("""
+    static final int MAX_RESTORES = 2;
+
+    /** KEYS: 토큰. 있으면 지우고 {남은 수명(ms), 되살린 횟수}, 없으면 {-1, 0}. */
+    @SuppressWarnings("rawtypes")
+    private static final RedisScript<List> CLAIM = new DefaultRedisScript<>("""
             local ttl = redis.call('PTTL', KEYS[1])
-            if ttl <= 0 then return -1 end
+            if ttl <= 0 then return {-1, 0} end
+            local restores = tonumber(redis.call('GET', KEYS[1]))
             redis.call('DEL', KEYS[1])
-            return ttl
-            """, Long.class);
+            return {ttl, restores}
+            """, List.class);
 
     private static final Pattern TOKEN = Pattern.compile("[A-Za-z0-9_-]{43}");
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -50,7 +54,7 @@ public class CropConfirmTokens {
     private final CropCoachingProperties properties;
 
     /** 소비한 토큰. 되살릴 때 필요한 값만 담는다. */
-    public record Claim(String key, Duration remaining, long claimedNanos) {
+    public record Claim(String key, Duration remaining, long claimedNanos, int restores) {
 
         @Override
         public String toString() {
@@ -63,7 +67,7 @@ public class CropConfirmTokens {
         RANDOM.nextBytes(random);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
         try {
-            redis.opsForValue().set(key(memberId, token), "1", properties.confirmTokenTtl());
+            redis.opsForValue().set(key(memberId, token), "0", properties.confirmTokenTtl());
         } catch (DataAccessException e) {
             throw unavailable("issue", e);
         }
@@ -78,26 +82,29 @@ public class CropConfirmTokens {
         String key = key(memberId, token);
         // 호출 전의 시각을 쓴다. 되살린 수명이 원래 만료보다 늦어지지 않는다.
         long before = System.nanoTime();
-        Long remaining;
+        List<?> claimed;
         try {
-            remaining = redis.execute(CLAIM, List.of(key));
+            claimed = redis.execute(CLAIM, List.of(key));
         } catch (DataAccessException e) {
             throw unavailable("claim", e);
         }
-        if (remaining == null || remaining <= 0) {
+        long remaining = (Long) claimed.get(0);
+        if (remaining <= 0) {
             throw new BusinessException(ErrorCode.AI_CONFIRM_TOKEN_INVALID);
         }
-        return new Claim(key, Duration.ofMillis(remaining), before);
+        return new Claim(key, Duration.ofMillis(remaining), before, Math.toIntExact((Long) claimed.get(1)));
     }
 
     /** 저장소 오류는 경고만 남긴다(호출자의 원래 오류를 바꾸지 않는다). */
     public void restore(Claim claim) {
         Duration left = claim.remaining().minusNanos(System.nanoTime() - claim.claimedNanos());
-        if (left.toMillis() <= 0) {
+        if (claim.restores() >= MAX_RESTORES || left.toMillis() <= 0) {
             return;
         }
         try {
-            redis.opsForValue().setIfAbsent(claim.key(), "1", Duration.ofMillis(left.toMillis()));
+            redis.opsForValue()
+                    .setIfAbsent(
+                            claim.key(), Integer.toString(claim.restores() + 1), Duration.ofMillis(left.toMillis()));
         } catch (RuntimeException e) {
             log.warn("crop confirm token restore failed. cause={}", e.getClass().getSimpleName());
         }

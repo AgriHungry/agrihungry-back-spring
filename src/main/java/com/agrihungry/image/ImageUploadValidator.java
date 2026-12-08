@@ -43,7 +43,7 @@ public class ImageUploadValidator {
             throw invalid("이미지 파일이 필요합니다.");
         }
         if (file.getSize() > limit) {
-            throw tooLarge();
+            throw tooLarge(limit);
         }
         byte[] bytes;
         try {
@@ -55,7 +55,7 @@ public class ImageUploadValidator {
             throw invalid("이미지 파일이 필요합니다.");
         }
         if (bytes.length > limit) {
-            throw tooLarge();
+            throw tooLarge(limit);
         }
         ImageFormat format = ImageFormat.sniff(bytes).orElseThrow(() -> invalid(formatMessage));
         return new ValidatedImage(bytes, format);
@@ -65,7 +65,7 @@ public class ImageUploadValidator {
         return new BusinessException(ErrorCode.INVALID_IMAGE, detail);
     }
 
-    private BusinessException tooLarge() {
-        return new BusinessException(ErrorCode.IMAGE_TOO_LARGE, "이미지는 최대 " + maxBytes + "바이트까지 업로드할 수 있습니다.");
+    private static BusinessException tooLarge(long limit) {
+        return new BusinessException(ErrorCode.IMAGE_TOO_LARGE, "이미지는 최대 " + limit + "바이트까지 업로드할 수 있습니다.");
     }
 }

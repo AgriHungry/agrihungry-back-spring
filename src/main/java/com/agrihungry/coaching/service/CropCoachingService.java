@@ -7,6 +7,7 @@ import com.agrihungry.ai.config.AiProperties;
 import com.agrihungry.ai.conversation.AiConversationRequest;
 import com.agrihungry.ai.conversation.AiConversationResult;
 import com.agrihungry.ai.conversation.AiConversationRunner;
+import com.agrihungry.ai.quota.AiQuota;
 import com.agrihungry.chat.tool.PriceItemLookup;
 import com.agrihungry.coaching.config.CropCoachingProperties;
 import com.agrihungry.coaching.dto.CropCoachingResponse;
@@ -50,6 +51,7 @@ public class CropCoachingService {
     private final AiProperties ai;
     private final CropCoachingProperties properties;
     private final AiConversationRunner runner;
+    private final AiQuota quota;
     private final CoachingImageProcessor images;
     private final CropConfirmTokens tokens;
     private final PriceItemLookup items;
@@ -59,6 +61,7 @@ public class CropCoachingService {
             AiProperties ai,
             CropCoachingProperties properties,
             AiConversationRunner runner,
+            AiQuota quota,
             CoachingImageProcessor images,
             CropConfirmTokens tokens,
             PriceItemLookup items,
@@ -66,6 +69,7 @@ public class CropCoachingService {
         this.ai = ai;
         this.properties = properties;
         this.runner = runner;
+        this.quota = quota;
         this.images = images;
         this.tokens = tokens;
         this.items = items;
@@ -77,6 +81,10 @@ public class CropCoachingService {
         // 꺼져 있으면 사진을 읽지 않는다.
         requireAvailable();
         String region = region(regionCode);
+        // 한도를 다 쓴 회원의 사진은 처리하지 않는다. 차감은 실행기가 하며, 여기를 함께 통과한 초과 요청도 거기서 막힌다.
+        if (quota.remaining(PROFILE, memberId) <= 0) {
+            throw new BusinessException(ErrorCode.AI_QUOTA_EXCEEDED);
+        }
         AiImage photo = new AiImage(images.prepare(image), "image/jpeg", properties.imageDetail());
 
         AiConversationResult result = runner.run(new AiConversationRequest(
@@ -91,7 +99,7 @@ public class CropCoachingService {
                 .map(guess -> new Candidate(
                         guess.name(),
                         guess.confidence(),
-                        find(guess.name()).map(Item::itemId).orElse(null)))
+                        find(guess.name()).item().map(Item::itemId).orElse(null)))
                 .toList();
         if (!answer.confident()) {
             return new CropCoachingResponse(
@@ -140,8 +148,12 @@ public class CropCoachingService {
     private CropCoachingResponse coached(
             long memberId, String crop, String region, List<Candidate> candidates, List<ChecklistItem> checklist) {
         // 지원 품목은 모델이 아니라 서버의 가격 카탈로그가 정한다.
-        Optional<Item> item = find(crop);
-        String notice = item.isPresent() ? NOTICE_SUPPORTED : items.available() ? NOTICE_UNSUPPORTED : NOTICE_PRICE_OFF;
+        PriceMatch match = find(crop);
+        Optional<Item> item = match.item();
+        // 조회에 실패했으면 지원 여부를 모른다. 미지원이라고 말하지 않는다.
+        String notice = item.isPresent()
+                ? NOTICE_SUPPORTED
+                : !match.failed() && items.available() ? NOTICE_UNSUPPORTED : NOTICE_PRICE_OFF;
         return new CropCoachingResponse(
                 Status.COACHED,
                 candidates,
@@ -155,13 +167,15 @@ public class CropCoachingService {
                 true);
     }
 
+    private record PriceMatch(Optional<Item> item, boolean failed) {}
+
     /** 가격 조회의 실패가 이미 횟수를 쓰고 만든 답을 버리지 않게 한다. */
-    private Optional<Item> find(String name) {
+    private PriceMatch find(String name) {
         try {
-            return items.findByName(name);
+            return new PriceMatch(items.findByName(name), false);
         } catch (RuntimeException e) {
             log.warn("crop price lookup failed. cause={}", e.getClass().getName());
-            return Optional.empty();
+            return new PriceMatch(Optional.empty(), true);
         }
     }
 

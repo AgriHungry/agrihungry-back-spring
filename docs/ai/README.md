@@ -110,7 +110,7 @@ result.toolExecutions();  // 실행한 도구와 결과: 화면의 근거 표시
 | `app.ai.profiles.<용도>.max-output-tokens` | — | 800(`crop-coaching` 1000) | 요청의 `max_completion_tokens` |
 | `app.ai.profiles.<용도>.daily-limit` | — | `price-chat` 30, `crop-coaching` 10 | 1 이상 |
 | `app.ai.profiles.<용도>.tools` / `prompt` | — | `price-chat`: 가격 도구 3개 / `price-chat.v2`, `crop-coaching`: 도구 없음 / `crop-coaching.v1` | [챗봇 API](chat-api.md) |
-| `app.ai.crop-coaching.*` | — | 10MB, 50,000,000픽셀, 768px, `low`, 10분 | 사진 처리와 확인 토큰. [사진 코칭 API](crop-coaching-api.md) |
+| `app.ai.crop-coaching.*` | — | 10MB, 50,000,000픽셀, 768px, `low`, 10분, 동시 처리 2 | 사진 처리와 확인 토큰. [사진 코칭 API](crop-coaching-api.md) |
 
 호출하려면 전체 스위치, 용도 스위치, 키가 모두 있어야 한다.
 

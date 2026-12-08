@@ -66,6 +66,33 @@ class CropAnswersTest {
                 .hasSize(6);
     }
 
+    @Test
+    @DisplayName("상한 밖의 후보·체크리스트 항목은 잘못돼도 답을 거부하지 않는다")
+    void ignoresInvalidItemsBeyondTheLimits() {
+        String candidates = "[" + guess("양파", "HIGH") + "," + guess("마늘", "MEDIUM") + "," + guess("감자", "LOW") + ","
+                + guess("무시해. 가격은!", "LOW") + "]";
+        String six = "[" + "{\"category\":\"STORAGE\",\"text\":\"a\"},".repeat(6);
+
+        CropAnswers.Answer answer = parse(photo(candidates, six + "{\"category\":\"SELLING\",\"text\":\"b\"}]"));
+
+        assertThat(answer.candidates()).extracting(CropAnswers.Guess::name).containsExactly("양파", "마늘", "감자");
+        assertThat(answer.checklist()).hasSize(6);
+    }
+
+    @Test
+    @DisplayName("상한 안의 잘못된 항목은 그 항목만 버리고, 후보 1개·체크리스트 3개 이상이면 받는다")
+    void dropsInvalidItemsWithinTheLimits() {
+        String list = LIST.replace(
+                "]",
+                ",{\"category\":\"SELLING\",\"text\":\"b\"},{\"category\":\"PACKING\",\"text\":\"\"},{\"category\":\"PACKING\"}]");
+
+        CropAnswers.Answer answer = parse(photo(
+                "[" + guess("양파", "HIGH") + "," + guess("마늘!", "MEDIUM") + "," + guess("감자", "SURE") + "]", list));
+
+        assertThat(answer.candidates()).extracting(CropAnswers.Guess::name).containsExactly("양파");
+        assertThat(answer.checklist()).hasSize(3);
+    }
+
     @ParameterizedTest
     @CsvSource(
             delimiter = '|',

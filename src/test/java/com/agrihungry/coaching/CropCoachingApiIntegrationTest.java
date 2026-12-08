@@ -15,10 +15,12 @@ import com.agrihungry.ai.support.FakeGmsServer.Reply;
 import com.agrihungry.auth.support.MutableClock;
 import com.agrihungry.auth.support.MutableClockConfig;
 import com.agrihungry.chat.support.ChatApiClient;
+import com.agrihungry.coaching.image.CoachingImageProcessor;
 import com.agrihungry.coaching.support.CoachingRequests;
 import com.agrihungry.coaching.support.TestImages;
 import com.jayway.jsonpath.JsonPath;
 import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -29,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -46,6 +49,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -111,6 +115,9 @@ class CropCoachingApiIntegrationTest {
 
     @Autowired
     private MultipartProperties multipart;
+
+    @Autowired
+    private CoachingImageProcessor images;
 
     private ChatApiClient api;
     private CoachingRequests coaching;
@@ -486,6 +493,9 @@ class CropCoachingApiIntegrationTest {
         coaching.photo(token, TestImages.paddedJpeg(10_000_001), null)
                 .andExpect(status().isContentTooLarge())
                 .andExpect(jsonPath("$.code").value("IMAGE_TOO_LARGE"));
+        coaching.photo(token, TestImages.paddedJpeg(15_000_000), null)
+                .andExpect(status().isContentTooLarge())
+                .andExpect(jsonPath("$.detail").value("이미지는 최대 10000000바이트까지 업로드할 수 있습니다."));
         for (byte[] bad : new byte[][] {
             "RIFF\0\0\0\0WEBPVP8 ".getBytes(StandardCharsets.US_ASCII),
             {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, 1, 2},
@@ -497,8 +507,80 @@ class CropCoachingApiIntegrationTest {
         }
         assertThat(GMS.requests()).isEmpty();
         assertThat(remaining()).isEqualTo(3);
-        // 이 크기까지의 업로드는 임시 파일을 만들지 않는다(MockMvc는 컨테이너 multipart를 거치지 않아 설정값만 확인한다).
-        assertThat(multipart.getFileSizeThreshold().toBytes()).isEqualTo(10_000_000);
+    }
+
+    @Test
+    @DisplayName("multipart 임시 파일 기준은 기본값(0)이라 다른 업로드의 동작을 바꾸지 않는다")
+    void multipartThresholdIsDefault() {
+        assertThat(multipart.getFileSizeThreshold().toBytes()).isZero();
+    }
+
+    @Test
+    @DisplayName("동시 디코드 자리(2)가 모두 차면 기다리지 않고 503이며 횟수를 쓰지 않는다. 끝나면 다시 받는다")
+    void busyDecodeSlots() throws Exception {
+        CountDownLatch entered = new CountDownLatch(2);
+        CountDownLatch release = new CountDownLatch(1);
+        MockMultipartFile slow = new MockMultipartFile("image", photo()) {
+            @Override
+            public byte[] getBytes() throws IOException {
+                entered.countDown();
+                try {
+                    release.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+                return super.getBytes();
+            }
+        };
+        List<CompletableFuture<byte[]>> holders = new ArrayList<>();
+        try {
+            for (int i = 0; i < 2; i++) {
+                holders.add(CompletableFuture.supplyAsync(() -> images.prepare(slow)));
+            }
+            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+
+            coaching.photo(token, photo(), null)
+                    .andExpect(status().isServiceUnavailable())
+                    .andExpect(jsonPath("$.code").value("AI_UNAVAILABLE"));
+
+            assertThat(GMS.requests()).isEmpty();
+            assertThat(remaining()).isEqualTo(3);
+            assertThat(usageRows()).isEmpty();
+        } finally {
+            release.countDown();
+        }
+        holders.forEach(CompletableFuture::join);
+
+        enqueuePhoto("양파", "HIGH");
+        coaching.photo(token, photo(), null).andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("한도를 다 쓰면 사진을 읽지 않는다: 깨진 사진도 400이 아니라 429")
+    void exhaustedQuotaDoesNotReadPhoto() throws Exception {
+        for (int i = 0; i < 3; i++) {
+            needsConfirmation(token);
+        }
+
+        coaching.photo(token, new byte[] {1, 2, 3}, null)
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("AI_QUOTA_EXCEEDED"));
+    }
+
+    @Test
+    @DisplayName("같은 토큰은 두 번까지만 되살린다. 세 번째 일시 장애는 원래 오류를 주고 토큰을 남기지 않는다")
+    void restoresTokenAtMostTwice() throws Exception {
+        String confirm = needsConfirmation(token);
+        for (int i = 0; i < 3; i++) {
+            GMS.enqueue(Reply.of(429, "{}"));
+            coaching.confirm(token, confirm, "양파", null)
+                    .andExpect(status().isServiceUnavailable())
+                    .andExpect(jsonPath("$.code").value("AI_UNAVAILABLE"));
+            assertThat(redis.keys("ai:coaching:confirm:*")).hasSize(i < 2 ? 1 : 0);
+        }
+
+        assertInvalidToken(coaching.confirm(token, confirm, "양파", null));
+        assertThat(GMS.requests()).hasSize(4);
     }
 
     @Test

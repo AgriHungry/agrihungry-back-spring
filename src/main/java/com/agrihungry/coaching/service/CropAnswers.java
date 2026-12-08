@@ -112,20 +112,7 @@ final class CropAnswers {
         if (!bool(root, "isCrop")) {
             return new Answer(false, List.of(), List.of());
         }
-        Map<String, Guess> guesses = new LinkedHashMap<>();
-        for (JsonNode node : array(root, "candidates")) {
-            fields(node, Set.of("name", "confidence"));
-            String name = cropName(string(node, "name")).orElseThrow(() -> new Invalid("CANDIDATE_NAME"));
-            Guess guess = new Guess(name, value(Confidence.class, string(node, "confidence")));
-            guesses.merge(name, guess, (a, b) -> a.confidence().compareTo(b.confidence()) <= 0 ? a : b);
-        }
-        if (guesses.isEmpty()) {
-            throw new Invalid("NO_CANDIDATE");
-        }
-        List<Guess> candidates = guesses.values().stream()
-                .sorted(Comparator.comparing(Guess::confidence))
-                .limit(MAX_CANDIDATES)
-                .toList();
+        List<Guess> candidates = candidates(array(root, "candidates"));
         Answer answer = new Answer(true, candidates, List.of());
         // 확신이 낮으면 확인 단계에서 다시 만들므로 이 단계의 체크리스트는 쓰지도 검사하지도 않는다.
         return answer.confident() ? new Answer(true, candidates, checklist(root)) : answer;
@@ -151,20 +138,73 @@ final class CropAnswers {
         return valid ? Optional.of(name) : Optional.empty();
     }
 
+    /**
+     * 확신이 높은 순(알 수 없는 값은 뒤)으로 세워 앞의 {@value #MAX_CANDIDATES}개만 검증한다. 같은 이름은 확신이 높은 하나로 친다. 잘못된 후보는 버리며, 하나도 남지 않으면 첫 사유로
+     * 거부한다.
+     */
+    private static List<Guess> candidates(JsonNode nodes) {
+        Map<String, Guess> kept = new LinkedHashMap<>();
+        Invalid dropped = null;
+        int taken = 0;
+        for (JsonNode node : nodes.valueStream()
+                .sorted(Comparator.comparingInt(CropAnswers::rank))
+                .toList()) {
+            if (taken == MAX_CANDIDATES) {
+                break;
+            }
+            try {
+                fields(node, Set.of("name", "confidence"));
+                String name = cropName(string(node, "name")).orElseThrow(() -> new Invalid("CANDIDATE_NAME"));
+                Guess guess = new Guess(name, value(Confidence.class, string(node, "confidence")));
+                if (kept.putIfAbsent(name, guess) == null) {
+                    taken++;
+                }
+            } catch (Invalid e) {
+                dropped = dropped == null ? e : dropped;
+                taken++;
+            }
+        }
+        if (kept.isEmpty()) {
+            throw dropped == null ? new Invalid("NO_CANDIDATE") : dropped;
+        }
+        return List.copyOf(kept.values());
+    }
+
+    private static int rank(JsonNode candidate) {
+        String confidence = candidate.path("confidence").asString("");
+        for (Confidence constant : Confidence.values()) {
+            if (constant.name().equals(confidence)) {
+                return constant.ordinal();
+            }
+        }
+        return Confidence.values().length;
+    }
+
+    /** 앞의 {@value #MAX_CHECKLIST}개만 검증한다. 잘못된 항목은 버리며, {@value #MIN_CHECKLIST}개가 남지 않으면 첫 사유로 거부한다. */
     private static List<ChecklistItem> checklist(JsonNode root) {
         List<ChecklistItem> items = new ArrayList<>();
-        for (JsonNode node : array(root, "checklist")) {
-            fields(node, Set.of("category", "text"));
-            String text = string(node, "text").strip();
-            if (text.isEmpty() || text.codePointCount(0, text.length()) > MAX_CHECKLIST_TEXT) {
-                throw new Invalid("CHECKLIST_TEXT");
+        Invalid dropped = null;
+        for (JsonNode node :
+                array(root, "checklist").valueStream().limit(MAX_CHECKLIST).toList()) {
+            try {
+                items.add(checklistItem(node));
+            } catch (Invalid e) {
+                dropped = dropped == null ? e : dropped;
             }
-            items.add(new ChecklistItem(value(Category.class, string(node, "category")), text));
         }
         if (items.size() < MIN_CHECKLIST) {
-            throw new Invalid("CHECKLIST_TOO_SHORT");
+            throw dropped == null ? new Invalid("CHECKLIST_TOO_SHORT") : dropped;
         }
-        return List.copyOf(items.subList(0, Math.min(items.size(), MAX_CHECKLIST)));
+        return List.copyOf(items);
+    }
+
+    private static ChecklistItem checklistItem(JsonNode node) {
+        fields(node, Set.of("category", "text"));
+        String text = string(node, "text").strip();
+        if (text.isEmpty() || text.codePointCount(0, text.length()) > MAX_CHECKLIST_TEXT) {
+            throw new Invalid("CHECKLIST_TEXT");
+        }
+        return new ChecklistItem(value(Category.class, string(node, "category")), text);
     }
 
     private static JsonNode object(AiConversationResult result, Set<String> names) {

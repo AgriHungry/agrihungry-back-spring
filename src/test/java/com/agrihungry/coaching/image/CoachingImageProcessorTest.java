@@ -27,7 +27,7 @@ class CoachingImageProcessorTest {
 
     private final CoachingImageProcessor processor = new CoachingImageProcessor(
             new ImageUploadValidator(new ImageProperties(20_000_000L, null, null, null)),
-            new CropCoachingProperties(LIMIT, 50_000_000, 768, AiImage.Detail.LOW, Duration.ofMinutes(10)));
+            new CropCoachingProperties(LIMIT, 50_000_000, 768, AiImage.Detail.LOW, Duration.ofMinutes(10), 1));
 
     private byte[] prepare(byte[] bytes) {
         // 이름과 Content-Type은 판정에 쓰지 않는다.
@@ -39,6 +39,14 @@ class CoachingImageProcessorTest {
                 .isInstanceOfSatisfying(
                         BusinessException.class,
                         e -> assertThat(e.getErrorCode()).isEqualTo(code));
+    }
+
+    @Test
+    @DisplayName("거절한 사진도 처리 자리를 돌려준다(자리 1개)")
+    void releasesDecodeSlotAfterFailure() {
+        assertRejected(new byte[] {1, 2, 3}, ErrorCode.INVALID_IMAGE);
+
+        assertThat(prepare(TestImages.image("png", 4, 4))).isNotEmpty();
     }
 
     @ParameterizedTest
