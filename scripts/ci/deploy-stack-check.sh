@@ -47,8 +47,8 @@ gen_hex() { openssl rand -hex 24; }
 # 예시 파일에 없는 키를 덮어쓰려 하거나, 채우지 않은 빈 필수 값이 남으면 실패한다(예시와 점검의 어긋남을 드러낸다).
 write_env() {
   local example=deploy/prod.env.example out="$STACK_DIR/prod.env"
-  # 의도적으로 비어 있는 값(예시 파일 주석 참고). IMAGE_DELIVERY_BASE_URL은 빈 값이 "앱 이미지 전달 꺼짐"이므로 가짜 origin을 넣지 않는다.
-  local allowed_blank=" AUTH_TRUSTED_PROXIES KAMIS_API_KEY ACME_CA IMAGE_DELIVERY_BASE_URL "
+  # 의도적으로 비어 있는 값(예시 파일 주석 참고). IMAGE_DELIVERY_BASE_URL은 빈 값이 "앱 이미지 전달 꺼짐"이므로 가짜 origin을 넣지 않는다. AI_API_KEY도 빈 값이 "AI 꺼짐"이다.
+  local allowed_blank=" AUTH_TRUSTED_PROXIES KAMIS_API_KEY ACME_CA IMAGE_DELIVERY_BASE_URL AI_API_KEY "
   local -A ovr=() seen=()
   local db_password redis_password jwt_secret line key k
   local -a unhandled=()
