@@ -93,7 +93,7 @@ public class ChallengeCommandService {
                     .orElseThrow(() -> new BusinessException(ErrorCode.CHALLENGE_NOT_FOUND));
             LocalDateTime now = now();
             // 참여자의 인증 사진은 정리 대상에 기록만 하고 키를 비운다(저장소 삭제는 스케줄러가 한다). 인증 행·메모는 남겨 CH-7의 인증 수가 그대로다.
-            checkins.enqueueCleanupByChallenge(challengeId, now);
+            checkins.enqueueCleanupByChallenge(challengeId, cleanup.checkinStorage(), now);
             checkins.clearImageKeysByChallenge(challengeId, now);
             challenges.markDeleted(challengeId, now);
             return cleanup.record(ChallengeImageCleanup.PUBLIC, state.imageKey());

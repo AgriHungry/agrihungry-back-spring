@@ -1,6 +1,7 @@
 package com.agrihungry.challenge.service;
 
 import com.agrihungry.challenge.config.ChallengeImageUrls;
+import com.agrihungry.challenge.config.CheckinPhotoStorage;
 import com.agrihungry.challenge.domain.ChallengeStatus;
 import com.agrihungry.challenge.domain.CheckinPatchCommand;
 import com.agrihungry.challenge.dto.ChallengeResponses.Checkin;
@@ -21,7 +22,6 @@ import com.agrihungry.image.ImageFormat;
 import com.agrihungry.image.ImageUploadValidator;
 import com.agrihungry.image.ImageUploadValidator.ValidatedImage;
 import com.agrihungry.image.storage.ImageStorageException;
-import com.agrihungry.image.storage.PostImageStorage;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.Clock;
@@ -42,7 +42,7 @@ import org.springframework.web.multipart.MultipartFile;
  * <h2>순서(CH-9·CH-10)</h2>
  *
  * <ol>
- *   <li>입력(메모·사진 형식·크기) 검증 → 읽기 전용 사전 확인(챌린지·참여·진행·오늘 인증) → 사진이 있으면 서버가 다시 인코딩해(EXIF 제거) <b>비공개 저장소</b>에 추측할 수 없는 키로 올린다.
+ *   <li>입력(메모·사진 형식·크기) 검증 → 읽기 전용 사전 확인(챌린지·참여·진행·오늘 인증) → 사진이 있으면 서버가 다시 인코딩해(EXIF 제거) <b>비공개 저장소</b>({@link CheckinPhotoStorage}가 기동 때 고른다)에 추측할 수 없는 키로 올린다.
  *   <li>트랜잭션: 회원(공유) → 챌린지(공유) → 참여(배타) → 인증 순으로 잠그고 상태를 다시 확인한 뒤 쓴다. 같은 날 두 번째 인증은 409 {@code ALREADY_CHECKED_IN}이며 유니크 제약이 최종
  *       방어선이다(위반은 500이 아니라 같은 응답). 본문이 끝나기 전에 실패하면 올린 객체를 지운다.
  *   <li>교체·삭제로 연결이 끊긴 이전 사진은 같은 트랜잭션에서 삭제를 기록하고({@link ChallengeImageCleanup}) 커밋 뒤 지운다.
@@ -60,7 +60,7 @@ public class ChallengeCheckinService {
     private final ChallengeCheckinMapper checkins;
     private final ImageUploadValidator validator;
     private final ChallengePhotoProcessor photos;
-    private final PostImageStorage photoStorage;
+    private final CheckinPhotoStorage photoStorage;
     private final ChallengeImageUrls imageUrls;
     private final ChallengeImageCleanup cleanup;
     private final TransactionTemplate tx;
@@ -157,7 +157,7 @@ public class ChallengeCheckinService {
             LocalDateTime now = now();
             checkins.update(checkinId, memo, imageKey, now);
             if (current.imageKey() != null && !current.imageKey().equals(imageKey)) {
-                previous[0] = cleanup.record(ChallengeImageCleanup.PRIVATE, current.imageKey());
+                previous[0] = cleanup.recordCheckinPhoto(current.imageKey());
             }
             // 응답은 같은 트랜잭션에서 쓴 값으로 만든다(커밋 뒤 재조회가 삭제와 겹쳐 404·500이 나지 않게).
             return new CheckinRow(current.id(), current.checkinDate(), memo, imageKey, current.createdAt(), now);
@@ -175,14 +175,14 @@ public class ChallengeCheckinService {
                     .orElseThrow(() -> new BusinessException(ErrorCode.CHECKIN_NOT_FOUND));
             requireEditable(current, challenge, LocalDate.now(clock));
             checkins.delete(checkinId);
-            return cleanup.record(ChallengeImageCleanup.PRIVATE, current.imageKey());
+            return cleanup.recordCheckinPhoto(current.imageKey());
         });
         cleanup.deleteNow(previous);
     }
 
     /**
      * 본인 인증 사진 읽기. 그만둔 회원도 자기 기록은 본다. 사진이 없으면 404 {@code IMAGE_NOT_FOUND}. DB 조회(문장마다 짧게 끝나는 자동 커밋)를 마친 뒤에 저장소를 읽는다:
-     * {@code PostImageStorage} 계약상 DB 트랜잭션 안에서 부르지 않는다.
+     * {@link CheckinPhotoStorage} 계약상 DB 트랜잭션 안에서 부르지 않는다.
      */
     public Photo photo(long memberId, long challengeId, long checkinId) {
         challenges
@@ -225,7 +225,8 @@ public class ChallengeCheckinService {
             return null;
         }
         if (!photoStorage.configured() || !imageUrls.checkinPhotoAvailable()) {
-            log.warn("challenge photo upload rejected: private image storage is not configured");
+            log.warn(
+                    "challenge photo upload rejected: check-in photo storage is not configured (no PostImageStorage, and no ImageStorage with private delivery)");
             throw new BusinessException(ErrorCode.IMAGE_STORAGE_UNAVAILABLE);
         }
         byte[] jpeg = photos.process(validated);

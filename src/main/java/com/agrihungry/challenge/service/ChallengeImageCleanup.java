@@ -1,6 +1,7 @@
 package com.agrihungry.challenge.service;
 
 import com.agrihungry.challenge.config.ChallengeImageUrls;
+import com.agrihungry.challenge.config.CheckinPhotoStorage;
 import com.agrihungry.challenge.mapper.ChallengeImageCleanupMapper;
 import com.agrihungry.challenge.mapper.ChallengeImageCleanupMapper.Entry;
 import com.agrihungry.challenge.mapper.ChallengeMapper;
@@ -22,7 +23,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 연결이 끊긴 챌린지 이미지 객체의 정리(SCRUM-112). 대표 이미지는 공개 저장소({@link ImageStorage}), 인증 사진은 비공개 저장소({@link PostImageStorage})에 있다.
+ * 연결이 끊긴 챌린지 이미지 객체의 정리(SCRUM-112). 대기열의 {@code storage}는 "어느 저장소 객체인가"다: {@code PUBLIC} = {@link ImageStorage}, {@code PRIVATE} =
+ * {@link PostImageStorage}. 대표 이미지는 항상 PUBLIC, 인증 사진은 {@link CheckinPhotoStorage}가 고른 저장소를 따른다(게시글 이미지 저장소가 없을 때는 PUBLIC에 인증 사진이
+ * 있을 수 있다. 이름이 뜻과 어긋나지만 스키마를 바꾸지 않으려는 선택이며, 객체가 공개 URL로 노출된다는 뜻이 아니다).
  * 흐름은 {@link com.agrihungry.member.service.ProfileImageCleanup}과 같다.
  *
  * <ol>
@@ -51,6 +54,7 @@ public class ChallengeImageCleanup {
     private final ChallengeMapper challenges;
     private final ImageStorage publicStorage;
     private final PostImageStorage privateStorage;
+    private final CheckinPhotoStorage checkinPhotos;
     private final TransactionTemplate tx;
     private final Clock clock;
 
@@ -69,6 +73,16 @@ public class ChallengeImageCleanup {
         }
         queue.enqueue(storage, key, now());
         return new Recorded(storage, key);
+    }
+
+    /** 인증 사진 삭제를 기록한다. 대기열 저장소 값은 사진이 실제로 들어 있는 저장소를 따른다({@link CheckinPhotoStorage#cleanupStorage()}). */
+    public Recorded recordCheckinPhoto(String key) {
+        return record(checkinPhotos.cleanupStorage(), key);
+    }
+
+    /** 인증 사진 삭제 기록에 쓰는 저장소 값(챌린지 삭제의 일괄 기록용). */
+    public String checkinStorage() {
+        return checkinPhotos.cleanupStorage();
     }
 
     /** 커밋 뒤의 즉시 삭제. 실패는 대기열에 남기고 삼킨다. */
@@ -175,7 +189,10 @@ public class ChallengeImageCleanup {
 
     private static boolean owned(String storage, String key) {
         return switch (storage) {
-            case PUBLIC -> key.startsWith(ChallengeImageUrls.COVER_KEY_PREFIX);
+            // PUBLIC은 이미지 저장소(ImageStorage) 객체라는 뜻이다. 공개 여부가 아니다. 대표 이미지가 있고, 비공개 전달 구성에서는 인증 사진도 여기에 있다.
+            case PUBLIC ->
+                key.startsWith(ChallengeImageUrls.COVER_KEY_PREFIX)
+                        || key.startsWith(ChallengeImageUrls.CHECKIN_KEY_PREFIX);
             case PRIVATE -> key.startsWith(ChallengeImageUrls.CHECKIN_KEY_PREFIX);
             default -> false;
         };
