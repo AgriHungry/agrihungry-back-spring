@@ -129,11 +129,14 @@ class AiStartupTest {
                             .containsExactly("get_latest_price", "get_price_change", "compare_regions");
                     assertThat(started.getBean(AiPromptLoader.class).forProfile("price-chat"))
                             .hasValueSatisfying(prompt -> {
-                                assertThat(prompt.id()).isEqualTo("price-chat.v2");
+                                assertThat(prompt.id()).isEqualTo("price-chat.v3");
                                 // 지원 품목은 프롬프트에 적지 않고 도구로 확인한다.
                                 assertThat(prompt.text())
                                         .contains("supportedItems", "supportedRegions")
                                         .doesNotContain("양파", "후지");
+                                // 가격 변화는 이전 → 최근 순서와 해요체로 말하게 한다(SCRUM-111).
+                                assertThat(prompt.text())
+                                        .contains("baseObservedAt", "basePrice", "changeRate", "올랐어요", "해요체");
                             });
                     assertThat(started.getBean(AiPromptLoader.class).forProfile("crop-coaching"))
                             .hasValueSatisfying(
