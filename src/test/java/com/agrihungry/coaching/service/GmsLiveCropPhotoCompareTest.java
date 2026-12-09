@@ -34,7 +34,7 @@ import org.springframework.mock.web.MockMultipartFile;
  * 실제 GMS에 실제 사진을 보내 프롬프트 판을 비교한다(SCRUM-110). <b>기본으로 건너뛴다.</b> {@code AI_LIVE_SMOKE=true}와 {@code AI_API_KEY}가 있고, 사진 단계는
  * {@code AI_CROP_PHOTO_DIR}(하위 폴더 포함 JPEG·PNG, 사진당 1번 호출), 확인 단계는 {@code AI_CROP_CONFIRM_NAME}(1번 호출)을 줄 때만 돈다(재시도 끔, 과금 가능).
  *
- * <p>선택: {@code AI_CROP_PROMPT_VERSION}(기본 2), {@code AI_CROP_PHOTO_FILTER}(상대 경로에 이 글이 든 사진만), {@code AI_CROP_DETAIL}(기본 low).
+ * <p>선택: {@code AI_CROP_PROMPT_VERSION}(기본 3), {@code AI_CROP_PHOTO_FILTER}(상대 경로에 이 글이 든 사진만), {@code AI_CROP_DETAIL}(기본 low).
  *
  * <p>서비스의 사진 처리·프롬프트·스키마·서버 검증을 그대로 쓴다. 결과(모델의 글 포함)는 {@code target/gms-crop-compare.txt}에 UTF-8로 덧붙인다. 키는 쓰지 않는다.
  */
@@ -45,7 +45,7 @@ class GmsLiveCropPhotoCompareTest {
     private static final String PROFILE = "crop-coaching";
     private static final Path REPORT = Path.of("target", "gms-crop-compare.txt");
 
-    private final int version = Integer.parseInt(env("AI_CROP_PROMPT_VERSION", "2"));
+    private final int version = Integer.parseInt(env("AI_CROP_PROMPT_VERSION", "3"));
 
     private final AiProperties properties = new AiProperties(
             true,

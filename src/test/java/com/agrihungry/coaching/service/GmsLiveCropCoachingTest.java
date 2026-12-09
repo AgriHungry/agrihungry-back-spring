@@ -53,7 +53,7 @@ class GmsLiveCropCoachingTest {
                             1000,
                             1,
                             List.of(),
-                            new AiProperties.Prompt("crop-coaching", 2))),
+                            new AiProperties.Prompt("crop-coaching", 3))),
             new AiProperties.UsageLog(Duration.ofDays(30), false, Duration.ofHours(1)));
 
     @Test
