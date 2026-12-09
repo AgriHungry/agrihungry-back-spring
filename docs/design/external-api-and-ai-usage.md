@@ -59,7 +59,7 @@
 | 프롬프트 | [`src/main/resources/ai/prompts/crop-coaching.v2.md`](../../src/main/resources/ai/prompts/crop-coaching.v2.md)(버전 파일. 사용량 기록에 `crop-coaching.v2`를 남긴다). v2는 틀리거나 일반적인 조언, 섞인 말투, 여러 작물 사진을 확인 없이 코칭하던 문제를 줄이려고 바꿨다. 이전 판 [`v1`](../../src/main/resources/ai/prompts/crop-coaching.v1.md)은 남겨 둔다 |
 | 외부로 가는 자료 | EXIF(위치정보 등)를 지우고 긴 변 768px 이하로 줄인 사진, 회원이 고르거나 쓴 작물 이름, 프롬프트. 회원 식별 정보는 넣지 않는다. 사진 속에 찍힌 내용(사람·글자 등)은 그대로 간다 |
 | 사진 보관 | **저장하지 않는다**(디스크·DB·객체 저장소·로그·사용량 기록 모두). 제공처 쪽의 보관 정책은 미확인 |
-| 확인한 것 | 가짜 GMS를 쓴 API 테스트, 실제 GMS에 [사진 + JSON 스키마 2회](../verification/SCRUM-107-gms-crop-coaching-check.md)(시험용 도형 그림), [실제 사진 7장의 v1·v2 비교](../verification/SCRUM-110-crop-coaching-prompt-v2-check.md). 인식 정확도는 측정하지 않았고 v2의 조언도 틀릴 수 있다(비교 중 감자 보관 온도 오류 1건) |
+| 확인한 것 | 가짜 GMS를 쓴 API 테스트, 실제 GMS에 [사진 + JSON 스키마 2회](../verification/SCRUM-107-gms-crop-coaching-check.md)(시험용 도형 그림), [실제 사진 7장의 v1·v2 비교](../verification/SCRUM-110-crop-coaching-prompt-v2-check.md). 인식 정확도는 측정하지 않았고 v2의 조언도 틀릴 수 있다(비교에서 틀리거나 근거가 의심스러운 항목이 남았다) |
 | 명세 | [사진 코칭 API](../ai/crop-coaching-api.md) |
 
 가격 예측은 생성형 AI가 아니라 통계·ML 모델이다.
