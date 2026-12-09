@@ -3,7 +3,7 @@
 BE의 기능들이 SSAFY GMS(OpenAI Chat Completions 중계)를 함께 쓰는 모듈이다. 패키지는 `com.agrihungry.ai`.
 **기본은 꺼짐이다.** 모듈 자체의 HTTP API는 없다. 이를 쓰는 시세 질문(AI-1)·남은 횟수(AI-3) API와 가격 도구는 [챗봇 API](chat-api.md)(SCRUM-107)에,
 사진 출하 준비 코칭(AI-2)은 [사진 코칭 API](crop-coaching-api.md)에 있다. 실제 GMS 확인 결과는 [SCRUM-106 확인 기록](../verification/SCRUM-106-gms-live-check.md)과
-[도구 결과 왕복 확인](../verification/SCRUM-107-gms-tool-result-check.md), [사진 + JSON 스키마 확인](../verification/SCRUM-107-gms-crop-coaching-check.md).
+[도구 결과 왕복 확인](../verification/SCRUM-107-gms-tool-result-check.md), [사진 + JSON 스키마 확인](../verification/SCRUM-107-gms-crop-coaching-check.md), [사진 코칭 프롬프트 v1·v2 비교](../verification/SCRUM-110-crop-coaching-prompt-v2-check.md).
 
 ## 1. 구조
 
@@ -109,7 +109,7 @@ result.toolExecutions();  // 실행한 도구와 결과: 화면의 근거 표시
 | `app.ai.profiles.<용도>.model` | `AI_CHAT_MODEL`, `AI_VISION_MODEL` | `gpt-4o-mini` | 빈 값이면 기동 실패 |
 | `app.ai.profiles.<용도>.max-output-tokens` | — | 800(`crop-coaching` 1000) | 요청의 `max_completion_tokens` |
 | `app.ai.profiles.<용도>.daily-limit` | — | `price-chat` 30, `crop-coaching` 10 | 1 이상 |
-| `app.ai.profiles.<용도>.tools` / `prompt` | — | `price-chat`: 가격 도구 3개 / `price-chat.v2`, `crop-coaching`: 도구 없음 / `crop-coaching.v1` | [챗봇 API](chat-api.md) |
+| `app.ai.profiles.<용도>.tools` / `prompt` | — | `price-chat`: 가격 도구 3개 / `price-chat.v2`, `crop-coaching`: 도구 없음 / `crop-coaching.v2` | [챗봇 API](chat-api.md) |
 | `app.ai.crop-coaching.*` | — | 10MB, 50,000,000픽셀, 768px, `low`, 10분, 동시 처리 2 | 사진 처리와 확인 토큰. [사진 코칭 API](crop-coaching-api.md) |
 
 호출하려면 전체 스위치, 용도 스위치, 키가 모두 있어야 한다.
@@ -184,4 +184,5 @@ AI_LIVE_SMOKE=true AI_API_KEY="$(sed -n 's/^AI_API_KEY=//p' ~/.agrihungry/gms.en
 ```
 
 - 사진 + JSON 스키마와 `detail` low·high는 `GmsLiveCropCoachingTest`(2번 호출, [기록](../verification/SCRUM-107-gms-crop-coaching-check.md))로 확인한다. 위 명령의 클래스 이름만 바꾼다.
+- 실제 사진으로 사진 코칭의 프롬프트 판을 비교할 때는 `GmsLiveCropPhotoCompareTest`를 쓴다(사진당 1번 호출, [기록과 환경 변수](../verification/SCRUM-110-crop-coaching-prompt-v2-check.md)).
 - 도구 결과를 돌려보내는 두 번째 호출은 `GmsLiveToolResultTest`(2번 호출)로 따로 확인한다. 위 명령의 클래스 이름만 바꾼다.

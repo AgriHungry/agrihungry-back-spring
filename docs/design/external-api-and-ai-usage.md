@@ -56,10 +56,10 @@
 | 기능 | 회원이 작물 사진을 올리면 AI가 작물 후보와 확신 등급, 보관·선별·포장 체크리스트를 만든다. 확신이 낮으면 회원이 작물을 고른 뒤 코칭한다. 지원 품목이면 **서버가** 가격 서비스의 값으로 시세 흐름 메모를 붙인다(모델은 숫자를 만들지 않는다). 사진으로 품질을 판정하지 않고 출하를 권하지 않는다. 하루 10장 |
 | 과제 대응 | **F1317(AI 사진 분석)** 대응: 생성형 AI의 이미지 입력으로 사진을 분석해 이용자에게 도움 정보를 준다 |
 | 제공처·모델 | 위와 같은 GMS, `gpt-4o-mini`(설정 `AI_VISION_MODEL`), 사진은 `detail: low`. 답은 JSON 스키마 형식이며 서버가 다시 검증한다 |
-| 프롬프트 | [`src/main/resources/ai/prompts/crop-coaching.v1.md`](../../src/main/resources/ai/prompts/crop-coaching.v1.md) |
+| 프롬프트 | [`src/main/resources/ai/prompts/crop-coaching.v2.md`](../../src/main/resources/ai/prompts/crop-coaching.v2.md)(버전 파일. 사용량 기록에 `crop-coaching.v2`를 남긴다). v2는 틀리거나 일반적인 조언, 섞인 말투, 여러 작물 사진을 확인 없이 코칭하던 문제를 줄이려고 바꿨다. 이전 판 [`v1`](../../src/main/resources/ai/prompts/crop-coaching.v1.md)은 남겨 둔다 |
 | 외부로 가는 자료 | EXIF(위치정보 등)를 지우고 긴 변 768px 이하로 줄인 사진, 회원이 고르거나 쓴 작물 이름, 프롬프트. 회원 식별 정보는 넣지 않는다. 사진 속에 찍힌 내용(사람·글자 등)은 그대로 간다 |
 | 사진 보관 | **저장하지 않는다**(디스크·DB·객체 저장소·로그·사용량 기록 모두). 제공처 쪽의 보관 정책은 미확인 |
-| 확인한 것 | 가짜 GMS를 쓴 API 테스트, 실제 GMS에 [사진 + JSON 스키마 2회](../verification/SCRUM-107-gms-crop-coaching-check.md)(시험용 도형 그림). 실제 작물 사진의 인식 정확도와 답의 품질은 확인하지 않았다 |
+| 확인한 것 | 가짜 GMS를 쓴 API 테스트, 실제 GMS에 [사진 + JSON 스키마 2회](../verification/SCRUM-107-gms-crop-coaching-check.md)(시험용 도형 그림), [실제 사진 7장의 v1·v2 비교](../verification/SCRUM-110-crop-coaching-prompt-v2-check.md). 인식 정확도는 측정하지 않았고 v2의 조언도 틀릴 수 있다(비교에서 틀리거나 근거가 의심스러운 항목이 남았다) |
 | 명세 | [사진 코칭 API](../ai/crop-coaching-api.md) |
 
 가격 예측은 생성형 AI가 아니라 통계·ML 모델이다.

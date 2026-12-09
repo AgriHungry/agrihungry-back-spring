@@ -44,8 +44,8 @@ public class CropCoachingService {
     static final String NOTICE_CONFIRM = "어떤 작물인지 확신이 낮아요. 맞는 작물을 골라 주세요. " + NO_QUALITY;
     static final String NOTICE_NOT_A_CROP = "작물을 찾지 못했어요. 작물이 잘 보이는 사진으로 다시 올려 주세요.";
 
-    private static final String PHOTO_QUESTION = "이 사진의 작물을 확인해 주세요.";
-    private static final String CONFIRMED_QUESTION = "확인한 작물 이름: ";
+    static final String PHOTO_QUESTION = "이 사진의 작물을 확인해 주세요.";
+    static final String CONFIRMED_QUESTION = "확인한 작물 이름: ";
     private static final Pattern REGION_CODE = Pattern.compile("[0-9]{1,10}");
 
     private final AiProperties ai;

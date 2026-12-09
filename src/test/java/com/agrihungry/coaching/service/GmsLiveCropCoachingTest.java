@@ -53,7 +53,7 @@ class GmsLiveCropCoachingTest {
                             1000,
                             1,
                             List.of(),
-                            new AiProperties.Prompt("crop-coaching", 1))),
+                            new AiProperties.Prompt("crop-coaching", 2))),
             new AiProperties.UsageLog(Duration.ofDays(30), false, Duration.ofHours(1)));
 
     @Test
@@ -78,7 +78,8 @@ class GmsLiveCropCoachingTest {
                 PROFILE,
                 List.of(
                         new AiMessage.Instruction(prompt),
-                        new AiMessage.User("이 사진의 작물을 확인해 주세요.", new AiImage(image, "image/jpeg", detail))),
+                        new AiMessage.User(
+                                CropCoachingService.PHOTO_QUESTION, new AiImage(image, "image/jpeg", detail))),
                 List.of(),
                 CropAnswers.PHOTO_FORMAT));
         AiConversationResult result = new AiConversationResult(

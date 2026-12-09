@@ -8,6 +8,7 @@ import com.agrihungry.coaching.dto.CropCoachingResponse.ChecklistItem;
 import com.agrihungry.coaching.dto.CropCoachingResponse.Confidence;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,6 +28,7 @@ final class CropAnswers {
     static final int MAX_CANDIDATES = 3;
     static final int MIN_CHECKLIST = 3;
     static final int MAX_CHECKLIST = 6;
+    static final int MAX_PER_CATEGORY = 2;
     static final int MAX_CHECKLIST_TEXT = 100;
     static final int MAX_CROP_LENGTH = 30;
 
@@ -185,7 +187,10 @@ final class CropAnswers {
         return Confidence.values().length;
     }
 
-    /** 앞의 {@value #MAX_CHECKLIST}개만 검증한다. 잘못된 항목은 버리며, {@value #MIN_CHECKLIST}개가 남지 않으면 첫 사유로 거부한다. */
+    /**
+     * 앞의 {@value #MAX_CHECKLIST}개만 검증한다. 잘못된 항목은 버리며, {@value #MIN_CHECKLIST}개가 남지 않으면 첫 사유로 거부한다. 남은 것은 분류마다 앞의
+     * {@value #MAX_PER_CATEGORY}개만 쓴다.
+     */
     private static List<ChecklistItem> checklist(JsonNode root) {
         List<ChecklistItem> items = new ArrayList<>();
         Invalid dropped = null;
@@ -200,7 +205,16 @@ final class CropAnswers {
         if (items.size() < MIN_CHECKLIST) {
             throw dropped == null ? new Invalid("CHECKLIST_TOO_SHORT") : dropped;
         }
-        return List.copyOf(items);
+        return trim(items);
+    }
+
+    /** 분류가 하나뿐이라 다듬으면 {@value #MIN_CHECKLIST}개가 안 될 때는 거부하지 않고 앞의 {@value #MIN_CHECKLIST}개를 쓴다. */
+    private static List<ChecklistItem> trim(List<ChecklistItem> items) {
+        Map<Category, Integer> counts = new EnumMap<>(Category.class);
+        List<ChecklistItem> trimmed = items.stream()
+                .filter(item -> counts.merge(item.category(), 1, Integer::sum) <= MAX_PER_CATEGORY)
+                .toList();
+        return trimmed.size() >= MIN_CHECKLIST ? trimmed : List.copyOf(items.subList(0, MIN_CHECKLIST));
     }
 
     private static ChecklistItem checklistItem(JsonNode node) {
