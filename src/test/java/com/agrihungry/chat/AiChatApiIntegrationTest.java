@@ -162,7 +162,7 @@ class AiChatApiIntegrationTest {
         assertThat(toolResult.path("item").path("unit").stringValue()).isEqualTo("1kg");
         assertThat(toolResult.path("priceTypeLabel").stringValue()).contains("합성");
         assertThat(jdbc.queryForMap("SELECT prompt_version, tools, status FROM ai_usage_log"))
-                .containsEntry("prompt_version", "price-chat.v2")
+                .containsEntry("prompt_version", "price-chat.v3")
                 .containsEntry("tools", "get_latest_price")
                 .containsEntry("status", "SUCCESS");
     }

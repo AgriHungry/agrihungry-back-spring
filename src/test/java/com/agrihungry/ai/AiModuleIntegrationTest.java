@@ -185,7 +185,7 @@ class AiModuleIntegrationTest {
                     .containsEntry("member_id", member)
                     .containsEntry("profile", "price-chat")
                     .containsEntry("model", "gpt-4o-mini-2024-07-18")
-                    .containsEntry("prompt_version", "price-chat.v2")
+                    .containsEntry("prompt_version", "price-chat.v3")
                     .containsEntry("input_tokens", 60)
                     .containsEntry("output_tokens", 13)
                     .containsEntry("tools", "lookup")

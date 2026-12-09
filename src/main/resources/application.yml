@@ -186,7 +186,7 @@ app:
         daily-limit: 30
         # 가격 도구(com.agrihungry.chat.tool). 가격 조회 API가 꺼져 있어도 등록되며 실행하면 오류 결과를 돌려준다.
         tools: [get_latest_price, get_price_change, compare_regions]
-        prompt: { name: price-chat, version: 2 }
+        prompt: { name: price-chat, version: 3 }
       crop-coaching:
         enabled: ${AI_CROP_COACHING_ENABLED:false}
         model: ${AI_VISION_MODEL:gpt-4o-mini}
