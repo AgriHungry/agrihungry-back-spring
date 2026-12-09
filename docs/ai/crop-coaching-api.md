@@ -1,6 +1,6 @@
 # AI 도우미 API: 사진 출하 준비 코칭(AI-2) (SCRUM-107)
 
-> **상태: BE 구현. 기본 꺼짐**(`app.ai.enabled`·`app.ai.profiles.crop-coaching.enabled`가 모두 `false`, 키 없음). 운영에서 켠 적은 없다. FE 화면은 아직 없다.
+> **상태: BE·FE 구현, 운영에서 켜짐**(2026-12-09 운영 확인: 전체·사진 코칭 스위치 켜짐, 모델 `gpt-4o`, 프롬프트 `crop-coaching.v3`. 양파 근접 사진 코칭, 여러 작물이 섞인 사진의 후보 확인 뒤 코칭, 같은 확인 토큰 재사용 400). 설정 기본값은 꺼짐(`app.ai.enabled`·`app.ai.profiles.crop-coaching.enabled`가 `false`, 키 없음)이며 운영은 환경 변수로 켠다. FE 화면은 `/ai`다(FE 저장소 SCRUM-109).
 
 - 근거: Notion "18 AI 농사 도우미(챗봇) 기획" 4.2·6장, Jira SCRUM-107, Figma `v2_ai_chat_mobile` M5~M8(모두 작업 지시로 전달). 기획 초안과 다른 점은 [7장](#7-기획-초안과-다른-점).
 - 코드: `com.agrihungry.coaching`. 호출·한도·기록은 [공통 AI 모듈](README.md), 지원 품목 판정과 가격은 [챗봇 API](chat-api.md)의 것을 쓴다.
@@ -144,7 +144,7 @@ nullable 필드는 생략하지 않고 `null`, 목록은 빈 배열이다. 예�
 
 ## 6. 모델 호출·오류
 
-- 프롬프트: [`crop-coaching.v3.md`](../../src/main/resources/ai/prompts/crop-coaching.v3.md)(두 단계 공용. 이전 판 [`v1`](../../src/main/resources/ai/prompts/crop-coaching.v1.md)·[`v2`](../../src/main/resources/ai/prompts/crop-coaching.v2.md)는 남겨 둔다. v3는 후보 이름에서 품종·색을 빼고, 빛 가리기를 필수에서 빼고, 눌러 확인하는 선별을 금지한다. [확인 기록](../verification/SCRUM-110-crop-coaching-prompt-v3-check.md)). 모델은 설정 기본값 `gpt-4o-mini`(`${AI_VISION_MODEL:gpt-4o-mini}`)이며 운영은 환경 변수 `AI_VISION_MODEL`로 `gpt-4o`로 바꿀 예정이다. 최대 출력 1,000토큰. **가격 도구를 주지 않는다.**
+- 프롬프트: [`crop-coaching.v3.md`](../../src/main/resources/ai/prompts/crop-coaching.v3.md)(두 단계 공용. 이전 판 [`v1`](../../src/main/resources/ai/prompts/crop-coaching.v1.md)·[`v2`](../../src/main/resources/ai/prompts/crop-coaching.v2.md)는 남겨 둔다. v3는 후보 이름에서 품종·색을 빼고, 빛 가리기를 필수에서 빼고, 눌러 확인하는 선별을 금지한다. [확인 기록](../verification/SCRUM-110-crop-coaching-prompt-v3-check.md)). 모델은 설정 기본값 `gpt-4o-mini`(`${AI_VISION_MODEL:gpt-4o-mini}`)이며 운영은 환경 변수 `AI_VISION_MODEL`로 `gpt-4o`로 바꿨다. 최대 출력 1,000토큰. **가격 도구를 주지 않는다.**
 - JSON 스키마(strict): 사진 단계 `{isCrop, candidates:[{name, confidence}], checklist:[{category, text}]}`, 확인 단계 `{isCrop, checklist}`.
 - 서버가 다시 검증한다: 속성·타입·열거값, 후보 이름 규칙, 체크리스트 3개 이상·항목 100자 이내, 잘리거나 거절한 답. 확신이 낮은 답의 체크리스트는 쓰지 않는다.
 - **항목 단위:** 후보는 확신이 높은 순(알 수 없는 값은 뒤)으로 세워 3개, 체크리스트는 앞의 6개를 먼저 고르고 **고른 것만** 검증한다(그 밖은 잘못돼도 무시). 고른 것 중 잘못된 항목은 그 항목만 버린다. 후보가 하나도 없거나 체크리스트가 3개 미만이 되면 답 전체를 거부한다(사유 코드는 처음 버린 항목의 것). 최상위 속성·타입이 틀리면 바로 거부한다.
