@@ -106,9 +106,9 @@ nullable 필드는 생략하지 않는다. 가격과 무관한 질문처럼 도�
 
 ## 3. 도구
 
-프롬프트 [`price-chat.v2.md`](../../src/main/resources/ai/prompts/price-chat.v2.md)와 함께 모델에 알려 준다. 가격은 I-0~I-3의 서비스(`PriceQueryService`)에서 읽으며 HTTP로 자신을 부르지 않는다. 회원 데이터는 쓰지 않는다. 도구 하나의 가격 조회는 한 읽기 트랜잭션(한 시점)이며(`get_price_change`·`compare_regions`는 서비스의 묶음 조회) 모델을 부르는 동안에는 트랜잭션이 없다. 품목·지역 이름을 해석하는 조회는 그 앞의 별도 트랜잭션이다.
+프롬프트 [`price-chat.v3.md`](../../src/main/resources/ai/prompts/price-chat.v3.md)와 함께 모델에 알려 준다. 가격은 I-0~I-3의 서비스(`PriceQueryService`)에서 읽으며 HTTP로 자신을 부르지 않는다. 회원 데이터는 쓰지 않는다. 도구 하나의 가격 조회는 한 읽기 트랜잭션(한 시점)이며(`get_price_change`·`compare_regions`는 서비스의 묶음 조회) 모델을 부르는 동안에는 트랜잭션이 없다. 품목·지역 이름을 해석하는 조회는 그 앞의 별도 트랜잭션이다.
 
-프롬프트에는 지원 품목·지역 목록이 없다. 지원 여부는 도구 결과로만 정해진다. `price-chat.v1.md`는 이전 사용량 기록이 가리키는 내용으로 남긴다.
+프롬프트에는 지원 품목·지역 목록이 없다. 지원 여부는 도구 결과로만 정해진다. `price-chat.v1.md`·`price-chat.v2.md`는 이전 사용량 기록이 가리키는 내용으로 남긴다. v3는 가격 변화를 "이전 날짜·가격 → 최근 날짜·가격" 순서와 해요체로 말하게 한다([확인 기록](../verification/SCRUM-111-price-chat-prompt-v3-check.md)). 이것도 프롬프트 지시이며 서버는 `answer`를 검사하지 않는다(1.3).
 
 | 도구 | 인자 | 결과 |
 | --- | --- | --- |

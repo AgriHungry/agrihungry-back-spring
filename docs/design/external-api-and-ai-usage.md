@@ -42,7 +42,7 @@
 | --- | --- |
 | 제공처 | SSAFY GMS(OpenAI Chat Completions 중계), 모델 `gpt-4o-mini`(설정). BE 서버만 호출하며 키는 서버 환경 변수 `AI_API_KEY`다 |
 | 기능 | **챗봇 시세 질문**: 회원이 "춘천 양파값 지난주보다 올랐어?"처럼 묻으면 AI가 질문을 해석해 서버 도구(최신 가격, 가격 변화, 지역 비교)를 부르고 쉬운 말로 설명한다. 숫자·근거·차트 링크는 서버가 도구 결과로 만든다. 하루 30회 |
-| 프롬프트 | [`src/main/resources/ai/prompts/price-chat.v2.md`](../../src/main/resources/ai/prompts/price-chat.v2.md)(버전 파일. 사용량 기록에 `price-chat.v2`를 남긴다). v2는 지원 품목 목록을 프롬프트에서 빼고 도구 결과로 확인하게 했다. 이전 판 [`v1`](../../src/main/resources/ai/prompts/price-chat.v1.md)은 남겨 둔다 |
+| 프롬프트 | [`src/main/resources/ai/prompts/price-chat.v3.md`](../../src/main/resources/ai/prompts/price-chat.v3.md)(버전 파일. 사용량 기록에 `price-chat.v3`를 남긴다). v2는 지원 품목 목록을 프롬프트에서 빼고 도구 결과로 확인하게 했고, v3는 가격 변화를 이전→최근 순서와 해요체로 말하게 한다. 이전 판 [`v1`](../../src/main/resources/ai/prompts/price-chat.v1.md)·[`v2`](../../src/main/resources/ai/prompts/price-chat.v2.md)는 남겨 둔다 |
 | 외부로 가는 자료 | 회원이 쓴 질문·대화, 프롬프트, 가격 도구 결과. 회원 식별 정보는 넣지 않는다 |
 | 과제 대응 | **F1316(AI 식단 분석)의 바탕 기능**이다. 서버가 계산하고 AI가 설명하는 구조까지이며 "내 기록 분석"은 아직 아니다. 관심 작물 기능이 생기면 "내 관심 작물 브리핑" 도구를 더해 완성한다 |
 | 아직 없는 것 | FE 화면, 관심 작물 브리핑, 운영 반영 |
