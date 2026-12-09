@@ -90,7 +90,7 @@ nullable 필드는 생략하지 않고 `null`, 목록은 빈 배열이다. 예�
 | `*.supportedItemId` | 시세를 제공하는 품목이면 가격 API의 itemId. **서버가 카탈로그로 정한다** |
 | `crop` | 코칭한 작물 이름(모델의 후보 이름 또는 회원이 보낸 값) |
 | `priceSupported` | `COACHED`에서 지원 품목이면 `true`. 그 밖의 상태는 항상 `false` |
-| `checklist` | 3~6개. `category`는 `STORAGE`·`SORTING`·`PACKING`. 모델이 쓴 글(항목당 100자 이내) |
+| `checklist` | 3~6개. `category`는 `STORAGE`·`SORTING`·`PACKING`이며 서버는 분류마다 앞의 2개까지만 남긴다(분류가 하나뿐인 답은 앞의 3개). 세 분류가 모두 있다고 보장하지 않는다. 모델이 쓴 글(항목당 100자 이내) |
 | `marketNote` | 지원 품목이고 가격이 있을 때만. 4장 |
 | `notice` | 서버의 고정 문구. 화면에 그대로 보인다 |
 | `aiGenerated` | 항상 `true` |
@@ -144,11 +144,12 @@ nullable 필드는 생략하지 않고 `null`, 목록은 빈 배열이다. 예�
 
 ## 6. 모델 호출·오류
 
-- 프롬프트: [`crop-coaching.v1.md`](../../src/main/resources/ai/prompts/crop-coaching.v1.md)(두 단계 공용). 모델 `${AI_VISION_MODEL:gpt-4o-mini}`, 최대 출력 1,000토큰. **가격 도구를 주지 않는다.**
+- 프롬프트: [`crop-coaching.v2.md`](../../src/main/resources/ai/prompts/crop-coaching.v2.md)(두 단계 공용. 이전 판 [`v1`](../../src/main/resources/ai/prompts/crop-coaching.v1.md)은 남겨 둔다. v2는 틀리거나 일반적인 조언, 섞인 말투, 여러 작물 사진의 `HIGH`를 줄이려고 바꿨다. [비교 기록](../verification/SCRUM-110-crop-coaching-prompt-v2-check.md)). 모델 `${AI_VISION_MODEL:gpt-4o-mini}`, 최대 출력 1,000토큰. **가격 도구를 주지 않는다.**
 - JSON 스키마(strict): 사진 단계 `{isCrop, candidates:[{name, confidence}], checklist:[{category, text}]}`, 확인 단계 `{isCrop, checklist}`.
 - 서버가 다시 검증한다: 속성·타입·열거값, 후보 이름 규칙, 체크리스트 3개 이상·항목 100자 이내, 잘리거나 거절한 답. 확신이 낮은 답의 체크리스트는 쓰지 않는다.
 - **항목 단위:** 후보는 확신이 높은 순(알 수 없는 값은 뒤)으로 세워 3개, 체크리스트는 앞의 6개를 먼저 고르고 **고른 것만** 검증한다(그 밖은 잘못돼도 무시). 고른 것 중 잘못된 항목은 그 항목만 버린다. 후보가 하나도 없거나 체크리스트가 3개 미만이 되면 답 전체를 거부한다(사유 코드는 처음 버린 항목의 것). 최상위 속성·타입이 틀리면 바로 거부한다.
 - **버린 후보 중 `HIGH`가 하나라도 있으면** 남은 `HIGH`가 하나여도 확신이 낮은 답이다(`NEEDS_CONFIRMATION`, 후보는 남은 것만). 고르지 않은(상한 밖) 후보는 보지 않는다.
+- **분류별 다듬기:** 위에서 남은 항목 중 분류마다 앞의 2개만 쓴다(거부하지 않는다). 분류가 하나뿐이라 다듬으면 3개가 안 될 때는 앞의 3개를 쓴다. 말투와 글 내용은 검사하지 않는다.
 - 맞지 않으면 503 `AI_UNAVAILABLE`, 횟수를 돌려주지 않고 사용량 상태 `INVALID_RESPONSE`를 남긴다. 로그에는 사유 코드(`NOT_JSON`, `FIELDS`, `TYPE`, `ENUM`, `NO_CANDIDATE`, `CANDIDATE_NAME`, `CHECKLIST_TEXT`, `CHECKLIST_TOO_SHORT`, `TRUNCATED`, `NO_ANSWER`)만 남긴다.
 
 | 코드 | HTTP | 경우 |
@@ -177,7 +178,7 @@ nullable 필드는 생략하지 않고 `null`, 목록은 빈 배열이다. 예�
 ## 8. 한계
 
 - 품질 판정 금지·출하 권유 금지·숫자 금지는 **프롬프트 지시이며 서버가 글 내용을 검사하지 않는다.** 서버가 보장하는 것은 `marketNote`·`notice`의 문장과 응답의 구조다.
-- 작물 인식과 확신 등급의 정확도는 확인하지 않았다. 실제 모델에 대한 확인은 [GMS 사진 확인 기록](../verification/SCRUM-107-gms-crop-coaching-check.md)의 호출 2번뿐이다(시험용 도형 그림).
+- 작물 인식과 확신 등급의 정확도는 측정하지 않았다. 실제 사진 7장의 [소규모 확인](../verification/SCRUM-110-crop-coaching-prompt-v2-check.md)뿐이며, 거기서 v2도 **작물 성질에 어긋나는 조언을 한 번 냈다**(감자를 차게 두라는 항목). 체크리스트를 정확하다고 보장하지 못한다.
 - 동시 처리 제한은 인스턴스 안의 값이며 회원별이 아니다. 업로드 수신(multipart 파싱)은 한도·자리 확인보다 먼저라 거절하는 요청도 네트워크와 임시 디스크를 쓴다. 별도 요청 제한은 없다.
 - 일시 장애로 실패한 사진 단계는 횟수를 돌려주므로 장애 동안에는 같은 회원이 사진 처리를 반복시킬 수 있다.
 - 일시 장애가 계속되면 한 토큰으로 확인 요청을 3번까지 보낼 수 있다(횟수를 쓰지 않음). 시간 초과된 호출은 제공처에서 과금됐을 수 있다.
