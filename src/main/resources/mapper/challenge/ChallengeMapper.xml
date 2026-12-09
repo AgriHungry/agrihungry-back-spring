@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agrihungry.challenge.mapper.ChallengeMapper">
+
+    <resultMap id="challengeRow" type="com.agrihungry.challenge.mapper.ChallengeMapper$ChallengeRow">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="type" column="type" javaType="java.lang.String"/>
+            <arg name="title" column="title" javaType="java.lang.String"/>
+            <arg name="description" column="description" javaType="java.lang.String"/>
+            <arg name="imageKey" column="image_key" javaType="java.lang.String"/>
+            <arg name="startDate" column="start_date" javaType="java.time.LocalDate"/>
+            <arg name="endDate" column="end_date" javaType="java.time.LocalDate"/>
+            <arg name="goalCount" column="goal_count" javaType="_int"/>
+            <arg name="createdAt" column="created_at" javaType="java.time.LocalDateTime"/>
+            <arg name="deletedAt" column="deleted_at" javaType="java.time.LocalDateTime"/>
+            <arg name="participantCount" column="participant_count" javaType="_long"/>
+            <arg name="myParticipationId" column="my_participation_id" javaType="java.lang.Long"/>
+            <arg name="myJoinedAt" column="my_joined_at" javaType="java.time.LocalDateTime"/>
+            <arg name="myQuitAt" column="my_quit_at" javaType="java.time.LocalDateTime"/>
+            <arg name="myCheckinCount" column="my_checkin_count" javaType="_int"/>
+            <arg name="myCheckedInToday" column="my_checked_in_today" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="challengeState" type="com.agrihungry.challenge.mapper.ChallengeMapper$ChallengeState">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="startDate" column="start_date" javaType="java.time.LocalDate"/>
+            <arg name="endDate" column="end_date" javaType="java.time.LocalDate"/>
+            <arg name="goalCount" column="goal_count" javaType="_int"/>
+            <arg name="imageKey" column="image_key" javaType="java.lang.String"/>
+            <arg name="deletedAt" column="deleted_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <!-- 참여자 수와 내 참여(인증 수·오늘 인증 여부)를 같은 문장에서 계산한다. 보는 사람이 없으면(NULL) mp 열이 모두 NULL이다. -->
+    <sql id="columns">
+        c.id, c.type, c.title, c.description, c.image_key, c.start_date, c.end_date, c.goal_count, c.created_at,
+        c.deleted_at,
+        (SELECT COUNT(*) FROM challenge_participation pp
+            JOIN member pm ON pm.id = pp.member_id AND pm.status = 'ACTIVE'
+            WHERE pp.challenge_id = c.id AND pp.quit_at IS NULL) AS participant_count,
+        mp.id AS my_participation_id, mp.joined_at AS my_joined_at, mp.quit_at AS my_quit_at,
+        (SELECT COUNT(*) FROM challenge_checkin ck WHERE ck.participation_id = mp.id) AS my_checkin_count,
+        EXISTS (SELECT 1 FROM challenge_checkin ck
+            WHERE ck.participation_id = mp.id AND ck.checkin_date = #{today}) AS my_checked_in_today
+    </sql>
+
+    <sql id="statusFilter">
+        <choose>
+            <when test="status == 'UPCOMING'">AND c.start_date &gt; #{today}</when>
+            <when test="status == 'ONGOING'">AND c.start_date &lt;= #{today} AND c.end_date &gt;= #{today}</when>
+            <when test="status == 'ENDED'">AND c.end_date &lt; #{today}</when>
+        </choose>
+    </sql>
+
+    <insert id="insertCheckin" useGeneratedKeys="true" keyProperty="key.id" keyColumn="id">
+        INSERT INTO challenge (type, title, description, image_key, start_date, end_date, goal_count, item_id,
+        region_id, created_by, created_at, updated_at, deleted_at)
+        VALUES ('CHECKIN', #{title}, #{description}, #{imageKey,jdbcType=VARCHAR}, #{startDate}, #{endDate},
+        #{goalCount}, NULL, NULL, #{createdBy}, #{now}, #{now}, NULL)
+    </insert>
+
+    <select id="selectOne" resultMap="challengeRow">
+        SELECT <include refid="columns"/>
+        FROM challenge c
+        LEFT JOIN challenge_participation mp
+            ON mp.challenge_id = c.id AND mp.member_id = #{viewerId,jdbcType=BIGINT}
+        WHERE c.id = #{challengeId}
+    </select>
+
+    <select id="selectPage" resultMap="challengeRow">
+        SELECT <include refid="columns"/>
+        FROM challenge c
+        LEFT JOIN challenge_participation mp
+            ON mp.challenge_id = c.id AND mp.member_id = #{viewerId,jdbcType=BIGINT}
+        WHERE c.deleted_at IS NULL
+        <include refid="statusFilter"/>
+        ORDER BY c.start_date DESC, c.id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countPage" resultType="_long">
+        SELECT COUNT(*) FROM challenge c WHERE c.deleted_at IS NULL
+        <include refid="statusFilter"/>
+    </select>
+
+    <select id="selectMyPage" resultMap="challengeRow">
+        SELECT <include refid="columns"/>
+        FROM challenge_participation mp
+        JOIN challenge c ON c.id = mp.challenge_id
+        WHERE mp.member_id = #{memberId}
+        ORDER BY c.start_date DESC, c.id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countMy" resultType="_long">
+        SELECT COUNT(*) FROM challenge_participation WHERE member_id = #{memberId}
+    </select>
+
+    <select id="lockShared" resultMap="challengeState">
+        SELECT id, start_date, end_date, goal_count, image_key, deleted_at FROM challenge WHERE id = #{challengeId}
+        FOR SHARE
+    </select>
+
+    <select id="lockExclusive" resultMap="challengeState">
+        SELECT id, start_date, end_date, goal_count, image_key, deleted_at FROM challenge WHERE id = #{challengeId}
+        FOR UPDATE
+    </select>
+
+    <update id="markDeleted">
+        UPDATE challenge SET deleted_at = #{now}, image_key = NULL, updated_at = #{now} WHERE id = #{challengeId}
+    </update>
+
+    <select id="selectKeyReference" resultType="java.lang.Integer">
+        SELECT 1 FROM challenge WHERE image_key = #{objectKey}
+        UNION ALL
+        SELECT 1 FROM challenge_checkin WHERE image_key = #{objectKey}
+        LIMIT 1
+    </select>
+</mapper>

@@ -1,16 +1,16 @@
-package com.agrihungry.coaching.image;
+package com.agrihungry.image;
 
 /**
  * JPEG의 EXIF 방향(Orientation, 1~8)만 읽는다. 메타데이터를 버리기 전에 휴대폰 사진이 눕거나 뒤집히지 않게 픽셀에 반영하기 위함이다. 읽을 수 없으면 1(그대로)이다.
  * 모든 위치를 범위 확인하며 다른 값은 읽지 않는다.
  */
-final class ExifOrientation {
+public final class ExifOrientation {
 
     private static final int ORIENTATION_TAG = 0x0112;
 
     private ExifOrientation() {}
 
-    static int read(byte[] jpeg) {
+    public static int read(byte[] jpeg) {
         int offset = 2;
         while (offset + 4 <= jpeg.length && (jpeg[offset] & 0xFF) == 0xFF) {
             int marker = jpeg[offset + 1] & 0xFF;

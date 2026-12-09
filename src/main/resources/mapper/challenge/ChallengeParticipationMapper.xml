@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agrihungry.challenge.mapper.ChallengeParticipationMapper">
+
+    <resultMap id="participationRow"
+               type="com.agrihungry.challenge.mapper.ChallengeParticipationMapper$ParticipationRow">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="challengeId" column="challenge_id" javaType="_long"/>
+            <arg name="memberId" column="member_id" javaType="_long"/>
+            <arg name="joinedAt" column="joined_at" javaType="java.time.LocalDateTime"/>
+            <arg name="quitAt" column="quit_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="participationSelect">
+        SELECT id, challenge_id, member_id, joined_at, quit_at FROM challenge_participation
+    </sql>
+
+    <select id="lockMemberStatus" resultType="java.lang.String">
+        SELECT status FROM member WHERE id = #{memberId} FOR SHARE
+    </select>
+
+    <!-- 새로 넣거나, 그만둔 행이면 quit_at을 비운다. 값을 바꾸는 순서가 중요하다: updated_at을 먼저 정해야 이전 quit_at을 볼 수 있다. -->
+    <insert id="upsertJoin">
+        INSERT INTO challenge_participation (challenge_id, member_id, joined_at, quit_at, created_at, updated_at)
+        VALUES (#{challengeId}, #{memberId}, #{now}, NULL, #{now}, #{now}) AS n
+        ON DUPLICATE KEY UPDATE
+            updated_at = IF(challenge_participation.quit_at IS NULL, challenge_participation.updated_at, n.updated_at),
+            quit_at = NULL
+    </insert>
+
+    <select id="select" resultMap="participationRow">
+        <include refid="participationSelect"/>
+        WHERE challenge_id = #{challengeId} AND member_id = #{memberId}
+    </select>
+
+    <select id="lock" resultMap="participationRow">
+        <include refid="participationSelect"/>
+        WHERE challenge_id = #{challengeId} AND member_id = #{memberId} FOR UPDATE
+    </select>
+
+    <update id="markQuit">
+        UPDATE challenge_participation SET quit_at = #{now}, updated_at = #{now}
+        WHERE id = #{participationId} AND quit_at IS NULL
+    </update>
+
+    <select id="selectCheckinImageKeysByMember" resultType="java.lang.String">
+        SELECT ck.image_key FROM challenge_checkin ck
+        JOIN challenge_participation pp ON pp.id = ck.participation_id
+        WHERE pp.member_id = #{memberId} AND ck.image_key IS NOT NULL
+    </select>
+
+    <delete id="deleteCheckinsByMember">
+        DELETE ck FROM challenge_checkin ck
+        JOIN challenge_participation pp ON pp.id = ck.participation_id
+        WHERE pp.member_id = #{memberId}
+    </delete>
+
+    <delete id="deleteByMember">
+        DELETE FROM challenge_participation WHERE member_id = #{memberId}
+    </delete>
+</mapper>

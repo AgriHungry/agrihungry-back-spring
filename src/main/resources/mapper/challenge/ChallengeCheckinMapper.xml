@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agrihungry.challenge.mapper.ChallengeCheckinMapper">
+
+    <resultMap id="checkinRow" type="com.agrihungry.challenge.mapper.ChallengeCheckinMapper$CheckinRow">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="checkinDate" column="checkin_date" javaType="java.time.LocalDate"/>
+            <arg name="memo" column="memo" javaType="java.lang.String"/>
+            <arg name="imageKey" column="image_key" javaType="java.lang.String"/>
+            <arg name="createdAt" column="created_at" javaType="java.time.LocalDateTime"/>
+            <arg name="updatedAt" column="updated_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="ownedCheckin" type="com.agrihungry.challenge.mapper.ChallengeCheckinMapper$OwnedCheckin">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="participationId" column="participation_id" javaType="_long"/>
+            <arg name="checkinDate" column="checkin_date" javaType="java.time.LocalDate"/>
+            <arg name="memo" column="memo" javaType="java.lang.String"/>
+            <arg name="imageKey" column="image_key" javaType="java.lang.String"/>
+            <arg name="createdAt" column="created_at" javaType="java.time.LocalDateTime"/>
+            <arg name="updatedAt" column="updated_at" javaType="java.time.LocalDateTime"/>
+            <arg name="quitAt" column="quit_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="checkinColumns">
+        ck.id, ck.checkin_date, ck.memo, ck.image_key, ck.created_at, ck.updated_at
+    </sql>
+
+    <sql id="ownedSelect">
+        SELECT ck.id, ck.participation_id, ck.checkin_date, ck.memo, ck.image_key, ck.created_at, ck.updated_at,
+        pp.quit_at
+        FROM challenge_checkin ck
+        JOIN challenge_participation pp ON pp.id = ck.participation_id
+        WHERE ck.id = #{checkinId} AND pp.challenge_id = #{challengeId} AND pp.member_id = #{memberId}
+    </sql>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="key.id" keyColumn="id">
+        INSERT INTO challenge_checkin (participation_id, checkin_date, memo, image_key, created_at, updated_at)
+        VALUES (#{participationId}, #{checkinDate}, #{memo,jdbcType=VARCHAR}, #{imageKey,jdbcType=VARCHAR}, #{now},
+        #{now})
+    </insert>
+
+    <select id="countOnDate" resultType="_long">
+        SELECT COUNT(*) FROM challenge_checkin
+        WHERE participation_id = #{participationId} AND checkin_date = #{checkinDate}
+    </select>
+
+    <select id="selectByParticipation" resultMap="checkinRow">
+        SELECT <include refid="checkinColumns"/> FROM challenge_checkin ck
+        WHERE ck.participation_id = #{participationId}
+        ORDER BY ck.checkin_date DESC, ck.id DESC
+    </select>
+
+    <select id="selectById" resultMap="checkinRow">
+        SELECT <include refid="checkinColumns"/> FROM challenge_checkin ck WHERE ck.id = #{checkinId}
+    </select>
+
+    <select id="selectOwned" resultMap="ownedCheckin">
+        <include refid="ownedSelect"/>
+    </select>
+
+    <select id="lockOwned" resultMap="ownedCheckin">
+        <include refid="ownedSelect"/>
+        FOR UPDATE
+    </select>
+
+    <update id="update">
+        UPDATE challenge_checkin SET memo = #{memo,jdbcType=VARCHAR}, image_key = #{imageKey,jdbcType=VARCHAR},
+        updated_at = #{now} WHERE id = #{checkinId}
+    </update>
+
+    <delete id="delete">
+        DELETE FROM challenge_checkin WHERE id = #{checkinId}
+    </delete>
+</mapper>
