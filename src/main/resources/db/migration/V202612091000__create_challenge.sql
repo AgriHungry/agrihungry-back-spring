@@ -34,7 +34,9 @@ CREATE TABLE challenge (
     CONSTRAINT ck_challenge_goal_count CHECK (goal_count >= 1),
     CONSTRAINT ck_challenge_deleted_at CHECK (deleted_at IS NULL OR deleted_at >= created_at),
     -- CH-2 목록: 시작일 내림차순, 같으면 ID 내림차순.
-    INDEX idx_challenge_start_date_id (start_date, id)
+    INDEX idx_challenge_start_date_id (start_date, id),
+    -- 이미지 정리 작업이 "이 키를 지금 가리키는가"를 확인할 때(challenge_image_cleanup 처리) 전체 테이블을 훑지 않게 한다.
+    INDEX idx_challenge_image_key (image_key)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci;
 
 -- 행 하나 = 한 회원의 한 챌린지 참여. quit_at이 NULL이면 참여 중, 채워져 있으면 그만둔 상태다.
@@ -68,7 +70,9 @@ CREATE TABLE challenge_checkin (
     PRIMARY KEY (id),
     CONSTRAINT fk_challenge_checkin_participation FOREIGN KEY (participation_id) REFERENCES challenge_participation (id),
     -- 같은 날 두 번째 인증(ALREADY_CHECKED_IN)의 최종 방어선. 인증 수 COUNT와 CH-8 목록(날짜 내림차순)도 이 인덱스를 쓴다.
-    CONSTRAINT uk_challenge_checkin_participation_id_checkin_date UNIQUE (participation_id, checkin_date)
+    CONSTRAINT uk_challenge_checkin_participation_id_checkin_date UNIQUE (participation_id, checkin_date),
+    -- 이미지 정리 작업의 참조 확인(키 하나로 조회)용.
+    INDEX idx_challenge_checkin_image_key (image_key)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci;
 
 -- 대표 이미지·인증 사진 객체 삭제 대기열. 교체·삭제·탈퇴·챌린지 삭제로 연결이 끊긴 객체를 커밋 뒤 지우고, 실패하면 남겨 작업자가 다시 시도한다.

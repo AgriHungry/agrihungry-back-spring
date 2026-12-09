@@ -3,7 +3,9 @@ package com.agrihungry.challenge.domain;
 import com.agrihungry.global.exception.FieldErrorDetail;
 import com.agrihungry.global.exception.InvalidRequestException;
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
@@ -20,6 +22,12 @@ public final class ChallengeInputPolicy {
     public static final int MEMO_MAX = 200;
     public static final int PERIOD_MAX_DAYS = 366;
 
+    /** 4자리 연도의 {@code yyyy-MM-dd}만 받는다({@code +10000-01-01}·{@code 2026-1-5}·존재하지 않는 날짜는 거부). */
+    private static final Pattern DATE_SHAPE = Pattern.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}");
+
+    private static final DateTimeFormatter DATE_FORMAT =
+            DateTimeFormatter.ofPattern("uuuu-MM-dd").withResolverStyle(ResolverStyle.STRICT);
+
     private static final Pattern DIGITS = Pattern.compile("[0-9]{1,9}");
 
     private ChallengeInputPolicy() {}
@@ -27,7 +35,7 @@ public final class ChallengeInputPolicy {
     /**
      * CH-1 필드를 검증한다.
      *
-     * @param today 오늘(KST). 종료일은 오늘 이후(오늘 포함)여야 한다
+     * @param today 오늘(KST). 시작일은 오늘 이후(오늘 포함)여야 한다(시작일 ≤ 종료일이므로 종료일도 같다)
      */
     public static ChallengeCreateCommand create(
             String type,
@@ -49,13 +57,13 @@ public final class ChallengeInputPolicy {
         LocalDate start = date(startDate, "startDate", errors);
         LocalDate end = date(endDate, "endDate", errors);
         Integer goal = goal(goalCount, errors);
+        if (start != null && start.isBefore(today)) {
+            errors.add(new FieldErrorDetail("startDate", "startDate는 오늘 이후여야 합니다."));
+        }
         if (start != null && end != null) {
             if (start.isAfter(end)) {
                 errors.add(new FieldErrorDetail("endDate", "endDate는 startDate와 같거나 이후여야 합니다."));
             } else {
-                if (end.isBefore(today)) {
-                    errors.add(new FieldErrorDetail("endDate", "endDate는 오늘 이후여야 합니다."));
-                }
                 long days = ChronoUnit.DAYS.between(start, end) + 1;
                 if (days > PERIOD_MAX_DAYS) {
                     errors.add(new FieldErrorDetail("endDate", "기간은 최대 " + PERIOD_MAX_DAYS + "일입니다."));
@@ -156,7 +164,10 @@ public final class ChallengeInputPolicy {
             return null;
         }
         try {
-            return LocalDate.parse(raw);
+            if (!DATE_SHAPE.matcher(raw).matches()) {
+                throw new DateTimeParseException("not yyyy-MM-dd", raw, 0);
+            }
+            return LocalDate.parse(raw, DATE_FORMAT);
         } catch (DateTimeParseException e) {
             errors.add(new FieldErrorDetail(field, field + "은(는) yyyy-MM-dd 형식의 날짜여야 합니다."));
             return null;

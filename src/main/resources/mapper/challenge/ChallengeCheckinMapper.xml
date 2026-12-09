@@ -73,6 +73,24 @@
         updated_at = #{now} WHERE id = #{checkinId}
     </update>
 
+    <insert id="enqueueCleanupByChallenge">
+        INSERT INTO challenge_image_cleanup (storage, object_key, attempts, next_attempt_at, created_at)
+        SELECT 'PRIVATE', ck.image_key, 0, #{now}, #{now}
+        FROM challenge_checkin ck
+        JOIN challenge_participation pp ON pp.id = ck.participation_id
+        WHERE pp.challenge_id = #{challengeId} AND ck.image_key IS NOT NULL
+        AND ck.image_key LIKE 'challenge-checkins/%'
+        ON DUPLICATE KEY UPDATE
+            next_attempt_at = LEAST(challenge_image_cleanup.next_attempt_at, VALUES(next_attempt_at))
+    </insert>
+
+    <update id="clearImageKeysByChallenge">
+        UPDATE challenge_checkin ck
+        JOIN challenge_participation pp ON pp.id = ck.participation_id
+        SET ck.image_key = NULL, ck.updated_at = #{now}
+        WHERE pp.challenge_id = #{challengeId} AND ck.image_key IS NOT NULL
+    </update>
+
     <delete id="delete">
         DELETE FROM challenge_checkin WHERE id = #{checkinId}
     </delete>

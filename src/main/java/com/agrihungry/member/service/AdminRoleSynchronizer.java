@@ -18,7 +18,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <ul>
  *   <li>목록이 비어 있으면 아무것도 바꾸지 않는다(기본). 이때 DB도 읽지 않는다.
  *   <li>목록에 있는 이메일을 가진 <b>활성</b> 회원은 ADMIN, 목록에 없는 ADMIN은 USER로 바꾼다. 한 트랜잭션이다.
- *   <li>아직 가입하지 않은 이메일은 건너뛴다. 로그에는 이메일 원문 없이 건수만 남긴다.
+ *   <li>아직 가입하지 않은 이메일은 건너뛴다. 로그에는 이메일 원문 없이 건수만 WARN으로 남긴다. 가입 때 이메일 소유를 확인하지 않으므로 그 이메일로 먼저 가입한 사람이 다음 기동 때 관리자가 된다.
+ *       운영 규칙: 이미 가입돼 있고 팀이 소유한 계정의 이메일만 넣고, 그 계정이 탈퇴하면 목록에서 먼저 뺀다.
  * </ul>
  *
  * 역할은 요청마다 DB에서 읽으므로(AccessAuthenticator) 바뀐 역할은 기존 access token으로 다음 요청부터 적용된다. 재로그인은 필요 없다.
@@ -64,6 +65,13 @@ public class AdminRoleSynchronizer {
                 result.missing(),
                 result.promoted(),
                 result.demoted());
+        if (result.missing() > 0) {
+            // 가입 때 이메일 소유를 확인하지 않는다. 가입하지 않은 이메일은 그 이메일로 먼저 가입한 사람이 다음 기동 때 관리자가 된다. 이메일 원문은 남기지 않는다.
+            log.warn(
+                    "admin email list has {} email(s) not signed up yet: whoever signs up first with them becomes ADMIN"
+                            + " at the next startup. Keep only emails of existing team-owned accounts in ADMIN_EMAILS.",
+                    result.missing());
+        }
         return result;
     }
 }

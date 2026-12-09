@@ -1,6 +1,7 @@
 package com.agrihungry.challenge.mapper;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -22,8 +23,12 @@ public interface ChallengeImageCleanupMapper {
     /** 이 키의 항목이 처리 시각이 됐고 다른 작업자가 잡고 있지 않으면 잠근다. */
     Optional<Entry> lockDue(@Param("objectKey") String objectKey, @Param("now") LocalDateTime now);
 
-    /** 처리 시각이 가장 이른 항목 하나를 잠근다. 다른 작업자가 잡은 행은 건너뛴다. */
-    Optional<Entry> lockNextDue(@Param("now") LocalDateTime now);
+    /**
+     * 처리 시각이 가장 이른 항목 하나를 잠근다. 다른 작업자가 잡은 행은 건너뛴다.
+     *
+     * @param storages 저장소가 설정된 종류({@code PUBLIC}·{@code PRIVATE}). 비어 있으면 안 된다
+     */
+    Optional<Entry> lockNextDue(@Param("now") LocalDateTime now, @Param("storages") List<String> storages);
 
     /** 가져간 항목의 시도 횟수를 올리고 임대 시각까지 다른 작업자가 가져가지 못하게 미룬다. */
     void claim(@Param("id") long id, @Param("leaseUntil") LocalDateTime leaseUntil);

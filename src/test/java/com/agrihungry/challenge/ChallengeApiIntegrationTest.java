@@ -2,6 +2,7 @@ package com.agrihungry.challenge;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
 import static org.hamcrest.Matchers.startsWith;
@@ -87,6 +88,7 @@ class ChallengeApiIntegrationTest {
     private static final Instant NOW = Instant.parse("2026-12-09T03:00:00Z"); // 2026-12-09 12:00 KST
     private static final LocalDateTime BASE = LocalDateTime.of(2026, 12, 1, 9, 0);
     private static final byte[] PNG = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 1, 2, 3};
+    private static final byte[] WEBP = "RIFF\0\0\0\0WEBPVP8 ".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] GIF = {'G', 'I', 'F', '8', '9', 'a', 0, 0};
     private static final String API = "https://api.example.test";
 
@@ -111,6 +113,12 @@ class ChallengeApiIntegrationTest {
         final List<String> deleted = new CopyOnWriteArrayList<>();
         volatile boolean failPut;
         volatile boolean failDelete;
+        volatile boolean configured = true;
+
+        @Override
+        public boolean configured() {
+            return configured;
+        }
 
         @Override
         public void put(String key, byte[] bytes, String contentType) {
@@ -140,6 +148,7 @@ class ChallengeApiIntegrationTest {
             deleted.clear();
             failPut = false;
             failDelete = false;
+            configured = true;
         }
     }
 
@@ -150,6 +159,12 @@ class ChallengeApiIntegrationTest {
         final List<String> deleted = new CopyOnWriteArrayList<>();
         volatile boolean failPut;
         volatile boolean failDelete;
+        volatile boolean configured = true;
+
+        @Override
+        public boolean configured() {
+            return configured;
+        }
 
         @Override
         public void put(String key, byte[] bytes, String contentType) {
@@ -180,6 +195,7 @@ class ChallengeApiIntegrationTest {
             deleted.clear();
             failPut = false;
             failDelete = false;
+            configured = true;
         }
     }
 
@@ -316,7 +332,11 @@ class ChallengeApiIntegrationTest {
             {"title", "가".repeat(51)},
             {"description", "가".repeat(1001)},
             {"startDate", "2026-12-13"}, // 시작 > 종료
-            {"endDate", "2026-12-08"}, // 종료일이 어제
+            {"endDate", "2026-12-08"}, // 종료일이 어제(시작일보다 이르다)
+            {"startDate", "2026-12-08"}, // 시작일이 어제(종료일은 미래)
+            {"startDate", "+10000-01-01"}, // 5자리 연도: 500이 아니라 400
+            {"endDate", "10000-01-01"},
+            {"startDate", "2026-1-10"},
             {"goalCount", "4"}, // 기간(3일)보다 많다
             {"goalCount", "0"},
         }) {
@@ -329,6 +349,23 @@ class ChallengeApiIntegrationTest {
         tooLong.put("endDate", "2027-12-10"); // 367일
         tooLong.put("goalCount", "1");
         expectError(mockMvc.perform(multipartPost("/api/v1/challenges", bossToken, tooLong)), 400, "INVALID_INPUT");
+
+        assertThat(count("challenge")).isZero();
+    }
+
+    @Test
+    @DisplayName("CH-1: 과거 시작일은 400 INVALID_INPUT(field=startDate)이고, 종료일과 겹치는 메시지는 없다. 5자리 연도도 400이다")
+    void createRejectsPastStartAndFiveDigitYear() throws Exception {
+        Map<String, String> past = new HashMap<>(challengeParams("제목", "2026-12-08", "2027-01-08", "3"));
+        mockMvc.perform(multipartPost("/api/v1/challenges", bossToken, past))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+                .andExpect(jsonPath("$.errors[*].field").value(contains("startDate")));
+        Map<String, String> fiveDigits = new HashMap<>(challengeParams("제목", "+10000-01-01", "+10000-01-05", "3"));
+        mockMvc.perform(multipartPost("/api/v1/challenges", bossToken, fiveDigits))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+                .andExpect(jsonPath("$.errors[*].field").value(containsInAnyOrder("startDate", "endDate")));
 
         assertThat(count("challenge")).isZero();
     }
@@ -516,6 +553,98 @@ class ChallengeApiIntegrationTest {
         // 참여·인증 행은 남는다.
         assertThat(count("challenge_participation")).isEqualTo(1);
         assertThat(count("challenge_checkin")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName(
+            "CH-4: 삭제하면 참여자의 인증 사진 키가 비워지고 정리 대상(PRIVATE)에 기록되며 요청 안에서는 저장소를 지우지 않는다. 인증 행·메모·CH-7의 인증 수는 그대로이고, 작업자가 나중에 지운다")
+    void deleteChallengeQueuesCheckinPhotos() throws Exception {
+        long id = insertChallenge("진행", LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31), 5);
+        join(aliceToken, id);
+        join(bobToken, id);
+        long alicePhoto =
+                checkinId(checkIn(aliceToken, id, "앨리스", file("image", TestImages.image("png", 30, 20), "a.png")));
+        long bobPhoto = checkinId(checkIn(bobToken, id, "밥", file("image", TestImages.image("png", 30, 20), "b.png")));
+        long bobNoPhoto = insertCheckin(
+                jdbc.queryForObject("SELECT id FROM challenge_participation WHERE member_id = ?", Long.class, bob),
+                LocalDate.of(2026, 12, 8),
+                "사진 없음");
+        String aliceKey = storedPhotoKey(alicePhoto);
+        String bobKey = storedPhotoKey(bobPhoto);
+        // 다른 챌린지의 사진은 건드리지 않는다.
+        long other = insertChallenge("다른", LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31), 5);
+        join(aliceToken, other);
+        long otherPhoto =
+                checkinId(checkIn(aliceToken, other, "다른", file("image", TestImages.image("png", 30, 20), "o.png")));
+        String otherKey = storedPhotoKey(otherPhoto);
+
+        deleteChallengeRequest(bossToken, id).andExpect(status().isNoContent());
+
+        assertThat(photos.deleted).as("요청 안에서 저장소를 지우지 않는다").isEmpty();
+        assertThat(photos.objects).containsKeys(aliceKey, bobKey, otherKey);
+        assertThat(jdbc.queryForList(
+                        "SELECT image_key FROM challenge_checkin WHERE id IN (?, ?, ?)",
+                        String.class,
+                        alicePhoto,
+                        bobPhoto,
+                        bobNoPhoto))
+                .containsOnlyNulls();
+        assertThat(storedPhotoKey(otherPhoto)).isEqualTo(otherKey);
+        assertThat(jdbc.queryForList(
+                        "SELECT object_key FROM challenge_image_cleanup WHERE storage = 'PRIVATE'", String.class))
+                .containsExactlyInAnyOrder(aliceKey, bobKey);
+        // 인증 행·메모는 남고 CH-7의 인증 수도 그대로다.
+        assertThat(jdbc.queryForObject("SELECT memo FROM challenge_checkin WHERE id = ?", String.class, alicePhoto))
+                .isEqualTo("앨리스");
+        mockMvc.perform(get("/api/v1/members/me/challenges").header("Authorization", "Bearer " + aliceToken))
+                .andExpect(jsonPath("$.content[?(@.challengeId == " + id + ")].deleted")
+                        .value(contains(true)))
+                .andExpect(jsonPath("$.content[?(@.challengeId == " + id + ")].my.checkinCount")
+                        .value(contains(1)));
+        mockMvc.perform(get("/api/v1/members/me/challenges").header("Authorization", "Bearer " + bobToken))
+                .andExpect(jsonPath("$.content[0].my.checkinCount").value(2));
+
+        assertThat(cleanup.processDue(10)).isEqualTo(2);
+        assertThat(photos.objects).containsOnlyKeys(otherKey);
+        assertThat(photos.deleted).containsExactlyInAnyOrder(aliceKey, bobKey);
+        assertThat(count("challenge_image_cleanup")).isZero();
+    }
+
+    @Test
+    @DisplayName("정리 작업: 설정되지 않은 저장소의 항목은 가져가지 않는다(시도 횟수·백오프를 쓰지 않는다). PUBLIC·PRIVATE를 따로 판단한다")
+    void cleanupSkipsUnconfiguredStorage() throws Exception {
+        String coverKey = "challenge-images/" + java.util.UUID.randomUUID() + ".png";
+        String photoKey = "challenge-checkins/1/" + java.util.UUID.randomUUID() + ".jpg";
+        covers.objects.put(coverKey, PNG);
+        photos.objects.put(photoKey, PNG);
+        jdbc.update(
+                "INSERT INTO challenge_image_cleanup (storage, object_key, attempts, next_attempt_at, created_at)"
+                        + " VALUES ('PUBLIC', ?, 0, ?, ?), ('PRIVATE', ?, 0, ?, ?)",
+                coverKey,
+                BASE,
+                BASE,
+                photoKey,
+                BASE,
+                BASE);
+
+        photos.configured = false;
+        assertThat(cleanup.processDue(10)).isEqualTo(1); // 공개 항목만
+        assertThat(covers.objects).isEmpty();
+        assertThat(photos.objects).containsKey(photoKey);
+        assertThat(jdbc.queryForMap("SELECT attempts, last_error FROM challenge_image_cleanup"))
+                .containsEntry("attempts", 0)
+                .containsEntry("last_error", null);
+
+        covers.configured = false;
+        assertThat(cleanup.processDue(10)).isZero(); // 둘 다 꺼짐: 아무것도 가져가지 않는다
+        assertThat(jdbc.queryForMap("SELECT attempts, last_error FROM challenge_image_cleanup"))
+                .containsEntry("attempts", 0)
+                .containsEntry("last_error", null);
+
+        photos.configured = true;
+        assertThat(cleanup.processDue(10)).isEqualTo(1); // 비공개만 켜짐
+        assertThat(photos.objects).isEmpty();
+        assertThat(count("challenge_image_cleanup")).isZero();
     }
 
     @Test
@@ -798,6 +927,14 @@ class ChallengeApiIntegrationTest {
         join(aliceToken, id);
 
         expectError(checkIn(aliceToken, id, "x", file("image", GIF, "a.gif")), 400, "INVALID_IMAGE");
+        checkIn(aliceToken, id, "x", file("image", GIF, "a.gif"))
+                .andExpect(jsonPath("$.detail").value("JPEG, PNG 사진만 올릴 수 있습니다."));
+        // WebP는 시그니처가 맞아도 인증 사진에는 받지 않는다. 다른 확인(참여·진행 여부)보다 먼저 400이며 안내가 JPEG, PNG뿐이다.
+        checkIn(aliceToken, id, "x", file("image", WEBP, "a.webp"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_IMAGE"))
+                .andExpect(jsonPath("$.detail").value("JPEG, PNG 사진만 올릴 수 있습니다."));
+        expectError(checkIn(bobToken, id, "x", file("image", WEBP, "a.webp")), 400, "INVALID_IMAGE"); // 참여 전에도
         // 시그니처는 맞지만 디코드할 수 없는 파일도 400.
         expectError(checkIn(aliceToken, id, "x", file("image", PNG, "broken.png")), 400, "INVALID_IMAGE");
         byte[] huge = new byte[20_000_001];
@@ -1053,6 +1190,14 @@ class ChallengeApiIntegrationTest {
                         "SELECT COUNT(*) FROM challenge_participation WHERE member_id = ?", Integer.class, alice))
                 .isZero();
         assertThat(count("challenge_checkin")).isEqualTo(1);
+        // 인증 사진은 요청 안에서 지우지 않고 정리 대상에 기록만 한다. 삭제는 스케줄러(processDue)가 한다.
+        assertThat(photos.deleted).isEmpty();
+        assertThat(photos.objects).hasSize(2).containsKey(photoKey);
+        assertThat(jdbc.queryForList("SELECT storage FROM challenge_image_cleanup", String.class))
+                .containsExactly("PRIVATE");
+        assertThat(jdbc.queryForObject("SELECT object_key FROM challenge_image_cleanup", String.class))
+                .isEqualTo(photoKey);
+        assertThat(cleanup.processDue(10)).isEqualTo(1);
         assertThat(photos.objects).hasSize(1).doesNotContainKey(photoKey);
         assertThat(photos.deleted).containsExactly(photoKey);
         assertThat(count("challenge_image_cleanup")).isZero();
@@ -1064,7 +1209,7 @@ class ChallengeApiIntegrationTest {
     }
 
     @Test
-    @DisplayName("탈퇴: 사진 객체 삭제가 실패해도 탈퇴는 성공하고 정리 기록이 남아 작업자가 지운다")
+    @DisplayName("탈퇴: 사진은 기록만 하고, 작업자의 삭제가 실패해도 기록이 남아 백오프 뒤 다시 지운다")
     void withdrawalPhotoCleanupDeferred() throws Exception {
         long id = insertChallenge("진행", LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31), 5);
         join(aliceToken, id);
@@ -1078,7 +1223,13 @@ class ChallengeApiIntegrationTest {
         assertThat(photos.objects).containsKey(key);
         assertThat(jdbc.queryForObject("SELECT storage FROM challenge_image_cleanup", String.class))
                 .isEqualTo("PRIVATE");
+        assertThat(jdbc.queryForObject("SELECT attempts FROM challenge_image_cleanup", Integer.class))
+                .as("탈퇴 요청은 저장소를 건드리지 않았다")
+                .isZero();
 
+        assertThat(cleanup.processDue(10)).isZero(); // 작업자의 첫 시도가 실패한다.
+        assertThat(jdbc.queryForObject("SELECT last_error FROM challenge_image_cleanup", String.class))
+                .isEqualTo("ImageStorageException");
         photos.failDelete = false;
         jdbc.update("UPDATE challenge_image_cleanup SET next_attempt_at = ?", BASE);
         assertThat(cleanup.processDue(10)).isEqualTo(1);

@@ -31,6 +31,8 @@
     <select id="lockNextDue" resultMap="entry">
         <include refid="entrySelect"/>
         WHERE next_attempt_at &lt;= #{now}
+        AND storage IN
+        <foreach collection="storages" item="storage" open="(" separator="," close=")">#{storage}</foreach>
         ORDER BY next_attempt_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
     </select>
 

@@ -2,6 +2,10 @@ package com.agrihungry.member.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.member.config.AdminProperties;
 import com.agrihungry.member.mapper.AdminRoleMapper;
@@ -15,6 +19,7 @@ import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.SimpleTransactionStatus;
@@ -126,5 +131,40 @@ class AdminRoleSynchronizerTest {
         assertThat(result.listed()).isEqualTo(3);
         assertThat(result.found()).isEqualTo(1);
         assertThat(result.missing()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("미가입 이메일이 있으면 INFO가 아니라 WARN으로 건수만 남기고(이메일 원문 없음), 모두 가입했으면 WARN이 없다")
+    void warnsAboutNotSignedUpWithoutLeakingEmails() {
+        Logger logger = (Logger) LoggerFactory.getLogger(AdminRoleSynchronizer.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            synchronizer("admin@example.com", new FakeMapper(Set.of("admin@example.com")))
+                    .synchronize();
+            assertThat(appender.list).extracting(ILoggingEvent::getLevel).doesNotContain(Level.WARN);
+
+            appender.list.clear();
+            synchronizer(
+                            "admin@example.com, secret-nobody@example.com, other@example.com",
+                            new FakeMapper(Set.of("admin@example.com")))
+                    .synchronize();
+
+            List<ILoggingEvent> warns = appender.list.stream()
+                    .filter(event -> event.getLevel() == Level.WARN)
+                    .toList();
+            assertThat(warns).hasSize(1);
+            String message = warns.get(0).getFormattedMessage();
+            assertThat(message)
+                    .contains("2 email(s)")
+                    .contains("signs up first")
+                    .contains("becomes ADMIN");
+            assertThat(message).doesNotContain("secret-nobody").doesNotContain("@");
+            assertThat(appender.list.stream().map(ILoggingEvent::getFormattedMessage))
+                    .noneMatch(text -> text.contains("secret-nobody") || text.contains("other@example.com"));
+        } finally {
+            logger.detachAppender(appender);
+        }
     }
 }

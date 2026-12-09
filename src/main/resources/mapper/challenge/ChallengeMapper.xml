@@ -99,6 +99,10 @@
         SELECT COUNT(*) FROM challenge_participation WHERE member_id = #{memberId}
     </select>
 
+    <select id="selectCoverKey" resultType="java.lang.String">
+        SELECT image_key FROM challenge WHERE id = #{challengeId} AND deleted_at IS NULL AND image_key IS NOT NULL
+    </select>
+
     <select id="lockShared" resultMap="challengeState">
         SELECT id, start_date, end_date, goal_count, image_key, deleted_at FROM challenge WHERE id = #{challengeId}
         FOR SHARE

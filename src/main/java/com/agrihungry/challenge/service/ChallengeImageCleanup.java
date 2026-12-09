@@ -11,9 +11,11 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -93,9 +95,15 @@ public class ChallengeImageCleanup {
      * @return 저장소에서 지운 객체 수
      */
     public int processDue(int limit) {
+        // 설정되지 않은 저장소의 항목은 가져가지 않는다(ProfileImageCleanup과 같다). 가져가 봐야 매번 실패해 임대·백오프만 소모한다. 저장소마다 따로 판단한다.
+        List<String> storages =
+                Stream.of(PUBLIC, PRIVATE).filter(this::configured).toList();
+        if (storages.isEmpty()) {
+            return 0;
+        }
         int deleted = 0;
         for (int i = 0; i < limit; i++) {
-            Optional<Entry> entry = claim(queue::lockNextDue);
+            Optional<Entry> entry = claim(now -> queue.lockNextDue(now, storages));
             if (entry.isEmpty()) {
                 break;
             }

@@ -54,15 +54,38 @@ class ChallengeInputPolicyTest {
     }
 
     @Test
-    @DisplayName("기간: 종료일은 오늘 이후(오늘 포함), 시작일 ≤ 종료일, 양끝 포함 최대 366일")
+    @DisplayName("기간: 시작일은 오늘 이후(오늘 포함), 시작일 ≤ 종료일, 양끝 포함 최대 366일")
     void periodBounds() {
-        assertThat(create("2026-12-01", "2026-12-09", "3").endDate()).isEqualTo(TODAY); // 시작은 과거여도 된다
-        assertRejected(() -> create("2026-12-01", "2026-12-08", "1"), "endDate"); // 종료일이 어제
+        assertThat(create("2026-12-09", "2026-12-11", "3").startDate()).isEqualTo(TODAY); // 시작일 = 오늘은 된다
+        assertRejected(() -> create("2026-12-08", "2026-12-12", "1"), "startDate"); // 시작일이 어제(종료일은 미래여도)
+        assertRejected(() -> create("2026-12-01", "2026-12-09", "3"), "startDate"); // 과거 시작·오늘 종료
+        assertRejected(() -> create("2026-12-01", "2026-12-08", "1"), "startDate"); // 둘 다 과거: 메시지가 겹치지 않는다
         assertRejected(() -> create("2026-12-10", "2026-12-09", "1"), "endDate"); // 시작 > 종료
 
         // 366일(2026-12-09 ~ 2027-12-09)은 허용, 367일은 거부.
         assertThat(create("2026-12-09", "2027-12-09", "366").goalCount()).isEqualTo(366);
         assertRejected(() -> create("2026-12-09", "2027-12-10", "1"), "endDate");
+    }
+
+    @Test
+    @DisplayName("날짜는 엄격한 yyyy-MM-dd(4자리 연도)만 받는다: +10000-01-01·5자리 연도·월/일 한 자리·없는 날짜는 400")
+    void strictDates() {
+        for (String bad : List.of(
+                "+10000-01-01",
+                "10000-01-01",
+                "+2026-12-10",
+                "2026-1-10",
+                "2026-12-1",
+                "2026-02-30",
+                "2026-13-01",
+                "20261210",
+                "2026-12-10T00:00",
+                " 2026-12-10",
+                "２０２６-12-10")) {
+            assertRejected(() -> create(bad, "2027-01-10", "1"), "startDate");
+            assertRejected(() -> create("2026-12-10", bad, "1"), "endDate");
+        }
+        assertThat(create("2026-12-10", "2026-12-10", "1").startDate()).isEqualTo(LocalDate.of(2026, 12, 10));
     }
 
     @Test

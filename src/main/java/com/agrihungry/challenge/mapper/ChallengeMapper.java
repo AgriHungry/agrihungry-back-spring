@@ -95,6 +95,9 @@ public interface ChallengeMapper {
 
     long countMy(@Param("memberId") long memberId);
 
+    /** 대표 이미지 전달용 최소 조회. 삭제되지 않은 챌린지의 대표 이미지 키(없으면 빈 값). */
+    Optional<String> selectCoverKey(@Param("challengeId") long challengeId);
+
     /** 쓰기 트랜잭션에서 공유 잠금으로 읽는다. 삭제된 것도 읽는다. */
     Optional<ChallengeState> lockShared(@Param("challengeId") long challengeId);
 

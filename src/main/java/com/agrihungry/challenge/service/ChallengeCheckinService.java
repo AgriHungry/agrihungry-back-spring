@@ -17,6 +17,7 @@ import com.agrihungry.challenge.mapper.ChallengeParticipationMapper.Participatio
 import com.agrihungry.challenge.service.ChallengeImageCleanup.Recorded;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
+import com.agrihungry.image.ImageFormat;
 import com.agrihungry.image.ImageUploadValidator;
 import com.agrihungry.image.ImageUploadValidator.ValidatedImage;
 import com.agrihungry.image.storage.ImageStorageException;
@@ -85,7 +86,7 @@ public class ChallengeCheckinService {
 
     /** CH-9. @param image 사진. 없으면 {@code null} */
     public Checkin create(long memberId, long challengeId, String memo, MultipartFile image) {
-        ValidatedImage validated = image == null ? null : validator.validate(image);
+        ValidatedImage validated = validatePhoto(image);
         LocalDate today = LocalDate.now(clock);
         // 사전 확인: 불필요한 사진 처리·업로드를 하지 않는다. 같은 판단을 트랜잭션에서 잠그고 다시 한다.
         ChallengeRow row = challenges
@@ -101,7 +102,7 @@ public class ChallengeCheckinService {
         }
         String key = upload(validated, row.myParticipationId());
         try {
-            long checkinId = UploadedObject.commitOrDiscard(tx, key, () -> photoStorage.delete(key), () -> {
+            CheckinRow created = UploadedObject.commitOrDiscard(tx, key, () -> photoStorage.delete(key), () -> {
                 requireActiveMember(memberId);
                 ChallengeState challenge = requireChallenge(challengeId);
                 ParticipationRow participation = participations
@@ -114,12 +115,12 @@ public class ChallengeCheckinService {
                     throw new BusinessException(ErrorCode.ALREADY_CHECKED_IN);
                 }
                 GeneratedKey generated = new GeneratedKey();
-                checkins.insert(generated, participation.id(), date, memo, key, now());
-                return generated.getId();
+                LocalDateTime now = now();
+                checkins.insert(generated, participation.id(), date, memo, key, now);
+                // 응답은 넣은 값으로 만든다. 커밋 뒤에 다시 읽으면 그 사이 삭제(CH-11)·탈퇴와 겹쳐 500이 날 수 있다.
+                return new CheckinRow(generated.getId(), date, memo, key, now, now);
             });
-            return toResponse(
-                    challengeId,
-                    checkins.selectById(checkinId).orElseThrow(() -> new IllegalStateException("checkin vanished")));
+            return toResponse(challengeId, created);
         } catch (DuplicateKeyException e) {
             // 유니크 제약(participation_id, checkin_date)이 막은 동시 요청. 잠금 안의 확인이 먼저 막으므로 최종 방어선이다.
             throw new BusinessException(ErrorCode.ALREADY_CHECKED_IN);
@@ -129,7 +130,7 @@ public class ChallengeCheckinService {
     /** CH-10. @param image 새 사진. 없으면 {@code null} */
     public Checkin update(
             long memberId, long challengeId, long checkinId, CheckinPatchCommand command, MultipartFile image) {
-        ValidatedImage validated = image == null ? null : validator.validate(image);
+        ValidatedImage validated = validatePhoto(image);
         LocalDate today = LocalDate.now(clock);
         ChallengeState challenge = challenges
                 .selectOne(challengeId, memberId, today)
@@ -142,27 +143,27 @@ public class ChallengeCheckinService {
         requireEditable(owned, challenge, today);
         String key = upload(validated, owned.participationId());
         Recorded[] previous = new Recorded[1];
-        UploadedObject.commitOrDiscard(tx, key, () -> photoStorage.delete(key), () -> {
+        CheckinRow updated = UploadedObject.commitOrDiscard(tx, key, () -> photoStorage.delete(key), () -> {
             requireActiveMember(memberId);
             ChallengeState locked = requireChallenge(challengeId);
             OwnedCheckin current = checkins.lockOwned(checkinId, challengeId, memberId)
                     .orElseThrow(() -> new BusinessException(ErrorCode.CHECKIN_NOT_FOUND));
             requireEditable(current, locked, LocalDate.now(clock));
             if (!command.memoPresent() && key == null && !command.removeImage()) {
-                return null; // 바꿀 것이 없다.
+                return toRow(current); // 바꿀 것이 없다.
             }
             String memo = command.memoPresent() ? command.memo() : current.memo();
             String imageKey = key != null ? key : command.removeImage() ? null : current.imageKey();
-            checkins.update(checkinId, memo, imageKey, now());
+            LocalDateTime now = now();
+            checkins.update(checkinId, memo, imageKey, now);
             if (current.imageKey() != null && !current.imageKey().equals(imageKey)) {
                 previous[0] = cleanup.record(ChallengeImageCleanup.PRIVATE, current.imageKey());
             }
-            return null;
+            // 응답은 같은 트랜잭션에서 쓴 값으로 만든다(커밋 뒤 재조회가 삭제와 겹쳐 404·500이 나지 않게).
+            return new CheckinRow(current.id(), current.checkinDate(), memo, imageKey, current.createdAt(), now);
         });
         cleanup.deleteNow(previous[0]);
-        return toResponse(
-                challengeId,
-                checkins.selectById(checkinId).orElseThrow(() -> new BusinessException(ErrorCode.CHECKIN_NOT_FOUND)));
+        return toResponse(challengeId, updated);
     }
 
     /** CH-11. */
@@ -179,8 +180,10 @@ public class ChallengeCheckinService {
         cleanup.deleteNow(previous);
     }
 
-    /** 본인 인증 사진 읽기. 그만둔 회원도 자기 기록은 본다. 사진이 없으면 404 {@code IMAGE_NOT_FOUND}. */
-    @Transactional(readOnly = true)
+    /**
+     * 본인 인증 사진 읽기. 그만둔 회원도 자기 기록은 본다. 사진이 없으면 404 {@code IMAGE_NOT_FOUND}. DB 조회(문장마다 짧게 끝나는 자동 커밋)를 마친 뒤에 저장소를 읽는다:
+     * {@code PostImageStorage} 계약상 DB 트랜잭션 안에서 부르지 않는다.
+     */
     public Photo photo(long memberId, long challengeId, long checkinId) {
         challenges
                 .selectOne(challengeId, memberId, LocalDate.now(clock))
@@ -199,6 +202,21 @@ public class ChallengeCheckinService {
             log.warn("challenge photo read failed. checkinId={}", checkinId, e);
             throw new BusinessException(ErrorCode.IMAGE_STORAGE_UNAVAILABLE);
         }
+    }
+
+    /**
+     * 인증 사진은 JPEG·PNG만 받는다(WebP는 JDK가 디코드하지 못한다). 형식 안내는 {@code CoachingImageProcessor}처럼 이 기능의 문구를 넘기고, WebP는 다른 확인보다 먼저 400
+     * {@code INVALID_IMAGE}로 거절한다.
+     */
+    private ValidatedImage validatePhoto(MultipartFile image) {
+        if (image == null) {
+            return null;
+        }
+        ValidatedImage validated = validator.validate(image, Long.MAX_VALUE, ChallengePhotoProcessor.FORMAT_MESSAGE);
+        if (validated.format() == ImageFormat.WEBP) {
+            throw new BusinessException(ErrorCode.INVALID_IMAGE, ChallengePhotoProcessor.FORMAT_MESSAGE);
+        }
+        return validated;
     }
 
     /** 사진을 다시 인코딩해 올린다. 사진이 없으면 {@code null}. 저장소가 꺼져 있으면 503 {@code IMAGE_STORAGE_UNAVAILABLE}. */
@@ -256,6 +274,11 @@ public class ChallengeCheckinService {
                 imageUrls.checkinPhotoUrl(challengeId, row.id(), row.imageKey()),
                 ChallengeQueryService.format(row.createdAt()),
                 ChallengeQueryService.format(row.updatedAt()));
+    }
+
+    private static CheckinRow toRow(OwnedCheckin owned) {
+        return new CheckinRow(
+                owned.id(), owned.checkinDate(), owned.memo(), owned.imageKey(), owned.createdAt(), owned.updatedAt());
     }
 
     private LocalDateTime now() {

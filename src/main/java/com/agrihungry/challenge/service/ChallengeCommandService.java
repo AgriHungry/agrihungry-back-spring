@@ -3,6 +3,7 @@ package com.agrihungry.challenge.service;
 import com.agrihungry.challenge.config.ChallengeImageUrls;
 import com.agrihungry.challenge.domain.ChallengeCreateCommand;
 import com.agrihungry.challenge.dto.ChallengeResponses.ChallengeDetail;
+import com.agrihungry.challenge.mapper.ChallengeCheckinMapper;
 import com.agrihungry.challenge.mapper.ChallengeMapper;
 import com.agrihungry.challenge.mapper.ChallengeMapper.ChallengeState;
 import com.agrihungry.challenge.mapper.ChallengeMapper.GeneratedKey;
@@ -29,7 +30,8 @@ import org.springframework.web.multipart.MultipartFile;
  * <p>등록은 {@code ProfileImageService}와 같은 순서다: 대표 이미지 검증(400 {@code INVALID_IMAGE}·413) → 공개 URL을 만들 수 있는지 확인(불가면 503
  * {@code IMAGE_STORAGE_UNAVAILABLE}) → 트랜잭션 밖에서 새 키로 업로드(실패 503) → 트랜잭션에서 행 삽입. 트랜잭션 본문이 끝나기 전에 실패하면 올린 객체를 지운다.
  *
- * <p>삭제는 soft delete다. 같은 트랜잭션에서 대표 이미지 연결을 끊고 삭제를 기록하며({@link ChallengeImageCleanup}) 커밋 뒤 객체를 지운다.
+ * <p>삭제는 soft delete다. 같은 트랜잭션에서 대표 이미지 연결을 끊고 삭제를 기록하며({@link ChallengeImageCleanup}) 커밋 뒤 대표 이미지 한 개를 지운다. 참여자의 인증 사진은 같은
+ * 트랜잭션에서 삭제를 기록하고 {@code image_key}를 비운 뒤(인증 행·메모는 남는다) 저장소 삭제를 스케줄러에 맡긴다(사진이 많아도 요청이 저장소를 기다리지 않는다).
  */
 @Slf4j
 @Service
@@ -37,6 +39,7 @@ import org.springframework.web.multipart.MultipartFile;
 public class ChallengeCommandService {
 
     private final ChallengeMapper challenges;
+    private final ChallengeCheckinMapper checkins;
     private final ChallengeQueryService queries;
     private final ImageUploadValidator validator;
     private final ImageStorage storage;
@@ -88,7 +91,11 @@ public class ChallengeCommandService {
                     .lockExclusive(challengeId)
                     .filter(found -> found.deletedAt() == null)
                     .orElseThrow(() -> new BusinessException(ErrorCode.CHALLENGE_NOT_FOUND));
-            challenges.markDeleted(challengeId, now());
+            LocalDateTime now = now();
+            // 참여자의 인증 사진은 정리 대상에 기록만 하고 키를 비운다(저장소 삭제는 스케줄러가 한다). 인증 행·메모는 남겨 CH-7의 인증 수가 그대로다.
+            checkins.enqueueCleanupByChallenge(challengeId, now);
+            checkins.clearImageKeysByChallenge(challengeId, now);
+            challenges.markDeleted(challengeId, now);
             return cleanup.record(ChallengeImageCleanup.PUBLIC, state.imageKey());
         });
         cleanup.deleteNow(cover);

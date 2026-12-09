@@ -54,6 +54,22 @@ class ChallengeMigrationTest {
     }
 
     @Test
+    @DisplayName("이미지 정리 작업의 참조 확인용 인덱스: challenge.image_key와 challenge_checkin.image_key에 비유일 인덱스가 있다")
+    void imageKeyIndexes() {
+        flyway().load().migrate();
+
+        assertThat(jdbc().queryForList(
+                                "SELECT CONCAT(table_name, '.', index_name, '(', GROUP_CONCAT(column_name ORDER BY seq_in_index), ')')"
+                                        + " FROM information_schema.statistics WHERE table_schema = DATABASE()"
+                                        + " AND table_name LIKE 'challenge%' AND non_unique = 1 AND index_name LIKE '%image_key%'"
+                                        + " GROUP BY table_name, index_name ORDER BY 1",
+                                String.class))
+                .containsExactly(
+                        "challenge.idx_challenge_image_key(image_key)",
+                        "challenge_checkin.idx_challenge_checkin_image_key(image_key)");
+    }
+
+    @Test
     @DisplayName("직전 버전까지 적용되어 회원이 있는 DB에도 적용되고, 기존 행은 그대로이며 새 테이블은 비어 있다")
     void appliesOnExistingSchema() {
         flyway().target(PREVIOUS_VERSION).load().migrate();

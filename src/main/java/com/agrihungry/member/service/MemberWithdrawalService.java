@@ -20,7 +20,6 @@ import com.agrihungry.post.mapper.PostLikeMapper;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalInt;
 import lombok.RequiredArgsConstructor;
@@ -50,7 +49,7 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>{@code WITHDRAWN} 전환(활성 이메일·닉네임 유일성 해제)과 소셜 연결 해제.
  *   <li>Redis 세션 정리 의도 기록({@link WithdrawnSessionCleanup#record}).
  *   <li>이 회원이 누른 좋아요와 양방향 팔로우 관계 hard delete. 작성한 게시글·댓글은 건드리지 않는다.
- *   <li>이 회원의 챌린지 인증·참여 행 hard delete(SCRUM-112)와 인증 사진 삭제 기록({@link ChallengeImageCleanup#record}). 회원 잠금 뒤에 하므로 참여·인증
+ *   <li>이 회원의 챌린지 인증·참여 행 hard delete(SCRUM-112)와 인증 사진 삭제 기록({@link ChallengeImageCleanup#record}, 삭제는 스케줄러). 회원 잠금 뒤에 하므로 참여·인증
  *       쓰기(회원 공유 잠금 → 챌린지 → 참여 → 인증)와 직렬화된다. 등록한 챌린지는 건드리지 않는다.
  * </ol>
  *
@@ -146,18 +145,17 @@ public class MemberWithdrawalService {
                 () -> withdrawOnce(memberId, verifiedAuthVersion, provider, subject, custody, recordRevocations));
         sessionCleanup.purgeNow(memberId);
         cleanup.deleteNow(recorded.profileImageKey());
-        challengeCleanup.deleteNow(recorded.challengePhotos());
+        // 인증 사진은 기록만 했고 저장소 삭제는 스케줄러가 한다(사진이 많아도 탈퇴 요청이 저장소를 하나씩 기다리지 않는다).
     }
 
     /**
-     * 한 시도가 삭제를 기록한 객체. 커밋 뒤에만 지운다.
+     * 한 시도가 즉시 삭제를 시도할 객체(프로필 이미지 1장). 커밋 뒤에만 지운다. 인증 사진은 기록만 한다.
      *
      * @param profileImageKey 프로필 이미지 키. 없으면 {@code null}
-     * @param challengePhotos 인증 사진
      */
-    private record Recorded(String profileImageKey, List<ChallengeImageCleanup.Recorded> challengePhotos) {}
+    private record Recorded(String profileImageKey) {}
 
-    /** 한 시도. DB 쓰기만 한다(재시도되므로 외부 호출을 넣지 않는다). @return 삭제를 기록한 이미지 */
+    /** 한 시도. DB 쓰기만 한다(재시도되므로 외부 호출을 넣지 않는다). @return 즉시 삭제할 프로필 이미지 */
     private Recorded withdrawOnce(
             long memberId,
             OptionalInt verifiedAuthVersion,
@@ -189,16 +187,12 @@ public class MemberWithdrawalService {
         likes.deleteAllByMember(memberId);
         follows.deleteAllByFollower(memberId);
         follows.deleteAllByFollowing(memberId);
-        List<ChallengeImageCleanup.Recorded> photos = new ArrayList<>();
         for (String photoKey : challengeParticipations.selectCheckinImageKeysByMember(memberId)) {
-            ChallengeImageCleanup.Recorded photo = challengeCleanup.record(ChallengeImageCleanup.PRIVATE, photoKey);
-            if (photo != null) {
-                photos.add(photo);
-            }
+            challengeCleanup.record(ChallengeImageCleanup.PRIVATE, photoKey);
         }
         challengeParticipations.deleteCheckinsByMember(memberId);
         challengeParticipations.deleteByMember(memberId);
-        return new Recorded(recordedKey, photos);
+        return new Recorded(recordedKey);
     }
 
     /**
