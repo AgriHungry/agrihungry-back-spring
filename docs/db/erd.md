@@ -8,9 +8,10 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | --- | --- |
 | 기준 commit | `dev` [`8adf443c558f03535f55ea3d2bd338124b919e80`](https://github.com/AgriHungry/agrihungry-back-spring/tree/8adf443c558f03535f55ea3d2bd338124b919e80) (2026-12-08 갱신. 갱신 시점에 그 커밋의 [push CI](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/47966472320)는 진행 중이었다(결과는 확인하지 않음)). 이전 판의 기준은 `a40bc77d3dbc6a581883ec0b979b38fb41d4fe0e`(2026-12-06, [CI](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/47565287848/job/145815536818) 성공), 그 앞은 `5207747c1b821cfe234a1f8342fd6889304d7639`(2026-12-03, [push CI](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/47067834765) 성공)였다 |
 | SCRUM-106 추가 | `ai_usage_log`(`V202612081500`)는 위 기준 commit 뒤 SCRUM-106 작업에서 더했다(2026-12-08, 병합 전). 아래 표·그림·개수는 이를 포함한다 |
+| SCRUM-112 추가 | 챌린지 테이블 네 개(`challenge`·`challenge_participation`·`challenge_checkin`·`challenge_image_cleanup`, `V202612091000`)를 더했다(2026-12-09, 병합 전). 아래 표·그림·개수는 이를 포함한다. 규칙: [챌린지](challenge.md) |
 | 원본의 우선순위 | 스키마의 원본은 [`src/main/resources/db/migration`](../../src/main/resources/db/migration)이다. 이 문서는 거기서 만든 통합 ERD이며, 어긋나면 마이그레이션이 맞다 |
-| 확인 방법 | 마이그레이션 17개를 버전 순서로 새 MySQL 8.4.13 컨테이너(포트 공개 없음, `--network none`)에 적용하고 `information_schema`를 읽었다(§9). 컬럼 상세(§5)와 인덱스·FK 표(§6.1·§6.2)는 그 결과에서 만들었다 |
-| 규모 | 애플리케이션 테이블 **23**개, 컬럼 201개, FK **28**개, PK 밖 UNIQUE 24개, 비유일 인덱스 37개, CHECK 46개, 생성 컬럼 5개. 트리거·뷰·저장 루틴 0개. 마이그레이션이 넣는 행: `price_region` 14행(5 + 2026-12-07의 9)·`price_item` 2행 |
+| 확인 방법 | 마이그레이션 18개를 버전 순서로 새 MySQL 8.4.13 컨테이너(포트 공개 없음, `--network none`)에 적용하고 `information_schema`를 읽었다(§9). 컬럼 상세(§5)와 인덱스·FK 표(§6.1·§6.2)는 그 결과에서 만들었다 |
+| 규모 | 애플리케이션 테이블 **27**개, 컬럼 236개, FK **34**개, PK 밖 UNIQUE 27개, 비유일 인덱스 43개, CHECK 53개, 생성 컬럼 5개. 트리거·뷰·저장 루틴 0개. 마이그레이션이 넣는 행: `price_region` 14행(5 + 2026-12-07의 9)·`price_item` 2행 |
 
 설계 이유와 서비스 규칙은 도메인 문서에 있다: [회원·인증](member-auth.md) · [커뮤니티](community.md) · [게시글 이미지](post-image.md) · [팔로우](follow.md) · [프로필 통계](profile.md) · [알림](notification.md) · [가격](price.md) · [생성형 AI](../ai/README.md).
 
@@ -18,7 +19,7 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 
 | 구분 | 내용 |
 | --- | --- |
-| 포함 | 위 commit의 Flyway가 만드는 애플리케이션 테이블 22개와 SCRUM-106의 `ai_usage_log`, 그 제약 |
+| 포함 | 위 commit의 Flyway가 만드는 애플리케이션 테이블 22개와 SCRUM-106의 `ai_usage_log`, SCRUM-112의 챌린지 테이블 4개, 그 제약 |
 | Flyway 메타 테이블 | `flyway_schema_history`는 Flyway가 자동으로 만드는 이력 테이블이라 ERD에서 뺐다. §9는 SQL을 직접 적용하므로 그 테이블이 생기지 않는다 |
 | DB 테이블 아님 | Redis 키, 객체 저장소(R2·로컬 디렉터리) 객체, 설정 기반 품목 목록(`app.community.items`), FE mock(§8) |
 | 미병합 | SCRUM-106의 `ai_usage_log`(`V202612081500`)는 아직 `dev`에 병합되지 않았다(2026-12-08 GitHub 조회: 열린 PR은 [#103](https://github.com/AgriHungry/agrihungry-back-spring/pull/103) 1건). 이 문서는 위 기준 `dev` commit의 스키마에 그 테이블을 더해 나타낸다 |
@@ -46,6 +47,7 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | 202612081000 | [create_provider_revocation_outbox](../../src/main/resources/db/migration/V202612081000__create_provider_revocation_outbox.sql) | `provider_revocation_outbox` 생성(FK 없음, `(member_id, provider)` UNIQUE). 규칙: [SCRUM-27 outbox·작업자](../deployment/SCRUM-27-revocation-worker.md), [탈퇴 연결](../deployment/SCRUM-27-revocation-withdrawal.md) |
 | 202612081500 | [create_ai_usage_log](../../src/main/resources/db/migration/V202612081500__create_ai_usage_log.sql) | `ai_usage_log` 생성(`member` FK, 생성 컬럼 `content_created_at`). 규칙: [생성형 AI](../ai/README.md) §7 |
 | 202612081800 | [add_ai_usage_log_invalid_response_status](../../src/main/resources/db/migration/V202612081800__add_ai_usage_log_invalid_response_status.sql) | `ck_ai_usage_log_status`만 바꿔 `INVALID_RESPONSE`를 더함(테이블·컬럼·개수 변화 없음, 열 COMMENT는 처음 다섯 값 그대로). SCRUM-107, Testcontainers MySQL 8.4에서 적용·값 확인(§9의 `information_schema` 대조는 다시 하지 않음). 규칙: [생성형 AI](../ai/README.md) §7 |
+| 202612091000 | [create_challenge](../../src/main/resources/db/migration/V202612091000__create_challenge.sql) | `challenge`, `challenge_participation`, `challenge_checkin`, `challenge_image_cleanup` 생성(FK 6개, 정리 대기열은 FK 없음). 규칙: [챌린지](challenge.md). SCRUM-112 |
 
 202612041000·202612041500·202612041600·202612051000은 이전 판(기준 `5207747`)에서 ‘기준 commit 뒤 추가’로 따로 적었던 것이며, 이번 갱신에서 §3~§9의 표·그림·개수에 넣고 §9로 다시 확인했다. 202612081000은 2026-12-08 갱신에서 넣었고, 16개 전부를 §9로 다시 확인했다.
 
@@ -78,12 +80,16 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | 21 | 인증 | `auth_session_cleanup` | 202612041600 | 읽기·쓰기(탈퇴가 넣고, Redis 세션 정리 작업자가 처리) |
 | 22 | 인증 | `provider_revocation_outbox` | 202612081000 | 읽기·쓰기. 기본 꺼짐: `app.oauth.revocation.worker.enabled=true`일 때만 탈퇴(M-6)가 넣고, 폐기 작업자가 처리 |
 | 23 | AI | `ai_usage_log` | 202612081500 | 쓰기(AI 질문마다 한 행), 원문 정리 작업자가 30일 지난 `question`·`answer`를 비움. 호출하는 API는 AI-1·AI-2(SCRUM-107, 기본 꺼짐) |
+| 24 | 챌린지 | `challenge` | 202612091000 | 읽기·쓰기(CH-1~CH-7). 삭제(CH-4)는 `deleted_at`을 채우는 soft delete |
+| 25 | 챌린지 | `challenge_participation` | 202612091000 | 읽기·쓰기(CH-5~CH-7, 인증 API). 그만두면 `quit_at`만 채우고, 탈퇴(M-6)는 hard delete |
+| 26 | 챌린지 | `challenge_checkin` | 202612091000 | 읽기·쓰기(CH-8~CH-11). 탈퇴(M-6)는 hard delete |
+| 27 | 챌린지 | `challenge_image_cleanup` | 202612091000 | 읽기·쓰기(대표 이미지·인증 사진 객체 삭제 대기열. 챌린지 삭제·사진 교체·삭제·탈퇴가 넣고, 정리 작업자가 처리) |
 
 ‘생성(변경)’은 §2의 마이그레이션 버전이다. 20~22는 이전 판 번호를 유지하려고 끝에 붙였다. 가격 테이블의 쓰기 계약은 ML 적재기 기준으로 설계되어 있다([price.md](price.md) §7). 기준 commit의 BE 적재기(`price/load`)는 설정한 입력을 기동할 때 한 번 적재하는 검증·일회성 경로이고(`prod`는 예측 적재 거부, [SCRUM-72 기록](../verification/SCRUM-72-be-batch-load.md)), 가격 조회 API는 기본 꺼짐이다.
 
 ## 4. 통합 관계도
 
-- **실선(`--`)** = DB에 있는 FK 제약. 라벨이 제약 이름이며 28개 전부다. 모든 FK는 `ON DELETE`/`ON UPDATE` 절이 없어 참조 중인 부모의 삭제·키 변경을 거부한다.
+- **실선(`--`)** = DB에 있는 FK 제약. 라벨이 제약 이름이며 34개 전부다. 모든 FK는 `ON DELETE`/`ON UPDATE` 절이 없어 참조 중인 부모의 삭제·키 변경을 거부한다.
 - **점선(`..`)** = FK 없는 논리적 연관. 라벨이 `논리:`로 시작한다. DB가 참조 무결성을 보장하지 않는다(§7).
 - `provider_revocation_outbox`는 FK가 없어 선을 긋지 않고 엔터티만 두었다(이유 §6.1, 논리적 연관 §7).
 
@@ -91,6 +97,12 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 erDiagram
     member ||--o{ social_account : "fk_social_account_member"
     member ||--o{ ai_usage_log : "fk_ai_usage_log_member"
+    member ||--o{ challenge : "fk_challenge_created_by_member"
+    price_item |o--o{ challenge : "fk_challenge_price_item"
+    price_region |o--o{ challenge : "fk_challenge_price_region"
+    challenge ||--o{ challenge_participation : "fk_challenge_participation_challenge"
+    member ||--o{ challenge_participation : "fk_challenge_participation_member"
+    challenge_participation ||--o{ challenge_checkin : "fk_challenge_checkin_participation"
     member ||--o| member_signup_consent : "fk_member_signup_consent_member"
 
     member ||--o{ post : "fk_post_member"
@@ -231,6 +243,57 @@ erDiagram
         TEXT answer "NULL · 30일 뒤 삭제"
         DATETIME(6) created_at
         DATETIME(6) content_created_at "NULL · 생성 컬럼, 원문이 남은 행만"
+    }
+```
+
+### 5.1.2 챌린지
+
+`challenge_image_cleanup`은 FK가 없어 선을 긋지 않았다(§6.1).
+
+```mermaid
+erDiagram
+    challenge {
+        BIGINT id PK
+        VARCHAR(20) type "CHECKIN, PRICE_GUESS(2단계 예약)"
+        VARCHAR(50) title
+        VARCHAR(1000) description
+        VARCHAR(512) image_key "NULL · 공개 저장소 객체 키"
+        DATE start_date "KST, 포함"
+        DATE end_date "KST, 포함"
+        INT goal_count
+        BIGINT item_id FK "NULL · 2단계 예약"
+        BIGINT region_id FK "NULL · 2단계 예약"
+        BIGINT created_by FK "등록한 관리자"
+        DATETIME(6) created_at
+        DATETIME(6) updated_at
+        DATETIME(6) deleted_at "NULL · soft delete"
+    }
+    challenge_participation {
+        BIGINT id PK
+        BIGINT challenge_id FK
+        BIGINT member_id FK
+        DATETIME(6) joined_at "처음 참여한 시각"
+        DATETIME(6) quit_at "NULL · 그만둔 시각"
+        DATETIME(6) created_at
+        DATETIME(6) updated_at
+    }
+    challenge_checkin {
+        BIGINT id PK
+        BIGINT participation_id FK
+        DATE checkin_date "서버의 오늘(KST)"
+        VARCHAR(200) memo "NULL"
+        VARCHAR(512) image_key "NULL · 비공개 저장소 객체 키"
+        DATETIME(6) created_at
+        DATETIME(6) updated_at
+    }
+    challenge_image_cleanup {
+        BIGINT id PK
+        VARCHAR(10) storage "PUBLIC, PRIVATE"
+        VARCHAR(512) object_key UK
+        INT attempts
+        DATETIME(6) next_attempt_at
+        VARCHAR(255) last_error "NULL · 예외 클래스명"
+        DATETIME(6) created_at
     }
 ```
 
@@ -412,12 +475,18 @@ erDiagram
 
 ## 6. 제약
 
-### 6.1 FK (28)
+### 6.1 FK (34)
 
 | 제약 | 자식 컬럼 | 부모 컬럼 | 자식 NULL |
 | --- | --- | --- | --- |
 | `fk_social_account_member` | `social_account(member_id)` | `member(id)` | 불가 |
 | `fk_ai_usage_log_member` | `ai_usage_log(member_id)` | `member(id)` | 불가 |
+| `fk_challenge_created_by_member` | `challenge(created_by)` | `member(id)` | 불가 |
+| `fk_challenge_price_item` | `challenge(item_id)` | `price_item(id)` | 불가 |
+| `fk_challenge_price_region` | `challenge(region_id)` | `price_region(id)` | 불가 |
+| `fk_challenge_participation_challenge` | `challenge_participation(challenge_id)` | `challenge(id)` | 불가 |
+| `fk_challenge_participation_member` | `challenge_participation(member_id)` | `member(id)` | 불가 |
+| `fk_challenge_checkin_participation` | `challenge_checkin(participation_id)` | `challenge_participation(id)` | 불가 |
 | `fk_member_signup_consent_member` | `member_signup_consent(member_id)` | `member(id)` | 불가 |
 | `fk_post_member` | `post(member_id)` | `member(id)` | 불가 |
 | `fk_post_image_member` | `post_image(member_id)` | `member(id)` | 허용 |
@@ -448,6 +517,8 @@ erDiagram
 `price_daily_actual_market`의 두 복합 FK는 `region_id`를 공유해 실측과 시장이 같은 지역일 때만 연결되게 한다.
 
 `profile_image_cleanup`·`auth_session_cleanup`의 `member_id`에는 FK가 없다. 정리 기록은 회원 행의 상태·보관·파기와 무관하게 정리가 끝날 때까지 남도록 의도한 것이다(마이그레이션 주석, §7). 시드 `V202612051000`도 FK를 추가하지 않는다.
+
+`challenge_image_cleanup`에도 FK가 없다. 정리 기록은 챌린지·회원 상태와 무관하게 객체가 지워질 때까지 남는다.
 
 `provider_revocation_outbox.member_id`에도 FK가 없다. 마이그레이션 주석은 "`auth_session_cleanup`과 같은 이유: 회원 행의 보관·파기와 무관하게 남는다"고 적었다.
 
@@ -480,8 +551,12 @@ UNIQUE는 값의 중복을 막는 제약이고, 비유일 인덱스는 조회용
 | `auth_session_cleanup` | (id) | `uk_auth_session_cleanup_member_id` (member_id) | `idx_auth_session_cleanup_next_attempt_at` (next_attempt_at) |
 | `provider_revocation_outbox` | (id) | `uk_provider_revocation_outbox_member_provider` (member_id, provider) | `idx_provider_revocation_outbox_provider_subject_status` (provider, subject, status)<br>`idx_provider_revocation_outbox_status_lease_until` (status, lease_until)<br>`idx_provider_revocation_outbox_status_next_attempt_at` (status, next_attempt_at)<br>`idx_provider_revocation_outbox_token_issued_at` (token_issued_at) |
 | `ai_usage_log` | (id) | — | `idx_ai_usage_log_content_created_at` (content_created_at)<br>`idx_ai_usage_log_member_id_created_at` (member_id, created_at) |
+| `challenge` | (id) | — | `fk_challenge_created_by_member` (created_by)<br>`fk_challenge_price_item` (item_id)<br>`fk_challenge_price_region` (region_id)<br>`idx_challenge_start_date_id` (start_date, id)<br>`idx_challenge_image_key` (image_key) |
+| `challenge_participation` | (id) | `uk_challenge_participation_challenge_id_member_id` (challenge_id, member_id) | `idx_challenge_participation_member_id_challenge_id` (member_id, challenge_id) |
+| `challenge_checkin` | (id) | `uk_challenge_checkin_participation_id_checkin_date` (participation_id, checkin_date) | `idx_challenge_checkin_image_key` (image_key) |
+| `challenge_image_cleanup` | (id) | `uk_challenge_image_cleanup_object_key` (object_key) | `idx_challenge_image_cleanup_next_attempt_at` (next_attempt_at) |
 
-### 6.3 CHECK (46)
+### 6.3 CHECK (53)
 
 | 테이블 | CHECK | 의미 |
 | --- | --- | --- |
@@ -531,6 +606,13 @@ UNIQUE는 값의 중복을 막는 제약이고, 비유일 인덱스는 조회용
 | `provider_revocation_outbox` | `ck_provider_revocation_outbox_status` | `status` 여섯 값 |
 | `ai_usage_log` | `ck_ai_usage_log_amounts` | 토큰 수·`duration_ms` ≥ 0 |
 | `ai_usage_log` | `ck_ai_usage_log_status` | `status` 여섯 값(`SUCCESS`·`TIMEOUT`·`UNAVAILABLE`·`TOOL_LIMIT`·`INVALID_RESPONSE`·`ERROR`) |
+| `challenge` | `ck_challenge_type` | `type`은 CHECKIN·PRICE_GUESS |
+| `challenge` | `ck_challenge_period` | `start_date` ≤ `end_date` |
+| `challenge` | `ck_challenge_goal_count` | `goal_count` ≥ 1 |
+| `challenge` | `ck_challenge_deleted_at` | `deleted_at`은 NULL이거나 `created_at` 이후 |
+| `challenge_participation` | `ck_challenge_participation_quit_at` | `quit_at`은 NULL이거나 `joined_at` 이후 |
+| `challenge_image_cleanup` | `ck_challenge_image_cleanup_storage` | `storage`는 PUBLIC·PRIVATE |
+| `challenge_image_cleanup` | `ck_challenge_image_cleanup_attempts` | `attempts` ≥ 0 |
 
 ### 6.4 생성 컬럼 · DEFAULT
 
@@ -616,7 +698,7 @@ Q "SELECT
 docker rm -f -v $NAME
 ```
 
-기대 개수: `23 / 201 / 28 / 24 / 37 / 46 / 5`, 트리거·뷰·루틴 `0 / 0 / 0`, 시드 `14 / 2`. SCRUM-106의 17개를 2026-12-08 MySQL 8.4.13에 적용해 개수(앞의 일곱 값)를 확인했다. 그 전의 `22 / 187 / 27 / 24 / 35 / 44 / 4`는 2026-12-08 기준 commit의 마이그레이션 16개를 MySQL 8.4.13에 적용해 얻었다(메모리를 아끼려고 `--pull=never --memory 768m`, `--performance-schema=OFF`를 더해 실행). 이전 판 기준 `a40bc77`의 14개는 `21 / 172 / 27 / 23 / 31 / 35 / 4`, 그 앞 `5207747`의 10개는 `19 / 159 / 27 / 21 / 28 / 33 / 4`였다.
+기대 개수: `27 / 236 / 34 / 27 / 45 / 53 / 5`, 트리거·뷰·루틴 `0 / 0 / 0`, 시드 `14 / 2`. SCRUM-112의 마이그레이션 18개를 2026-12-09 MySQL 8.4(`--pull=never --memory 768m`, `--performance-schema=OFF`)에 적용해 개수(앞의 일곱 값)를 확인했다(FK 6개, UNIQUE 3개, 비유일 인덱스 8개 = 명시 5(`idx_challenge_start_date_id`·`idx_challenge_image_key`·`idx_challenge_checkin_image_key` 포함) + `challenge`의 FK용 3, CHECK 7개 증가). 그 전의 `23 / 201 / 28 / 24 / 37 / 46 / 5`는 SCRUM-106의 17개를 2026-12-08 MySQL 8.4.13에 적용해 얻었다. 그 전의 `22 / 187 / 27 / 24 / 35 / 44 / 4`는 2026-12-08 기준 commit의 마이그레이션 16개를 MySQL 8.4.13에 적용해 얻었다(메모리를 아끼려고 `--pull=never --memory 768m`, `--performance-schema=OFF`를 더해 실행). 이전 판 기준 `a40bc77`의 14개는 `21 / 172 / 27 / 23 / 31 / 35 / 4`, 그 앞 `5207747`의 10개는 `19 / 159 / 27 / 21 / 28 / 33 / 4`였다.
 
 Flyway를 통한 적용과 제약 동작은 저장소의 스키마 테스트(`*SchemaTest`, 시드는 `ServiceCatalogMigrationTest`, Testcontainers MySQL 8.4)가 다루며 CI에서 실행된다. 두 정리 대기열에는 전용 `*SchemaTest`가 없고, 그 테이블을 쓰는 통합 테스트(예: `WithdrawnSessionCleanupIntegrationTest`)가 Flyway로 만든 스키마 위에서 돈다. `provider_revocation_outbox`의 CHECK·유일성은 `ProviderRevocationOutboxMapperIntegrationTest`가 다룬다([SCRUM-27 outbox·작업자](../deployment/SCRUM-27-revocation-worker.md) §3). 2026-12-08 갱신에서는 이 테스트들을 실행하지 않았다. 이 갱신(2026-12-06)에서 로컬 JDK 25와 Testcontainers MySQL·Redis로 `MemberSchemaTest`, `FollowSchemaTest`, `CommunitySchemaTest`, `PriceSchemaTest`, `ServiceCatalogMigrationTest`, `WithdrawnSessionCleanupIntegrationTest`를 실행해 67개 테스트가 실패·스킵 0으로 통과했다. 추가로 `CommonContractWebMvcTest`, `ProfileAcceptanceCrossCheckIntegrationTest`, `PriceApiIntegrationTest`를 `verify`로 실행해 44개 테스트와 Spotless 검사가 통과했다.
 
@@ -626,6 +708,7 @@ Flyway를 통한 적용과 제약 동작은 저장소의 스키마 테스트(`*S
 
 | 문서 | 차이 |
 | --- | --- |
+| [challenge.md](challenge.md) | 챌린지 네 테이블의 상세는 그 문서가 설명하고, 이 문서가 통합본이다(이 판에서 같은 시점에 더했으므로 차이 없음) |
 | [member-auth.md](member-auth.md) §1 | `member` 그림에 `profile_image_key`(202612011800)가 없다. `auth_session_cleanup`(202612041600)은 ‘탈퇴 뒤 Redis 세션 정리’에 글로만 있고 그림에 없다. `provider_revocation_outbox`(202612081000)도 ‘제공자 연결 폐기 기록’에 글로만 있다 |
 | [profile.md](profile.md) §6 | `profile_image_cleanup`(202612041000)을 글로만 설명하며 Mermaid ERD가 없다 |
 | [community.md](community.md) §1 | `post_image` 그림이 202612021000 이전 형태다(`member_id` FK·`storage`·`content_type`·`byte_size`·`expires_at` 없음, `post_id` 필수로 표시). `post_image_cleanup`이 없다 |

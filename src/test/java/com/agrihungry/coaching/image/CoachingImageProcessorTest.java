@@ -8,6 +8,7 @@ import com.agrihungry.coaching.config.CropCoachingProperties;
 import com.agrihungry.coaching.support.TestImages;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
+import com.agrihungry.image.ExifOrientation;
 import com.agrihungry.image.ImageUploadValidator;
 import com.agrihungry.image.config.ImageProperties;
 import java.awt.image.BufferedImage;

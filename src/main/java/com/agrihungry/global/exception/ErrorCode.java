@@ -120,6 +120,19 @@ public enum ErrorCode {
     // 알림(W35, N-1~N-4). 미존재·타인 알림을 구분하지 않는다.
     NOTIFICATION_NOT_FOUND(HttpStatus.NOT_FOUND, "알림을 찾을 수 없습니다."),
 
+    // 챌린지(SCRUM-112, 35 API 명세 6-2 CH-1~CH-11). 삭제된 챌린지는 없는 것과 같게 CHALLENGE_NOT_FOUND다.
+    CHALLENGE_NOT_FOUND(HttpStatus.NOT_FOUND, "챌린지를 찾을 수 없습니다."),
+    /** 참여하지 않았거나 그만둔 챌린지에서 참여 회원만 할 수 있는 일을 했다(CH-8·CH-9·CH-6, CH-10·CH-11). */
+    CHALLENGE_NOT_JOINED(HttpStatus.NOT_FOUND, "참여 중인 챌린지가 아닙니다."),
+    /** 내 인증이 아니거나(남의 인증·다른 챌린지의 인증 ID 포함) 없다. 구분하지 않는다. */
+    CHECKIN_NOT_FOUND(HttpStatus.NOT_FOUND, "인증을 찾을 수 없습니다."),
+    /** CH-5·CH-6: 종료일이 지났다. */
+    CHALLENGE_ENDED(HttpStatus.CONFLICT, "이미 종료된 챌린지입니다."),
+    /** CH-9~CH-11: 챌린지가 진행 중(시작일~종료일)이 아니다. */
+    CHALLENGE_NOT_ONGOING(HttpStatus.CONFLICT, "진행 중인 챌린지가 아닙니다."),
+    /** CH-9: 오늘(KST) 이미 인증했다. */
+    ALREADY_CHECKED_IN(HttpStatus.CONFLICT, "오늘은 이미 인증했습니다."),
+
     // 가격 조회(W27 SCRUM-41 I-0~I-3, SCRUM-46 I-4). 품목 미존재는 위의 ITEM_NOT_FOUND를 같이 쓴다.
     REGION_NOT_FOUND(HttpStatus.NOT_FOUND, "지역을 찾을 수 없습니다."),
     ITEM_NOT_AVAILABLE_IN_REGION(HttpStatus.NOT_FOUND, "해당 지역에서 제공하지 않는 품목입니다."),
