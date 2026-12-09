@@ -16,8 +16,8 @@ import org.springframework.stereotype.Component;
  *   <li><b>대표 이미지</b>(공개, {@code ImageStorage}): 키 {@code challenge-images/{UUID}.{ext}}. 앱 전달({@code app.image-delivery.base-url})이 켜져
  *       있으면 {@code {base}/api/v1/challenge-images/{challengeId}/{UUID}.{ext}}, 아니면 공개 접두어({@code app.community.image-base-url}) + 키다. 둘 다 없으면
  *       URL을 만들 수 없어 등록 때 저장 전에 503 {@code IMAGE_STORAGE_UNAVAILABLE}이다.
- *   <li><b>인증 사진</b>(본인 전용, {@code PostImageStorage} 비공개 버킷): 키 {@code challenge-checkins/{participationId}/{UUID}.jpg}. URL은
- *       {@code {app.post-image.public-base-url}/api/v1/challenges/{challengeId}/checkins/{checkinId}/image}이며 Bearer가 필요한 본인 경로다.
+ *   <li><b>인증 사진</b>(본인 전용, {@link CheckinPhotoStorage}가 고른 비공개 저장소): 키 {@code challenge-checkins/{participationId}/{UUID}.jpg}. URL은
+ *       {@code {app.post-image.public-base-url 또는 app.image-delivery.base-url}/api/v1/challenges/{challengeId}/checkins/{checkinId}/image}이며 Bearer가 필요한 본인 경로다.
  * </ul>
  */
 @Component
@@ -38,7 +38,8 @@ public class ChallengeImageUrls {
             ImageDeliveryProperties delivery, ImageUrlResolver publicUrls, PostImageProperties postImages) {
         this.delivery = delivery;
         this.publicUrls = publicUrls;
-        this.apiBaseUrl = postImages.publicBaseUrl();
+        // 게시글 이미지 저장소가 없으면(비공개 전달 구성의 ImageStorage에 인증 사진을 두는 경우) 앱 전달 origin이 API origin이다.
+        this.apiBaseUrl = postImages.publicBaseUrl() != null ? postImages.publicBaseUrl() : delivery.baseUrl();
     }
 
     public String newCoverKey(ImageFormat format) {

@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.agrihungry.challenge.config.CheckinPhotoStorage;
 import com.agrihungry.challenge.mapper.ChallengeImageCleanupMapper;
 import com.agrihungry.challenge.mapper.ChallengeMapper;
 import com.agrihungry.image.storage.ImageStorage;
@@ -34,9 +35,10 @@ class ChallengeImageCleanupTest {
     private final ChallengeMapper challenges = mock(ChallengeMapper.class);
     private final ImageStorage publicStorage = mock(ImageStorage.class);
     private final PostImageStorage privateStorage = mock(PostImageStorage.class);
+    private final CheckinPhotoStorage checkinPhotos = mock(CheckinPhotoStorage.class);
     private final TransactionTemplate tx = mock(TransactionTemplate.class);
     private final ChallengeImageCleanup cleanup =
-            new ChallengeImageCleanup(queue, challenges, publicStorage, privateStorage, tx, CLOCK);
+            new ChallengeImageCleanup(queue, challenges, publicStorage, privateStorage, checkinPhotos, tx, CLOCK);
 
     private void transactionsRun() {
         when(tx.execute(any()))

@@ -75,7 +75,7 @@
 
     <insert id="enqueueCleanupByChallenge">
         INSERT INTO challenge_image_cleanup (storage, object_key, attempts, next_attempt_at, created_at)
-        SELECT 'PRIVATE', ck.image_key, 0, #{now}, #{now}
+        SELECT #{storage}, ck.image_key, 0, #{now}, #{now}
         FROM challenge_checkin ck
         JOIN challenge_participation pp ON pp.id = ck.participation_id
         WHERE pp.challenge_id = #{challengeId} AND ck.image_key IS NOT NULL

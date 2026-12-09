@@ -5,12 +5,14 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 import com.agrihungry.TestcontainersConfiguration;
 import com.jayway.jsonpath.JsonPath;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -35,6 +37,15 @@ class PasswordResetUnavailableIntegrationTest {
 
     @Autowired
     private StringRedisTemplate redis;
+
+    @BeforeEach
+    void setUp() {
+        // 같은 컨텍스트·Redis를 쓰는 앞선 테스트가 남긴 키(예: auth:rl:login:*)가 아래 단언을 깨지 않게 비운다.
+        redis.execute((RedisCallback<Object>) connection -> {
+            connection.serverCommands().flushDb();
+            return null;
+        });
+    }
 
     @Test
     @DisplayName("발송 수단이 없으면 가입 여부와 관계없이 503이고 Redis에 아무것도 남기지 않는다")
