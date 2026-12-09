@@ -7,8 +7,8 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | 항목 | 값 |
 | --- | --- |
 | 기준 commit | `dev` [`8adf443c558f03535f55ea3d2bd338124b919e80`](https://github.com/AgriHungry/agrihungry-back-spring/tree/8adf443c558f03535f55ea3d2bd338124b919e80) (2026-12-08 갱신. 갱신 시점에 그 커밋의 [push CI](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/47966472320)는 진행 중이었다(결과는 확인하지 않음)). 이전 판의 기준은 `a40bc77d3dbc6a581883ec0b979b38fb41d4fe0e`(2026-12-06, [CI](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/47565287848/job/145815536818) 성공), 그 앞은 `5207747c1b821cfe234a1f8342fd6889304d7639`(2026-12-03, [push CI](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/47067834765) 성공)였다 |
-| SCRUM-106 추가 | `ai_usage_log`(`V202612081500`)는 위 기준 commit 뒤 SCRUM-106 작업에서 더했다(2026-12-08, 병합 전). 아래 표·그림·개수는 이를 포함한다 |
-| SCRUM-112 추가 | 챌린지 테이블 네 개(`challenge`·`challenge_participation`·`challenge_checkin`·`challenge_image_cleanup`, `V202612091000`)를 더했다(2026-12-09, 병합 전). 아래 표·그림·개수는 이를 포함한다. 규칙: [챌린지](challenge.md) |
+| SCRUM-106 추가 | `ai_usage_log`(`V202612081500`)는 위 기준 commit 뒤 SCRUM-106 작업에서 더했다(2026-12-08, 커밋 `37f682c`, 이후 `dev`에 병합). 아래 표·그림·개수는 이를 포함한다 |
+| SCRUM-112 추가 | 챌린지 테이블 네 개(`challenge`·`challenge_participation`·`challenge_checkin`·`challenge_image_cleanup`, `V202612091000`)를 더했다(2026-12-09, SCRUM-112, PR #113으로 `dev`에 병합 `a90059e`). 아래 표·그림·개수는 이를 포함한다. 규칙: [챌린지](challenge.md) |
 | 원본의 우선순위 | 스키마의 원본은 [`src/main/resources/db/migration`](../../src/main/resources/db/migration)이다. 이 문서는 거기서 만든 통합 ERD이며, 어긋나면 마이그레이션이 맞다 |
 | 확인 방법 | 마이그레이션 18개를 버전 순서로 새 MySQL 8.4.13 컨테이너(포트 공개 없음, `--network none`)에 적용하고 `information_schema`를 읽었다(§9). 컬럼 상세(§5)와 인덱스·FK 표(§6.1·§6.2)는 그 결과에서 만들었다 |
 | 규모 | 애플리케이션 테이블 **27**개, 컬럼 236개, FK **34**개, PK 밖 UNIQUE 27개, 비유일 인덱스 43개, CHECK 53개, 생성 컬럼 5개. 트리거·뷰·저장 루틴 0개. 마이그레이션이 넣는 행: `price_region` 14행(5 + 2026-12-07의 9)·`price_item` 2행 |

@@ -1,11 +1,12 @@
 # agrihungry-back-spring
 
-AgriHungry 백엔드. 농산물 가격 조회·예측과 커뮤니티 기능을 제공한다.
+AgriHungry 백엔드. 농산물 가격 조회·예측, 커뮤니티, 영농 인증 챌린지 기능을 제공한다.
 
 - 기술 스택: Java 25 (Temurin) · Spring Boot 4.2 · Maven Wrapper · MySQL 8.4 · Redis 7.4 · Flyway
 - 설계·규칙 문서: Notion `AgriHungry 관통 프로젝트` (35 API 명세 v2, 41 팀 컨벤션)
 - DB 스키마: [통합 ERD](docs/db/erd.md) (원본은 Flyway 마이그레이션)
 - 생성형 AI(SSAFY GMS) 공통 모듈: [사용 방법·설정](docs/ai/README.md)
+- 챌린지(관리자 등록, 참여, 하루 1회 인증): [규칙·DB](docs/db/challenge.md), 화면은 [화면 설계서](docs/design/screen-design.md#111-챌린지-화면-시안-ch-m)
 - 작업 관리: Jira `SCRUM` 프로젝트
 
 ## 설계 문서
