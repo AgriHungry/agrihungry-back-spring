@@ -52,10 +52,10 @@
 | --- | --- |
 | 제공처·모델 | SSAFY GMS(OpenAI Chat Completions 중계), 운영 모델 `gpt-4o-mini`. BE 서버만 호출하며 키는 서버 환경 변수 `AI_API_KEY`다 |
 | 기능 | 회원이 "춘천 양파값 지난주보다 올랐어?"처럼 묻으면 AI가 질문을 해석해 서버 도구(최신 가격, 가격 변화, 지역 비교)를 부르고 쉬운 말로 설명한다. 숫자·근거·차트 링크는 서버가 도구 결과로 만든다. 회원당 하루 30회. 남은 횟수는 AI-3으로 본다 |
-| 프롬프트 | 운영 확인 때 쓰인 버전은 `price-chat.v2`다. 사용량 기록에 프롬프트 버전을 남긴다. 이 저장소 `dev`의 설정 기본은 [`price-chat.v3`](../../src/main/resources/ai/prompts/price-chat.v3.md)(SCRUM-111, 가격 변화를 이전→최근 순서와 해요체로 말하게 함)이며 v3의 운영 반영은 **미확인**이다. 이전 판 [`v1`](../../src/main/resources/ai/prompts/price-chat.v1.md)·[`v2`](../../src/main/resources/ai/prompts/price-chat.v2.md)는 남겨 둔다 |
+| 프롬프트 | 지금 운영 버전은 `price-chat.v3`다(2026-12-09 오후 운영 확인에서 사용량 기록의 프롬프트 버전이 `price-chat.v3`였다). 사용량 기록에 프롬프트 버전을 남긴다. 이 저장소 `dev`의 설정 기본도 [`price-chat.v3`](../../src/main/resources/ai/prompts/price-chat.v3.md)(SCRUM-111, 가격 변화를 이전→최근 순서와 해요체로 말하게 함)이며 운영에 반영됐다. 이전 판 [`v1`](../../src/main/resources/ai/prompts/price-chat.v1.md)·[`v2`](../../src/main/resources/ai/prompts/price-chat.v2.md)는 남겨 둔다 |
 | 외부로 가는 자료 | 회원이 쓴 질문·대화, 프롬프트, 가격 도구 결과. 회원 식별 정보는 넣지 않는다 |
 | 과제 대응 | **F1316(AI 식단 분석)을 구현한 것은 아니다.** 식단 기능이 없어 식단 분석은 만들지 않았고, 이 서비스 영역의 생성형 AI 기능으로 시세 질문 챗봇을 만들었다 |
-| 운영 확인(2026-12-09) | 시세 질문 1회 성공. 모델이 `get_latest_price` 도구를 불렀고, 답의 가격과 관측일이 홈 화면의 값과 일치했다 |
+| 운영 확인(2026-12-09) | 오전: 시세 질문 1회 성공(`price-chat.v2` 때). 모델이 `get_latest_price` 도구를 불렀고, 답의 가격과 관측일이 홈 화면의 값과 일치했다. 오후: 가격 변화 질문 1회에서 프롬프트 버전이 `price-chat.v3`였고, 답이 이전 가격 → 최근 가격 순서와 해요체로 나왔다(이전 v2 답은 순서가 뒤바뀌었다). 남은 횟수(AI-3): `/ai` 화면에서 질문 30/30 → 29/30으로 줄었다 |
 | 아직 없는 것 | 관심 작물 브리핑(관심 작물 기능이 아직 없다), 실기기 확인, 음성 입력 |
 | 확인한 기록 | 가짜 GMS를 쓴 API 테스트, 실제 GMS의 [글·도구 호출·사진](../verification/SCRUM-106-gms-live-check.md)과 [도구 결과 왕복](../verification/SCRUM-107-gms-tool-result-check.md), 지어낸 가격으로 한 [프롬프트 v2·v3 비교](../verification/SCRUM-111-price-chat-prompt-v3-check.md)(질문마다 표본 2개) |
 | 명세 | [챗봇 API](../ai/chat-api.md), [공통 AI 모듈](../ai/README.md) |
@@ -303,7 +303,7 @@ SCRUM-56 BE(문서): 제출용 설계 문서 4종(요구사항 정의서, Use-Ca
 - 실제 Google·네이버 제공자와의 왕복, 소셜 가입 메일의 실제 SMTP 전달([OAuth 롤아웃](../deployment/SCRUM-25-oauth-rollout.md)).
 - 운영 DB의 가격 행 전체 값 대조([SCRUM-94](../verification/SCRUM-94-real-sample-load-evidence.md) 10장).
 - KAMIS 이용·재배포·출처 표시 조건([가격 조회 API](../price/price-read-api.md) 0.1).
-- 서비스 기능의 생성형 AI 답은 틀릴 수 있다. 운영 확인은 시세 질문 1회와 사진 코칭 몇 건이며, 사진 인식 정확도와 조언의 정확성은 측정하지 않았다([2.1](#21-서비스-기능-ai-농사-도우미-운영-반영)의 한계).
+- 서비스 기능의 생성형 AI 답은 틀릴 수 있다. 운영 확인은 시세 질문 2회(v2 때 1회, v3 때 1회)와 사진 코칭 몇 건이며, 사진 인식 정확도와 조언의 정확성은 측정하지 않았다([2.1](#21-서비스-기능-ai-농사-도우미-운영-반영)의 한계).
 - 검토 담당도 AI여서 같은 종류의 오해를 함께 놓칠 수 있다. 사람이 모든 diff를 읽었다는 기록은 없다.
 
 ### 2.6 팀원별 활용 방식
