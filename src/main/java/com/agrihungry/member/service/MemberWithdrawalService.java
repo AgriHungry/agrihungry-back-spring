@@ -188,7 +188,7 @@ public class MemberWithdrawalService {
         follows.deleteAllByFollower(memberId);
         follows.deleteAllByFollowing(memberId);
         for (String photoKey : challengeParticipations.selectCheckinImageKeysByMember(memberId)) {
-            challengeCleanup.record(ChallengeImageCleanup.PRIVATE, photoKey);
+            challengeCleanup.recordCheckinPhoto(photoKey);
         }
         challengeParticipations.deleteCheckinsByMember(memberId);
         challengeParticipations.deleteByMember(memberId);

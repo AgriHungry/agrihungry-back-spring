@@ -69,10 +69,11 @@ public interface ChallengeCheckinMapper {
     void delete(@Param("checkinId") long checkinId);
 
     /**
-     * CH-4. 그 챌린지의 모든 인증 사진 키를 삭제 대기열에 넣는다(비공개 저장소). 키 접두어가 이 서비스가 만든 것인 행만 넣는다. 같은 트랜잭션에서
+     * CH-4. 그 챌린지의 모든 인증 사진 키를 삭제 대기열에 넣는다. {@code storage}는 사진이 들어 있는 저장소다({@code PUBLIC} = 이미지 저장소, {@code PRIVATE} = 게시글 이미지 저장소). 키 접두어가 이 서비스가 만든 것인 행만 넣는다. 같은 트랜잭션에서
      * {@link #clearImageKeysByChallenge}를 부른다.
      */
-    void enqueueCleanupByChallenge(@Param("challengeId") long challengeId, @Param("now") LocalDateTime now);
+    void enqueueCleanupByChallenge(
+            @Param("challengeId") long challengeId, @Param("storage") String storage, @Param("now") LocalDateTime now);
 
     /** CH-4. 그 챌린지의 인증 사진 연결을 끊는다. 인증 행·메모는 남는다. */
     void clearImageKeysByChallenge(@Param("challengeId") long challengeId, @Param("now") LocalDateTime now);

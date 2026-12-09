@@ -9,8 +9,8 @@ BE만 구현했다. FE 화면은 아직 없다. 가격 맞히기(`PRICE_GUESS`)�
 | --- | --- | --- |
 | `challenge` | 챌린지 하나 | `type`(1단계는 `CHECKIN`만 받고 `PRICE_GUESS`·`item_id`·`region_id`는 2단계 예약), `start_date`·`end_date`(KST, 양끝 포함), `goal_count`, `image_key`(공개 저장소, 인덱스 `idx_challenge_image_key`), `deleted_at`(soft delete) |
 | `challenge_participation` | 한 회원의 한 챌린지 참여 | `UNIQUE (challenge_id, member_id)`, `joined_at`, `quit_at`(NULL이면 참여 중) |
-| `challenge_checkin` | 하루 1회 인증 | `UNIQUE (participation_id, checkin_date)`, `memo`, `image_key`(비공개 저장소, 인덱스 `idx_challenge_checkin_image_key`) |
-| `challenge_image_cleanup` | 지울 객체 하나 | `storage`(PUBLIC·PRIVATE), `object_key` 유일, `attempts`, `next_attempt_at` |
+| `challenge_checkin` | 하루 1회 인증 | `UNIQUE (participation_id, checkin_date)`, `memo`, `image_key`(비공개 저장소, 아래 "인증 사진 저장소 선택", 인덱스 `idx_challenge_checkin_image_key`) |
+| `challenge_image_cleanup` | 지울 객체 하나 | `storage`(PUBLIC·PRIVATE = 어느 저장소 객체인가, 아래), `object_key` 유일, `attempts`, `next_attempt_at` |
 
 저장하지 않는 값: 챌린지 상태(`UPCOMING`·`ONGOING`·`ENDED`), 내 상태(`JOINED`·`COMPLETED`·`FAILED`·`QUIT`), 참여자 수, 인증 수. 모두 조회할 때 KST 오늘 날짜와 행 수로 계산한다.
 
@@ -25,9 +25,9 @@ BE만 구현했다. FE 화면은 아직 없다. 가격 맞히기(`PRICE_GUESS`)�
 
 | 사건 | 처리 |
 | --- | --- |
-| 챌린지 삭제(CH-4) | `deleted_at`을 채운다. 참여·인증 행은 남는다. CH-2에서 빠지고 CH-3·CH-5·CH-6·CH-8~CH-11은 `CHALLENGE_NOT_FOUND`다. CH-7에는 `deleted: true`, `status: ENDED`로 남는다. 대표 이미지는 `image_key`를 비우고 정리 대기열에 넣는다(CH-7의 `imageUrl`은 null). 참여자의 인증 사진도 같은 트랜잭션에서 정리 대기열(PRIVATE)에 넣고 `challenge_checkin.image_key`를 NULL로 비운다(인증 행·메모는 남아 CH-7의 인증 수는 그대로다). 인증 사진의 저장소 삭제는 요청 안에서 하지 않고 스케줄러가 한다 |
+| 챌린지 삭제(CH-4) | `deleted_at`을 채운다. 참여·인증 행은 남는다. CH-2에서 빠지고 CH-3·CH-5·CH-6·CH-8~CH-11은 `CHALLENGE_NOT_FOUND`다. CH-7에는 `deleted: true`, `status: ENDED`로 남는다. 대표 이미지는 `image_key`를 비우고 정리 대기열에 넣는다(CH-7의 `imageUrl`은 null). 참여자의 인증 사진도 같은 트랜잭션에서 정리 대기열(사진이 들어 있는 저장소 값)에 넣고 `challenge_checkin.image_key`를 NULL로 비운다(인증 행·메모는 남아 CH-7의 인증 수는 그대로다). 인증 사진의 저장소 삭제는 요청 안에서 하지 않고 스케줄러가 한다 |
 | 그만두기(CH-6) | 행을 지우지 않고 `quit_at`을 채운다. 다시 참여(CH-5)하면 같은 행의 `quit_at`을 비워 이전 인증을 잇는다. `joined_at`은 바꾸지 않는다 |
-| 회원 탈퇴(M-6) | 같은 트랜잭션에서 그 회원의 인증·참여 행을 hard delete하고 인증 사진을 정리 대기열(PRIVATE)에 넣는다. 락 순서(회원 `FOR UPDATE` 먼저)와 트랜잭션 구조는 그대로다. 인증 사진은 기록만 하고 저장소 삭제는 스케줄러가 한다(프로필 이미지 1장만 커밋 뒤 바로 지운다). 그 회원이 등록한 챌린지는 건드리지 않는다 |
+| 회원 탈퇴(M-6) | 같은 트랜잭션에서 그 회원의 인증·참여 행을 hard delete하고 인증 사진을 정리 대기열(사진이 들어 있는 저장소 값)에 넣는다. 락 순서(회원 `FOR UPDATE` 먼저)와 트랜잭션 구조는 그대로다. 인증 사진은 기록만 하고 저장소 삭제는 스케줄러가 한다(프로필 이미지 1장만 커밋 뒤 바로 지운다). 그 회원이 등록한 챌린지는 건드리지 않는다 |
 | 인증 삭제(CH-11)·사진 교체·`removeImage` | 이전 사진을 정리 대기열에 넣고 커밋 뒤 지운다 |
 
 ## 3. 동시성
@@ -42,11 +42,13 @@ BE만 구현했다. FE 화면은 아직 없다. 가격 맞히기(`PRICE_GUESS`)�
 | 대상 | 저장소 | 키 | 읽는 법 |
 | --- | --- | --- | --- |
 | 대표 이미지 | 공개 `ImageStorage` | `challenge-images/{uuid}.{ext}` | 공개 접두어 + 키. `app.image-delivery.base-url`이 있으면 `/api/v1/challenge-images/{challengeId}/{uuid.ext}`가 DB 확인 뒤 내려준다 |
-| 인증 사진 | 비공개 `PostImageStorage` | `challenge-checkins/{participationId}/{uuid}.jpg` | 본인만: `GET /api/v1/challenges/{c}/checkins/{id}/image`(Bearer). 남의 것은 404 `CHECKIN_NOT_FOUND` |
+| 인증 사진 | 비공개 저장소(`PostImageStorage`, 없으면 비공개 전달 구성의 `ImageStorage`) | `challenge-checkins/{participationId}/{uuid}.jpg` | 본인만: `GET /api/v1/challenges/{c}/checkins/{id}/image`(Bearer). 남의 것은 404 `CHECKIN_NOT_FOUND` |
 
 - 검증은 기존 `ImageUploadValidator`(형식 `INVALID_IMAGE`, 20,000,000바이트 초과 `IMAGE_TOO_LARGE`)다. 대표 이미지는 JPEG·PNG·WebP, **인증 사진은 JPEG·PNG만** 받는다(WebP는 다른 확인보다 먼저 400 `INVALID_IMAGE`, 안내 문구 "JPEG, PNG 사진만 올릴 수 있습니다.").
 - 인증 사진 읽기(`GET .../image`)는 DB 조회를 끝낸 뒤 저장소를 읽는다(DB 트랜잭션·커넥션을 잡은 채 저장소를 부르지 않는다). 대표 이미지 전달도 `id`로 `image_key`만 읽는 전용 조회를 쓴다.
-- 인증 사진은 서버가 JPEG로 다시 인코딩해 EXIF(위치정보)를 지우고 긴 변을 1,600px로 줄여 저장한다. 디코딩이 몰리면 429, 비공개 저장소 설정이 없으면 503 `IMAGE_STORAGE_UNAVAILABLE`이다.
+- 인증 사진은 서버가 JPEG로 다시 인코딩해 EXIF(위치정보)를 지우고 긴 변을 1,600px로 줄여 저장한다. 디코딩이 몰리면 429, 인증 사진을 넣을 비공개 저장소가 없으면 503 `IMAGE_STORAGE_UNAVAILABLE`이다.
+- **인증 사진 저장소 선택**(`CheckinPhotoStorage`, 기동 시 한 번): ① `PostImageStorage`가 설정돼 있으면(`app.post-image.storage` ≠ none) 그것. ② 아니면 `ImageStorage`가 설정돼 있고(`app.image.storage` ≠ none) **그 객체가 공개 URL로 직접 노출되지 않는 구성**, 곧 앱 전달이 켜져 있고(`app.image-delivery.base-url`) 공개 접두어가 비어 있을 때(`app.community.image-base-url`) 그것. ③ 둘 다 아니면 503. 공개 버킷 구성에서는 `ImageStorage`에 인증 사진을 넣지 않는다. 이 구성의 공개 전달(프로필·레거시 게시글·챌린지 대표 이미지)은 DB가 가리키는 키만 내보내고 각자 접두어·파일명 형식을 확인하므로 `challenge-checkins/…` 키는 어떤 공개 경로로도 나가지 않는다(테스트로 확인). 버킷의 공개 접근(r2.dev·custom domain)이 실제로 꺼져 있는지는 앱이 확인할 수 없으므로 운영에서 확인한다. 인증 사진 URL의 origin은 `app.post-image.public-base-url`, 없으면 `app.image-delivery.base-url`이다. 선택은 기동 때 고정이다: 운영 중 `POST_IMAGE_STORAGE`를 켜면 이미 `ImageStorage`에 있는 사진을 읽지 못하므로 먼저 객체를 옮겨야 한다.
+- **`challenge_image_cleanup.storage`의 뜻 = "어느 저장소 객체인가"**: `PUBLIC` = `ImageStorage`(프로필·대표 이미지 저장소), `PRIVATE` = `PostImageStorage`. 객체의 공개 여부가 아니다. 대표 이미지는 항상 PUBLIC이고, 인증 사진은 사진이 실제로 들어 있는 저장소를 따른다(`ImageStorage`에 넣었으면 PUBLIC으로 기록한다. 이름이 뜻과 어긋나지만 CHECK(PUBLIC·PRIVATE)를 바꾸지 않으려는 선택이다). 읽기·교체·삭제·챌린지 삭제·탈퇴가 모두 같은 규칙을 쓴다.
 - 비공개 방식을 고른 이유: 게시글 비공개 이미지 방식을 재사용해 변경이 작고, 사진이 공개 URL에 노출되지 않는다(메모·사진은 본인 API에서만 내려간다).
 - 삭제 대기열은 프로필 이미지 정리와 같은 구조다: 같은 트랜잭션에서 기록 → 커밋 뒤 바로 삭제(한두 개일 때. 챌린지 삭제·탈퇴의 인증 사진은 기록만) → 실패하면 남겨 `ChallengeImageCleanupScheduler`가 백오프로 재시도한다. 스케줄러는 설정되지 않은 저장소(PUBLIC·PRIVATE를 따로 본다)의 항목을 가져가지 않는다. 지우기 전 "지금 이 키를 가리키는 행이 있는가" 확인은 두 `image_key` 인덱스를 쓴다. 설정은 `app.profile-image.cleanup.*`를 함께 쓴다. 저장소 두 곳과 참조 판정이 달라 기존 대기열과 합치지 않고 새 테이블을 두었다.
 
