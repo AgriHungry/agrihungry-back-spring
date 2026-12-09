@@ -1,7 +1,7 @@
 # 챌린지 (SCRUM-112, 과제 명세 F1312·F1313)
 
 근거: Notion 35 API 명세 6-2(CH-1~CH-11), 41-6 DB 네이밍. 마이그레이션은 [`V202612091000__create_challenge.sql`](../../src/main/resources/db/migration/V202612091000__create_challenge.sql) 하나이며 테이블 네 개를 만든다. 통합 ERD의 컬럼·제약·개수는 [erd.md](erd.md) §5.1.2·§6이다.
-BE만 구현했다. FE 화면은 아직 없다. 가격 맞히기(`PRICE_GUESS`)의 동작, 달성 알림, 챌린지 수정 API, 다른 회원의 인증·순위 보기는 범위 밖이다.
+BE(SCRUM-112, PR #113, 인증 사진 저장소 수정 PR #114)와 FE 화면(SCRUM-113·114)을 구현해 운영에 반영했다(2026-12-09). 화면은 [화면 설계서 1.1.1](../design/screen-design.md#111-챌린지-화면-시안-ch-m)이다. 가격 맞히기(`PRICE_GUESS`)의 동작, 달성 알림, 챌린지 수정 API, 다른 회원의 인증·순위 보기는 범위 밖이다.
 
 ## 1. 테이블
 
@@ -73,7 +73,7 @@ CH-1·CH-4는 `@PreAuthorize`로 ADMIN만 허용한다(일반 회원 403 `AUTH_F
 | 코드 | 상태 | 언제 |
 | --- | --- | --- |
 | `CHALLENGE_NOT_FOUND` | 404 | 없거나 삭제된 챌린지 |
-| `CHALLENGE_NOT_JOINED` | 404 | 참여한 적 없거나 그만둔 상태에서 그만두기·인증·인증 조회·수정·삭제 |
+| `CHALLENGE_NOT_JOINED` | 404 | 참여한 적 없을 때의 인증 조회(CH-8), 참여한 적 없거나 그만둔 상태에서의 그만두기·인증 작성·수정·삭제. 그만둔 회원도 자기 인증 목록(CH-8)과 사진은 읽을 수 있다(읽기 전용) |
 | `CHECKIN_NOT_FOUND` | 404 | 없는 인증, 남의 인증, 다른 챌린지의 인증 ID, 남의 사진 |
 | `CHALLENGE_ENDED` | 409 | 종료된 챌린지에 참여·그만두기 |
 | `CHALLENGE_NOT_ONGOING` | 409 | 시작 전·종료 후 인증 작성·수정·삭제 |
