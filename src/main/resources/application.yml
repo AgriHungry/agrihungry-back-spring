@@ -193,7 +193,7 @@ app:
         max-output-tokens: 1000
         daily-limit: 10
         tools: []
-        prompt: { name: crop-coaching, version: 1 }
+        prompt: { name: crop-coaching, version: 2 }
     # 사진 출하 준비 코칭(AI-2)의 사진 처리·확인 토큰. 계약은 docs/ai/crop-coaching-api.md. 사진은 저장하지 않는다.
     crop-coaching:
       # 올릴 수 있는 사진 한 장(10 MB, 같은 값 허용). 초과는 413 IMAGE_TOO_LARGE.

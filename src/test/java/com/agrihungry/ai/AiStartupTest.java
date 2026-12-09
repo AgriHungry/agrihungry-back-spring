@@ -137,7 +137,7 @@ class AiStartupTest {
                             });
                     assertThat(started.getBean(AiPromptLoader.class).forProfile("crop-coaching"))
                             .hasValueSatisfying(
-                                    prompt -> assertThat(prompt.id()).isEqualTo("crop-coaching.v1"));
+                                    prompt -> assertThat(prompt.id()).isEqualTo("crop-coaching.v2"));
                     assertThat(properties.maxConversationTime()).isEqualTo(java.time.Duration.ofSeconds(45));
                 });
     }

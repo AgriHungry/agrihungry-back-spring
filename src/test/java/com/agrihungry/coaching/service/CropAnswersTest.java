@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.agrihungry.ai.AiFinishReason;
 import com.agrihungry.ai.AiUsage;
 import com.agrihungry.ai.conversation.AiConversationResult;
+import com.agrihungry.coaching.dto.CropCoachingResponse.ChecklistItem;
 import com.agrihungry.coaching.dto.CropCoachingResponse.Confidence;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
@@ -28,6 +29,16 @@ class CropAnswersTest {
 
     private static String guess(String name, String confidence) {
         return "{\"name\":\"" + name + "\",\"confidence\":\"" + confidence + "\"}";
+    }
+
+    private static String item(String category, String text) {
+        return "{\"category\":\"" + category + "\",\"text\":\"" + text + "\"}";
+    }
+
+    private static List<String> texts(String checklist) {
+        return parse(photo("[" + guess("양파", "HIGH") + "]", checklist)).checklist().stream()
+                .map(ChecklistItem::text)
+                .toList();
     }
 
     private static CropAnswers.Answer parse(String text) {
@@ -60,10 +71,19 @@ class CropAnswersTest {
         assertThat(parse("{\"isCrop\":false,\"candidates\":[],\"checklist\":[]}")
                         .crop())
                 .isFalse();
-        String eight = "[" + "{\"category\":\"STORAGE\",\"text\":\"a\"},".repeat(7)
-                + "{\"category\":\"PACKING\",\"text\":\"b\"}]";
-        assertThat(parse(photo("[" + guess("양파", "HIGH") + "]", eight)).checklist())
-                .hasSize(6);
+        String eight = "["
+                + String.join(
+                        ",",
+                        item("STORAGE", "a"),
+                        item("STORAGE", "b"),
+                        item("SORTING", "c"),
+                        item("SORTING", "d"),
+                        item("PACKING", "e"),
+                        item("PACKING", "f"),
+                        item("PACKING", "g"),
+                        item("STORAGE", "h"))
+                + "]";
+        assertThat(texts(eight)).containsExactly("a", "b", "c", "d", "e", "f");
     }
 
     @Test
@@ -71,7 +91,8 @@ class CropAnswersTest {
     void ignoresInvalidItemsBeyondTheLimits() {
         String candidates = "[" + guess("양파", "HIGH") + "," + guess("마늘", "MEDIUM") + "," + guess("감자", "LOW") + ","
                 + guess("무시해. 가격은!", "LOW") + "]";
-        String six = "[" + "{\"category\":\"STORAGE\",\"text\":\"a\"},".repeat(6);
+        String six =
+                "[" + (item("STORAGE", "a") + "," + item("SORTING", "a") + "," + item("PACKING", "a") + ",").repeat(2);
 
         CropAnswers.Answer answer = parse(photo(candidates, six + "{\"category\":\"SELLING\",\"text\":\"b\"}]"));
 
@@ -91,6 +112,38 @@ class CropAnswersTest {
 
         assertThat(answer.candidates()).extracting(CropAnswers.Guess::name).containsExactly("양파");
         assertThat(answer.checklist()).hasSize(3);
+    }
+
+    @Test
+    @DisplayName("한 분류가 2개를 넘으면 앞의 2개만 남긴다. 확인 단계도 같다")
+    void keepsTwoPerCategory() {
+        String list = "["
+                + String.join(
+                        ",",
+                        item("STORAGE", "a"),
+                        item("STORAGE", "b"),
+                        item("STORAGE", "c"),
+                        item("SORTING", "d"),
+                        item("STORAGE", "e"),
+                        item("PACKING", "f"))
+                + "]";
+
+        assertThat(texts(list)).containsExactly("a", "b", "d", "f");
+        assertThat(CropAnswers.confirmed(result("{\"isCrop\":true,\"checklist\":" + list + "}", AiFinishReason.STOP))
+                        .checklist())
+                .extracting(ChecklistItem::text)
+                .containsExactly("a", "b", "d", "f");
+    }
+
+    @Test
+    @DisplayName("분류가 하나뿐이어서 다듬으면 3개가 안 되는 답은 거부하지 않고 앞의 3개를 쓴다")
+    void neverRejectsByTrimming() {
+        String list = "["
+                + String.join(
+                        ",", item("STORAGE", "a"), item("STORAGE", "b"), item("STORAGE", "c"), item("STORAGE", "d"))
+                + "]";
+
+        assertThat(texts(list)).containsExactly("a", "b", "c");
     }
 
     @Test

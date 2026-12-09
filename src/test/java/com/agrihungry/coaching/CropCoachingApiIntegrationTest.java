@@ -185,7 +185,7 @@ class CropCoachingApiIntegrationTest {
                 .singleElement()
                 .satisfies(row -> assertThat(row)
                         .containsEntry("status", "SUCCESS")
-                        .containsEntry("prompt_version", "crop-coaching.v1"));
+                        .containsEntry("prompt_version", "crop-coaching.v2"));
     }
 
     @Test
