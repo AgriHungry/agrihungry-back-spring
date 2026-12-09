@@ -1,6 +1,6 @@
 # AI 도우미 API: 시세 질문(AI-1)·남은 횟수(AI-3) (SCRUM-107)
 
-> **상태: BE 구현. 기본 꺼짐**(`app.ai.enabled`·`app.ai.profiles.price-chat.enabled`가 모두 `false`, 키 없음). 운영에서 켠 적은 없다. 사진 출하 준비 코칭(AI-2)은 [사진 코칭 API](crop-coaching-api.md)에 있고 FE 화면은 아직 없다.
+> **상태: BE·FE 구현, 운영에서 켜짐**(2026-12-09 운영 확인: 전체·시세 질문 스위치 켜짐, 모델 `gpt-4o-mini`, 프롬프트 `price-chat.v2`로 시세 질문 1회 성공). 설정 기본값은 꺼짐(`app.ai.enabled`·`app.ai.profiles.price-chat.enabled`가 `false`, 키 없음)이며 운영은 환경 변수로 켠다. 이 저장소 `dev`의 기본 프롬프트는 v3이고 v3의 운영 반영은 미확인이다. 사진 출하 준비 코칭(AI-2)은 [사진 코칭 API](crop-coaching-api.md)에 있다. FE 화면은 `/ai`다(FE 저장소 SCRUM-109).
 
 - 근거: Notion "18 AI 농사 도우미(챗봇) 기획" 4.1·5.2·6장, Jira SCRUM-107(작업 지시로 전달). 기획의 API 초안에 없던 것은 [5장](#5-기획-초안에-더한-것)에 적는다.
 - 코드: `com.agrihungry.chat`. 호출·한도·기록은 [공통 AI 모듈](README.md)을 쓴다.
@@ -140,7 +140,7 @@ nullable 필드는 생략하지 않는다. 가격과 무관한 질문처럼 도�
 
 - 모델의 문장이 도구 결과와 다를 수 있다. 서버는 `answer`를 검사하지 않는다.
 - 예측·판매 권유 금지는 프롬프트 지시이며 서버가 강제하지 않는다.
-- 실제 모델이 프롬프트와 세 도구로 한국어 질문에 어떻게 답하는지는 아직 확인하지 않았다(자동 테스트는 가짜 GMS).
+- 실제 모델이 프롬프트와 세 도구로 한국어 질문에 답하는 것은 지어낸 가격으로 한 [v2·v3 비교](../verification/SCRUM-111-price-chat-prompt-v3-check.md)(질문마다 표본 2개)와 운영 확인 1회(2026-12-09, `get_latest_price`, 답의 가격·관측일이 홈 화면 값과 일치)로만 확인했다. 자동 테스트는 가짜 GMS를 쓴다.
 - `compare_regions` 한 번에 지역마다 조회를 반복한다(14곳). 지역·품목이 크게 늘면 묶음 조회가 필요하다.
 
 ## 5. 기획 초안에 더한 것

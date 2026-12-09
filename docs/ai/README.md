@@ -1,7 +1,7 @@
 # 생성형 AI 공통 모듈 (SCRUM-106)
 
 BE의 기능들이 SSAFY GMS(OpenAI Chat Completions 중계)를 함께 쓰는 모듈이다. 패키지는 `com.agrihungry.ai`.
-**기본은 꺼짐이다.** 모듈 자체의 HTTP API는 없다. 이를 쓰는 시세 질문(AI-1)·남은 횟수(AI-3) API와 가격 도구는 [챗봇 API](chat-api.md)(SCRUM-107)에,
+**설정 기본은 꺼짐이다.** 운영에서는 전체·시세 질문·사진 코칭 스위치를 모두 켰다(2026-12-09 운영 확인). 모듈 자체의 HTTP API는 없다. 이를 쓰는 시세 질문(AI-1)·남은 횟수(AI-3) API와 가격 도구는 [챗봇 API](chat-api.md)(SCRUM-107)에,
 사진 출하 준비 코칭(AI-2)은 [사진 코칭 API](crop-coaching-api.md)에 있다. 실제 GMS 확인 결과는 [SCRUM-106 확인 기록](../verification/SCRUM-106-gms-live-check.md)과
 [도구 결과 왕복 확인](../verification/SCRUM-107-gms-tool-result-check.md), [사진 + JSON 스키마 확인](../verification/SCRUM-107-gms-crop-coaching-check.md), [사진 코칭 프롬프트 v1·v2 비교](../verification/SCRUM-110-crop-coaching-prompt-v2-check.md), [v3 + `gpt-4o` 확인](../verification/SCRUM-110-crop-coaching-prompt-v3-check.md), [시세 질문 프롬프트 v2·v3 비교](../verification/SCRUM-111-price-chat-prompt-v3-check.md).
 
