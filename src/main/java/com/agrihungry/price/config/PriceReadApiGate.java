@@ -127,6 +127,16 @@ public class PriceReadApiGate {
         return new IllegalStateException("prod에서 " + ENABLED_PROPERTY + "=true의 조건이 맞지 않습니다: " + condition + ".");
     }
 
+    /** 가격 조회 API(I-0~I-3)가 켜졌는지. 꺼져 있으면 조회 빈({@code PriceQueryService}·제공 목록)이 없다. 출하 관찰(SCRUM-118)이 시세 조합 여부를 정할 때 쓴다. */
+    public boolean enabled() {
+        return dataOrigin != null;
+    }
+
+    /** I-4가 켜졌는지(가격 조회 API가 켜졌고 간격 라벨을 지정했다). {@code prod}에서는 항상 {@code false}다. */
+    public boolean predictionEnabled() {
+        return predictionInterval != null;
+    }
+
     /** 가격 조회 API가 {@code prod} 프로필에서 켜졌는지. */
     public boolean production() {
         return production;

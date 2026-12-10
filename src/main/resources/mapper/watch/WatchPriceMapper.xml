@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agrihungry.watch.mapper.WatchPriceMapper">
+
+    <resultMap id="latestRow" type="com.agrihungry.watch.mapper.WatchPriceMapper$LatestRow">
+        <constructor>
+            <arg name="regionId" column="region_id" javaType="_long"/>
+            <arg name="itemId" column="item_id" javaType="_long"/>
+            <arg name="date" column="price_date" javaType="java.time.LocalDate"/>
+            <arg name="price" column="price" javaType="java.math.BigDecimal"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="batchRow" type="com.agrihungry.watch.mapper.WatchPriceMapper$BatchRow">
+        <constructor>
+            <arg name="regionId" column="region_id" javaType="_long"/>
+            <arg name="itemId" column="item_id" javaType="_long"/>
+            <arg name="batchId" column="batch_id" javaType="_long"/>
+            <arg name="baseDate" column="base_date" javaType="java.time.LocalDate"/>
+            <arg name="generatedAt" column="generated_at" javaType="java.time.LocalDateTime"/>
+            <arg name="modelVersion" column="model_version" javaType="java.lang.String"/>
+            <arg name="minTargetDate" column="min_target_date" javaType="java.time.LocalDate"/>
+            <arg name="maxTargetDate" column="max_target_date" javaType="java.time.LocalDate"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="pointRow" type="com.agrihungry.watch.mapper.WatchPriceMapper$PointRow">
+        <constructor>
+            <arg name="batchId" column="batch_id" javaType="_long"/>
+            <arg name="regionId" column="region_id" javaType="_long"/>
+            <arg name="itemId" column="item_id" javaType="_long"/>
+            <arg name="targetDate" column="target_date" javaType="java.time.LocalDate"/>
+            <arg name="price" column="predicted_price" javaType="java.math.BigDecimal"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="seriesList">
+        <foreach collection="series" item="s" open="(" separator="," close=")">(#{s.regionId}, #{s.itemId})</foreach>
+    </sql>
+
+    <!-- 계열마다 오늘 이전(포함) 최신 TRADED 날짜를 고른 뒤 그 행을 읽는다. 유일 키 (region_id, item_id, price_date)라 계열당 한 행이다.
+         MISSING·COLLECTION_FAILED 행은 고르지 않는다. -->
+    <select id="selectLatestTraded" resultMap="latestRow">
+        SELECT a.region_id, a.item_id, a.price_date, a.price
+        FROM price_daily_actual a
+        JOIN (SELECT x.region_id, x.item_id, MAX(x.price_date) AS price_date
+            FROM price_daily_actual x
+            WHERE x.status = 'TRADED' AND x.price_date &lt;= #{today}
+            AND (x.region_id, x.item_id) IN <include refid="seriesList"/>
+            GROUP BY x.region_id, x.item_id) m
+            ON m.region_id = a.region_id AND m.item_id = a.item_id AND m.price_date = a.price_date
+    </select>
+
+    <!-- I-4의 latestSucceededBatch와 같은 선택 규칙(SUCCEEDED, 계열·간격의 결과가 있는 배치 중 base_date DESC, generated_at DESC, id DESC 첫 건)을
+         계열마다 한 번에 적용한다. 그 배치에서 이 계열·간격의 대상일 최소·최대도 같은 문장에서 구한다. -->
+    <select id="selectLatestBatches" resultMap="batchRow">
+        SELECT t.region_id, t.item_id, t.batch_id, t.base_date, t.generated_at, t.model_version, t.min_target_date,
+        t.max_target_date
+        FROM (
+            SELECT r.region_id, r.item_id, b.id AS batch_id, b.base_date, b.generated_at, b.model_version,
+            MIN(r.target_date) AS min_target_date, MAX(r.target_date) AS max_target_date,
+            ROW_NUMBER() OVER (PARTITION BY r.region_id, r.item_id
+                ORDER BY b.base_date DESC, b.generated_at DESC, b.id DESC) AS rn
+            FROM price_prediction_result r
+            JOIN price_prediction_batch b ON b.id = r.batch_id AND b.status = 'SUCCEEDED'
+            WHERE r.prediction_interval = #{interval}
+            AND (r.region_id, r.item_id) IN <include refid="seriesList"/>
+            GROUP BY r.region_id, r.item_id, b.id, b.base_date, b.generated_at, b.model_version
+        ) t
+        WHERE t.rn = 1
+    </select>
+
+    <select id="selectPoints" resultMap="pointRow">
+        SELECT batch_id, region_id, item_id, target_date, predicted_price FROM price_prediction_result
+        WHERE prediction_interval = #{interval}
+        AND (batch_id, region_id, item_id, target_date) IN
+        <foreach collection="keys" item="k" open="(" separator="," close=")">
+            (#{k.batchId}, #{k.regionId}, #{k.itemId}, #{k.targetDate})
+        </foreach>
+    </select>
+</mapper>

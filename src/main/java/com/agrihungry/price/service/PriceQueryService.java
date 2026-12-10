@@ -67,7 +67,7 @@ public class PriceQueryService {
      * I-4에서 예측 배치를 표시하는 기준일의 최대 경과 일수(경계 포함). Notion 팀 결정 "D18·D21 · 예측 배치 이력과 최신 결과 선택"의 포트폴리오 MVP 7일 권장안이며, 그 기록이
      * "향후 변경 가능한 작업상 권장값"이라고 적은 값이다. ML 주별 산출물의 {@code last_displayable_service_date = base_date + 7}과 같은 경계다.
      */
-    static final int PREDICTION_DISPLAY_MAX_AGE_DAYS = 7;
+    public static final int PREDICTION_DISPLAY_MAX_AGE_DAYS = 7;
 
     private static final int BASE_LOOKBACK_YEARS = 4;
 
