@@ -142,6 +142,18 @@ public enum ErrorCode {
      */
     PRICE_API_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "가격 조회 API는 아직 제공하지 않습니다."),
 
+    // 출하 전 시세 지켜보기(SCRUM-118, docs/watch/shipment-watch-contract.md WG-1~WG-8). 다른 회원의 그룹·항목은 없는 것과 같게 404다.
+    WATCH_GROUP_NOT_FOUND(HttpStatus.NOT_FOUND, "관찰 그룹을 찾을 수 없습니다."),
+    /** 없는 항목, 다른 회원의 항목, 경로의 그룹에 속하지 않은 항목. 구분하지 않는다. */
+    WATCH_ITEM_NOT_FOUND(HttpStatus.NOT_FOUND, "관찰 항목을 찾을 수 없습니다."),
+    WATCH_GROUP_NAME_DUPLICATED(HttpStatus.CONFLICT, "같은 이름의 관찰 그룹이 있습니다."),
+    /** 같은 그룹에 같은 (지역, 품목, 출하 예정일)이 있다. */
+    WATCH_ITEM_DUPLICATED(HttpStatus.CONFLICT, "같은 지역·품목·출하 예정일의 항목이 이미 있습니다."),
+    /** 회원당 그룹 20개. */
+    WATCH_GROUP_LIMIT_EXCEEDED(HttpStatus.CONFLICT, "관찰 그룹은 20개까지 만들 수 있습니다."),
+    /** 그룹당 항목 30개. */
+    WATCH_ITEM_LIMIT_EXCEEDED(HttpStatus.CONFLICT, "한 그룹에는 항목을 30개까지 넣을 수 있습니다."),
+
     // 생성형 AI(SCRUM-106, docs/ai/README.md)
     /** 꺼짐(기본)·키 없음·제공처 오류·연결 실패·제공처 429·도구 반복 초과·한도 저장소 장애. */
     AI_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "AI 기능을 지금은 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."),

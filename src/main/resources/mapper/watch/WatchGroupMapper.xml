@@ -1,0 +1,172 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agrihungry.watch.mapper.WatchGroupMapper">
+
+    <resultMap id="groupRow" type="com.agrihungry.watch.mapper.WatchGroupMapper$GroupRow">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="name" column="name" javaType="java.lang.String"/>
+            <arg name="createdAt" column="created_at" javaType="java.time.LocalDateTime"/>
+            <arg name="updatedAt" column="updated_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="groupSummaryRow" type="com.agrihungry.watch.mapper.WatchGroupMapper$GroupSummaryRow">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="name" column="name" javaType="java.lang.String"/>
+            <arg name="createdAt" column="created_at" javaType="java.time.LocalDateTime"/>
+            <arg name="updatedAt" column="updated_at" javaType="java.time.LocalDateTime"/>
+            <arg name="itemCount" column="item_count" javaType="_int"/>
+            <arg name="nextShipDate" column="next_ship_date" javaType="java.time.LocalDate"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="watchItemRow" type="com.agrihungry.watch.mapper.WatchGroupMapper$WatchItemRow">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="groupId" column="group_id" javaType="_long"/>
+            <arg name="regionId" column="region_id" javaType="_long"/>
+            <arg name="regionCode" column="source_region_code" javaType="java.lang.String"/>
+            <arg name="regionName" column="region_name" javaType="java.lang.String"/>
+            <arg name="regionActive" column="region_active" javaType="_boolean"/>
+            <arg name="itemId" column="item_id" javaType="_long"/>
+            <arg name="productName" column="product_name" javaType="java.lang.String"/>
+            <arg name="varietyName" column="variety_name" javaType="java.lang.String"/>
+            <arg name="gradeName" column="grade_name" javaType="java.lang.String"/>
+            <arg name="unit" column="unit" javaType="java.lang.String"/>
+            <arg name="itemActive" column="item_active" javaType="_boolean"/>
+            <arg name="shipDate" column="ship_date" javaType="java.time.LocalDate"/>
+            <arg name="label" column="label" javaType="java.lang.String"/>
+            <arg name="basePrice" column="base_price" javaType="java.math.BigDecimal"/>
+            <arg name="basePriceDate" column="base_price_date" javaType="java.time.LocalDate"/>
+            <arg name="createdAt" column="created_at" javaType="java.time.LocalDateTime"/>
+            <arg name="updatedAt" column="updated_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="itemState" type="com.agrihungry.watch.mapper.WatchGroupMapper$ItemState">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="regionId" column="region_id" javaType="_long"/>
+            <arg name="itemId" column="item_id" javaType="_long"/>
+            <arg name="shipDate" column="ship_date" javaType="java.time.LocalDate"/>
+            <arg name="label" column="label" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <!-- ============================================================ 조회 -->
+
+    <select id="selectOwned" resultMap="groupRow">
+        SELECT id, name, created_at, updated_at FROM watch_group WHERE id = #{groupId} AND member_id = #{memberId}
+    </select>
+
+    <!-- 항목 수와 가까운 출하일은 같은 문장에서 계산한다(그룹마다 따로 조회하지 않는다). -->
+    <select id="selectSummaries" resultMap="groupSummaryRow">
+        SELECT g.id, g.name, g.created_at, g.updated_at, COUNT(wi.id) AS item_count,
+        MIN(CASE WHEN wi.ship_date &gt;= #{today} THEN wi.ship_date END) AS next_ship_date
+        FROM watch_group g
+        LEFT JOIN watch_item wi ON wi.group_id = g.id
+        WHERE g.member_id = #{memberId}
+        GROUP BY g.id, g.name, g.created_at, g.updated_at
+        ORDER BY g.updated_at DESC, g.id DESC
+    </select>
+
+    <!-- 항목과 카탈로그 열을 한 문장으로 읽는다(항목마다 지역·품목을 따로 조회하지 않는다). -->
+    <select id="selectItems" resultMap="watchItemRow">
+        SELECT wi.id, wi.group_id, wi.region_id, r.source_region_code, r.name AS region_name, r.active AS region_active,
+        wi.item_id, i.product_name, i.variety_name, i.grade_name, i.unit, i.active AS item_active,
+        wi.ship_date, wi.label, wi.base_price, wi.base_price_date, wi.created_at, wi.updated_at
+        FROM watch_item wi
+        JOIN watch_group g ON g.id = wi.group_id
+        JOIN price_region r ON r.id = wi.region_id
+        JOIN price_item i ON i.id = wi.item_id
+        WHERE g.member_id = #{memberId}
+        <if test="groupId != null">AND wi.group_id = #{groupId}</if>
+        <if test="watchItemId != null">AND wi.id = #{watchItemId}</if>
+        ORDER BY wi.ship_date, wi.id
+    </select>
+
+    <!-- ============================================================ 그룹 쓰기 -->
+
+    <select id="lockMember" resultType="java.lang.String">
+        SELECT status FROM member WHERE id = #{memberId} FOR UPDATE
+    </select>
+
+    <select id="countGroups" resultType="_int">
+        SELECT COUNT(*) FROM watch_group WHERE member_id = #{memberId}
+    </select>
+
+    <select id="selectGroupIdByName" resultType="java.lang.Long">
+        SELECT id FROM watch_group WHERE member_id = #{memberId} AND name = #{name}
+        <if test="exceptGroupId != null">AND id &lt;&gt; #{exceptGroupId}</if>
+        LIMIT 1
+    </select>
+
+    <insert id="insertGroup" useGeneratedKeys="true" keyProperty="key.id" keyColumn="id">
+        INSERT INTO watch_group (member_id, name, created_at, updated_at)
+        VALUES (#{memberId}, #{name}, #{now}, #{now})
+    </insert>
+
+    <select id="lockOwned" resultType="java.lang.Long">
+        SELECT id FROM watch_group WHERE id = #{groupId} AND member_id = #{memberId} FOR UPDATE
+    </select>
+
+    <update id="updateName">
+        UPDATE watch_group SET name = #{name}, updated_at = #{now} WHERE id = #{groupId} AND member_id = #{memberId}
+    </update>
+
+    <update id="touch">
+        UPDATE watch_group SET updated_at = #{now} WHERE id = #{groupId} AND member_id = #{memberId}
+    </update>
+
+    <delete id="deleteItemsOfGroup">
+        DELETE wi FROM watch_item wi JOIN watch_group g ON g.id = wi.group_id
+        WHERE wi.group_id = #{groupId} AND g.member_id = #{memberId}
+    </delete>
+
+    <delete id="deleteGroup">
+        DELETE FROM watch_group WHERE id = #{groupId} AND member_id = #{memberId}
+    </delete>
+
+    <!-- ============================================================ 항목 쓰기 -->
+
+    <select id="countItems" resultType="_int">
+        SELECT COUNT(*) FROM watch_item wi JOIN watch_group g ON g.id = wi.group_id
+        WHERE wi.group_id = #{groupId} AND g.member_id = #{memberId}
+    </select>
+
+    <select id="selectItemIdByKey" resultType="java.lang.Long">
+        SELECT wi.id FROM watch_item wi JOIN watch_group g ON g.id = wi.group_id
+        WHERE wi.group_id = #{groupId} AND g.member_id = #{memberId}
+        AND wi.region_id = #{regionId} AND wi.item_id = #{itemId} AND wi.ship_date = #{shipDate}
+        <if test="exceptItemId != null">AND wi.id &lt;&gt; #{exceptItemId}</if>
+        LIMIT 1
+    </select>
+
+    <insert id="insertItem" useGeneratedKeys="true" keyProperty="key.id" keyColumn="id">
+        INSERT INTO watch_item (group_id, region_id, item_id, ship_date, label, base_price, base_price_date,
+        created_at, updated_at)
+        SELECT g.id, #{regionId}, #{itemId}, #{shipDate}, #{label,jdbcType=VARCHAR},
+        #{basePrice,jdbcType=DECIMAL}, #{basePriceDate,jdbcType=DATE}, #{now}, #{now}
+        FROM watch_group g WHERE g.id = #{groupId} AND g.member_id = #{memberId}
+    </insert>
+
+    <select id="lockItem" resultMap="itemState">
+        SELECT wi.id, wi.region_id, wi.item_id, wi.ship_date, wi.label
+        FROM watch_item wi JOIN watch_group g ON g.id = wi.group_id
+        WHERE wi.id = #{watchItemId} AND wi.group_id = #{groupId} AND g.member_id = #{memberId}
+        FOR UPDATE
+    </select>
+
+    <update id="updateItem">
+        UPDATE watch_item wi JOIN watch_group g ON g.id = wi.group_id
+        SET wi.ship_date = #{shipDate}, wi.label = #{label,jdbcType=VARCHAR}, wi.updated_at = #{now}
+        WHERE wi.id = #{watchItemId} AND wi.group_id = #{groupId} AND g.member_id = #{memberId}
+    </update>
+
+    <delete id="deleteItem">
+        DELETE wi FROM watch_item wi JOIN watch_group g ON g.id = wi.group_id
+        WHERE wi.id = #{watchItemId} AND wi.group_id = #{groupId} AND g.member_id = #{memberId}
+    </delete>
+</mapper>

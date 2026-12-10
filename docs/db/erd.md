@@ -9,6 +9,7 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | 기준 commit | `dev` [`8adf443c558f03535f55ea3d2bd338124b919e80`](https://github.com/AgriHungry/agrihungry-back-spring/tree/8adf443c558f03535f55ea3d2bd338124b919e80) (2026-12-08 갱신. 갱신 시점에 그 커밋의 [push CI](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/47966472320)는 진행 중이었다(결과는 확인하지 않음)). 이전 판의 기준은 `a40bc77d3dbc6a581883ec0b979b38fb41d4fe0e`(2026-12-06, [CI](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/47565287848/job/145815536818) 성공), 그 앞은 `5207747c1b821cfe234a1f8342fd6889304d7639`(2026-12-03, [push CI](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/47067834765) 성공)였다 |
 | SCRUM-106 추가 | `ai_usage_log`(`V202612081500`)는 위 기준 commit 뒤 SCRUM-106 작업에서 더했다(2026-12-08, 커밋 `37f682c`, 이후 `dev`에 병합). 아래 표·그림·개수는 이를 포함한다 |
 | SCRUM-112 추가 | 챌린지 테이블 네 개(`challenge`·`challenge_participation`·`challenge_checkin`·`challenge_image_cleanup`, `V202612091000`)를 더했다(2026-12-09, SCRUM-112, PR #113으로 `dev`에 병합 `a90059e`). 아래 표·그림·개수는 이를 포함한다. 규칙: [챌린지](challenge.md) |
+| SCRUM-118 추가(구현 중) | 출하 관찰 테이블 두 개(`watch_group`·`watch_item`, `V202612101000`)를 더했다(2026-12-10, 브랜치 `feat/SCRUM-118-shipment-watch-api`, 아직 `dev` 미병합). §2·§3·§4에 넣었고 **§5·§6의 컬럼·제약 표와 아래 ‘규모’ 개수, §9 대조에는 넣지 않았다**(병합 뒤 다시 확인한다). 규칙: [출하 관찰 API](../watch/watch-group-api.md) |
 | 원본의 우선순위 | 스키마의 원본은 [`src/main/resources/db/migration`](../../src/main/resources/db/migration)이다. 이 문서는 거기서 만든 통합 ERD이며, 어긋나면 마이그레이션이 맞다 |
 | 확인 방법 | 마이그레이션 18개를 버전 순서로 새 MySQL 8.4.13 컨테이너(포트 공개 없음, `--network none`)에 적용하고 `information_schema`를 읽었다(§9). 컬럼 상세(§5)와 인덱스·FK 표(§6.1·§6.2)는 그 결과에서 만들었다 |
 | 규모 | 애플리케이션 테이블 **27**개, 컬럼 236개, FK **34**개, PK 밖 UNIQUE 27개, 비유일 인덱스 43개, CHECK 53개, 생성 컬럼 5개. 트리거·뷰·저장 루틴 0개. 마이그레이션이 넣는 행: `price_region` 14행(5 + 2026-12-07의 9)·`price_item` 2행 |
@@ -48,6 +49,7 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | 202612081500 | [create_ai_usage_log](../../src/main/resources/db/migration/V202612081500__create_ai_usage_log.sql) | `ai_usage_log` 생성(`member` FK, 생성 컬럼 `content_created_at`). 규칙: [생성형 AI](../ai/README.md) §7 |
 | 202612081800 | [add_ai_usage_log_invalid_response_status](../../src/main/resources/db/migration/V202612081800__add_ai_usage_log_invalid_response_status.sql) | `ck_ai_usage_log_status`만 바꿔 `INVALID_RESPONSE`를 더함(테이블·컬럼·개수 변화 없음, 열 COMMENT는 처음 다섯 값 그대로). SCRUM-107, Testcontainers MySQL 8.4에서 적용·값 확인(§9의 `information_schema` 대조는 다시 하지 않음). 규칙: [생성형 AI](../ai/README.md) §7 |
 | 202612091000 | [create_challenge](../../src/main/resources/db/migration/V202612091000__create_challenge.sql) | `challenge`, `challenge_participation`, `challenge_checkin`, `challenge_image_cleanup` 생성(FK 6개, 정리 대기열은 FK 없음). 규칙: [챌린지](challenge.md). SCRUM-112 |
+| 202612101000 | [create_watch_group](../../src/main/resources/db/migration/V202612101000__create_watch_group.sql) | `watch_group`, `watch_item` 생성(FK 4개, `UNIQUE (member_id, name)`·`UNIQUE (group_id, region_id, item_id, ship_date)`, 기준가·관측일 동시 NULL CHECK). 규칙: [출하 관찰 API](../watch/watch-group-api.md). SCRUM-118(구현 중, 미병합) |
 
 202612041000·202612041500·202612041600·202612051000은 이전 판(기준 `5207747`)에서 ‘기준 commit 뒤 추가’로 따로 적었던 것이며, 이번 갱신에서 §3~§9의 표·그림·개수에 넣고 §9로 다시 확인했다. 202612081000은 2026-12-08 갱신에서 넣었고, 16개 전부를 §9로 다시 확인했다.
 
@@ -84,12 +86,14 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | 25 | 챌린지 | `challenge_participation` | 202612091000 | 읽기·쓰기(CH-5~CH-7, 인증 API). 그만두면 `quit_at`만 채우고, 탈퇴(M-6)는 hard delete |
 | 26 | 챌린지 | `challenge_checkin` | 202612091000 | 읽기·쓰기(CH-8~CH-11). 탈퇴(M-6)는 hard delete |
 | 27 | 챌린지 | `challenge_image_cleanup` | 202612091000 | 읽기·쓰기(대표 이미지·인증 사진 객체 삭제 대기열. 챌린지 삭제·사진 교체·삭제·탈퇴가 넣고, 정리 작업자가 처리) |
+| 28 | 출하 관찰 | `watch_group` | 202612101000 | 읽기·쓰기(WG-1~WG-5). 삭제는 hard delete(항목 먼저). SCRUM-118 구현 중 |
+| 29 | 출하 관찰 | `watch_item` | 202612101000 | 읽기·쓰기(WG-2·WG-3·WG-6~WG-8). 기준가는 등록 때만 쓴다. SCRUM-118 구현 중 |
 
 ‘생성(변경)’은 §2의 마이그레이션 버전이다. 20~22는 이전 판 번호를 유지하려고 끝에 붙였다. 가격 테이블의 쓰기 계약은 ML 적재기 기준으로 설계되어 있다([price.md](price.md) §7). 기준 commit의 BE 적재기(`price/load`)는 설정한 입력을 기동할 때 한 번 적재하는 검증·일회성 경로이고(`prod`는 예측 적재 거부, [SCRUM-72 기록](../verification/SCRUM-72-be-batch-load.md)), 가격 조회 API는 기본 꺼짐이다.
 
 ## 4. 통합 관계도
 
-- **실선(`--`)** = DB에 있는 FK 제약. 라벨이 제약 이름이며 34개 전부다. 모든 FK는 `ON DELETE`/`ON UPDATE` 절이 없어 참조 중인 부모의 삭제·키 변경을 거부한다.
+- **실선(`--`)** = DB에 있는 FK 제약. 라벨이 제약 이름이며 34개 전부에 SCRUM-118의 4개(`watch_*`, 구현 중)를 더했다. 모든 FK는 `ON DELETE`/`ON UPDATE` 절이 없어 참조 중인 부모의 삭제·키 변경을 거부한다.
 - **점선(`..`)** = FK 없는 논리적 연관. 라벨이 `논리:`로 시작한다. DB가 참조 무결성을 보장하지 않는다(§7).
 - `provider_revocation_outbox`는 FK가 없어 선을 긋지 않고 엔터티만 두었다(이유 §6.1, 논리적 연관 §7).
 
@@ -103,6 +107,10 @@ erDiagram
     challenge ||--o{ challenge_participation : "fk_challenge_participation_challenge"
     member ||--o{ challenge_participation : "fk_challenge_participation_member"
     challenge_participation ||--o{ challenge_checkin : "fk_challenge_checkin_participation"
+    member ||--o{ watch_group : "fk_watch_group_member"
+    watch_group ||--o{ watch_item : "fk_watch_item_group"
+    price_region ||--o{ watch_item : "fk_watch_item_price_region"
+    price_item ||--o{ watch_item : "fk_watch_item_price_item"
     member ||--o| member_signup_consent : "fk_member_signup_consent_member"
 
     member ||--o{ post : "fk_post_member"
