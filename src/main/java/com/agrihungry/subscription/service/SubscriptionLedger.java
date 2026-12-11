@@ -4,6 +4,7 @@ import com.agrihungry.member.mapper.ProfileMapper;
 import com.agrihungry.subscription.config.SubscriptionProperties;
 import com.agrihungry.subscription.domain.BillingPeriod;
 import com.agrihungry.subscription.domain.EndReason;
+import com.agrihungry.subscription.domain.FailureKind;
 import com.agrihungry.subscription.domain.SubscriptionStatus;
 import com.agrihungry.subscription.gateway.PaymentGateway.ApprovedPayment;
 import com.agrihungry.subscription.mapper.SubscriptionMapper;
@@ -29,6 +30,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @ConditionalOnProperty(name = SubscriptionProperties.ENABLED_PROPERTY, havingValue = "true")
 public class SubscriptionLedger {
 
+    private static final int UNCONFIRMED_STREAK = 3;
+
     private final SubscriptionProperties properties;
     private final SubscriptionMapper mapper;
     private final ProfileMapper members;
@@ -36,8 +39,8 @@ public class SubscriptionLedger {
     private final Clock clock;
 
     /**
-     * 승인 반영. 첫 결제면 PENDING → ACTIVE, 갱신이면 직전 기간 끝에서 이어지는 다음 기간으로 넘긴다. 환불 중이거나 이미 끝난 구독이면 결제를 {@code UNKNOWN}으로 남긴다: 주기 처리가
-     * 환불 결과를 기다렸다가 반영하거나, 끝난 구독이면 자동 환불한다.
+     * 승인 반영. 첫 결제면 PENDING → ACTIVE, 갱신이면 직전 기간 끝에서 이어지는 다음 기간으로 넘긴다. 환불 중이거나 이미 끝났거나 해지 예약한 구독이면 결제를 {@code UNKNOWN}으로
+     * 남긴다: 주기 처리가 환불 결과를 기다렸다가 반영하거나, 끝났거나 해지한 구독이면 자동 환불한다.
      *
      * @param cycle 이 결제의 회차
      */
@@ -54,12 +57,12 @@ public class SubscriptionLedger {
                     }
                 }
                 case ACTIVE, PAST_DUE -> {
-                    if (mapper.succeed(orderNo, payment.paymentKey(), approvedAt, now) > 0) {
-                        mapper.renew(
-                                subscriptionId,
-                                row.currentPeriodEnd(),
-                                BillingPeriod.endOf(row.billingAnchorAt(), cycle),
-                                now);
+                    if (row.cancelScheduled()) {
+                        // 결제가 진행 중일 때 해지했다. 연장하지 않고 주기 처리가 돌려준다.
+                        mapper.unknown(orderNo, now);
+                        log.warn("payment approved after cancellation; will refund. subscriptionId={}", subscriptionId);
+                    } else if (mapper.succeed(orderNo, payment.paymentKey(), approvedAt, now) > 0) {
+                        renew(row, cycle, approvedAt, now);
                     }
                 }
                 case REFUNDING, EXPIRED, FAILED -> {
@@ -73,18 +76,36 @@ public class SubscriptionLedger {
         });
     }
 
+    /** 다음 기간으로 넘긴다. 새 기간의 끝보다 늦게 승인됐으면(주기 처리가 한 달 넘게 멈췄다) 지난 기간을 건너뛰고 승인 시각부터 한 달이다. */
+    private void renew(SubscriptionRow row, int cycle, LocalDateTime approvedAt, LocalDateTime now) {
+        LocalDateTime start = row.currentPeriodEnd();
+        LocalDateTime end = row.periodEndOf(cycle);
+        if (approvedAt.isAfter(end)) {
+            mapper.rebaseAnchor(row.id(), approvedAt, cycle - 1, now);
+            start = approvedAt;
+            end = BillingPeriod.endOf(approvedAt, 1);
+            log.warn("overdue periods skipped. subscriptionId={} cycle={}", row.id(), cycle);
+        }
+        mapper.renew(row.id(), start, end, now);
+    }
+
     /**
-     * 청구되지 않았음이 확실한 결과. 첫 결제면 FAILED, 갱신이면 PAST_DUE와 재시도 일정, 재시도를 다 썼으면 EXPIRED.
-     *
-     * @param providerFault 결제사 설정 문제면 갱신 구독의 상태를 바꾸지 않고 다음 시도만 미룬다(첫 결제는 FAILED)
+     * 청구되지 않았음이 확실한 결과. 첫 결제면 FAILED. 갱신이면 카드 거절은 PAST_DUE와 재시도 일정(재시도를 다 썼으면 EXPIRED)이고, 회원 탓이 아닌 실패는 상태를 두고 다음 시도만
+     * 미룬다.
      */
-    public void declined(long memberId, long subscriptionId, String orderNo, String code, boolean providerFault) {
+    public void declined(long memberId, long subscriptionId, String orderNo, String code, FailureKind kind) {
         tx.executeWithoutResult(status -> {
             members.lockForUpdate(memberId);
             SubscriptionRow row = mapper.lockById(subscriptionId).orElseThrow();
             LocalDateTime now = SubscriptionTimes.now(clock);
-            if (mapper.fail(orderNo, code, now) == 0) {
+            if (mapper.fail(orderNo, code, kind, now) == 0) {
                 return;
+            }
+            if (kind == FailureKind.MERCHANT) {
+                log.error(
+                        "payment not charged for a reason other than the card; check keys and contract. subscriptionId={} code={}",
+                        subscriptionId,
+                        code);
             }
             if (row.state() == SubscriptionStatus.PENDING) {
                 mapper.markFailed(subscriptionId, now);
@@ -94,11 +115,13 @@ public class SubscriptionLedger {
             if (row.state() != SubscriptionStatus.ACTIVE && row.state() != SubscriptionStatus.PAST_DUE) {
                 return;
             }
+            if (kind != FailureKind.CARD) {
+                postpone(row, kind, now);
+                return;
+            }
             SubscriptionProperties.Renewal renewal = properties.renewal();
             List<Duration> delays = renewal.retryDelays();
-            if (providerFault) {
-                mapper.postponeBilling(subscriptionId, now.plus(renewal.providerErrorDelay()), now);
-            } else if (row.cancelScheduled()) {
+            if (row.cancelScheduled()) {
                 end(row, EndReason.CANCELED, now);
             } else if (row.state() == SubscriptionStatus.ACTIVE) {
                 mapper.markPastDue(subscriptionId, now.plus(renewal.grace()), now.plus(delays.getFirst()), now);
@@ -111,7 +134,47 @@ public class SubscriptionLedger {
         });
     }
 
-    /** 결과를 몰랐던 결제가 결제사에서 취소돼 있다. 환불 완료로 적고 살아 있는 구독은 끝낸다. */
+    /**
+     * 회원 탓이 아닌 실패의 다음 시도. 원인 모름이 {@value #UNCONFIRMED_STREAK}번 이어지기 전까지는 다음 실행에서 바로 다시 한다. 그 밖에는 그 회차의 처음 실패부터 하루 동안은
+     * 1시간, 그 뒤는 하루 간격이다(설정값).
+     */
+    private void postpone(SubscriptionRow row, FailureKind kind, LocalDateTime now) {
+        SubscriptionProperties.Renewal renewal = properties.renewal();
+        List<PaymentRow> attempts = mapper.attempts(row.id(), row.nextCycle());
+        Duration delay;
+        if (kind == FailureKind.UNCONFIRMED && unconfirmedStreak(attempts) < UNCONFIRMED_STREAK) {
+            delay = properties.scheduler().interval();
+        } else {
+            LocalDateTime first = attempts.stream()
+                    .filter(attempt -> attempt.failureKind() != null)
+                    .map(PaymentRow::requestedAt)
+                    .findFirst()
+                    .orElse(now);
+            delay = now.isBefore(first.plus(renewal.providerErrorWindow()))
+                    ? renewal.providerErrorDelay()
+                    : renewal.providerErrorSlowDelay();
+            if (kind == FailureKind.UNCONFIRMED) {
+                log.error("payment keeps going unconfirmed. subscriptionId={}", row.id());
+            }
+        }
+        mapper.postponeBilling(row.id(), now.plus(delay), now);
+    }
+
+    private static int unconfirmedStreak(List<PaymentRow> attempts) {
+        int streak = 0;
+        for (PaymentRow attempt : attempts.reversed()) {
+            if (!FailureKind.UNCONFIRMED.name().equals(attempt.failureKind())) {
+                break;
+            }
+            streak++;
+        }
+        return streak;
+    }
+
+    /**
+     * 결과를 몰랐던 결제가 결제사에서 취소돼 있다. 환불 완료로 적는다. 우리가 보낸 자동 환불이면 구독은 해지 예약한 기간 끝 기준으로만 끝내고, 아니면 살아 있는 구독을 REFUNDED로
+     * 끝낸다.
+     */
     public void canceled(long memberId, PaymentRow payment, ApprovedPayment snapshot) {
         tx.executeWithoutResult(status -> {
             members.lockForUpdate(memberId);
@@ -119,10 +182,15 @@ public class SubscriptionLedger {
             LocalDateTime now = SubscriptionTimes.now(clock);
             LocalDateTime approvedAt =
                     snapshot.approvedAt() == null ? now : SubscriptionTimes.at(snapshot.approvedAt());
+            boolean autoRefund = mapper.findPayment(payment.id()).orElseThrow().refundRequestedAt() != null;
             if (mapper.succeed(payment.orderNo(), snapshot.paymentKey(), approvedAt, now) == 0) {
                 return;
             }
             mapper.refunded(payment.id(), now);
+            if (autoRefund) {
+                expireIfCancelDue(row, now);
+                return;
+            }
             switch (row.state()) {
                 case PENDING, ACTIVE, PAST_DUE -> end(row, EndReason.REFUNDED, now);
                 case REFUNDING, EXPIRED, FAILED -> {}

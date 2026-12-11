@@ -1,5 +1,7 @@
 package com.agrihungry.subscription.mapper;
 
+import com.agrihungry.subscription.domain.BillingPeriod;
+import com.agrihungry.subscription.domain.FailureKind;
 import com.agrihungry.subscription.domain.PaymentStatus;
 import com.agrihungry.subscription.domain.SubscriptionStatus;
 import java.time.LocalDateTime;
@@ -34,10 +36,21 @@ public interface SubscriptionMapper {
             LocalDateTime billingAnchorAt,
             int retryCount,
             LocalDateTime pastDueSince,
-            LocalDateTime createdAt) {
+            LocalDateTime createdAt,
+            int billingAnchorSequence) {
 
         public SubscriptionStatus state() {
             return SubscriptionStatus.valueOf(status);
+        }
+
+        /** 지금 기간 다음에 낼 회차. */
+        public int nextCycle() {
+            return billingAnchorSequence + BillingPeriod.nextCycle(billingAnchorAt, currentPeriodEnd);
+        }
+
+        /** {@code cycle} 회차 기간의 끝. */
+        public LocalDateTime periodEndOf(int cycle) {
+            return BillingPeriod.endOf(billingAnchorAt, cycle - billingAnchorSequence);
         }
     }
 
@@ -74,7 +87,9 @@ public interface SubscriptionMapper {
             LocalDateTime paidHoldUntil,
             LocalDateTime paidUsedAt,
             LocalDateTime requestedAt,
-            LocalDateTime refundRequestedAt) {
+            LocalDateTime refundRequestedAt,
+            String failureKind,
+            int refundAttempts) {
 
         public PaymentStatus state() {
             return PaymentStatus.valueOf(status);
@@ -152,7 +167,14 @@ public interface SubscriptionMapper {
             @Param("nextBillingAt") LocalDateTime nextBillingAt,
             @Param("now") LocalDateTime now);
 
-    /** 결제사 쪽 문제로 청구하지 못했다. 상태는 두고 다음 시도만 미룬다. */
+    /** 밀린 회차를 건너뛰었다. 이후 기간은 {@code anchorAt}부터 세고, 그 앞의 회차 수는 {@code anchorSequence}다. */
+    void rebaseAnchor(
+            @Param("id") long id,
+            @Param("anchorAt") LocalDateTime anchorAt,
+            @Param("anchorSequence") int anchorSequence,
+            @Param("now") LocalDateTime now);
+
+    /** 회원 탓이 아닌 이유로 청구하지 못했다. 상태는 두고 다음 시도만 미룬다. */
     void postponeBilling(
             @Param("id") long id, @Param("nextBillingAt") LocalDateTime nextBillingAt, @Param("now") LocalDateTime now);
 
@@ -224,14 +246,15 @@ public interface SubscriptionMapper {
 
     Optional<PaymentRow> findPayment(@Param("id") long id);
 
-    int countAttempts(@Param("subscriptionId") long subscriptionId, @Param("sequenceNo") int sequenceNo);
+    /** 그 회차의 시도, 시도 순서대로. */
+    List<PaymentRow> attempts(@Param("subscriptionId") long subscriptionId, @Param("sequenceNo") int sequenceNo);
 
     int countPayments(@Param("subscriptionId") long subscriptionId);
 
     /** 결과를 아직 모르는({@code REQUESTED}·{@code UNKNOWN}) 결제 수. */
     int countInFlight(@Param("subscriptionId") long subscriptionId);
 
-    /** 회원의 모든 구독의 결제, 최신순. */
+    /** 회원의 모든 구독의 결제, 최신순. 회원 탓이 아닌 실패 시도({@code failure_kind})는 뺀다. */
     List<HistoryRow> history(@Param("memberId") long memberId, @Param("limit") int limit);
 
     /** @return 바뀐 행 수. 0이면 이미 결과를 적은 것이다 */
@@ -241,11 +264,18 @@ public interface SubscriptionMapper {
             @Param("approvedAt") LocalDateTime approvedAt,
             @Param("now") LocalDateTime now);
 
-    /** @return 바뀐 행 수. 0이면 이미 결과를 적은 것이다 */
+    /**
+     * @param kind {@link FailureKind#CARD}는 {@code failure_kind}를 비운다
+     * @return 바뀐 행 수. 0이면 이미 결과를 적은 것이다
+     */
     int fail(
             @Param("orderNo") String orderNo,
             @Param("failureCode") String failureCode,
+            @Param("kind") FailureKind kind,
             @Param("now") LocalDateTime now);
+
+    /** 원인 모름으로 닫은 시도를 다시 {@code UNKNOWN}으로 연다(뒤늦게 결제사에 결과가 생겼다). @return 0이면 그런 행이 아니다 */
+    int reopen(@Param("id") long id, @Param("now") LocalDateTime now);
 
     void unknown(@Param("orderNo") String orderNo, @Param("now") LocalDateTime now);
 
@@ -261,10 +291,8 @@ public interface SubscriptionMapper {
 
     void refunded(@Param("id") long id, @Param("now") LocalDateTime now);
 
-    /** 끝난 구독의 승인 건을 자동 취소하기 전에 적는다. @return 0이면 이미 적었다 */
-    int requestAutoRefund(@Param("id") long id, @Param("now") LocalDateTime now);
-
-    void clearAutoRefund(@Param("id") long id, @Param("now") LocalDateTime now);
+    /** 자동 취소를 보내기 전에 환불 요청 시각(처음 값 유지)과 시도 횟수를 적는다. @return 0이면 결과가 이미 있거나 상한이다 */
+    int requestAutoRefund(@Param("id") long id, @Param("maxAttempts") int maxAttempts, @Param("now") LocalDateTime now);
 
     // ---------------------------------------------------------------- 주기 처리의 가져가기
 

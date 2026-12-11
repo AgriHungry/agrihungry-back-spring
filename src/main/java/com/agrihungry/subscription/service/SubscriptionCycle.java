@@ -4,9 +4,10 @@ import com.agrihungry.member.mapper.ProfileMapper;
 import com.agrihungry.member.mapper.ProfileMapper.MemberLock;
 import com.agrihungry.subscription.config.SubscriptionProperties;
 import com.agrihungry.subscription.crypto.BillingKeyCipher;
-import com.agrihungry.subscription.domain.BillingPeriod;
+import com.agrihungry.subscription.domain.FailureKind;
 import com.agrihungry.subscription.domain.SubscriptionStatus;
 import com.agrihungry.subscription.gateway.GatewayResult;
+import com.agrihungry.subscription.gateway.PaymentErrorCodes;
 import com.agrihungry.subscription.gateway.PaymentGateway;
 import com.agrihungry.subscription.gateway.PaymentGateway.ApprovedPayment;
 import com.agrihungry.subscription.gateway.PaymentGateway.Charge;
@@ -16,10 +17,14 @@ import com.agrihungry.subscription.mapper.SubscriptionMapper.BillingMethodRow;
 import com.agrihungry.subscription.mapper.SubscriptionMapper.PaymentRow;
 import com.agrihungry.subscription.mapper.SubscriptionMapper.SubscriptionRow;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -35,7 +40,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <p>행마다 <b>가져가기(짧은 트랜잭션: {@code FOR UPDATE SKIP LOCKED}로 잠그고 임대를 적는다) → 트랜잭션 밖의 결제사 호출 → 결과 기록(짧은 트랜잭션)</b>이다. 임대는 풀지 않고
  * 만료되게 둔다(같은 실행이 같은 행을 다시 집지 않고, 못 맞춘 행은 임대 길이 간격으로 다시 본다). 한 행의 실패는 다른 행을 막지 않는다.
  *
- * <p>승인은 다시 보내지 않는다. 결제 결과를 모르는 구독은 맞추기가 끝나기 전에는 새로 청구하지 않는다. 트랜잭션 밖에서만 부른다.
+ * <p>한 실행은 시간 예산 안에서만 새 행을 가져가고, 결제사가 응답하지 못하면 남은 결제사 호출을 하지 않는다. 승인은 한 실행에 몇 건만 보낸다.
+ *
+ * <p>승인은 같은 주문으로 다시 보내지 않는다. 결제 결과를 모르는 구독은 맞추기가 끝나기 전에는 새로 청구하지 않는다. 트랜잭션 밖에서만 부른다.
  */
 @Slf4j
 @Component
@@ -44,6 +51,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class SubscriptionCycle {
 
     static final String AUTO_REFUND_REASON = "구독 종료 뒤 승인된 결제 환불";
+
+    /** 승인되지 않고 끝난 결제의 상태. */
+    private static final Set<String> NOT_CHARGED_STATES = Set.of("ABORTED", "EXPIRED");
 
     private final SubscriptionProperties properties;
     private final SubscriptionMapper mapper;
@@ -56,37 +66,79 @@ public class SubscriptionCycle {
 
     private record Prepared(Charge charge, int cycle) {}
 
+    /** 한 실행의 상태. 실행이 겹칠 수 있어 필드에 두지 않는다. */
+    private static final class Run {
+        private final Instant deadline;
+        /** 결제사가 응답하지 못한다. 이 실행에서는 더 부르지 않는다. */
+        private boolean providerDown;
+
+        private int approvals;
+
+        private Run(Instant deadline) {
+            this.deadline = deadline;
+        }
+
+        private <T> GatewayResult<T> observe(GatewayResult<T> result) {
+            if (result instanceof GatewayResult.Unknown<T> unknown && unknown.outage()) {
+                providerDown = true;
+            }
+            return result;
+        }
+    }
+
     public void runOnce() {
-        step("expire", mapper::lockDueExpiry, this::leaseSubscription, this::expire);
+        Run run = new Run(clock.instant().plus(properties.scheduler().runBudget()));
+        step(run, "expire", () -> true, mapper::lockDueExpiry, this::leaseSubscription, this::expire);
         step(
+                run,
                 "stale-pending",
+                () -> true,
                 now -> mapper.lockStalePending(reconcileBefore(now), now),
                 this::leaseSubscription,
                 this::failStalePending);
         step(
+                run,
                 "reconcile-payment",
+                () -> !run.providerDown,
                 now -> mapper.lockStalePayment(reconcileBefore(now), now),
                 this::leasePayment,
-                this::reconcilePayment);
+                payment -> reconcilePayment(run, payment));
         step(
+                run,
                 "reconcile-refund",
+                () -> !run.providerDown,
                 now -> mapper.lockStaleRefund(reconcileBefore(now), now),
                 this::leasePayment,
-                this::reconcileRefund);
-        step("charge", mapper::lockDueCharge, this::leaseSubscription, this::charge);
+                payment -> reconcileRefund(run, payment));
         step(
+                run,
+                "charge",
+                () -> !run.providerDown
+                        && run.approvals < properties.scheduler().maxApprovalsPerRun(),
+                mapper::lockDueCharge,
+                this::leaseSubscription,
+                row -> charge(run, row));
+        step(
+                run,
                 "delete-billing-key",
+                () -> !run.providerDown,
                 now -> mapper.lockDueDeletion(properties.scheduler().maxDeleteAttempts(), now),
                 (row, until) -> mapper.leaseBillingMethod(row.id(), until),
-                this::deleteBillingKey);
+                row -> deleteBillingKey(run, row));
     }
 
+    /** @param open 다음 행을 가져가도 되는지. 시간 예산을 넘으면 이것과 무관하게 가져가지 않는다 */
     private <T> void step(
+            Run run,
             String name,
+            BooleanSupplier open,
             Function<LocalDateTime, Optional<T>> lock,
             BiConsumer<T, LocalDateTime> lease,
             Consumer<T> process) {
         for (int i = 0; i < properties.scheduler().batchSize(); i++) {
+            if (!clock.instant().isBefore(run.deadline) || !open.getAsBoolean()) {
+                return;
+            }
             Optional<T> claimed;
             try {
                 claimed = inTx(() -> {
@@ -147,13 +199,17 @@ public class SubscriptionCycle {
 
     // ---------------------------------------------------------------- 갱신·재시도
 
-    private void charge(SubscriptionRow claimed) {
+    private void charge(Run run, SubscriptionRow claimed) {
+        if (appliedEarlierAttempt(run, claimed)) {
+            return;
+        }
         Optional<Prepared> prepared = inTx(() -> prepare(claimed.memberId(), claimed.id()));
         if (prepared.isEmpty()) {
             return;
         }
         Charge charge = prepared.get().charge();
-        switch (gateway.approve(charge)) {
+        run.approvals++;
+        switch (run.observe(gateway.approve(charge))) {
             case GatewayResult.Success<ApprovedPayment> success ->
                 ledger.approved(
                         claimed.memberId(),
@@ -163,10 +219,39 @@ public class SubscriptionCycle {
                         success.value());
             case GatewayResult.Declined<ApprovedPayment> declined ->
                 ledger.declined(
-                        claimed.memberId(), claimed.id(), charge.orderId(), declined.code(), declined.providerFault());
+                        claimed.memberId(),
+                        claimed.id(),
+                        charge.orderId(),
+                        declined.code(),
+                        declined.providerFault() ? FailureKind.MERCHANT : FailureKind.CARD);
             case GatewayResult.Unknown<ApprovedPayment> unknown ->
                 tx.executeWithoutResult(status -> mapper.unknown(charge.orderId(), SubscriptionTimes.now(clock)));
         }
+    }
+
+    /**
+     * 새 승인을 보내기 전에, 이 회차에서 원인 모름으로 닫은 시도를 한 번 더 조회한다. 뒤늦게 결과가 생겼으면 그것을 반영한다.
+     *
+     * @return 새 승인을 보내면 안 되면 {@code true}(이전 시도를 반영했거나 확인하지 못했다)
+     */
+    private boolean appliedEarlierAttempt(Run run, SubscriptionRow claimed) {
+        List<PaymentRow> closed = inTx(() -> mapper.attempts(claimed.id(), claimed.nextCycle())).stream()
+                .filter(attempt -> FailureKind.UNCONFIRMED.name().equals(attempt.failureKind()))
+                .toList();
+        for (PaymentRow attempt : closed) {
+            if (!(run.observe(gateway.findByOrderId(attempt.orderNo()))
+                    instanceof GatewayResult.Success<Optional<PaymentSnapshot>> found)) {
+                return true;
+            }
+            Optional<PaymentSnapshot> late =
+                    found.value().filter(snapshot -> !NOT_CHARGED_STATES.contains(snapshot.status()));
+            if (late.isPresent()) {
+                inTx(() -> mapper.reopen(attempt.id(), SubscriptionTimes.now(clock)));
+                apply(run, inTx(() -> mapper.findPayment(attempt.id()).orElseThrow()), late);
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 잠금 안에서 아직 청구할 때인지 다시 확인하고 결제 의도를 적는다. 복호화가 실패하면 의도도 남지 않는다. */
@@ -185,8 +270,8 @@ public class SubscriptionCycle {
         BillingMethodRow method =
                 mapper.findBillingMethod(row.billingMethodId()).orElseThrow();
         String billingKey = cipher.decrypt(memberId, method.billingKeyCipher());
-        int cycle = BillingPeriod.nextCycle(row.billingAnchorAt(), row.currentPeriodEnd());
-        int attempt = mapper.countAttempts(subscriptionId, cycle) + 1;
+        int cycle = row.nextCycle();
+        int attempt = mapper.attempts(subscriptionId, cycle).size() + 1;
         String orderNo = orderNo(subscriptionId, cycle, attempt, now);
         int amount = properties.plan().amount();
         mapper.insertPayment(subscriptionId, cycle, attempt, orderNo, amount, now);
@@ -208,59 +293,94 @@ public class SubscriptionCycle {
 
     // ---------------------------------------------------------------- 결과 맞추기
 
-    private void reconcilePayment(PaymentRow payment) {
-        SubscriptionRow row = subscriptionOf(payment);
-        if (!(gateway.findByOrderId(payment.orderNo())
+    private void reconcilePayment(Run run, PaymentRow payment) {
+        if (!(run.observe(gateway.findByOrderId(payment.orderNo()))
                 instanceof GatewayResult.Success<Optional<PaymentSnapshot>> found)) {
             alertIfOverdue("payment", payment.id(), payment.requestedAt());
             return;
         }
-        String state = found.value().map(PaymentSnapshot::status).orElse("NOT_FOUND_PAYMENT");
+        apply(run, payment, found.value());
+    }
+
+    /** 결과를 모르던 결제에 조회 결과를 반영한다. */
+    private void apply(Run run, PaymentRow payment, Optional<PaymentSnapshot> found) {
+        // 조회하는 사이에 끝났거나 해지했을 수 있어 지금 읽는다.
+        SubscriptionRow row = subscriptionOf(payment);
+        String state = found.map(PaymentSnapshot::status).orElse("NOT_FOUND_PAYMENT");
         switch (state) {
             case "DONE" -> {
-                ApprovedPayment approved = approvedOf(found.value().orElseThrow());
-                // 조회하는 사이에 끝났을 수 있어 다시 읽는다.
-                switch (subscriptionOf(payment).state()) {
-                    case EXPIRED, FAILED -> autoRefund(row.memberId(), payment, approved);
+                ApprovedPayment approved = approvedOf(found.orElseThrow());
+                if (payment.refundRequestedAt() != null) {
+                    autoRefund(run, row.memberId(), payment, approved);
+                    return;
+                }
+                switch (row.state()) {
+                    case EXPIRED, FAILED -> autoRefund(run, row.memberId(), payment, approved);
                     case REFUNDING -> alertIfOverdue("payment", payment.id(), payment.requestedAt());
-                    case PENDING, ACTIVE, PAST_DUE ->
-                        ledger.approved(row.memberId(), row.id(), payment.orderNo(), payment.sequenceNo(), approved);
+                    case PENDING, ACTIVE, PAST_DUE -> {
+                        if (row.cancelScheduled()) {
+                            autoRefund(run, row.memberId(), payment, approved);
+                        } else {
+                            ledger.approved(
+                                    row.memberId(), row.id(), payment.orderNo(), payment.sequenceNo(), approved);
+                        }
+                    }
                 }
             }
-            case "CANCELED" ->
-                ledger.canceled(
-                        row.memberId(), payment, approvedOf(found.value().orElseThrow()));
-            case "ABORTED", "EXPIRED", "NOT_FOUND_PAYMENT" ->
-                ledger.declined(row.memberId(), row.id(), payment.orderNo(), state, false);
+            case "CANCELED" -> ledger.canceled(row.memberId(), payment, approvedOf(found.orElseThrow()));
+            case "ABORTED", "EXPIRED", "NOT_FOUND_PAYMENT" -> {
+                String code = found.map(PaymentSnapshot::failureCode).orElse(null);
+                ledger.declined(row.memberId(), row.id(), payment.orderNo(), code == null ? state : code, kindOf(code));
+            }
             default -> alertIfOverdue("payment", payment.id(), payment.requestedAt());
         }
     }
 
-    /** 끝난 구독(탈퇴 등)에 승인된 결제를 전액 취소한다. 취소는 한 번만 보내고, 적용되지 않았으면 사람이 확인하도록 남긴다. */
-    private void autoRefund(long memberId, PaymentRow payment, ApprovedPayment approved) {
-        if (payment.refundRequestedAt() != null) {
+    /** 승인되지 않고 끝난 결제의 사유 코드. 코드가 없거나 결과를 모른다는 코드면 원인 모름이다. */
+    private static FailureKind kindOf(String code) {
+        if (code == null) {
+            return FailureKind.UNCONFIRMED;
+        }
+        return switch (PaymentErrorCodes.approval(code)) {
+            case CARD, UNUSABLE_METHOD -> FailureKind.CARD;
+            case NOT_MEMBER_FAULT -> FailureKind.MERCHANT;
+            case INDETERMINATE -> FailureKind.UNCONFIRMED;
+        };
+    }
+
+    /**
+     * 끝났거나 해지한 구독에 승인된 결제를 전액 취소한다. 적용되지 않았거나 결과를 모르면 임대가 끝난 뒤의 실행이 조회하고 다시 보낸다(전액 취소는 두 번 환불되지 않는다). 같은 멱등키는 이전
+     * 거절을 되풀이하므로 시도마다 새 키다. 상한 뒤에는 사람이 확인하도록 남긴다.
+     */
+    private void autoRefund(Run run, long memberId, PaymentRow payment, ApprovedPayment approved) {
+        int max = properties.scheduler().maxRefundAttempts();
+        if (payment.refundAttempts() >= max) {
             keepCharged(memberId, payment, approved, "AUTO_REFUND_NOT_APPLIED");
             return;
         }
-        if (inTx(() -> mapper.requestAutoRefund(payment.id(), SubscriptionTimes.now(clock))) == 0) {
+        if (inTx(() -> mapper.requestAutoRefund(payment.id(), max, SubscriptionTimes.now(clock))) == 0) {
             return;
         }
-        switch (gateway.cancel(approved.paymentKey(), AUTO_REFUND_REASON, "autorefund-" + payment.orderNo())) {
+        int attempt = payment.refundAttempts() + 1;
+        String idempotencyKey = "autorefund-" + payment.orderNo() + "-" + attempt;
+        switch (run.observe(gateway.cancel(approved.paymentKey(), AUTO_REFUND_REASON, idempotencyKey))) {
             case GatewayResult.Success<Void> success -> {
                 ledger.canceled(memberId, payment, approved);
                 log.warn("payment of an ended subscription refunded. paymentId={}", payment.id());
             }
             case GatewayResult.Declined<Void> declined -> {
-                if (declined.providerFault()) {
-                    // 처리되지 않았음이 확실하다. 설정을 고치면 다음 실행이 다시 보낸다.
-                    tx.executeWithoutResult(
-                            status -> mapper.clearAutoRefund(payment.id(), SubscriptionTimes.now(clock)));
-                } else {
+                if (attempt >= max) {
                     keepCharged(memberId, payment, approved, declined.code());
+                } else {
+                    log.warn(
+                            "auto refund refused; will retry. paymentId={} code={} attempts={}",
+                            payment.id(),
+                            declined.code(),
+                            attempt);
                 }
             }
             case GatewayResult.Unknown<Void> unknown ->
-                log.warn("auto refund result unknown. paymentId={}", payment.id());
+                log.warn("auto refund result unknown. paymentId={} attempts={}", payment.id(), attempt);
         }
     }
 
@@ -274,14 +394,14 @@ public class SubscriptionCycle {
             mapper.declineRefund(payment.id(), code, now);
         });
         log.error(
-                "payment of an ended subscription was not refunded; refund manually. paymentId={} code={}",
+                "payment of an ended subscription was not refunded; 수동 환불 필요(refund manually). paymentId={} code={}",
                 payment.id(),
                 code);
     }
 
-    private void reconcileRefund(PaymentRow payment) {
+    private void reconcileRefund(Run run, PaymentRow payment) {
         SubscriptionRow row = subscriptionOf(payment);
-        String state = gateway.findByOrderId(payment.orderNo())
+        String state = run.observe(gateway.findByOrderId(payment.orderNo()))
                         instanceof GatewayResult.Success<Optional<PaymentSnapshot>> found
                 ? found.value().map(PaymentSnapshot::status).orElse("")
                 : "";
@@ -311,27 +431,34 @@ public class SubscriptionCycle {
 
     // ---------------------------------------------------------------- 빌링키 삭제
 
-    private void deleteBillingKey(BillingMethodRow row) {
-        switch (gateway.deleteBillingKey(cipher.decrypt(row.memberId(), row.billingKeyCipher()))) {
-            case GatewayResult.Success<Void> success ->
-                tx.executeWithoutResult(status -> mapper.markDeleted(row.id(), SubscriptionTimes.now(clock)));
-            case GatewayResult.Declined<Void> declined -> {
-                // 설정 문제는 시도 횟수로 세지 않는다(고치기 전에 모든 행이 상한에 이르지 않게).
-                int attempts = row.deleteAttempts();
-                if (!declined.providerFault()) {
-                    tx.executeWithoutResult(
-                            status -> mapper.countDeleteAttempt(row.id(), SubscriptionTimes.now(clock)));
-                    attempts++;
-                }
-                log.error(
-                        "billing key deletion refused. billingMethodId={} code={} attempts={} max={}",
-                        row.id(),
-                        declined.code(),
-                        attempts,
-                        properties.scheduler().maxDeleteAttempts());
-            }
-            case GatewayResult.Unknown<Void> unknown ->
-                log.warn("billing key not deleted yet. billingMethodId={}", row.id());
+    /** 결제사에 키가 없으면(성공) 암호문을 지운다. 그 밖의 모든 실패는 횟수를 세고 상한 뒤에는 그만둔다. */
+    private void deleteBillingKey(Run run, BillingMethodRow row) {
+        String cause;
+        try {
+            GatewayResult<Void> result =
+                    run.observe(gateway.deleteBillingKey(cipher.decrypt(row.memberId(), row.billingKeyCipher())));
+            cause = switch (result) {
+                case GatewayResult.Success<Void> success -> null;
+                case GatewayResult.Declined<Void> declined -> declined.code();
+                case GatewayResult.Unknown<Void> unknown -> unknown.reason();
+            };
+        } catch (RuntimeException e) {
+            cause = e.getClass().getSimpleName();
+        }
+        if (cause == null) {
+            tx.executeWithoutResult(status -> mapper.markDeleted(row.id(), SubscriptionTimes.now(clock)));
+            return;
+        }
+        tx.executeWithoutResult(status -> mapper.countDeleteAttempt(row.id(), SubscriptionTimes.now(clock)));
+        int attempts = row.deleteAttempts() + 1;
+        if (attempts >= properties.scheduler().maxDeleteAttempts()) {
+            log.error(
+                    "billing key deletion gave up; delete manually. billingMethodId={} cause={} attempts={}",
+                    row.id(),
+                    cause,
+                    attempts);
+        } else {
+            log.warn("billing key not deleted yet. billingMethodId={} cause={} attempts={}", row.id(), cause, attempts);
         }
     }
 

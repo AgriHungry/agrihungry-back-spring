@@ -18,6 +18,16 @@ public sealed interface GatewayResult<T> {
         }
     }
 
-    /** 시간 초과·연결 끊김·5xx처럼 처리됐는지 모른다. @param reason 고정 분류값(비밀 값 없음) */
-    record Unknown<T>(String reason) implements GatewayResult<T> {}
+    /**
+     * 시간 초과·연결 끊김·5xx처럼 처리됐는지 모른다.
+     *
+     * @param reason 고정 분류값(비밀 값 없음)
+     * @param outage 결제사에 닿지 못했거나 결제사가 응답하지 못하는 상태(시간 초과·연결 실패·5xx·408·429). 주기 처리는 그 실행의 남은 호출을 멈춘다
+     */
+    record Unknown<T>(String reason, boolean outage) implements GatewayResult<T> {
+
+        public Unknown(String reason) {
+            this(reason, true);
+        }
+    }
 }

@@ -8,6 +8,7 @@ import com.agrihungry.member.mapper.ProfileMapper.MemberLock;
 import com.agrihungry.subscription.config.SubscriptionProperties;
 import com.agrihungry.subscription.crypto.BillingKeyCipher;
 import com.agrihungry.subscription.domain.EndReason;
+import com.agrihungry.subscription.domain.FailureKind;
 import com.agrihungry.subscription.domain.MembershipTier;
 import com.agrihungry.subscription.domain.PaymentStatus;
 import com.agrihungry.subscription.domain.RefundPolicy;
@@ -223,7 +224,12 @@ public class SubscriptionService {
             case GatewayResult.Success<ApprovedPayment> success ->
                 ledger.approved(memberId, subscriptionId, orderNo, 1, success.value());
             case GatewayResult.Declined<ApprovedPayment> declined -> {
-                ledger.declined(memberId, subscriptionId, orderNo, declined.code(), declined.providerFault());
+                ledger.declined(
+                        memberId,
+                        subscriptionId,
+                        orderNo,
+                        declined.code(),
+                        declined.providerFault() ? FailureKind.MERCHANT : FailureKind.CARD);
                 throw new BusinessException(declinedError(declined.providerFault()));
             }
             case GatewayResult.Unknown<ApprovedPayment> unknown ->

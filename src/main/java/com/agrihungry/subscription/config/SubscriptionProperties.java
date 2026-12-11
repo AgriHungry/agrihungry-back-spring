@@ -38,7 +38,10 @@ public record SubscriptionProperties(
      * @param lease 가져간 행을 다시 가져가지 않는 시간. 결제사 호출의 응답 제한보다 길어야 한다
      * @param reconcileAfter 결과를 모르는 행을 이만큼 지난 뒤에 맞춘다(요청이 아직 진행 중일 수 있다)
      * @param alertAfter 이만큼 지나도 맞추지 못하면 ERROR
-     * @param maxDeleteAttempts 빌링키 삭제를 확정 거절당했을 때의 시도 상한
+     * @param maxDeleteAttempts 빌링키 삭제가 실패할 때의 시도 상한
+     * @param runBudget 한 실행이 이 시간을 넘으면 새 행을 가져가지 않는다
+     * @param maxApprovalsPerRun 한 실행에서 보내는 승인의 상한
+     * @param maxRefundAttempts 자동 환불 취소를 보내는 상한
      */
     public record Scheduler(
             @DefaultValue("true") boolean enabled,
@@ -47,13 +50,19 @@ public record SubscriptionProperties(
             @DefaultValue("PT3M") Duration lease,
             @DefaultValue("PT5M") Duration reconcileAfter,
             @DefaultValue("P1D") Duration alertAfter,
-            @DefaultValue("5") int maxDeleteAttempts) {
+            @DefaultValue("5") int maxDeleteAttempts,
+            @DefaultValue("PT2M") Duration runBudget,
+            @DefaultValue("5") int maxApprovalsPerRun,
+            @DefaultValue("5") int maxRefundAttempts) {
 
         void validate(Toss toss) {
             require(positive(interval), "scheduler.interval은 0보다 커야 합니다.");
             require(batchSize > 0, "scheduler.batch-size는 0보다 커야 합니다.");
             require(maxDeleteAttempts > 0, "scheduler.max-delete-attempts는 0보다 커야 합니다.");
             require(positive(alertAfter), "scheduler.alert-after는 0보다 커야 합니다.");
+            require(positive(runBudget), "scheduler.run-budget은 0보다 커야 합니다.");
+            require(maxApprovalsPerRun > 0, "scheduler.max-approvals-per-run은 0보다 커야 합니다.");
+            require(maxRefundAttempts > 0, "scheduler.max-refund-attempts는 0보다 커야 합니다.");
             // 진행 중인 요청의 행을 다른 실행이 건드리지 않게 한다.
             Duration longestCall = toss.responseTimeout().plus(toss.shortResponseTimeout());
             require(lease != null && lease.compareTo(longestCall) > 0, "scheduler.lease는 결제사 응답 제한의 합보다 길어야 합니다.");
@@ -66,12 +75,16 @@ public record SubscriptionProperties(
     /**
      * @param retryDelays 첫 실패 시각부터 각 재시도까지. 개수가 재시도 횟수다
      * @param grace 첫 실패 뒤 혜택을 유지하는 시간
-     * @param providerErrorDelay 결제사 설정 문제(키·계약)로 청구하지 못했을 때 다음 시도까지
+     * @param providerErrorDelay 회원 탓이 아닌 이유로 청구하지 못했을 때 다음 시도까지(그 회차의 처음 {@code providerErrorWindow} 동안)
+     * @param providerErrorWindow 그 회차에서 처음 그렇게 실패한 뒤 짧은 간격을 쓰는 시간
+     * @param providerErrorSlowDelay 그 시간이 지난 뒤의 간격
      */
     public record Renewal(
             @DefaultValue({"P1D", "P3D"}) List<Duration> retryDelays,
             @DefaultValue("P3D") Duration grace,
-            @DefaultValue("PT1H") Duration providerErrorDelay) {
+            @DefaultValue("PT1H") Duration providerErrorDelay,
+            @DefaultValue("P1D") Duration providerErrorWindow,
+            @DefaultValue("P1D") Duration providerErrorSlowDelay) {
 
         void validate() {
             require(retryDelays != null && !retryDelays.isEmpty(), "renewal.retry-delays가 필요합니다.");
@@ -82,6 +95,8 @@ public record SubscriptionProperties(
             }
             require(positive(grace), "renewal.grace는 0보다 커야 합니다.");
             require(positive(providerErrorDelay), "renewal.provider-error-delay는 0보다 커야 합니다.");
+            require(positive(providerErrorWindow), "renewal.provider-error-window는 0보다 커야 합니다.");
+            require(positive(providerErrorSlowDelay), "renewal.provider-error-slow-delay는 0보다 커야 합니다.");
         }
     }
 

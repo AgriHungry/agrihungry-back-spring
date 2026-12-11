@@ -8,11 +8,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.Base64;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
@@ -29,9 +28,9 @@ import tools.jackson.databind.json.JsonMapper;
  * 토스페이먼츠 자동결제(2026-12-11 공식 문서 기준).
  *
  * <ul>
- *   <li>2xx이고 필요한 값이 있으면 성공. 4xx이고 {@code {code}}가 있으면 확정 거절. 그 밖(전송 오류, 5xx, redirect, 읽을 수 없는 응답, 408·429, 처리 중·이미 처리됨 코드)은
- *       결과 불명이다.
- *   <li>확정 거절 중 401, 키·계약·요청 형식 코드, 카드·결제 건의 사유({@link #PAYMENT_REASON_PREFIXES})가 아닌 403은 결제사 설정 문제({@code providerFault})로 나누고 ERROR로 남긴다.
+ *   <li>2xx이고 필요한 값이 있으면 성공. 4xx이고 {@code {code}}가 있으면 확정 거절. 그 밖(전송 오류, 5xx, redirect, 읽을 수 없는 응답, 408·409·429, 처리 중·결과를 모르는
+ *       코드)은 결과 불명이다.
+ *   <li>확정 거절 중 회원의 카드와 무관한 것은 {@code providerFault}로 나누고 ERROR로 남긴다. 코드 목록과 갈래는 {@link PaymentErrorCodes}에 있다.
  *   <li>응답 제한은 승인만 길고(기본 65초) 나머지는 짧다(기본 15초).
  *   <li>다시 보내지 않는다. 모든 POST에 {@code Idempotency-Key}를 붙인다.
  *   <li>빌링키는 경로에 들어가므로 URL과 예외 메시지를 로그에 남기지 않는다. 오류 응답은 코드만 읽는다.
@@ -42,28 +41,6 @@ public class TossPaymentGateway implements PaymentGateway {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final Pattern ERROR_CODE = Pattern.compile("[A-Z0-9_]{1,100}");
-
-    /** 4xx지만 요청한 일이 이미 되었거나 되고 있을 수 있는 코드. 조회로 확인해야 한다. */
-    private static final Set<String> INDETERMINATE_CODES = Set.of(
-            "IDEMPOTENT_REQUEST_PROCESSING",
-            "ALREADY_PROCESSED_PAYMENT",
-            "ALREADY_CANCELED_PAYMENT",
-            "DUPLICATED_ORDER_ID");
-
-    /** 회원의 카드와 무관한 거절. */
-    private static final Set<String> PROVIDER_FAULT_CODES = Set.of(
-            "UNAUTHORIZED_KEY",
-            "INVALID_API_KEY",
-            "INCORRECT_BASIC_AUTH_FORMAT",
-            "FORBIDDEN_REQUEST",
-            "NOT_SUPPORTED_METHOD",
-            "INVALID_REQUEST",
-            "INVALID_BILL_KEY_REQUEST",
-            "NOT_MATCHES_CUSTOMER_KEY");
-
-    /** 403이어도 회원의 카드나 그 결제 건의 사유인 코드의 접두어(한도·잔액, 취소 불가 등). */
-    private static final List<String> PAYMENT_REASON_PREFIXES =
-            List.of("REJECT_", "INVALID_", "EXCEED_", "NOT_CANCELABLE_", "NOT_AVAILABLE_");
 
     private final String baseUrl;
     private final String authorization;
@@ -98,6 +75,7 @@ public class TossPaymentGateway implements PaymentGateway {
                 "/v1/billing/authorizations/issue",
                 Map.of("authKey", authKey, "customerKey", customerKey),
                 UUID.randomUUID().toString(),
+                PaymentErrorCodes::providerFault,
                 body -> {
                     String billingKey = text(body, "billingKey");
                     if (billingKey == null) {
@@ -124,6 +102,7 @@ public class TossPaymentGateway implements PaymentGateway {
                         "orderId", charge.orderId(),
                         "orderName", charge.orderName()),
                 charge.idempotencyKey(),
+                (status, code) -> PaymentErrorCodes.approval(code) == PaymentErrorCodes.Approval.NOT_MEMBER_FAULT,
                 body -> {
                     String paymentKey = text(body, "paymentKey");
                     return paymentKey != null && "DONE".equals(text(body, "status"))
@@ -141,6 +120,7 @@ public class TossPaymentGateway implements PaymentGateway {
                 "/v1/payments/" + segment(paymentKey) + "/cancel",
                 Map.of("cancelReason", reason),
                 idempotencyKey,
+                PaymentErrorCodes::providerFault,
                 body -> "CANCELED".equals(text(body, "status")) ? Boolean.TRUE : null);
         return withoutValue(result);
     }
@@ -149,10 +129,20 @@ public class TossPaymentGateway implements PaymentGateway {
     public GatewayResult<Void> deleteBillingKey(String billingKey) {
         // 성공 응답은 빈 본문이다.
         GatewayResult<Boolean> result = call(
-                http, "delete-billing-key", HttpMethod.DELETE, "/v1/billing/" + segment(billingKey), null, null, null);
+                http,
+                "delete-billing-key",
+                HttpMethod.DELETE,
+                "/v1/billing/" + segment(billingKey),
+                null,
+                null,
+                (status, code) ->
+                        !PaymentErrorCodes.billingKeyGone(code) && PaymentErrorCodes.providerFault(status, code),
+                null);
         if (result instanceof GatewayResult.Declined<Boolean> declined
-                && ("ALREADY_REMOVED_BILLING_KEY".equals(declined.code())
-                        || "NOT_FOUND_BILLING".equals(declined.code()))) {
+                && PaymentErrorCodes.billingKeyGone(declined.code())) {
+            if (!"ALREADY_REMOVED_BILLING_KEY".equals(declined.code())) {
+                log.warn("toss has no such billing key; treated as deleted. code={}", declined.code());
+            }
             return new GatewayResult.Success<>(null);
         }
         return withoutValue(result);
@@ -161,12 +151,20 @@ public class TossPaymentGateway implements PaymentGateway {
     @Override
     public GatewayResult<Optional<PaymentSnapshot>> findByOrderId(String orderId) {
         GatewayResult<Optional<PaymentSnapshot>> result = call(
-                http, "find-by-order", HttpMethod.GET, "/v1/payments/orders/" + segment(orderId), null, null, body -> {
+                http,
+                "find-by-order",
+                HttpMethod.GET,
+                "/v1/payments/orders/" + segment(orderId),
+                null,
+                null,
+                PaymentErrorCodes::providerFault,
+                body -> {
                     String paymentKey = text(body, "paymentKey");
                     String status = text(body, "status");
                     return paymentKey == null || status == null
                             ? null
-                            : Optional.of(new PaymentSnapshot(paymentKey, status, instant(body, "approvedAt")));
+                            : Optional.of(new PaymentSnapshot(
+                                    paymentKey, status, instant(body, "approvedAt"), errorCode(body.path("failure"))));
                 });
         if (result instanceof GatewayResult.Declined<Optional<PaymentSnapshot>> declined
                 && "NOT_FOUND_PAYMENT".equals(declined.code())) {
@@ -177,6 +175,7 @@ public class TossPaymentGateway implements PaymentGateway {
 
     /**
      * @param payload JSON 본문. 없으면 {@code null}
+     * @param merchantFault (HTTP 상태, 코드)의 확정 거절이 회원 카드와 무관한가
      * @param parser 2xx 본문에서 값을 읽는다. 필요한 값이 없으면 {@code null}을 돌려준다(결과 불명). {@code null}이면 본문을 읽지 않고 {@code TRUE}
      */
     @SuppressWarnings("unchecked")
@@ -187,6 +186,7 @@ public class TossPaymentGateway implements PaymentGateway {
             String path,
             Map<String, Object> payload,
             String idempotencyKey,
+            BiPredicate<Integer, String> merchantFault,
             Function<JsonNode, T> parser) {
         try {
             RestClient.RequestBodySpec request = client.method(method)
@@ -205,12 +205,14 @@ public class TossPaymentGateway implements PaymentGateway {
             int status = reply.status();
             if (status >= 200 && status < 300) {
                 T value = parser == null ? (T) Boolean.TRUE : parser.apply(JSON.readTree(reply.body()));
-                return value == null ? unknown(operation, "UNEXPECTED_BODY") : new GatewayResult.Success<>(value);
+                return value == null
+                        ? unknown(operation, "UNEXPECTED_BODY", false)
+                        : new GatewayResult.Success<>(value);
             }
-            if (status >= 400 && status < 500 && status != 408 && status != 429) {
-                String code = text(JSON.readTree(reply.body()), "code");
-                if (code != null && ERROR_CODE.matcher(code).matches() && !INDETERMINATE_CODES.contains(code)) {
-                    boolean providerFault = providerFault(status, code);
+            if (status >= 400 && status < 500 && status != 408 && status != 409 && status != 429) {
+                String code = errorCode(JSON.readTree(reply.body()));
+                if (code != null && !PaymentErrorCodes.indeterminate(code)) {
+                    boolean providerFault = merchantFault.test(status, code);
                     if (providerFault) {
                         log.error(
                                 "toss rejected the request; check keys and contract. op={} status={} code={}",
@@ -223,22 +225,16 @@ public class TossPaymentGateway implements PaymentGateway {
                     return new GatewayResult.Declined<>(code, providerFault);
                 }
             }
-            return unknown(operation, "HTTP_" + status);
+            return unknown(operation, "HTTP_" + status, status >= 500 || status == 408 || status == 429);
         } catch (RuntimeException e) {
             // 메시지에는 URL(빌링키)이 들어 있을 수 있어 남기지 않는다.
-            return unknown(operation, e.getClass().getSimpleName());
+            return unknown(operation, e.getClass().getSimpleName(), true);
         }
     }
 
-    private static boolean providerFault(int status, String code) {
-        return status == 401
-                || PROVIDER_FAULT_CODES.contains(code)
-                || (status == 403 && PAYMENT_REASON_PREFIXES.stream().noneMatch(code::startsWith));
-    }
-
-    private static <T> GatewayResult<T> unknown(String operation, String reason) {
+    private static <T> GatewayResult<T> unknown(String operation, String reason, boolean outage) {
         log.warn("toss result unknown. op={} reason={}", operation, reason);
-        return new GatewayResult.Unknown<>(reason);
+        return new GatewayResult.Unknown<>(reason, outage);
     }
 
     private static GatewayResult<Void> withoutValue(GatewayResult<Boolean> result) {
@@ -246,7 +242,8 @@ public class TossPaymentGateway implements PaymentGateway {
             case GatewayResult.Success<Boolean> ignored -> new GatewayResult.Success<>(null);
             case GatewayResult.Declined<Boolean> declined ->
                 new GatewayResult.Declined<>(declined.code(), declined.providerFault());
-            case GatewayResult.Unknown<Boolean> unknown -> new GatewayResult.Unknown<>(unknown.reason());
+            case GatewayResult.Unknown<Boolean> unknown ->
+                new GatewayResult.Unknown<>(unknown.reason(), unknown.outage());
         };
     }
 
@@ -257,6 +254,12 @@ public class TossPaymentGateway implements PaymentGateway {
     private static String text(JsonNode node, String field) {
         JsonNode value = node.path(field);
         return value.isString() && !value.stringValue().isBlank() ? value.stringValue() : null;
+    }
+
+    /** {@code code} 필드. 코드 모양이 아니면 {@code null}. */
+    private static String errorCode(JsonNode node) {
+        String code = text(node, "code");
+        return code != null && ERROR_CODE.matcher(code).matches() ? code : null;
     }
 
     /** 읽을 수 없으면 {@code null}. 시각 하나 때문에 성공한 결제를 놓치지 않는다. */

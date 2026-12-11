@@ -45,6 +45,14 @@ public interface PaymentGateway {
 
     record ApprovedPayment(String paymentKey, Instant approvedAt) {}
 
-    /** @param status 결제사의 상태 문자열({@code DONE}, {@code CANCELED} 등) */
-    record PaymentSnapshot(String paymentKey, String status, Instant approvedAt) {}
+    /**
+     * @param status 결제사의 상태 문자열({@code DONE}, {@code CANCELED} 등)
+     * @param failureCode 실패한 결제({@code ABORTED} 등)의 사유 코드. 없으면 {@code null}
+     */
+    record PaymentSnapshot(String paymentKey, String status, Instant approvedAt, String failureCode) {
+
+        public PaymentSnapshot(String paymentKey, String status, Instant approvedAt) {
+            this(paymentKey, status, approvedAt, null);
+        }
+    }
 }

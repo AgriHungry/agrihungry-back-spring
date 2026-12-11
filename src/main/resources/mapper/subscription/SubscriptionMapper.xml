@@ -17,6 +17,7 @@
             <arg name="retryCount" column="retry_count" javaType="_int"/>
             <arg name="pastDueSince" column="past_due_since" javaType="java.time.LocalDateTime"/>
             <arg name="createdAt" column="created_at" javaType="java.time.LocalDateTime"/>
+            <arg name="billingAnchorSequence" column="billing_anchor_sequence" javaType="_int"/>
         </constructor>
     </resultMap>
 
@@ -47,6 +48,8 @@
             <arg name="paidUsedAt" column="paid_used_at" javaType="java.time.LocalDateTime"/>
             <arg name="requestedAt" column="requested_at" javaType="java.time.LocalDateTime"/>
             <arg name="refundRequestedAt" column="refund_requested_at" javaType="java.time.LocalDateTime"/>
+            <arg name="failureKind" column="failure_kind" javaType="java.lang.String"/>
+            <arg name="refundAttempts" column="refund_attempts" javaType="_int"/>
         </constructor>
     </resultMap>
 
@@ -63,7 +66,8 @@
 
     <sql id="subscriptionColumns">
         id, member_id, status, billing_method_id, current_period_start, current_period_end, benefit_until,
-        next_billing_at, cancel_scheduled, billing_anchor_at, retry_count, past_due_since, created_at
+        next_billing_at, cancel_scheduled, billing_anchor_at, retry_count, past_due_since, created_at,
+        billing_anchor_sequence
     </sql>
 
     <sql id="billingMethodColumns">
@@ -73,7 +77,7 @@
 
     <sql id="paymentColumns">
         id, subscription_id, sequence_no, order_no, status, payment_key, approved_at, paid_hold_until, paid_used_at,
-        requested_at, refund_requested_at
+        requested_at, refund_requested_at, failure_kind, refund_attempts
     </sql>
 
     <select id="findLive" resultMap="subscriptionRow">
@@ -109,6 +113,11 @@
         benefit_until = #{end}, next_billing_at = IF(cancel_scheduled, NULL, #{end}), retry_count = 0,
         past_due_since = NULL, updated_at = #{now}
         WHERE id = #{id} AND status IN ('ACTIVE', 'PAST_DUE')
+    </update>
+
+    <update id="rebaseAnchor">
+        UPDATE subscription SET billing_anchor_at = #{anchorAt}, billing_anchor_sequence = #{anchorSequence},
+        updated_at = #{now} WHERE id = #{id} AND status IN ('ACTIVE', 'PAST_DUE')
     </update>
 
     <update id="markPastDue">
@@ -203,9 +212,9 @@
         SELECT <include refid="paymentColumns"/> FROM subscription_payment WHERE id = #{id}
     </select>
 
-    <select id="countAttempts" resultType="int">
-        SELECT COUNT(*) FROM subscription_payment
-        WHERE subscription_id = #{subscriptionId} AND sequence_no = #{sequenceNo}
+    <select id="attempts" resultMap="paymentRow">
+        SELECT <include refid="paymentColumns"/> FROM subscription_payment
+        WHERE subscription_id = #{subscriptionId} AND sequence_no = #{sequenceNo} ORDER BY attempt_no
     </select>
 
     <select id="countPayments" resultType="int">
@@ -220,18 +229,14 @@
     <select id="history" resultMap="historyRow">
         SELECT p.sequence_no, p.amount, p.status, p.requested_at, p.approved_at, p.refunded_at
         FROM subscription_payment p JOIN subscription s ON s.id = p.subscription_id
-        WHERE s.member_id = #{memberId}
+        WHERE s.member_id = #{memberId} AND p.failure_kind IS NULL
         ORDER BY p.requested_at DESC, p.id DESC LIMIT #{limit}
     </select>
 
     <update id="requestAutoRefund">
-        UPDATE subscription_payment SET refund_requested_at = #{now}, updated_at = #{now}
-        WHERE id = #{id} AND status IN ('REQUESTED', 'UNKNOWN') AND refund_requested_at IS NULL
-    </update>
-
-    <update id="clearAutoRefund">
-        UPDATE subscription_payment SET refund_requested_at = NULL, updated_at = #{now}
-        WHERE id = #{id} AND status IN ('REQUESTED', 'UNKNOWN')
+        UPDATE subscription_payment SET refund_requested_at = COALESCE(refund_requested_at, #{now}),
+        refund_attempts = refund_attempts + 1, updated_at = #{now}
+        WHERE id = #{id} AND status IN ('REQUESTED', 'UNKNOWN') AND refund_attempts &lt; #{maxAttempts}
     </update>
 
     <!-- 주기 처리의 가져가기: 한 행을 SKIP LOCKED로 잠그고 같은 트랜잭션에서 임대를 적는다. 임대가 남은 행은 건너뛴다. -->
@@ -317,8 +322,15 @@
     </update>
 
     <update id="fail">
-        UPDATE subscription_payment SET status = 'FAILED', failure_code = #{failureCode}, updated_at = #{now}
+        UPDATE subscription_payment SET status = 'FAILED', failure_code = #{failureCode},
+        failure_kind = <choose><when test="kind.name() == 'CARD'">NULL</when><otherwise>#{kind}</otherwise></choose>,
+        updated_at = #{now}
         WHERE order_no = #{orderNo} AND status IN ('REQUESTED', 'UNKNOWN')
+    </update>
+
+    <update id="reopen">
+        UPDATE subscription_payment SET status = 'UNKNOWN', failure_code = NULL, failure_kind = NULL,
+        updated_at = #{now} WHERE id = #{id} AND status = 'FAILED' AND failure_kind = 'UNCONFIRMED'
     </update>
 
     <update id="unknown">

@@ -33,6 +33,8 @@ public class FakePaymentGateway implements PaymentGateway {
         RENEW_DECLINE("fake-renew-decline"),
         /** 2회차부터 청구는 되지만 응답을 잃는다(조회하면 {@code DONE}). */
         RENEW_UNKNOWN("fake-renew-unknown"),
+        /** 2회차부터 가맹점 쪽 문제로 거절. */
+        RENEW_MERCHANT("fake-renew-merchant"),
         SUCCESS("fake-ok");
 
         private final String prefix;
@@ -95,6 +97,9 @@ public class FakePaymentGateway implements PaymentGateway {
         boolean renewal = order.matches() && !"1".equals(order.group(1));
         if (renewal && scenario == Scenario.RENEW_DECLINE) {
             return new GatewayResult.Declined<>(DECLINED_CODE);
+        }
+        if (renewal && scenario == Scenario.RENEW_MERCHANT) {
+            return new GatewayResult.Declined<>("INVALID_REQUEST", true);
         }
         // 같은 주문 번호는 처음 결과를 돌려준다(멱등).
         PaymentSnapshot paid = orders.computeIfAbsent(
