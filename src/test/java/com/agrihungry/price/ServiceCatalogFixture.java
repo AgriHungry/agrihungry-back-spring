@@ -65,15 +65,15 @@ public final class ServiceCatalogFixture {
 
     public static final Item APPLE = new Item(102, "400", "411", "05", "04", "10개", "사과", "후지", "상품");
 
-    public static final Item BANANA = new Item(105, "400", "418", "02", "04", "100g", "바나나", "수입", "상품");
+    public static final Item BANANA = new Item(105, "400", "418", "02", "04", "100g", "바나나", "바나나", "상품");
 
-    public static final Item GARLIC = new Item(106, "200", "258", "01", "04", "1kg", "깐마늘", "국산", "상품");
+    public static final Item GARLIC = new Item(106, "200", "258", "01", "04", "1kg", "깐마늘", "깐마늘", "상품");
 
-    public static final Item CARROT = new Item(107, "200", "232", "01", "04", "1kg", "당근", "무세척", "상품");
+    public static final Item CARROT = new Item(107, "200", "232", "01", "04", "1kg", "당근", "당근", "상품");
 
     public static final Item TOMATO = new Item(108, "200", "225", "00", "04", "1kg", "토마토", "토마토", "상품");
 
-    public static final Item SWEET_POTATO = new Item(109, "100", "151", "00", "04", "1kg", "고구마", "밤", "상품");
+    public static final Item SWEET_POTATO = new Item(109, "100", "151", "00", "04", "1kg", "고구마", "밤고구마", "상품");
 
     public static final Item GREEN_ONION = new Item(110, "200", "246", "00", "04", "1kg", "대파", "대파", "상품");
 
@@ -81,7 +81,7 @@ public final class ServiceCatalogFixture {
 
     public static final Item CHEONGYANG = new Item(112, "200", "242", "03", "04", "100g", "청양고추", "청양고추", "상품");
 
-    public static final Item LETTUCE = new Item(113, "200", "214", "01", "04", "100g", "상추", "적", "상품");
+    public static final Item LETTUCE = new Item(113, "200", "214", "01", "04", "100g", "상추", "적상추", "상품");
 
     public static final Item ENOKI = new Item(114, "300", "316", "00", "04", "150g", "팽이버섯", "팽이버섯", "상품");
 

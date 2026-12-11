@@ -43,7 +43,7 @@ class CropMarketNotesTest {
                             50L)));
             CropMarketNotes notes = new CropMarketNotes(List.of(tool), Clock.systemUTC());
 
-            assertThat(notes.of(1L, new Item(105, "바나나", "수입", "상품", unit), "3214"))
+            assertThat(notes.of(1L, new Item(105, "바나나", "바나나", "상품", unit), "3214"))
                     .get()
                     .satisfies(note -> assertThat(note.text())
                             .startsWith("강릉 바나나 " + unit + " 소매가(KAMIS 소매가)는 12월 7일에 350원이었어요."));
