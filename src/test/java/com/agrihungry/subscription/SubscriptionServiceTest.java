@@ -16,7 +16,6 @@ import java.time.Duration;
 import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
 /** 구독 흐름(메모리 매퍼 + 가짜 결제사). SQL·잠금·동시성은 {@code SubscriptionIntegrationTest}가 실제 MySQL로 본다. */
 class SubscriptionServiceTest {
@@ -52,7 +51,7 @@ class SubscriptionServiceTest {
         assertThat(mine.currentPeriodEnd()).isEqualTo("2027-01-11T10:00:00+09:00");
         assertThat(mine.benefitUntil()).isEqualTo(mine.currentPeriodEnd());
         assertThat(mine.nextBillingAt()).isEqualTo(mine.currentPeriodEnd());
-        assertThat(mine.card().last4()).isEqualTo("1234");
+        assertThat(mine.card().last4()).isEqualTo("789*");
         assertThat(mine.refund().available()).isTrue();
         assertThat(mine.refund().deadline()).isEqualTo("2026-12-18T10:00:00+09:00");
         assertThat(fx.mapper.onlyPayment().status).isEqualTo("SUCCEEDED");
@@ -74,12 +73,14 @@ class SubscriptionServiceTest {
     }
 
     @Test
-    @DisplayName("첫 결제 거절: 구독 없음(FAILED), 빌링키 삭제, 다시 시도하면 새 주문 번호로 성공")
+    @DisplayName("첫 결제 거절: 구독 없음(FAILED), 빌링키 삭제 표시(삭제는 주기 처리), 다시 시도하면 새 주문 번호로 성공")
     void firstPaymentDeclined() {
         assertCode(() -> fx.service.start(MEMBER, "fake-pay-decline", TERMS), ErrorCode.SUBSCRIPTION_PAYMENT_DECLINED);
 
         assertThat(fx.mapper.onlySubscription().status).isEqualTo("FAILED");
         assertThat(fx.mapper.onlyPayment().status).isEqualTo("FAILED");
+        assertThat(fx.gateway.deletedKeys).isEmpty();
+        fx.cycle.runOnce();
         assertThat(fx.mapper.methods.values()).singleElement().satisfies(m -> {
             assertThat(m.deletedAt).isNotNull();
             assertThat(m.cipher).isNull();
@@ -147,7 +148,7 @@ class SubscriptionServiceTest {
     }
 
     @Test
-    @DisplayName("환불 성공: 결제 REFUNDED, 구독 EXPIRED, 혜택 종료, 빌링키 삭제")
+    @DisplayName("환불 성공: 결제 REFUNDED, 구독 EXPIRED, 혜택 종료, 빌링키는 응답 뒤 주기 처리가 삭제")
     void refundSuccess() {
         fx.subscribe();
 
@@ -159,6 +160,8 @@ class SubscriptionServiceTest {
         assertThat(mine.refund().reason()).isEqualTo("NOT_ACTIVE");
         assertThat(fx.mapper.onlySubscription().endReason).isEqualTo("REFUNDED");
         assertThat(fx.mapper.onlyPayment().status).isEqualTo("REFUNDED");
+        assertThat(fx.gateway.deletedKeys).isEmpty();
+        fx.cycle.runOnce();
         assertThat(fx.mapper.methods.values())
                 .singleElement()
                 .satisfies(m -> assertThat(m.deletedAt).isNotNull());
@@ -170,6 +173,7 @@ class SubscriptionServiceTest {
         fx.service.start(MEMBER, "fake-delete-fail", TERMS);
 
         assertThat(fx.service.refund(MEMBER).status()).isEqualTo("EXPIRED");
+        fx.cycle.runOnce();
 
         assertThat(fx.mapper.methods.values()).singleElement().satisfies(m -> {
             assertThat(m.deleteRequestedAt).isNotNull();
@@ -234,16 +238,12 @@ class SubscriptionServiceTest {
     }
 
     @Test
-    @DisplayName("탈퇴: 살아 있는 구독을 끝내고 빌링키를 지우며 환불하지 않는다")
+    @DisplayName("탈퇴: 살아 있는 구독을 끝내고 빌링키는 주기 처리가 지우며 환불하지 않는다")
     void withdrawal() {
         fx.subscribe();
-        StaticListableBeanFactory beans = new StaticListableBeanFactory();
-        beans.addBean("deletion", fx.deletion);
-        SubscriptionWithdrawal withdrawal = new SubscriptionWithdrawal(
-                fx.mapper, beans.getBeanProvider(com.agrihungry.subscription.service.BillingKeyDeletion.class));
-
-        withdrawal.record(MEMBER, fx.mapper.onlyPayment().approvedAt);
-        withdrawal.deleteBillingKeysNow(MEMBER);
+        new SubscriptionWithdrawal(fx.mapper).record(MEMBER, fx.mapper.onlyPayment().approvedAt);
+        assertThat(fx.gateway.deletedKeys).isEmpty();
+        fx.cycle.runOnce();
 
         assertThat(fx.mapper.onlySubscription().status).isEqualTo("EXPIRED");
         assertThat(fx.mapper.onlySubscription().endReason).isEqualTo("WITHDRAWN");
@@ -255,7 +255,7 @@ class SubscriptionServiceTest {
     }
 
     @Test
-    @DisplayName("카드 등록 중에 탈퇴했으면 청구하지 않고 빌링키를 지운다")
+    @DisplayName("카드 등록 중에 탈퇴했으면 청구하지 않고 빌링키에 삭제 표시를 한다")
     void withdrawnBeforeCharge() {
         when(fx.members.lockForUpdate(MEMBER))
                 .thenReturn(Optional.of(new MemberLock("ACTIVE", "n")))
@@ -266,6 +266,6 @@ class SubscriptionServiceTest {
         assertThat(fx.mapper.payments).isEmpty();
         assertThat(fx.mapper.methods.values())
                 .singleElement()
-                .satisfies(m -> assertThat(m.deletedAt).isNotNull());
+                .satisfies(m -> assertThat(m.deleteRequestedAt).isNotNull());
     }
 }

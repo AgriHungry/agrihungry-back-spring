@@ -11,12 +11,14 @@ import com.agrihungry.member.mapper.ProfileMapper.MemberLock;
 import com.agrihungry.subscription.config.SubscriptionProperties;
 import com.agrihungry.subscription.crypto.BillingKeyCipher;
 import com.agrihungry.subscription.gateway.FakePaymentGateway;
-import com.agrihungry.subscription.service.BillingKeyDeletion;
 import com.agrihungry.subscription.service.SubscriptionBenefits;
+import com.agrihungry.subscription.service.SubscriptionCycle;
+import com.agrihungry.subscription.service.SubscriptionLedger;
 import com.agrihungry.subscription.service.SubscriptionService;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -32,14 +34,15 @@ public class SubscriptionFixture {
     public final MutableClock clock = new MutableClock();
     public final InMemorySubscriptionMapper mapper = new InMemorySubscriptionMapper();
     public final ProfileMapper members = mock(ProfileMapper.class);
-    public final FakePaymentGateway gateway = new FakePaymentGateway(clock);
+    public final ScriptedGateway gateway = new ScriptedGateway(new FakePaymentGateway(clock));
     public final AiProperties ai = aiProperties();
     public final SubscriptionProperties properties;
     public final TransactionTemplate tx = new TransactionTemplate(mock(PlatformTransactionManager.class));
     public final BillingKeyCipher cipher;
     public final SubscriptionBenefits benefits;
-    public final BillingKeyDeletion deletion;
+    public final SubscriptionLedger ledger;
     public final SubscriptionService service;
+    public final SubscriptionCycle cycle;
 
     public SubscriptionFixture() {
         this(true);
@@ -58,14 +61,25 @@ public class SubscriptionFixture {
                         TERMS,
                         Duration.ofDays(7),
                         Map.of("price-chat", 100, "crop-coaching", 30)),
-                new SubscriptionProperties.Toss("https://api.tosspayments.com", "", null, null),
-                new SubscriptionProperties.Encryption(Map.of(), null));
+                new SubscriptionProperties.Toss("https://api.tosspayments.com", "", null, null, null),
+                new SubscriptionProperties.Encryption(Map.of(), null),
+                new SubscriptionProperties.Scheduler(
+                        true,
+                        Duration.ofMinutes(1),
+                        20,
+                        Duration.ofMinutes(3),
+                        Duration.ofMinutes(5),
+                        Duration.ofDays(1),
+                        3),
+                new SubscriptionProperties.Renewal(
+                        List.of(Duration.ofDays(1), Duration.ofDays(3)), Duration.ofDays(3), Duration.ofHours(1)));
         byte[] key = new byte[32];
         Arrays.fill(key, (byte) 7);
         cipher = new BillingKeyCipher(Map.of(1, key), 1, new byte[32]);
         benefits = new SubscriptionBenefits(properties, ai, mapper, tx, clock);
-        deletion = new BillingKeyDeletion(mapper, cipher, gateway, tx, clock);
-        service = new SubscriptionService(properties, ai, mapper, members, cipher, gateway, deletion, tx, clock);
+        ledger = new SubscriptionLedger(properties, mapper, members, tx, clock);
+        service = new SubscriptionService(properties, ai, mapper, members, cipher, gateway, ledger, tx, clock);
+        cycle = new SubscriptionCycle(properties, mapper, members, cipher, gateway, ledger, tx, clock);
     }
 
     /** 성공하는 카드로 구독을 시작한다. */

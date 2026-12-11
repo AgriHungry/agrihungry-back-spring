@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -13,12 +14,15 @@ import com.agrihungry.ai.quota.AiDailyLimits;
 import com.agrihungry.ai.quota.AiQuota;
 import com.agrihungry.auth.support.MutableClock;
 import com.agrihungry.auth.support.MutableClockConfig;
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.member.service.MemberWithdrawalService;
+import com.agrihungry.subscription.service.SubscriptionCycle;
 import com.agrihungry.subscription.service.SubscriptionService;
 import com.jayway.jsonpath.JsonPath;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -48,7 +52,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-/** 구독을 켠 상태를 실제 MySQL·Redis와 가짜 결제사로 본다: 마이그레이션, API, 동시성, 탈퇴. */
+/** 구독을 켠 상태를 실제 MySQL·Redis와 가짜 결제사로 본다: 마이그레이션, API, 동시성, 탈퇴, 주기 처리의 SQL과 임대. 주기 처리는 스케줄러를 끄고 직접 부른다. */
 @Testcontainers(disabledWithoutDocker = true)
 @Import({TestcontainersConfiguration.class, MutableClockConfig.class})
 @ActiveProfiles("test")
@@ -56,6 +60,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @SpringBootTest(
         properties = {
             "app.subscription.enabled=true",
+            "app.subscription.scheduler.enabled=false",
             "app.subscription.encryption.keys.1=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
             "app.subscription.encryption.active-key-version=1"
         })
@@ -82,6 +87,9 @@ class SubscriptionIntegrationTest {
 
     @Autowired
     private SubscriptionService subscriptions;
+
+    @Autowired
+    private SubscriptionCycle cycle;
 
     @Autowired
     private AiDailyLimits limits;
@@ -178,7 +186,7 @@ class SubscriptionIntegrationTest {
                 .andExpect(status().isCreated())
                 .andExpect(header().string("Cache-Control", "private, no-store"))
                 .andExpect(jsonPath("$.status").value("ACTIVE"))
-                .andExpect(jsonPath("$.card.last4").value("1234"))
+                .andExpect(jsonPath("$.card.last4").value("789*"))
                 .andExpect(jsonPath("$.refund.available").value(true));
 
         fetch("/api/v1/members/me").andExpect(jsonPath("$.tier").value("PLUS"));
@@ -202,6 +210,7 @@ class SubscriptionIntegrationTest {
                 .andExpect(jsonPath("$.code").value("SUBSCRIPTION_PAYMENT_DECLINED"));
         assertThat(value("SELECT status FROM subscription")).isEqualTo("FAILED");
         assertThat(payment().get("status")).isEqualTo("FAILED");
+        cycle.runOnce();
         assertThat(value("SELECT billing_key_cipher FROM billing_method")).isNull();
 
         start("fake-ok").andExpect(status().isCreated());
@@ -287,6 +296,7 @@ class SubscriptionIntegrationTest {
 
         assertThat(payment().get("status")).isEqualTo("REFUNDED");
         assertThat(value("SELECT end_reason FROM subscription")).isEqualTo("REFUNDED");
+        cycle.runOnce();
         assertThat(value("SELECT billing_key_cipher FROM billing_method")).isNull();
     }
 
@@ -389,6 +399,7 @@ class SubscriptionIntegrationTest {
         assertThat(value("SELECT status FROM subscription")).isEqualTo("EXPIRED");
         assertThat(value("SELECT end_reason FROM subscription")).isEqualTo("WITHDRAWN");
         assertThat(payment().get("status")).isEqualTo("SUCCEEDED");
+        cycle.runOnce();
         assertThat(value("SELECT billing_key_cipher FROM billing_method")).isNull();
         assertThat(jdbc.queryForObject("SELECT deleted_at IS NOT NULL FROM billing_method", Boolean.class))
                 .isTrue();
@@ -400,10 +411,174 @@ class SubscriptionIntegrationTest {
         start("fake-delete-fail");
 
         withdrawals.withdraw(member);
+        cycle.runOnce();
 
         assertThat(jdbc.queryForObject(
                         "SELECT delete_requested_at IS NOT NULL AND deleted_at IS NULL FROM billing_method",
                         Boolean.class))
                 .isTrue();
+    }
+
+    // ---------------------------------------------------------------- 주기 처리
+
+    private LocalDateTime wallClock() {
+        return LocalDateTime.ofInstant(clock.instant(), ClockConfig.KST);
+    }
+
+    /** access token은 그대로 두려고 시계 대신 행의 시각을 당긴다. */
+    private void billingDueNow() {
+        jdbc.update("UPDATE subscription SET next_billing_at = ?, lease_until = NULL", wallClock());
+    }
+
+    private int count(String sql) {
+        return jdbc.queryForObject(sql, Integer.class);
+    }
+
+    @Test
+    @DisplayName("동시에 도는 주기 처리는 같은 갱신을 한 번만 청구하고 기간을 직전 끝에서 잇는다")
+    void concurrentCyclesChargeOnce() throws Exception {
+        start("fake-ok").andExpect(status().isCreated());
+        billingDueNow();
+        ExecutorService pool = Executors.newFixedThreadPool(4);
+        CountDownLatch go = new CountDownLatch(1);
+        try {
+            List<Future<?>> runs = new ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                runs.add(pool.submit(() -> {
+                    go.await();
+                    cycle.runOnce();
+                    return null;
+                }));
+            }
+            go.countDown();
+            for (Future<?> run : runs) {
+                run.get(30, TimeUnit.SECONDS);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(count("SELECT COUNT(*) FROM subscription_payment")).isEqualTo(2);
+        assertThat(count("SELECT COUNT(*) FROM subscription_payment WHERE status = 'SUCCEEDED'"))
+                .isEqualTo(2);
+        assertThat(count("SELECT COUNT(*) FROM subscription WHERE status = 'ACTIVE'"
+                        + " AND current_period_end = TIMESTAMPADD(MONTH, 2, billing_anchor_at)"
+                        + " AND current_period_start = TIMESTAMPADD(MONTH, 1, billing_anchor_at)"
+                        + " AND next_billing_at = current_period_end AND benefit_until = current_period_end"))
+                .isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("갱신 거절 → PAST_DUE → 재시도 두 번 거절 → EXPIRED(PAYMENT_FAILED), 빌링키 삭제")
+    void declineRetryExpire() throws Exception {
+        start("fake-renew-decline").andExpect(status().isCreated());
+        billingDueNow();
+        cycle.runOnce();
+
+        assertThat(count("SELECT COUNT(*) FROM subscription WHERE status = 'PAST_DUE' AND retry_count = 0"
+                        + " AND benefit_until = TIMESTAMPADD(DAY, 3, past_due_since)"
+                        + " AND next_billing_at = TIMESTAMPADD(DAY, 1, past_due_since)"))
+                .isEqualTo(1);
+        fetch(BASE)
+                .andExpect(jsonPath("$.status").value("PAST_DUE"))
+                .andExpect(jsonPath("$.tier").value("PLUS"));
+
+        clock.advance(Duration.ofDays(1));
+        cycle.runOnce();
+        assertThat(count("SELECT COUNT(*) FROM subscription WHERE retry_count = 1"
+                        + " AND next_billing_at = TIMESTAMPADD(DAY, 3, past_due_since)"))
+                .isEqualTo(1);
+
+        clock.advance(Duration.ofDays(2));
+        cycle.runOnce();
+
+        assertThat(value("SELECT status FROM subscription")).isEqualTo("EXPIRED");
+        assertThat(value("SELECT end_reason FROM subscription")).isEqualTo("PAYMENT_FAILED");
+        assertThat(count("SELECT COUNT(*) FROM subscription_payment WHERE sequence_no = 2 AND status = 'FAILED'"))
+                .isEqualTo(3);
+        assertThat(value("SELECT billing_key_cipher FROM billing_method")).isNull();
+    }
+
+    @Test
+    @DisplayName("갱신 결과 불명은 5분 뒤 조회로 맞춘다")
+    void renewalUnknownIsReconciled() throws Exception {
+        start("fake-renew-unknown").andExpect(status().isCreated());
+        billingDueNow();
+        cycle.runOnce();
+        assertThat(count("SELECT COUNT(*) FROM subscription_payment WHERE status = 'UNKNOWN'"))
+                .isEqualTo(1);
+
+        clock.advance(Duration.ofMinutes(5));
+        cycle.runOnce();
+
+        assertThat(count("SELECT COUNT(*) FROM subscription_payment WHERE status = 'SUCCEEDED'"))
+                .isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("해지 예약 만료, 멈춘 PENDING 정리, 환불 결과 불명 되돌림")
+    void expiryStalePendingAndRefund() throws Exception {
+        start("fake-ok").andExpect(status().isCreated());
+        send(BASE + "/cancel").andExpect(status().isOk());
+        jdbc.update("UPDATE subscription SET current_period_end = ?", wallClock());
+        cycle.runOnce();
+        assertThat(value("SELECT end_reason FROM subscription")).isEqualTo("CANCELED");
+
+        jdbc.update(
+                "INSERT INTO subscription (member_id, plan_code, status, created_at, updated_at)"
+                        + " VALUES (?, 'plus-monthly', 'PENDING', ?, ?)",
+                member,
+                wallClock().minusMinutes(6),
+                wallClock());
+        cycle.runOnce();
+        assertThat(count("SELECT COUNT(*) FROM subscription WHERE status = 'FAILED'"))
+                .isEqualTo(1);
+
+        start("fake-refund-unknown").andExpect(status().isCreated());
+        send(BASE + "/refund").andExpect(status().isAccepted());
+        clock.advance(Duration.ofMinutes(5));
+        cycle.runOnce();
+
+        assertThat(count("SELECT COUNT(*) FROM subscription WHERE status = 'ACTIVE'"))
+                .isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM subscription_payment WHERE refund_requested_at IS NOT NULL"
+                        + " AND status = 'SUCCEEDED' AND failure_code IS NULL"))
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("카드 변경, 결제 내역, PAST_DUE 해지 API")
+    void newEndpoints() throws Exception {
+        start("fake-renew-decline").andExpect(status().isCreated());
+        billingDueNow();
+        cycle.runOnce();
+
+        mockMvc.perform(put(BASE + "/payment-method")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"authKey\":\"fake-ok\"}"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "private, no-store"))
+                .andExpect(jsonPath("$.status").value("PAST_DUE"))
+                .andExpect(jsonPath("$.card.last4").value("789*"));
+        assertThat(count("SELECT COUNT(*) FROM billing_method WHERE delete_requested_at IS NULL"))
+                .isEqualTo(1);
+
+        fetch(BASE + "/payments")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payments.length()").value(2))
+                .andExpect(jsonPath("$.payments[0].sequence").value(2))
+                .andExpect(jsonPath("$.payments[0].status").value("FAILED"))
+                .andExpect(jsonPath("$.payments[1].status").value("SUCCEEDED"))
+                .andExpect(jsonPath("$.payments[0].orderNo").doesNotExist());
+        mockMvc.perform(get(BASE + "/payments")).andExpect(status().isUnauthorized());
+
+        send(BASE + "/cancel")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("EXPIRED"));
+        assertThat(value("SELECT end_reason FROM subscription")).isEqualTo("CANCELED");
+        cycle.runOnce();
+        assertThat(count("SELECT COUNT(*) FROM billing_method WHERE billing_key_cipher IS NOT NULL"))
+                .isZero();
     }
 }

@@ -104,7 +104,11 @@ class TossPaymentGatewayTest {
 
     private TossPaymentGateway gateway(Duration responseTimeout) {
         return new TossPaymentGateway(new SubscriptionProperties.Toss(
-                "http://127.0.0.1:" + server.getAddress().getPort(), SECRET, Duration.ofSeconds(1), responseTimeout));
+                "http://127.0.0.1:" + server.getAddress().getPort(),
+                SECRET,
+                Duration.ofSeconds(1),
+                responseTimeout,
+                Duration.ofSeconds(5)));
     }
 
     private TossPaymentGateway gateway() {
@@ -215,10 +219,63 @@ class TossPaymentGatewayTest {
             closedPort = socket.getLocalPort();
         }
         TossPaymentGateway unreachable = new TossPaymentGateway(new SubscriptionProperties.Toss(
-                "http://127.0.0.1:" + closedPort, SECRET, Duration.ofSeconds(1), Duration.ofSeconds(1)));
+                "http://127.0.0.1:" + closedPort,
+                SECRET,
+                Duration.ofSeconds(1),
+                Duration.ofSeconds(1),
+                Duration.ofSeconds(1)));
         assertThat(unreachable.approve(charge())).isInstanceOf(GatewayResult.Unknown.class);
         assertThat(unreachable.deleteBillingKey(BILLING_KEY)).isInstanceOf(GatewayResult.Unknown.class);
         assertNoSecrets(output);
+    }
+
+    @ParameterizedTest(name = "{0} {1} → 설정 문제={2}")
+    @CsvSource({
+        "400, INVALID_REJECT_CARD, false",
+        "400, NOT_SUPPORTED_CARD_TYPE, false",
+        "403, REJECT_CARD_PAYMENT, false",
+        "403, INVALID_PASSWORD, false",
+        "403, EXCEED_MAX_DAILY_PAYMENT_COUNT, false",
+        "403, NOT_CANCELABLE_PAYMENT, false",
+        "400, ALREADY_REMOVED_BILLING_KEY, false",
+        "404, NOT_FOUND_BILLING, false",
+        "401, UNAUTHORIZED_KEY, true",
+        "401, SOMETHING_NEW, true",
+        "403, FORBIDDEN_REQUEST, true",
+        "403, SOMETHING_NEW, true",
+        "400, NOT_SUPPORTED_METHOD, true",
+        "400, INVALID_REQUEST, true",
+        "400, NOT_MATCHES_CUSTOMER_KEY, true",
+        "400, INVALID_BILL_KEY_REQUEST, true"
+    })
+    @DisplayName("회원 카드와 무관한 거절은 설정 문제로 나누고 ERROR에 코드만 남긴다")
+    void separatesProviderFaults(int status, String code, boolean providerFault, CapturedOutput output) {
+        reply(status, "{\"code\":\"" + code + "\",\"message\":\"MESSAGEVALUE\"}");
+
+        assertThat(gateway().approve(charge())).isEqualTo(new GatewayResult.Declined<>(code, providerFault));
+
+        assertThat(output.getAll().contains("ERROR")).isEqualTo(providerFault);
+        assertThat(output.getAll()).contains(code).doesNotContain("MESSAGEVALUE");
+        assertNoSecrets(output);
+    }
+
+    @Test
+    @DisplayName("승인만 긴 응답 제한을 쓰고 발급·취소·삭제·조회는 짧은 제한에 걸린다")
+    void onlyApprovalWaitsLong() {
+        TossPaymentGateway gateway = new TossPaymentGateway(new SubscriptionProperties.Toss(
+                "http://127.0.0.1:" + server.getAddress().getPort(),
+                SECRET,
+                Duration.ofSeconds(1),
+                Duration.ofSeconds(5),
+                Duration.ofMillis(200)));
+        delay = Duration.ofMillis(800);
+        reply(200, "{\"paymentKey\":\"pk_1\",\"status\":\"DONE\"}");
+
+        assertThat(gateway.approve(charge())).isInstanceOf(GatewayResult.Success.class);
+        assertThat(gateway.issueBillingKey(AUTH_KEY, CUSTOMER_KEY)).isInstanceOf(GatewayResult.Unknown.class);
+        assertThat(gateway.cancel("pk_1", "r", "k")).isInstanceOf(GatewayResult.Unknown.class);
+        assertThat(gateway.deleteBillingKey(BILLING_KEY)).isInstanceOf(GatewayResult.Unknown.class);
+        assertThat(gateway.findByOrderId("sub-1-1-100")).isInstanceOf(GatewayResult.Unknown.class);
     }
 
     @Test
@@ -250,6 +307,13 @@ class TossPaymentGatewayTest {
 
         reply(404, "{\"code\":\"NOT_FOUND_BILLING\",\"message\":\"m\"}");
         assertThat(gateway().deleteBillingKey(BILLING_KEY)).isInstanceOf(GatewayResult.Success.class);
+
+        reply(400, "{\"code\":\"ALREADY_REMOVED_BILLING_KEY\",\"message\":\"m\"}");
+        assertThat(gateway().deleteBillingKey(BILLING_KEY)).isInstanceOf(GatewayResult.Success.class);
+
+        reply(400, "{\"code\":\"INVALID_BILL_KEY_REQUEST\",\"message\":\"m\"}");
+        assertThat(gateway().deleteBillingKey(BILLING_KEY))
+                .isEqualTo(new GatewayResult.Declined<>("INVALID_BILL_KEY_REQUEST", true));
         assertNoSecrets(output);
     }
 

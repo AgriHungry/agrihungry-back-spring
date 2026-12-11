@@ -33,7 +33,7 @@ class SubscriptionRulesTest {
         "2028-02-29T00:00:00, 2028-03-29T00:00:00"
     })
     void periodIsOneMonthClampedToMonthEnd(LocalDateTime start, LocalDateTime end) {
-        assertThat(BillingPeriod.endOf(start)).isEqualTo(end);
+        assertThat(BillingPeriod.endOf(start, 1)).isEqualTo(end);
     }
 
     @ParameterizedTest

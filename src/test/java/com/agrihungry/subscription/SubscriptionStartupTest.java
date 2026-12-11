@@ -1,8 +1,10 @@
 package com.agrihungry.subscription;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -17,8 +19,11 @@ import com.agrihungry.subscription.crypto.BillingKeyCipher;
 import com.agrihungry.subscription.gateway.FakePaymentGateway;
 import com.agrihungry.subscription.gateway.PaymentGateway;
 import com.agrihungry.subscription.gateway.TossPaymentGateway;
+import com.agrihungry.subscription.service.SubscriptionCycle;
+import com.agrihungry.subscription.service.SubscriptionScheduler;
 import java.io.IOException;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -141,6 +146,33 @@ class SubscriptionStartupTest {
     }
 
     @Test
+    @DisplayName("임대·맞추기 대기가 결제사 응답 제한보다 짧거나 재시도 간격이 줄어들면 기동 거부")
+    void schedulerValues() {
+        assertFails(enabled().withPropertyValues("app.subscription.scheduler.lease=PT1M"), "scheduler.lease");
+        assertFails(
+                enabled().withPropertyValues("app.subscription.scheduler.reconcile-after=PT30S"),
+                "scheduler.reconcile-after");
+        assertFails(enabled().withPropertyValues("app.subscription.renewal.retry-delays=P3D,P1D"), "retry-delays");
+        assertFails(enabled().withPropertyValues("app.subscription.scheduler.batch-size=0"), "batch-size");
+    }
+
+    @Test
+    @DisplayName("주기 처리는 구독이 켜진 서비스 인스턴스에서만 만든다")
+    void schedulerOnlyOnServiceInstance() {
+        ApplicationContextRunner runner = new ApplicationContextRunner()
+                .withBean(SubscriptionCycle.class, () -> mock(SubscriptionCycle.class))
+                .withUserConfiguration(SubscriptionScheduler.class);
+        String on = "app.subscription.enabled=true";
+        runner.withPropertyValues(on).run(started -> assertThat(started).hasSingleBean(SubscriptionScheduler.class));
+        for (String[] off : new String[][] {
+            {}, {on, "app.subscription.scheduler.enabled=false"}, {on, "app.price.load.exit-after-load=true"}
+        }) {
+            runner.withPropertyValues(off)
+                    .run(started -> assertThat(started).doesNotHaveBean(SubscriptionScheduler.class));
+        }
+    }
+
+    @Test
     @DisplayName("저장소의 application.yml: 꺼짐·가짜 결제사·월 990원·플러스 100/30·환불 7일")
     void repositoryDefaults() throws IOException {
         StandardEnvironment environment = new StandardEnvironment();
@@ -166,6 +198,17 @@ class SubscriptionStartupTest {
         assertThat(properties.toss().responseTimeout()).hasSeconds(65);
         assertThat(properties.toss().connectTimeout()).hasSeconds(3);
         assertThat(properties.toss().secretKey()).isEmpty();
+        assertThat(properties.toss().shortResponseTimeout()).hasSeconds(15);
+        assertThat(properties.scheduler().enabled()).isTrue();
+        assertThat(properties.scheduler().interval()).hasMinutes(1);
+        assertThat(properties.scheduler().batchSize()).isEqualTo(20);
+        assertThat(properties.scheduler().lease()).hasMinutes(3);
+        assertThat(properties.scheduler().reconcileAfter()).hasMinutes(5);
+        assertThat(properties.scheduler().alertAfter()).hasDays(1);
+        assertThat(properties.scheduler().maxDeleteAttempts()).isEqualTo(5);
+        assertThat(properties.renewal().retryDelays()).containsExactly(Duration.ofDays(1), Duration.ofDays(3));
+        assertThat(properties.renewal().grace()).hasDays(3);
+        assertThat(properties.renewal().providerErrorDelay()).hasHours(1);
     }
 
     @Test
@@ -174,7 +217,10 @@ class SubscriptionStartupTest {
         MockMvc mvc = MockMvcBuilders.standaloneSetup(new SubscriptionDisabledController())
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
-        for (String path : new String[] {"", "/plan"}) {
+        mvc.perform(put("/api/v1/subscription/payment-method"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("SUBSCRIPTION_UNAVAILABLE"));
+        for (String path : new String[] {"", "/plan", "/payments"}) {
             mvc.perform(get("/api/v1/subscription" + path))
                     .andExpect(status().isServiceUnavailable())
                     .andExpect(jsonPath("$.code").value("SUBSCRIPTION_UNAVAILABLE"));

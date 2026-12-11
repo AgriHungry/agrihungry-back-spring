@@ -25,6 +25,11 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
         public LocalDateTime benefitUntil;
         public LocalDateTime nextBillingAt;
         public boolean cancelScheduled;
+        public LocalDateTime anchor;
+        public int retryCount;
+        public LocalDateTime pastDueSince;
+        public LocalDateTime createdAt;
+        public LocalDateTime leaseUntil;
     }
 
     public static class Method {
@@ -36,12 +41,17 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
         public String last4;
         public LocalDateTime deleteRequestedAt;
         public LocalDateTime deletedAt;
+        public int deleteAttempts;
+        public LocalDateTime leaseUntil;
     }
 
     public static class Payment {
         public long id;
         public long subscriptionId;
         public int sequenceNo;
+        public int attemptNo;
+        public LocalDateTime requestedAt;
+        public LocalDateTime leaseUntil;
         public String orderNo;
         public int amount;
         public String status = "REQUESTED";
@@ -82,16 +92,39 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
                 s.end,
                 s.benefitUntil,
                 s.nextBillingAt,
-                s.cancelScheduled);
+                s.cancelScheduled,
+                s.anchor,
+                s.retryCount,
+                s.pastDueSince,
+                s.createdAt);
     }
 
     private static BillingMethodRow row(Method m) {
         return new BillingMethodRow(
-                m.id, m.memberId, m.customerKey, m.cipher, m.issuerCode, m.last4, m.deleteRequestedAt, m.deletedAt);
+                m.id,
+                m.memberId,
+                m.customerKey,
+                m.cipher,
+                m.issuerCode,
+                m.last4,
+                m.deleteRequestedAt,
+                m.deletedAt,
+                m.deleteAttempts);
     }
 
     private static PaymentRow row(Payment p) {
-        return new PaymentRow(p.id, p.orderNo, p.status, p.paymentKey, p.approvedAt, p.paidHoldUntil, p.paidUsedAt);
+        return new PaymentRow(
+                p.id,
+                p.subscriptionId,
+                p.sequenceNo,
+                p.orderNo,
+                p.status,
+                p.paymentKey,
+                p.approvedAt,
+                p.paidHoldUntil,
+                p.paidUsedAt,
+                p.requestedAt,
+                p.refundRequestedAt);
     }
 
     @Override
@@ -123,6 +156,7 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
         Sub sub = new Sub();
         sub.id = ++sequence;
         sub.memberId = memberId;
+        sub.createdAt = now;
         subscriptions.put(sub.id, sub);
         row.setId(sub.id);
     }
@@ -141,6 +175,50 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
             s.end = end;
             s.benefitUntil = end;
             s.nextBillingAt = end;
+            s.anchor = start;
+        }
+    }
+
+    @Override
+    public void renew(long id, LocalDateTime start, LocalDateTime end, LocalDateTime now) {
+        Sub s = subscriptions.get(id);
+        if (s.status.equals("ACTIVE") || s.status.equals("PAST_DUE")) {
+            s.status = "ACTIVE";
+            s.start = start;
+            s.end = end;
+            s.benefitUntil = end;
+            s.nextBillingAt = s.cancelScheduled ? null : end;
+            s.retryCount = 0;
+            s.pastDueSince = null;
+        }
+    }
+
+    @Override
+    public void markPastDue(long id, LocalDateTime benefitUntil, LocalDateTime nextBillingAt, LocalDateTime now) {
+        Sub s = subscriptions.get(id);
+        if (s.status.equals("ACTIVE")) {
+            s.status = "PAST_DUE";
+            s.pastDueSince = now;
+            s.retryCount = 0;
+            s.benefitUntil = benefitUntil;
+            s.nextBillingAt = nextBillingAt;
+        }
+    }
+
+    @Override
+    public void scheduleRetry(long id, int retryCount, LocalDateTime nextBillingAt, LocalDateTime now) {
+        Sub s = subscriptions.get(id);
+        if (s.status.equals("PAST_DUE")) {
+            s.retryCount = retryCount;
+            s.nextBillingAt = nextBillingAt;
+        }
+    }
+
+    @Override
+    public void postponeBilling(long id, LocalDateTime nextBillingAt, LocalDateTime now) {
+        Sub s = subscriptions.get(id);
+        if ((s.status.equals("ACTIVE") || s.status.equals("PAST_DUE")) && !s.cancelScheduled) {
+            s.nextBillingAt = nextBillingAt;
         }
     }
 
@@ -187,7 +265,7 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
         if (live(s)) {
             s.status = "EXPIRED";
             s.endReason = endReason;
-            s.benefitUntil = now;
+            s.benefitUntil = s.benefitUntil == null || now.isBefore(s.benefitUntil) ? now : s.benefitUntil;
             s.nextBillingAt = null;
         }
     }
@@ -240,17 +318,6 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
     }
 
     @Override
-    public List<BillingMethodRow> pendingDeletions(long memberId) {
-        return methods.values().stream()
-                .filter(m -> m.memberId == memberId
-                        && m.deleteRequestedAt != null
-                        && m.deletedAt == null
-                        && m.cipher != null)
-                .map(InMemorySubscriptionMapper::row)
-                .toList();
-    }
-
-    @Override
     public void markDeleted(long id, LocalDateTime now) {
         Method m = methods.get(id);
         m.deletedAt = now;
@@ -258,8 +325,19 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
     }
 
     @Override
-    public void insertPayment(long subscriptionId, int sequenceNo, String orderNo, int amount, LocalDateTime now) {
+    public void insertPayment(
+            long subscriptionId, int sequenceNo, int attemptNo, String orderNo, int amount, LocalDateTime now) {
+        boolean duplicate = payments.values().stream()
+                .anyMatch(p -> p.orderNo.equals(orderNo)
+                        || (p.subscriptionId == subscriptionId
+                                && p.sequenceNo == sequenceNo
+                                && p.attemptNo == attemptNo));
+        if (duplicate) {
+            throw new IllegalStateException("uk_subscription_payment");
+        }
         Payment p = new Payment();
+        p.attemptNo = attemptNo;
+        p.requestedAt = now;
         p.id = ++sequence;
         p.subscriptionId = subscriptionId;
         p.sequenceNo = sequenceNo;
@@ -288,20 +366,24 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
     }
 
     @Override
-    public void succeed(String orderNo, String paymentKey, LocalDateTime approvedAt, LocalDateTime now) {
-        inFlight(orderNo).ifPresent(p -> {
+    public int succeed(String orderNo, String paymentKey, LocalDateTime approvedAt, LocalDateTime now) {
+        Optional<Payment> found = inFlight(orderNo);
+        found.ifPresent(p -> {
             p.status = "SUCCEEDED";
             p.paymentKey = paymentKey;
             p.approvedAt = approvedAt;
         });
+        return found.isPresent() ? 1 : 0;
     }
 
     @Override
-    public void fail(String orderNo, String failureCode, LocalDateTime now) {
-        inFlight(orderNo).ifPresent(p -> {
+    public int fail(String orderNo, String failureCode, LocalDateTime now) {
+        Optional<Payment> found = inFlight(orderNo);
+        found.ifPresent(p -> {
             p.status = "FAILED";
             p.failureCode = failureCode;
         });
+        return found.isPresent() ? 1 : 0;
     }
 
     @Override
@@ -344,6 +426,158 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
             p.status = "REFUNDED";
             p.refundedAt = now;
         }
+    }
+
+    @Override
+    public Optional<PaymentRow> findPayment(long id) {
+        return Optional.ofNullable(payments.get(id)).map(InMemorySubscriptionMapper::row);
+    }
+
+    @Override
+    public int countAttempts(long subscriptionId, int sequenceNo) {
+        return (int) payments.values().stream()
+                .filter(p -> p.subscriptionId == subscriptionId && p.sequenceNo == sequenceNo)
+                .count();
+    }
+
+    @Override
+    public int countPayments(long subscriptionId) {
+        return (int) payments.values().stream()
+                .filter(p -> p.subscriptionId == subscriptionId)
+                .count();
+    }
+
+    @Override
+    public int countInFlight(long subscriptionId) {
+        return (int) payments.values().stream()
+                .filter(p -> p.subscriptionId == subscriptionId && unresolved(p))
+                .count();
+    }
+
+    private static boolean unresolved(Payment p) {
+        return p.status.equals("REQUESTED") || p.status.equals("UNKNOWN");
+    }
+
+    @Override
+    public List<HistoryRow> history(long memberId, int limit) {
+        return payments.values().stream()
+                .filter(p -> subscriptions.get(p.subscriptionId).memberId == memberId)
+                .sorted(Comparator.<Payment, LocalDateTime>comparing(p -> p.requestedAt)
+                        .thenComparingLong(p -> p.id)
+                        .reversed())
+                .limit(limit)
+                .map(p -> new HistoryRow(p.sequenceNo, p.amount, p.status, p.requestedAt, p.approvedAt, p.refundedAt))
+                .toList();
+    }
+
+    @Override
+    public int requestAutoRefund(long id, LocalDateTime now) {
+        Payment p = payments.get(id);
+        if (!unresolved(p) || p.refundRequestedAt != null) {
+            return 0;
+        }
+        p.refundRequestedAt = now;
+        return 1;
+    }
+
+    @Override
+    public void clearAutoRefund(long id, LocalDateTime now) {
+        Payment p = payments.get(id);
+        if (unresolved(p)) {
+            p.refundRequestedAt = null;
+        }
+    }
+
+    private static boolean free(LocalDateTime leaseUntil, LocalDateTime now) {
+        return leaseUntil == null || !leaseUntil.isAfter(now);
+    }
+
+    private static boolean due(LocalDateTime at, LocalDateTime now) {
+        return at != null && !at.isAfter(now);
+    }
+
+    @Override
+    public Optional<SubscriptionRow> lockDueCharge(LocalDateTime now) {
+        return subscriptions.values().stream()
+                .filter(s -> (s.status.equals("ACTIVE") || s.status.equals("PAST_DUE"))
+                        && !s.cancelScheduled
+                        && due(s.nextBillingAt, now)
+                        && free(s.leaseUntil, now)
+                        && countInFlight(s.id) == 0)
+                .findFirst()
+                .map(InMemorySubscriptionMapper::row);
+    }
+
+    @Override
+    public Optional<SubscriptionRow> lockDueExpiry(LocalDateTime now) {
+        return subscriptions.values().stream()
+                .filter(s -> s.status.equals("ACTIVE")
+                        && s.cancelScheduled
+                        && due(s.end, now)
+                        && free(s.leaseUntil, now)
+                        && countInFlight(s.id) == 0)
+                .findFirst()
+                .map(InMemorySubscriptionMapper::row);
+    }
+
+    @Override
+    public Optional<SubscriptionRow> lockStalePending(LocalDateTime before, LocalDateTime now) {
+        return subscriptions.values().stream()
+                .filter(s -> s.status.equals("PENDING")
+                        && due(s.createdAt, before)
+                        && free(s.leaseUntil, now)
+                        && countPayments(s.id) == 0)
+                .findFirst()
+                .map(InMemorySubscriptionMapper::row);
+    }
+
+    @Override
+    public void leaseSubscription(long id, LocalDateTime until) {
+        subscriptions.get(id).leaseUntil = until;
+    }
+
+    @Override
+    public Optional<PaymentRow> lockStalePayment(LocalDateTime before, LocalDateTime now) {
+        return payments.values().stream()
+                .filter(p -> unresolved(p) && due(p.requestedAt, before) && free(p.leaseUntil, now))
+                .findFirst()
+                .map(InMemorySubscriptionMapper::row);
+    }
+
+    @Override
+    public Optional<PaymentRow> lockStaleRefund(LocalDateTime before, LocalDateTime now) {
+        return payments.values().stream()
+                .filter(p ->
+                        p.status.equals("SUCCEEDED") && due(p.refundRequestedAt, before) && free(p.leaseUntil, now))
+                .findFirst()
+                .map(InMemorySubscriptionMapper::row);
+    }
+
+    @Override
+    public void leasePayment(long id, LocalDateTime until) {
+        payments.get(id).leaseUntil = until;
+    }
+
+    @Override
+    public Optional<BillingMethodRow> lockDueDeletion(int maxAttempts, LocalDateTime now) {
+        return methods.values().stream()
+                .filter(m -> m.deletedAt == null
+                        && m.deleteRequestedAt != null
+                        && m.cipher != null
+                        && m.deleteAttempts < maxAttempts
+                        && free(m.leaseUntil, now))
+                .findFirst()
+                .map(InMemorySubscriptionMapper::row);
+    }
+
+    @Override
+    public void leaseBillingMethod(long id, LocalDateTime until) {
+        methods.get(id).leaseUntil = until;
+    }
+
+    @Override
+    public void countDeleteAttempt(long id, LocalDateTime now) {
+        methods.get(id).deleteAttempts++;
     }
 
     @Override

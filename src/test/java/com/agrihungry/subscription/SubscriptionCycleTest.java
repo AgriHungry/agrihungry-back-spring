@@ -1,0 +1,707 @@
+package com.agrihungry.subscription;
+
+import static com.agrihungry.subscription.support.SubscriptionFixture.MEMBER;
+import static com.agrihungry.subscription.support.SubscriptionFixture.TERMS;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.when;
+
+import com.agrihungry.global.exception.BusinessException;
+import com.agrihungry.global.exception.ErrorCode;
+import com.agrihungry.member.mapper.ProfileMapper.MemberLock;
+import com.agrihungry.subscription.domain.BillingPeriod;
+import com.agrihungry.subscription.dto.SubscriptionResponses.MySubscription;
+import com.agrihungry.subscription.gateway.GatewayResult;
+import com.agrihungry.subscription.gateway.PaymentGateway.PaymentSnapshot;
+import com.agrihungry.subscription.service.SubscriptionWithdrawal;
+import com.agrihungry.subscription.support.InMemorySubscriptionMapper.Payment;
+import com.agrihungry.subscription.support.SubscriptionFixture;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+
+/**
+ * 주기 처리(갱신·재시도·만료·맞추기·빌링키 삭제)와 카드 변경·결제 내역·보완 항목. 메모리 매퍼 + 가짜 결제사 + 고정 시계. SQL·임대 잠금은 {@code SubscriptionIntegrationTest}가
+ * 실제 MySQL로 본다.
+ */
+@ExtendWith(OutputCaptureExtension.class)
+class SubscriptionCycleTest {
+
+    /** 구독 시작 2026-12-11 10:00(KST). */
+    private static final LocalDateTime START = LocalDateTime.of(2026, 12, 11, 10, 0);
+
+    private static final LocalDateTime FIRST_END = LocalDateTime.of(2027, 1, 11, 10, 0);
+
+    private final SubscriptionFixture fx = new SubscriptionFixture();
+
+    private static void assertCode(Runnable call, ErrorCode code) {
+        assertThatThrownBy(call::run)
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(code));
+    }
+
+    private void subscribe(String authKey) {
+        fx.service.start(MEMBER, authKey, TERMS);
+    }
+
+    /** 첫 기간이 끝난 직후로 옮긴다. */
+    private void toFirstPeriodEnd() {
+        fx.clock.advance(Duration.between(START, FIRST_END));
+    }
+
+    private Payment payment(int index) {
+        return List.copyOf(fx.mapper.payments.values()).get(index);
+    }
+
+    private static GatewayResult<Optional<PaymentSnapshot>> found(String status) {
+        return new GatewayResult.Success<>(
+                Optional.of(new PaymentSnapshot("pk_found", status, Instant.parse("2026-12-11T01:00:00Z"))));
+    }
+
+    private static <T> GatewayResult<T> timeout() {
+        return new GatewayResult.Unknown<>("TIMEOUT");
+    }
+
+    // ---------------------------------------------------------------- 기간
+
+    @Test
+    @DisplayName("31일 시작: 2월 말일을 거쳐 3월 31일로 돌아온다")
+    void periodsFromAnchor() {
+        LocalDateTime anchor = LocalDateTime.of(2027, 1, 31, 9, 30);
+        LocalDateTime end = BillingPeriod.endOf(anchor, 1);
+        assertThat(end).isEqualTo(LocalDateTime.of(2027, 2, 28, 9, 30));
+        assertThat(BillingPeriod.nextCycle(anchor, end)).isEqualTo(2);
+        end = BillingPeriod.endOf(anchor, 2);
+        assertThat(end).isEqualTo(LocalDateTime.of(2027, 3, 31, 9, 30));
+        assertThat(BillingPeriod.nextCycle(anchor, end)).isEqualTo(3);
+        assertThat(BillingPeriod.endOf(anchor, 3)).isEqualTo(LocalDateTime.of(2027, 4, 30, 9, 30));
+        assertThat(BillingPeriod.nextCycle(anchor, LocalDateTime.of(2028, 1, 31, 9, 30)))
+                .isEqualTo(13);
+    }
+
+    @Test
+    @DisplayName("31일 시작 구독을 두 번 갱신하면 기간 끝이 2/28, 3/31이다")
+    void renewsAcrossShortMonth() {
+        fx.clock.setTo(Instant.parse("2027-01-31T00:30:00Z"));
+        subscribe("fake-ok");
+        assertThat(fx.mapper.onlySubscription().end).isEqualTo(LocalDateTime.of(2027, 2, 28, 9, 30));
+
+        fx.clock.setTo(Instant.parse("2027-02-28T00:30:00Z"));
+        fx.cycle.runOnce();
+        assertThat(fx.mapper.onlySubscription().end).isEqualTo(LocalDateTime.of(2027, 3, 31, 9, 30));
+
+        fx.clock.setTo(Instant.parse("2027-03-31T00:30:00Z"));
+        fx.cycle.runOnce();
+        assertThat(fx.mapper.onlySubscription().start).isEqualTo(LocalDateTime.of(2027, 3, 31, 9, 30));
+        assertThat(fx.mapper.onlySubscription().end).isEqualTo(LocalDateTime.of(2027, 4, 30, 9, 30));
+        assertThat(fx.mapper.payments.values()).extracting(p -> p.sequenceNo).containsExactly(1, 2, 3);
+    }
+
+    // ---------------------------------------------------------------- 갱신
+
+    @Test
+    @DisplayName("갱신 성공: 늦게 결제해도 직전 기간 끝에서 이어지고 새 주문 번호를 쓴다. 때가 안 된 구독은 두고 본다")
+    void renewalSuccess() {
+        subscribe("fake-ok");
+        fx.cycle.runOnce();
+        assertThat(fx.gateway.charges).hasSize(1);
+
+        toFirstPeriodEnd();
+        fx.clock.advance(Duration.ofHours(5));
+        fx.cycle.runOnce();
+        fx.cycle.runOnce();
+
+        MySubscription mine = fx.service.view(MEMBER);
+        assertThat(mine.status()).isEqualTo("ACTIVE");
+        assertThat(mine.currentPeriodStart()).isEqualTo("2027-01-11T10:00:00+09:00");
+        assertThat(mine.currentPeriodEnd()).isEqualTo("2027-02-11T10:00:00+09:00");
+        assertThat(mine.benefitUntil()).isEqualTo(mine.currentPeriodEnd());
+        assertThat(mine.nextBillingAt()).isEqualTo(mine.currentPeriodEnd());
+        assertThat(fx.gateway.charges).hasSize(2);
+        assertThat(fx.gateway.charges)
+                .extracting(c -> c.orderId())
+                .doesNotHaveDuplicates()
+                .allMatch(id -> id.matches("[A-Za-z0-9_-]{6,64}"));
+        assertThat(payment(1).status).isEqualTo("SUCCEEDED");
+    }
+
+    @Test
+    @DisplayName("갱신 거절: PAST_DUE, 유예 3일 동안 PLUS, 1일 뒤 재시도. 유예가 지나면 FREE")
+    void renewalDeclined() {
+        subscribe("fake-renew-decline");
+        toFirstPeriodEnd();
+        fx.cycle.runOnce();
+
+        MySubscription mine = fx.service.view(MEMBER);
+        assertThat(mine.status()).isEqualTo("PAST_DUE");
+        assertThat(mine.tier()).isEqualTo("PLUS");
+        assertThat(mine.benefitUntil()).isEqualTo("2027-01-14T10:00:00+09:00");
+        assertThat(mine.nextBillingAt()).isEqualTo("2027-01-12T10:00:00+09:00");
+        assertThat(mine.currentPeriodEnd()).isEqualTo("2027-01-11T10:00:00+09:00");
+        assertThat(mine.refund().reason()).isEqualTo("NOT_ACTIVE");
+
+        fx.clock.advance(Duration.ofDays(3));
+        assertThat(fx.service.view(MEMBER).tier()).isEqualTo("FREE");
+    }
+
+    @Test
+    @DisplayName("재시도 1차 거절은 첫 실패 + 3일, 2차 거절은 EXPIRED(PAYMENT_FAILED)와 빌링키 삭제")
+    void retriesThenExpires() {
+        subscribe("fake-renew-decline");
+        toFirstPeriodEnd();
+        fx.cycle.runOnce();
+
+        fx.clock.advance(Duration.ofDays(1).minusSeconds(1));
+        fx.cycle.runOnce();
+        assertThat(fx.gateway.charges).hasSize(2);
+
+        fx.clock.advance(Duration.ofSeconds(1));
+        fx.cycle.runOnce();
+        assertThat(fx.mapper.onlySubscription().status).isEqualTo("PAST_DUE");
+        assertThat(fx.mapper.onlySubscription().nextBillingAt).isEqualTo(FIRST_END.plusDays(3));
+
+        fx.clock.advance(Duration.ofDays(2));
+        fx.cycle.runOnce();
+
+        assertThat(fx.mapper.onlySubscription().status).isEqualTo("EXPIRED");
+        assertThat(fx.mapper.onlySubscription().endReason).isEqualTo("PAYMENT_FAILED");
+        assertThat(fx.gateway.charges).hasSize(4);
+        assertThat(fx.mapper.payments.values()).extracting(p -> p.sequenceNo).containsExactly(1, 2, 2, 2);
+        assertThat(fx.mapper.payments.values()).extracting(p -> p.attemptNo).containsExactly(1, 1, 2, 3);
+        assertThat(fx.mapper.methods.values())
+                .singleElement()
+                .satisfies(m -> assertThat(m.deletedAt).isNotNull());
+        assertThat(fx.service.view(MEMBER).tier()).isEqualTo("FREE");
+    }
+
+    @Test
+    @DisplayName("재시도 성공: ACTIVE로 돌아가고 기간은 원래 기간 끝에서 이어진다")
+    void retrySucceeds() {
+        subscribe("fake-ok");
+        toFirstPeriodEnd();
+        fx.gateway.approveResult = new GatewayResult.Declined<>("REJECT_CARD_PAYMENT");
+        fx.cycle.runOnce();
+
+        fx.gateway.approveResult = null;
+        fx.clock.advance(Duration.ofDays(1));
+        fx.cycle.runOnce();
+
+        MySubscription mine = fx.service.view(MEMBER);
+        assertThat(mine.status()).isEqualTo("ACTIVE");
+        assertThat(mine.currentPeriodStart()).isEqualTo("2027-01-11T10:00:00+09:00");
+        assertThat(mine.currentPeriodEnd()).isEqualTo("2027-02-11T10:00:00+09:00");
+        assertThat(fx.mapper.onlySubscription().retryCount).isZero();
+        assertThat(fx.mapper.onlySubscription().pastDueSince).isNull();
+    }
+
+    @Test
+    @DisplayName("갱신 결과 불명: 구독은 그대로이고 맞추기 전에는 다시 청구하지 않는다. 기준 시간 전 행은 조회하지 않는다")
+    void renewalUnknownThenDone() {
+        subscribe("fake-renew-unknown");
+        toFirstPeriodEnd();
+        fx.cycle.runOnce();
+
+        assertThat(payment(1).status).isEqualTo("UNKNOWN");
+        assertThat(fx.mapper.onlySubscription().status).isEqualTo("ACTIVE");
+        assertThat(fx.mapper.onlySubscription().end).isEqualTo(FIRST_END);
+
+        fx.clock.advance(Duration.ofMinutes(5).minusSeconds(1));
+        fx.cycle.runOnce();
+        assertThat(fx.gateway.lookups).isEmpty();
+        assertThat(fx.gateway.charges).hasSize(2);
+
+        fx.clock.advance(Duration.ofSeconds(1));
+        fx.cycle.runOnce();
+
+        assertThat(fx.gateway.charges).hasSize(2);
+        assertThat(payment(1).status).isEqualTo("SUCCEEDED");
+        assertThat(fx.mapper.onlySubscription().end).isEqualTo(FIRST_END.plusMonths(1));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ABORTED", "EXPIRED", "NOT_FOUND"})
+    @DisplayName("갱신 결제를 조회해 실패면 거절 처리(PAST_DUE)")
+    void renewalUnknownThenFailed(String state) {
+        subscribe("fake-ok");
+        toFirstPeriodEnd();
+        fx.gateway.approveResult = timeout();
+        fx.cycle.runOnce();
+
+        fx.gateway.findResult =
+                state.equals("NOT_FOUND") ? new GatewayResult.Success<>(Optional.empty()) : found(state);
+        fx.clock.advance(Duration.ofMinutes(5));
+        fx.cycle.runOnce();
+
+        assertThat(payment(1).status).isEqualTo("FAILED");
+        assertThat(fx.mapper.onlySubscription().status).isEqualTo("PAST_DUE");
+        assertThat(fx.gateway.charges).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("결제사 설정 문제로 갱신하지 못하면 상태를 두고 1시간 뒤에 다시 시도한다")
+    void providerFaultDoesNotPunishMember() {
+        subscribe("fake-ok");
+        toFirstPeriodEnd();
+        fx.gateway.approveResult = new GatewayResult.Declined<>("UNAUTHORIZED_KEY", true);
+        fx.cycle.runOnce();
+
+        assertThat(fx.mapper.onlySubscription().status).isEqualTo("ACTIVE");
+        assertThat(fx.mapper.onlySubscription().nextBillingAt).isEqualTo(FIRST_END.plusHours(1));
+        assertThat(payment(1).status).isEqualTo("FAILED");
+
+        fx.gateway.approveResult = null;
+        fx.clock.advance(Duration.ofHours(1));
+        fx.cycle.runOnce();
+        assertThat(fx.mapper.onlySubscription().end).isEqualTo(FIRST_END.plusMonths(1));
+    }
+
+    @Test
+    @DisplayName("한 구독의 처리가 예외로 끝나도 다른 구독은 처리한다")
+    void oneRowFailureDoesNotStopOthers(CapturedOutput output) {
+        subscribe("fake-ok");
+        fx.service.start(MEMBER + 1, "fake-ok", TERMS);
+        fx.mapper.methods.values().iterator().next().cipher = "broken";
+        toFirstPeriodEnd();
+
+        fx.cycle.runOnce();
+
+        assertThat(fx.gateway.charges).hasSize(3);
+        // 복호화에 실패한 구독에는 결제 의도가 남지 않는다.
+        assertThat(fx.mapper.payments).hasSize(3);
+        assertThat(output.getAll()).contains("subscription cycle row failed. step=charge");
+    }
+
+    // ---------------------------------------------------------------- 만료
+
+    @Test
+    @DisplayName("해지 예약한 구독은 기간 끝에 EXPIRED(CANCELED)이고 청구하지 않는다")
+    void canceledSubscriptionExpires() {
+        subscribe("fake-ok");
+        fx.service.cancel(MEMBER);
+        fx.cycle.runOnce();
+        assertThat(fx.mapper.onlySubscription().status).isEqualTo("ACTIVE");
+
+        toFirstPeriodEnd();
+        fx.cycle.runOnce();
+
+        assertThat(fx.mapper.onlySubscription().status).isEqualTo("EXPIRED");
+        assertThat(fx.mapper.onlySubscription().endReason).isEqualTo("CANCELED");
+        assertThat(fx.mapper.onlySubscription().benefitUntil).isEqualTo(FIRST_END);
+        assertThat(fx.gateway.charges).hasSize(1);
+        assertThat(fx.mapper.methods.values())
+                .singleElement()
+                .satisfies(m -> assertThat(m.deletedAt).isNotNull());
+    }
+
+    @Test
+    @DisplayName("주기 처리가 늦어도 기간이 지난 해지 예약 구독은 새로 시작할 때 정리한다")
+    void restartEndsLapsedSubscription() {
+        subscribe("fake-ok");
+        fx.service.cancel(MEMBER);
+        assertCode(() -> subscribe("fake-ok"), ErrorCode.SUBSCRIPTION_ALREADY_EXISTS);
+
+        toFirstPeriodEnd();
+        subscribe("fake-ok");
+
+        assertThat(fx.mapper.subscriptions.values()).extracting(s -> s.status).containsExactly("EXPIRED", "ACTIVE");
+        assertThat(fx.mapper.methods.values())
+                .extracting(m -> m.customerKey)
+                .containsOnly(fx.service.billingAuth(MEMBER).customerKey());
+        assertThat(fx.mapper.methods.values())
+                .extracting(m -> m.deleteRequestedAt != null)
+                .containsExactly(true, false);
+    }
+
+    @Test
+    @DisplayName("PAST_DUE에서 해지하면 재시도를 멈추고 즉시 EXPIRED(CANCELED), 해지 취소는 409")
+    void cancelWhilePastDue() {
+        subscribe("fake-renew-decline");
+        toFirstPeriodEnd();
+        fx.cycle.runOnce();
+        assertCode(() -> fx.service.resume(MEMBER), ErrorCode.SUBSCRIPTION_STATE_CONFLICT);
+
+        MySubscription mine = fx.service.cancel(MEMBER);
+
+        assertThat(mine.status()).isEqualTo("EXPIRED");
+        assertThat(mine.tier()).isEqualTo("FREE");
+        assertThat(fx.mapper.onlySubscription().endReason).isEqualTo("CANCELED");
+        fx.clock.advance(Duration.ofDays(1));
+        fx.cycle.runOnce();
+        assertThat(fx.gateway.charges).hasSize(2);
+        assertThat(fx.mapper.methods.values())
+                .singleElement()
+                .satisfies(m -> assertThat(m.deletedAt).isNotNull());
+    }
+
+    // ---------------------------------------------------------------- 맞추기
+
+    @Test
+    @DisplayName("첫 결제 결과 불명: DONE이면 ACTIVE, 기간은 승인 시각부터")
+    void pendingBecomesActive() {
+        subscribe("fake-pay-unknown");
+        fx.gateway.findResult = found("DONE");
+        fx.clock.advance(Duration.ofMinutes(5));
+
+        fx.cycle.runOnce();
+
+        assertThat(fx.mapper.onlySubscription().status).isEqualTo("ACTIVE");
+        assertThat(fx.mapper.onlySubscription().end).isEqualTo(FIRST_END);
+        assertThat(fx.mapper.onlyPayment().paymentKey).isEqualTo("pk_found");
+    }
+
+    @Test
+    @DisplayName("첫 결제 결과 불명: 주문이 없으면 FAILED이고 다시 구독할 수 있다")
+    void pendingBecomesFailed() {
+        subscribe("fake-pay-unknown");
+        fx.clock.advance(Duration.ofMinutes(5));
+
+        fx.cycle.runOnce();
+
+        assertThat(fx.mapper.onlySubscription().status).isEqualTo("FAILED");
+        assertThat(fx.mapper.onlyPayment().status).isEqualTo("FAILED");
+        assertThat(fx.mapper.methods.values())
+                .singleElement()
+                .satisfies(m -> assertThat(m.deletedAt).isNotNull());
+        subscribe("fake-ok");
+    }
+
+    @Test
+    @DisplayName("결과 불명 결제가 CANCELED면 환불 완료로 적는다")
+    void pendingCanceled() {
+        subscribe("fake-pay-unknown");
+        fx.gateway.findResult = found("CANCELED");
+        fx.clock.advance(Duration.ofMinutes(5));
+
+        fx.cycle.runOnce();
+
+        assertThat(fx.mapper.onlyPayment().status).isEqualTo("REFUNDED");
+        assertThat(fx.mapper.onlySubscription().status).isEqualTo("EXPIRED");
+        assertThat(fx.mapper.onlySubscription().endReason).isEqualTo("REFUNDED");
+    }
+
+    @Test
+    @DisplayName("조회도 결과 불명이면 그대로 두고 다음에 다시 보며, 하루가 지나면 ERROR")
+    void stillUnknown(CapturedOutput output) {
+        subscribe("fake-pay-unknown");
+        fx.gateway.findResult = timeout();
+        fx.clock.advance(Duration.ofMinutes(5));
+        fx.cycle.runOnce();
+        assertThat(fx.mapper.onlyPayment().status).isEqualTo("UNKNOWN");
+        assertThat(output.getAll()).doesNotContain("still unresolved");
+
+        // 임대가 남아 있는 동안은 다시 조회하지 않는다.
+        fx.cycle.runOnce();
+        assertThat(fx.gateway.lookups).hasSize(1);
+
+        fx.clock.advance(Duration.ofDays(1));
+        fx.cycle.runOnce();
+        assertThat(fx.gateway.lookups).hasSize(2);
+        assertThat(output.getAll()).contains("still unresolved");
+        assertThat(fx.mapper.onlySubscription().status).isEqualTo("PENDING");
+    }
+
+    @Test
+    @DisplayName("끝난 구독(탈퇴)의 결제가 DONE이면 전액 취소한다")
+    void endedSubscriptionIsRefunded() {
+        subscribe("fake-pay-unknown");
+        new SubscriptionWithdrawal(fx.mapper).record(MEMBER, START);
+        fx.gateway.findResult = found("DONE");
+        fx.gateway.cancelResult = new GatewayResult.Success<>(null);
+        fx.clock.advance(Duration.ofMinutes(5));
+
+        fx.cycle.runOnce();
+
+        assertThat(fx.gateway.cancels).containsExactly("autorefund-" + fx.mapper.onlyPayment().orderNo);
+        assertThat(fx.mapper.onlyPayment().status).isEqualTo("REFUNDED");
+        assertThat(fx.mapper.onlySubscription().endReason).isEqualTo("WITHDRAWN");
+    }
+
+    @Test
+    @DisplayName("결제 중 탈퇴: 승인돼도 SUCCEEDED로 두지 않고 맞추기가 환불한다")
+    void approvedAfterWithdrawalIsRefunded() {
+        subscribe("fake-ok");
+        toFirstPeriodEnd();
+        fx.gateway.approveResult = timeout();
+        fx.cycle.runOnce();
+        new SubscriptionWithdrawal(fx.mapper).record(MEMBER, FIRST_END);
+
+        fx.ledger.approved(
+                MEMBER,
+                fx.mapper.onlySubscription().id,
+                payment(1).orderNo,
+                2,
+                new com.agrihungry.subscription.gateway.PaymentGateway.ApprovedPayment("pk_late", null));
+        assertThat(payment(1).status).isEqualTo("UNKNOWN");
+
+        fx.gateway.findResult = found("DONE");
+        fx.gateway.cancelResult = new GatewayResult.Success<>(null);
+        fx.clock.advance(Duration.ofMinutes(5));
+        fx.cycle.runOnce();
+
+        assertThat(payment(1).status).isEqualTo("REFUNDED");
+        assertThat(payment(0).status).isEqualTo("SUCCEEDED");
+    }
+
+    @Test
+    @DisplayName("자동 환불 결과를 모르면 다시 보내지 않고, 그래도 DONE이면 ERROR로 남긴다")
+    void autoRefundIsSentOnce(CapturedOutput output) {
+        subscribe("fake-pay-unknown");
+        new SubscriptionWithdrawal(fx.mapper).record(MEMBER, START);
+        fx.gateway.findResult = found("DONE");
+        fx.gateway.cancelResult = timeout();
+        fx.clock.advance(Duration.ofMinutes(5));
+        fx.cycle.runOnce();
+        assertThat(fx.mapper.onlyPayment().status).isEqualTo("UNKNOWN");
+
+        fx.clock.advance(Duration.ofMinutes(5));
+        fx.cycle.runOnce();
+
+        assertThat(fx.gateway.cancels).hasSize(1);
+        assertThat(fx.mapper.onlyPayment().status).isEqualTo("SUCCEEDED");
+        assertThat(fx.mapper.onlyPayment().failureCode).isEqualTo("AUTO_REFUND_NOT_APPLIED");
+        assertThat(output.getAll()).contains("refund manually");
+    }
+
+    @Test
+    @DisplayName("결제 행이 없는 오래된 PENDING은 FAILED로 끝내고 저장된 빌링키를 지운다")
+    void stalePendingWithoutPayment() {
+        subscribe("fake-pay-unknown");
+        fx.mapper.payments.clear();
+        fx.clock.advance(Duration.ofMinutes(5).minusSeconds(1));
+        fx.cycle.runOnce();
+        assertThat(fx.mapper.onlySubscription().status).isEqualTo("PENDING");
+
+        fx.clock.advance(Duration.ofSeconds(1));
+        fx.cycle.runOnce();
+
+        assertThat(fx.mapper.onlySubscription().status).isEqualTo("FAILED");
+        assertThat(fx.mapper.methods.values())
+                .singleElement()
+                .satisfies(m -> assertThat(m.deletedAt).isNotNull());
+    }
+
+    @Test
+    @DisplayName("REFUNDING: 조회가 CANCELED면 환불 완료, DONE이면 ACTIVE로 되돌린다")
+    void reconcilesRefunding() {
+        subscribe("fake-refund-unknown");
+        fx.service.refund(MEMBER);
+        fx.cycle.runOnce();
+        assertThat(fx.gateway.lookups).isEmpty();
+
+        fx.clock.advance(Duration.ofMinutes(5));
+        fx.cycle.runOnce();
+        // 가짜 결제사의 결제는 여전히 DONE이다.
+        assertThat(fx.mapper.onlySubscription().status).isEqualTo("ACTIVE");
+        assertThat(fx.mapper.onlyPayment().refundRequestedAt).isNull();
+        assertThat(fx.service.view(MEMBER).tier()).isEqualTo("PLUS");
+
+        fx.service.refund(MEMBER);
+        fx.gateway.findResult = found("CANCELED");
+        fx.clock.advance(Duration.ofMinutes(5));
+        fx.cycle.runOnce();
+
+        assertThat(fx.mapper.onlySubscription().status).isEqualTo("EXPIRED");
+        assertThat(fx.mapper.onlySubscription().endReason).isEqualTo("REFUNDED");
+        assertThat(fx.mapper.onlyPayment().status).isEqualTo("REFUNDED");
+        assertThat(fx.mapper.methods.values())
+                .singleElement()
+                .satisfies(m -> assertThat(m.deletedAt).isNotNull());
+    }
+
+    // ---------------------------------------------------------------- 빌링키 삭제
+
+    @Test
+    @DisplayName("빌링키 삭제: 결과 불명은 임대 뒤 다시, 성공하면 암호문을 지운다")
+    void deletionRetries() {
+        subscribe("fake-ok");
+        fx.service.refund(MEMBER);
+        fx.gateway.deleteResult = timeout();
+        fx.cycle.runOnce();
+        fx.cycle.runOnce();
+        assertThat(fx.gateway.deletedKeys).hasSize(1);
+
+        fx.gateway.deleteResult = null;
+        fx.clock.advance(Duration.ofMinutes(3));
+        fx.cycle.runOnce();
+
+        assertThat(fx.mapper.methods.values()).singleElement().satisfies(m -> {
+            assertThat(m.cipher).isNull();
+            assertThat(m.deletedAt).isNotNull();
+            assertThat(m.deleteAttempts).isZero();
+        });
+    }
+
+    @Test
+    @DisplayName("빌링키 삭제 확정 거절은 상한(3)까지만 시도하고, 설정 문제는 세지 않는다")
+    void deletionGivesUp(CapturedOutput output) {
+        subscribe("fake-ok");
+        fx.service.refund(MEMBER);
+        fx.gateway.deleteResult = new GatewayResult.Declined<>("UNAUTHORIZED_KEY", true);
+        fx.cycle.runOnce();
+        fx.gateway.deleteResult = new GatewayResult.Declined<>("SOMETHING_ELSE");
+        for (int i = 0; i < 5; i++) {
+            fx.clock.advance(Duration.ofMinutes(3));
+            fx.cycle.runOnce();
+        }
+
+        assertThat(fx.gateway.deletedKeys).hasSize(4);
+        assertThat(fx.mapper.methods.values()).singleElement().satisfies(m -> {
+            assertThat(m.deleteAttempts).isEqualTo(3);
+            assertThat(m.deletedAt).isNull();
+            assertThat(m.cipher).isNotNull();
+        });
+        assertThat(output.getAll()).contains("billing key deletion refused").doesNotContain("fake_billing");
+    }
+
+    // ---------------------------------------------------------------- 카드 변경·결제 내역
+
+    @Test
+    @DisplayName("카드 변경: 새 빌링키로 바꾸고 옛 키에 삭제 표시, 결제하지 않으며 PAST_DUE는 다음 재시도에 새 카드를 쓴다")
+    void changeCard() {
+        subscribe("fake-renew-decline");
+        toFirstPeriodEnd();
+        fx.cycle.runOnce();
+        String old = fx.gateway.charges.getLast().billingKey();
+
+        MySubscription mine = fx.service.changeCard(MEMBER, "fake-ok");
+
+        assertThat(mine.status()).isEqualTo("PAST_DUE");
+        assertThat(mine.card().last4()).isEqualTo("789*");
+        assertThat(fx.gateway.charges).hasSize(2);
+        assertThat(fx.mapper.methods.values())
+                .extracting(m -> m.deleteRequestedAt != null)
+                .containsExactly(true, false);
+        assertThat(fx.mapper.methods.values())
+                .extracting(m -> m.customerKey)
+                .containsOnly(fx.mapper.methods.values().iterator().next().customerKey);
+
+        fx.clock.advance(Duration.ofDays(1));
+        fx.cycle.runOnce();
+
+        assertThat(fx.gateway.charges.getLast().billingKey()).isNotEqualTo(old);
+        assertThat(fx.gateway.deletedKeys).containsExactly(old);
+        assertThat(fx.service.view(MEMBER).status()).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("카드 변경 거절·결과 불명·설정 문제는 기존 카드를 유지하고, 상태가 아니면 404·409")
+    void changeCardFailures() {
+        assertCode(() -> fx.service.changeCard(MEMBER, "fake-ok"), ErrorCode.SUBSCRIPTION_NOT_FOUND);
+        subscribe("fake-ok");
+
+        assertCode(() -> fx.service.changeCard(MEMBER, "fake-issue-decline"), ErrorCode.SUBSCRIPTION_PAYMENT_DECLINED);
+        assertCode(
+                () -> fx.service.changeCard(MEMBER, "fake-issue-unknown"), ErrorCode.SUBSCRIPTION_PAYMENT_UNAVAILABLE);
+        fx.gateway.issueResult = new GatewayResult.Declined<>("FORBIDDEN_REQUEST", true);
+        assertCode(() -> fx.service.changeCard(MEMBER, "fake-ok"), ErrorCode.SUBSCRIPTION_PAYMENT_UNAVAILABLE);
+        fx.gateway.issueResult = null;
+        assertThat(fx.mapper.methods.values())
+                .singleElement()
+                .satisfies(m -> assertThat(m.deleteRequestedAt).isNull());
+
+        fx.service.start(MEMBER + 1, "fake-pay-unknown", TERMS);
+        assertCode(() -> fx.service.changeCard(MEMBER + 1, "fake-ok"), ErrorCode.SUBSCRIPTION_STATE_CONFLICT);
+    }
+
+    @Test
+    @DisplayName("결제 내역: 모든 구독의 결제를 최신순 24건, 진행 중은 PROCESSING, 내부 식별자 없음")
+    void paymentHistory() {
+        assertThat(fx.service.payments(MEMBER).payments()).isEmpty();
+        subscribe("fake-ok");
+        fx.service.refund(MEMBER);
+        fx.clock.advance(Duration.ofMinutes(1));
+        assertCode(() -> subscribe("fake-pay-decline"), ErrorCode.SUBSCRIPTION_PAYMENT_DECLINED);
+        fx.clock.advance(Duration.ofMinutes(1));
+        subscribe("fake-pay-unknown");
+        fx.service.start(MEMBER + 1, "fake-ok", TERMS);
+
+        var payments = fx.service.payments(MEMBER).payments();
+
+        assertThat(payments).extracting(p -> p.status()).containsExactly("PROCESSING", "FAILED", "REFUNDED");
+        assertThat(payments.getLast().sequence()).isEqualTo(1);
+        assertThat(payments.getLast().amount()).isEqualTo(990);
+        assertThat(payments.getLast().requestedAt()).isEqualTo("2026-12-11T10:00:00+09:00");
+        assertThat(payments.getLast().approvedAt()).isEqualTo("2026-12-11T10:00:00+09:00");
+        assertThat(payments.getLast().refundedAt()).isEqualTo("2026-12-11T10:00:00+09:00");
+        assertThat(payments.getFirst().approvedAt()).isNull();
+
+        for (int i = 0; i < 30; i++) {
+            fx.mapper.insertPayment(fx.mapper.onlySubscription().id, 100 + i, 1, "extra-" + i, 990, START.plusDays(i));
+        }
+        assertThat(fx.service.payments(MEMBER).payments()).hasSize(24);
+    }
+
+    // ---------------------------------------------------------------- 보완
+
+    @Test
+    @DisplayName("빌링키 발급 뒤 저장이 실패하면 발급한 키를 지우고 구독을 FAILED로 끝낸다")
+    void compensatesAfterIssue() {
+        when(fx.members.lockForUpdate(MEMBER))
+                .thenReturn(Optional.of(new MemberLock("ACTIVE", "n")))
+                .thenThrow(new IllegalStateException("db down"))
+                .thenReturn(Optional.of(new MemberLock("ACTIVE", "n")));
+
+        assertThatThrownBy(() -> subscribe("fake-ok")).hasMessage("db down");
+
+        assertThat(fx.gateway.deletedKeys).hasSize(1);
+        assertThat(fx.gateway.charges).isEmpty();
+        assertThat(fx.mapper.onlySubscription().status).isEqualTo("FAILED");
+        subscribe("fake-ok");
+    }
+
+    @Test
+    @DisplayName("보상마저 실패하면 PENDING이 남고 주기 처리가 정리한다")
+    void compensationFailureIsReconciled() {
+        when(fx.members.lockForUpdate(MEMBER))
+                .thenReturn(Optional.of(new MemberLock("ACTIVE", "n")))
+                .thenThrow(new IllegalStateException("db down"))
+                .thenThrow(new IllegalStateException("still down"))
+                .thenReturn(Optional.of(new MemberLock("ACTIVE", "n")));
+
+        assertThatThrownBy(() -> subscribe("fake-ok")).hasMessage("db down");
+        assertThat(fx.mapper.onlySubscription().status).isEqualTo("PENDING");
+
+        fx.clock.advance(Duration.ofMinutes(5));
+        fx.cycle.runOnce();
+
+        assertThat(fx.mapper.onlySubscription().status).isEqualTo("FAILED");
+    }
+
+    @Test
+    @DisplayName("설정 문제 거절은 시작·환불에서 503이고 청구·환불되지 않은 상태로 남는다")
+    void providerFaultOnRequests() {
+        fx.gateway.approveResult = new GatewayResult.Declined<>("UNAUTHORIZED_KEY", true);
+        assertCode(() -> subscribe("fake-ok"), ErrorCode.SUBSCRIPTION_PAYMENT_UNAVAILABLE);
+        assertThat(fx.mapper.onlySubscription().status).isEqualTo("FAILED");
+
+        fx.gateway.approveResult = null;
+        subscribe("fake-ok");
+        fx.gateway.cancelResult = new GatewayResult.Declined<>("FORBIDDEN_REQUEST", true);
+        assertCode(() -> fx.service.refund(MEMBER), ErrorCode.SUBSCRIPTION_PAYMENT_UNAVAILABLE);
+        assertThat(fx.service.view(MEMBER).status()).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("유료분 호출이 환불 뒤에 끝나면 ERROR를 남긴다")
+    void paidUsageAfterRefundIsLogged(CapturedOutput output) {
+        subscribe("fake-ok");
+        var usage = fx.benefits.beginPaidUsage(MEMBER).orElseThrow();
+        fx.clock.advance(Duration.ofMinutes(3));
+        fx.service.refund(MEMBER);
+
+        usage.confirm();
+
+        assertThat(output.getAll()).contains("paid usage finished after refund");
+        assertThat(fx.mapper.onlyPayment().status).isEqualTo("REFUNDED");
+    }
+}
