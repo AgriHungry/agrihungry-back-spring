@@ -291,8 +291,11 @@ public interface SubscriptionMapper {
 
     void refunded(@Param("id") long id, @Param("now") LocalDateTime now);
 
-    /** 자동 취소를 보내기 전에 환불 요청 시각(처음 값 유지)과 시도 횟수를 적는다. @return 0이면 결과가 이미 있거나 상한이다 */
+    /** 자동 취소를 보내기 전에 환불 요청 시각(처음 값 유지)을 적는다. @return 0이면 결과가 이미 있거나 상한이다 */
     int requestAutoRefund(@Param("id") long id, @Param("maxAttempts") int maxAttempts, @Param("now") LocalDateTime now);
+
+    /** 거절됐거나 장애가 아닌 이유로 결과를 모르는 자동 취소를 센다. 장애는 세지 않는다. */
+    void countRefundAttempt(@Param("id") long id, @Param("now") LocalDateTime now);
 
     // ---------------------------------------------------------------- 주기 처리의 가져가기
 

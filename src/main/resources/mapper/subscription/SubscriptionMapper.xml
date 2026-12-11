@@ -235,8 +235,13 @@
 
     <update id="requestAutoRefund">
         UPDATE subscription_payment SET refund_requested_at = COALESCE(refund_requested_at, #{now}),
-        refund_attempts = refund_attempts + 1, updated_at = #{now}
+        updated_at = #{now}
         WHERE id = #{id} AND status IN ('REQUESTED', 'UNKNOWN') AND refund_attempts &lt; #{maxAttempts}
+    </update>
+
+    <update id="countRefundAttempt">
+        UPDATE subscription_payment SET refund_attempts = refund_attempts + 1, updated_at = #{now}
+        WHERE id = #{id} AND status IN ('REQUESTED', 'UNKNOWN')
     </update>
 
     <!-- 주기 처리의 가져가기: 한 행을 SKIP LOCKED로 잠그고 같은 트랜잭션에서 임대를 적는다. 임대가 남은 행은 건너뛴다. -->

@@ -349,8 +349,10 @@ public class SubscriptionCycle {
     }
 
     /**
-     * 끝났거나 해지한 구독에 승인된 결제를 전액 취소한다. 적용되지 않았거나 결과를 모르면 임대가 끝난 뒤의 실행이 조회하고 다시 보낸다(전액 취소는 두 번 환불되지 않는다). 같은 멱등키는 이전
-     * 거절을 되풀이하므로 시도마다 새 키다. 상한 뒤에는 사람이 확인하도록 남긴다.
+     * 끝났거나 해지한 구독에 승인된 결제를 전액 취소한다. 적용되지 않았거나 결과를 모르면 임대가 끝난 뒤의 실행이 조회하고 다시 보낸다(전액 취소는 두 번 환불되지 않는다).
+     *
+     * <p>횟수는 응답을 받은 뒤에 센다: 거절과 장애가 아닌 결과 불명만이다. 같은 멱등키는 이전 거절을 되풀이하므로 센 다음 시도는 새 키다. 장애(요청이 닿았는지 모른다)이거나 보내기 전후에
+     * 멈췄으면 같은 키로 다시 보낸다. 상한 뒤에는 사람이 확인하도록 남긴다.
      */
     private void autoRefund(Run run, long memberId, PaymentRow payment, ApprovedPayment approved) {
         int max = properties.scheduler().maxRefundAttempts();
@@ -369,6 +371,7 @@ public class SubscriptionCycle {
                 log.warn("payment of an ended subscription refunded. paymentId={}", payment.id());
             }
             case GatewayResult.Declined<Void> declined -> {
+                countRefundAttempt(payment);
                 if (attempt >= max) {
                     keepCharged(memberId, payment, approved, declined.code());
                 } else {
@@ -377,11 +380,25 @@ public class SubscriptionCycle {
                             payment.id(),
                             declined.code(),
                             attempt);
+                    alertIfOverdue("auto-refund", payment.id(), payment.refundRequestedAt());
                 }
             }
-            case GatewayResult.Unknown<Void> unknown ->
-                log.warn("auto refund result unknown. paymentId={} attempts={}", payment.id(), attempt);
+            case GatewayResult.Unknown<Void> unknown -> {
+                if (!unknown.outage()) {
+                    countRefundAttempt(payment);
+                }
+                log.warn(
+                        "auto refund result unknown. paymentId={} attempt={} outage={}",
+                        payment.id(),
+                        attempt,
+                        unknown.outage());
+                alertIfOverdue("auto-refund", payment.id(), payment.refundRequestedAt());
+            }
         }
+    }
+
+    private void countRefundAttempt(PaymentRow payment) {
+        tx.executeWithoutResult(status -> mapper.countRefundAttempt(payment.id(), SubscriptionTimes.now(clock)));
     }
 
     private void keepCharged(long memberId, PaymentRow payment, ApprovedPayment approved, String code) {
@@ -431,12 +448,14 @@ public class SubscriptionCycle {
 
     // ---------------------------------------------------------------- 빌링키 삭제
 
-    /** 결제사에 키가 없으면(성공) 암호문을 지운다. 그 밖의 모든 실패는 횟수를 세고 상한 뒤에는 그만둔다. */
+    /** 결제사에 키가 없으면(성공) 암호문을 지운다. 장애는 횟수를 세지 않고 다시 한다. 그 밖의 모든 실패는 횟수를 세고 상한 뒤에는 그만둔다. */
     private void deleteBillingKey(Run run, BillingMethodRow row) {
         String cause;
+        boolean outage = false;
         try {
             GatewayResult<Void> result =
                     run.observe(gateway.deleteBillingKey(cipher.decrypt(row.memberId(), row.billingKeyCipher())));
+            outage = result instanceof GatewayResult.Unknown<Void> unknown && unknown.outage();
             cause = switch (result) {
                 case GatewayResult.Success<Void> success -> null;
                 case GatewayResult.Declined<Void> declined -> declined.code();
@@ -449,8 +468,11 @@ public class SubscriptionCycle {
             tx.executeWithoutResult(status -> mapper.markDeleted(row.id(), SubscriptionTimes.now(clock)));
             return;
         }
-        tx.executeWithoutResult(status -> mapper.countDeleteAttempt(row.id(), SubscriptionTimes.now(clock)));
-        int attempts = row.deleteAttempts() + 1;
+        int attempts = row.deleteAttempts();
+        if (!outage) {
+            tx.executeWithoutResult(status -> mapper.countDeleteAttempt(row.id(), SubscriptionTimes.now(clock)));
+            attempts++;
+        }
         if (attempts >= properties.scheduler().maxDeleteAttempts()) {
             log.error(
                     "billing key deletion gave up; delete manually. billingMethodId={} cause={} attempts={}",
@@ -459,6 +481,7 @@ public class SubscriptionCycle {
                     attempts);
         } else {
             log.warn("billing key not deleted yet. billingMethodId={} cause={} attempts={}", row.id(), cause, attempts);
+            alertIfOverdue("billing-key-deletion", row.id(), row.deleteRequestedAt());
         }
     }
 
@@ -480,9 +503,10 @@ public class SubscriptionCycle {
         return inTx(() -> mapper.lockById(payment.subscriptionId()).orElseThrow());
     }
 
-    private void alertIfOverdue(String kind, long paymentId, LocalDateTime since) {
+    /** @param id {@code billing-key-deletion}이면 결제 수단 ID, 그 밖에는 결제 ID */
+    private void alertIfOverdue(String kind, long id, LocalDateTime since) {
         if (since != null && !since.plus(properties.scheduler().alertAfter()).isAfter(SubscriptionTimes.now(clock))) {
-            log.error("subscription result still unresolved. kind={} paymentId={} since={}", kind, paymentId, since);
+            log.error("subscription result still unresolved. kind={} id={} since={}", kind, id, since);
         }
     }
 

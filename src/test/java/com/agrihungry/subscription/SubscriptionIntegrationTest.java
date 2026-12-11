@@ -38,6 +38,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -410,7 +412,7 @@ class SubscriptionIntegrationTest {
     }
 
     @Test
-    @DisplayName("탈퇴 때 빌링키 삭제가 실패하면 삭제 필요 표시가 남는다")
+    @DisplayName("탈퇴 때 빌링키 삭제가 장애로 실패하면 삭제 필요 표시가 남고 횟수를 세지 않는다")
     void withdrawalWithDeleteFailure() throws Exception {
         start("fake-delete-fail");
 
@@ -418,7 +420,8 @@ class SubscriptionIntegrationTest {
         cycle.runOnce();
 
         assertThat(jdbc.queryForObject(
-                        "SELECT delete_requested_at IS NOT NULL AND deleted_at IS NULL FROM billing_method",
+                        "SELECT delete_requested_at IS NOT NULL AND deleted_at IS NULL AND delete_attempts = 0"
+                                + " FROM billing_method",
                         Boolean.class))
                 .isTrue();
     }
@@ -597,15 +600,31 @@ class SubscriptionIntegrationTest {
         cycle.runOnce();
         withdrawals.withdraw(member);
         // 환불 요청을 적고 취소를 보내기 전에 멈춘 상태.
-        jdbc.update(
-                "UPDATE subscription_payment SET refund_requested_at = ?, refund_attempts = 1 WHERE status = 'UNKNOWN'",
-                wallClock());
+        jdbc.update("UPDATE subscription_payment SET refund_requested_at = ? WHERE status = 'UNKNOWN'", wallClock());
 
         clock.advance(Duration.ofMinutes(5));
         cycle.runOnce();
 
         assertThat(count("SELECT COUNT(*) FROM subscription_payment WHERE status = 'REFUNDED'"
-                        + " AND refund_attempts = 2 AND refunded_at IS NOT NULL"))
+                        + " AND refund_attempts = 0 AND refunded_at IS NOT NULL"))
+                .isEqualTo(1);
+    }
+
+    @ParameterizedTest(name = "{0} → refund_attempts {1}")
+    @CsvSource({"fake-refund-unknown, 0", "fake-refund-decline, 1"})
+    @DisplayName("자동 환불의 취소는 장애면 횟수를 세지 않고 거절이면 센다")
+    void autoRefundAttemptsAreStored(String authKey, int attempts) throws Exception {
+        start(authKey).andExpect(status().isCreated());
+        // 승인 응답을 잃은 채 탈퇴한 상태. 결제사 조회는 DONE이다.
+        jdbc.update(
+                "UPDATE subscription_payment SET status = 'UNKNOWN', requested_at = ?",
+                wallClock().minusMinutes(6));
+        withdrawals.withdraw(member);
+
+        cycle.runOnce();
+
+        assertThat(count("SELECT COUNT(*) FROM subscription_payment WHERE status = 'UNKNOWN'"
+                        + " AND refund_requested_at IS NOT NULL AND refund_attempts = " + attempts))
                 .isEqualTo(1);
     }
 

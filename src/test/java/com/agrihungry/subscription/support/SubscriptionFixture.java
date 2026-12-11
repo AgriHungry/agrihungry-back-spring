@@ -70,10 +70,10 @@ public class SubscriptionFixture {
                         Duration.ofMinutes(3),
                         Duration.ofMinutes(5),
                         Duration.ofDays(1),
-                        3,
+                        5,
                         Duration.ofMinutes(2),
                         5,
-                        3),
+                        5),
                 new SubscriptionProperties.Renewal(
                         List.of(Duration.ofDays(1), Duration.ofDays(3)),
                         Duration.ofDays(3),

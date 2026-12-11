@@ -222,52 +222,111 @@ class SubscriptionRecoveryTest {
         return "autorefund-" + fx.mapper.onlyPayment().orderNo + "-" + attempt;
     }
 
-    @Test
-    @DisplayName("환불 요청을 적고 취소를 보내기 전에 멈췄으면 다음 실행이 새 멱등키로 보낸다")
-    void interruptedAutoRefundIsSent() {
-        approvedUnderEndedSubscription();
-        fx.mapper.requestAutoRefund(fx.mapper.onlyPayment().id, 3, START);
-        fx.gateway.cancelResult = new GatewayResult.Success<>(null);
-
-        run(Duration.ofMinutes(5));
-
-        assertThat(fx.gateway.cancels).containsExactly(refundKey(2));
-        assertThat(fx.mapper.onlyPayment().status).isEqualTo("REFUNDED");
-    }
-
-    @Test
-    @DisplayName("자동 환불은 시도마다 다른 멱등키로 다시 보내고 상한 뒤에 수동 환불 ERROR로 멈춘다")
-    void autoRefundGivesUpAtLimit(CapturedOutput output) {
-        approvedUnderEndedSubscription();
-        fx.gateway.cancelResult = timeout();
-
-        for (int i = 0; i < 6; i++) {
+    private void runRefunds(int times) {
+        for (int i = 0; i < times; i++) {
             run(Duration.ofMinutes(5));
         }
+    }
 
-        assertThat(fx.gateway.cancels).containsExactly(refundKey(1), refundKey(2), refundKey(3));
+    private void assertRefundPending(int attempts) {
+        assertThat(fx.mapper.onlyPayment().status).isEqualTo("UNKNOWN");
+        assertThat(fx.mapper.onlyPayment().refundRequestedAt).isNotNull();
+        assertThat(fx.mapper.onlyPayment().refundAttempts).isEqualTo(attempts);
+    }
+
+    private void assertKeptCharged(String code, CapturedOutput output) {
         assertThat(fx.mapper.onlyPayment().status).isEqualTo("SUCCEEDED");
         assertThat(fx.mapper.onlyPayment().refundRequestedAt).isNull();
-        assertThat(fx.mapper.onlyPayment().failureCode).isEqualTo("AUTO_REFUND_NOT_APPLIED");
+        assertThat(fx.mapper.onlyPayment().failureCode).isEqualTo(code);
         assertThat(output.getAll()).contains("수동 환불 필요");
     }
 
     @Test
-    @DisplayName("자동 환불 거절도 상한까지 다시 보낸다")
-    void refusedAutoRefundIsRetried() {
+    @DisplayName("환불 요청을 적고 취소를 보내기 전에 멈췄으면 횟수 없이 첫 멱등키로 보낸다")
+    void interruptedAutoRefundIsSent() {
         approvedUnderEndedSubscription();
-        fx.gateway.cancelResult = new GatewayResult.Declined<>("FORBIDDEN_REQUEST", true);
+        // 상한이 1이어도 보내지 않은 요청은 횟수가 아니다.
+        fx.mapper.requestAutoRefund(fx.mapper.onlyPayment().id, 1, START);
+        fx.gateway.cancelResult = new GatewayResult.Success<>(null);
 
-        for (int i = 0; i < 6; i++) {
-            run(Duration.ofMinutes(5));
-        }
+        run(Duration.ofMinutes(5));
 
-        assertThat(fx.gateway.cancels).hasSize(3).doesNotHaveDuplicates();
-        assertThat(fx.mapper.onlyPayment().failureCode).isEqualTo("FORBIDDEN_REQUEST");
+        assertThat(fx.gateway.cancels).containsExactly(refundKey(1));
+        assertThat(fx.mapper.onlyPayment().status).isEqualTo("REFUNDED");
     }
 
     @Test
-    @DisplayName("취소 결과를 몰랐는데 조회가 CANCELED면 완료이고 다시 보내지 않는다")
+    @DisplayName("자동 환불이 장애로 6번 실패해도 포기하지 않고 같은 멱등키로 보낸다")
+    void autoRefundOutageIsNotCounted(CapturedOutput output) {
+        approvedUnderEndedSubscription();
+        fx.gateway.cancelResult = timeout();
+
+        runRefunds(6);
+
+        assertThat(fx.gateway.cancels).hasSize(6).containsOnly(refundKey(1));
+        assertRefundPending(0);
+        assertThat(output.getAll()).doesNotContain("수동 환불 필요", "still unresolved");
+    }
+
+    @Test
+    @DisplayName("자동 환불 거절은 시도마다 다른 멱등키로 5번 보낸 뒤 수동 환불 ERROR로 멈춘다")
+    void refusedAutoRefundGivesUpAtLimit(CapturedOutput output) {
+        approvedUnderEndedSubscription();
+        fx.gateway.cancelResult = new GatewayResult.Declined<>("FORBIDDEN_REQUEST", true);
+
+        runRefunds(7);
+
+        assertThat(fx.gateway.cancels)
+                .containsExactly(refundKey(1), refundKey(2), refundKey(3), refundKey(4), refundKey(5));
+        assertKeptCharged("FORBIDDEN_REQUEST", output);
+    }
+
+    @Test
+    @DisplayName("장애가 아닌 결과 불명도 세고 새 키를 쓰며 상한 뒤에 멈춘다")
+    void indeterminateAutoRefundGivesUpAtLimit(CapturedOutput output) {
+        approvedUnderEndedSubscription();
+        fx.gateway.cancelResult = new GatewayResult.Unknown<>("HTTP_409", false);
+
+        runRefunds(7);
+
+        assertThat(fx.gateway.cancels).hasSize(5).doesNotHaveDuplicates();
+        assertKeptCharged("AUTO_REFUND_NOT_APPLIED", output);
+    }
+
+    @Test
+    @DisplayName("장애와 거절이 섞이면 거절만 세고, 장애 뒤에는 같은 키를 다시 쓴다")
+    void autoRefundCountsOnlyNonOutage() {
+        approvedUnderEndedSubscription();
+
+        fx.gateway.cancelResult = timeout();
+        runRefunds(2);
+        fx.gateway.cancelResult = new GatewayResult.Declined<>("FORBIDDEN_REQUEST", true);
+        runRefunds(1);
+        fx.gateway.cancelResult = timeout();
+        runRefunds(2);
+
+        assertThat(fx.gateway.cancels)
+                .containsExactly(refundKey(1), refundKey(1), refundKey(1), refundKey(2), refundKey(2));
+        assertRefundPending(1);
+    }
+
+    @Test
+    @DisplayName("자동 환불 요청이 하루를 넘도록 끝나지 않으면 시도하는 실행마다 ERROR")
+    void overdueAutoRefundIsReported(CapturedOutput output) {
+        approvedUnderEndedSubscription();
+        fx.gateway.cancelResult = timeout();
+        runRefunds(1);
+        assertThat(output.getAll()).doesNotContain("still unresolved");
+
+        run(Duration.ofDays(1));
+        runRefunds(1);
+
+        assertThat(output.getAll().split("still unresolved. kind=auto-refund", -1))
+                .hasSize(3);
+    }
+
+    @Test
+    @DisplayName("취소가 장애였는데 조회가 CANCELED면 완료이고 다시 보내지 않는다")
     void unknownAutoRefundConfirmedByLookup() {
         approvedUnderEndedSubscription();
         fx.gateway.cancelResult = timeout();

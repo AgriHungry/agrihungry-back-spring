@@ -521,8 +521,15 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
             return 0;
         }
         p.refundRequestedAt = p.refundRequestedAt == null ? now : p.refundRequestedAt;
-        p.refundAttempts++;
         return 1;
+    }
+
+    @Override
+    public void countRefundAttempt(long id, LocalDateTime now) {
+        Payment p = payments.get(id);
+        if (unresolved(p)) {
+            p.refundAttempts++;
+        }
     }
 
     /** XML의 {@code ORDER BY lease_until, id}. MySQL은 NULL이 먼저다. */

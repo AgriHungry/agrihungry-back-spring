@@ -19,6 +19,7 @@ import com.agrihungry.subscription.support.SubscriptionFixture;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
@@ -480,7 +481,7 @@ class SubscriptionCycleTest {
     // ---------------------------------------------------------------- 빌링키 삭제
 
     @Test
-    @DisplayName("빌링키 삭제: 결과 불명은 임대 뒤 다시, 성공하면 암호문을 지운다")
+    @DisplayName("빌링키 삭제: 장애는 횟수를 세지 않고 임대 뒤 다시, 성공하면 암호문을 지운다")
     void deletionRetries() {
         subscribe("fake-ok");
         fx.service.refund(MEMBER);
@@ -496,32 +497,92 @@ class SubscriptionCycleTest {
         assertThat(fx.mapper.methods.values()).singleElement().satisfies(m -> {
             assertThat(m.cipher).isNull();
             assertThat(m.deletedAt).isNotNull();
-            assertThat(m.deleteAttempts).isEqualTo(1);
+            assertThat(m.deleteAttempts).isZero();
+        });
+    }
+
+    /** 환불로 삭제 필요 표시가 생긴 구독에서, 결과를 하나씩 바꿔 가며 임대 간격으로 실행한다. */
+    private void deleteRuns(List<GatewayResult<Void>> results) {
+        for (GatewayResult<Void> result : results) {
+            fx.gateway.deleteResult = result;
+            fx.cycle.runOnce();
+            fx.clock.advance(Duration.ofMinutes(3));
+        }
+    }
+
+    private void assertNotDeleted(int attempts) {
+        assertThat(fx.mapper.methods.values()).singleElement().satisfies(m -> {
+            assertThat(m.deleteAttempts).isEqualTo(attempts);
+            assertThat(m.deletedAt).isNull();
+            assertThat(m.cipher).isNotNull();
         });
     }
 
     @Test
-    @DisplayName("빌링키 삭제 실패는 설정 문제·결과 불명도 세고 상한(3) 뒤에는 ERROR와 함께 그만둔다")
+    @DisplayName("빌링키 삭제가 장애로 6번 실패해도 횟수는 0이고 계속 시도한다")
+    void deletionOutageIsNotCounted(CapturedOutput output) {
+        subscribe("fake-ok");
+        fx.service.refund(MEMBER);
+
+        deleteRuns(Collections.nCopies(6, timeout()));
+
+        assertThat(fx.gateway.deletedKeys).hasSize(6);
+        assertNotDeleted(0);
+        assertThat(output.getAll()).doesNotContain("gave up", "still unresolved");
+
+        deleteRuns(Collections.singletonList(null));
+        assertThat(fx.gateway.deletedKeys).hasSize(7);
+        assertThat(fx.mapper.methods.values())
+                .singleElement()
+                .satisfies(m -> assertThat(m.deletedAt).isNotNull());
+    }
+
+    @Test
+    @DisplayName("빌링키 삭제의 확정 거절은 5번 뒤에 ERROR와 함께 그만둔다")
     void deletionGivesUp(CapturedOutput output) {
         subscribe("fake-ok");
         fx.service.refund(MEMBER);
-        List<GatewayResult<Void>> failures = List.of(
-                new GatewayResult.Declined<>("UNAUTHORIZED_KEY", true),
-                timeout(),
-                new GatewayResult.Declined<>("SOMETHING_ELSE"));
-        for (int i = 0; i < 5; i++) {
-            fx.gateway.deleteResult = failures.get(Math.min(i, 2));
-            fx.cycle.runOnce();
-            fx.clock.advance(Duration.ofMinutes(3));
-        }
 
-        assertThat(fx.gateway.deletedKeys).hasSize(3);
-        assertThat(fx.mapper.methods.values()).singleElement().satisfies(m -> {
-            assertThat(m.deleteAttempts).isEqualTo(3);
-            assertThat(m.deletedAt).isNull();
-            assertThat(m.cipher).isNotNull();
-        });
+        deleteRuns(Collections.nCopies(7, new GatewayResult.Declined<>("UNAUTHORIZED_KEY", true)));
+
+        assertThat(fx.gateway.deletedKeys).hasSize(5);
+        assertNotDeleted(5);
         assertThat(output.getAll()).contains("billing key deletion gave up").doesNotContain("fake_billing");
+    }
+
+    @Test
+    @DisplayName("장애와 거절이 섞이면 거절·장애가 아닌 결과 불명·복호화 실패만 센다")
+    void deletionCountsOnlyNonOutage() {
+        subscribe("fake-ok");
+        fx.service.refund(MEMBER);
+
+        deleteRuns(List.of(
+                timeout(),
+                new GatewayResult.Declined<>("SOMETHING_ELSE"),
+                timeout(),
+                new GatewayResult.Unknown<>("HTTP_409", false),
+                timeout()));
+        assertNotDeleted(2);
+
+        fx.mapper.methods.values().iterator().next().cipher = "broken";
+        deleteRuns(Collections.singletonList(null));
+        assertNotDeleted(3);
+        assertThat(fx.gateway.deletedKeys).hasSize(5);
+    }
+
+    @Test
+    @DisplayName("삭제 요청이 하루를 넘도록 끝나지 않으면 시도하는 실행마다 ERROR")
+    void overdueDeletionIsReported(CapturedOutput output) {
+        subscribe("fake-ok");
+        fx.service.refund(MEMBER);
+        deleteRuns(Collections.singletonList(timeout()));
+        assertThat(output.getAll()).doesNotContain("still unresolved");
+
+        fx.clock.advance(Duration.ofDays(1));
+        deleteRuns(Collections.nCopies(2, timeout()));
+
+        assertThat(output.getAll().split("still unresolved. kind=billing-key-deletion", -1))
+                .hasSize(3);
     }
 
     // ---------------------------------------------------------------- 카드 변경·결제 내역
