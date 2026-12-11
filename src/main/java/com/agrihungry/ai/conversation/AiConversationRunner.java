@@ -11,6 +11,7 @@ import com.agrihungry.ai.AiUsage;
 import com.agrihungry.ai.config.AiProperties;
 import com.agrihungry.ai.prompt.AiPrompt;
 import com.agrihungry.ai.prompt.AiPromptLoader;
+import com.agrihungry.ai.quota.AiDailyLimits;
 import com.agrihungry.ai.quota.AiQuota;
 import com.agrihungry.ai.tool.AiTool;
 import com.agrihungry.ai.tool.AiToolContext;
@@ -128,10 +129,12 @@ public class AiConversationRunner {
         String answer = null;
         boolean accepted = false;
         boolean quotaExceeded = false;
+        boolean refunded = false;
+        Optional<AiDailyLimits.PaidUsage> paidUsage = Optional.empty();
         Set<String> usedTools = new LinkedHashSet<>();
         try {
             if (request.countsAgainstQuota()) {
-                quota.consume(request.profile(), request.memberId(), context.requestedAt());
+                paidUsage = quota.consume(request.profile(), request.memberId(), context.requestedAt());
             }
             accepted = true;
 
@@ -190,10 +193,14 @@ public class AiConversationRunner {
                 status = AiUsageStatus.of(e.getErrorCode());
                 if (accepted && request.countsAgainstQuota() && e instanceof AiTransientException) {
                     quota.refund(request.profile(), request.memberId(), context.requestedAt());
+                    refunded = true;
                 }
             }
             throw e;
         } finally {
+            if (!refunded) {
+                paidUsage.ifPresent(AiDailyLimits.PaidUsage::confirm);
+            }
             if (!quotaExceeded) {
                 recorder.record(new AiUsageEntry(
                         request.memberId(),

@@ -13,6 +13,7 @@ import com.agrihungry.member.repository.ProfileReader;
 import com.agrihungry.member.repository.ProfileReader.ProfileRow;
 import com.agrihungry.post.dto.PostResponses.PostSummary;
 import com.agrihungry.post.service.PostQueryService;
+import com.agrihungry.subscription.service.SubscriptionBenefits;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -51,6 +52,7 @@ public class ProfileService {
     private final PostQueryService postQueries;
     private final LikedPostsAccessPolicy likedPostsAccess;
     private final Clock clock;
+    private final SubscriptionBenefits benefits;
 
     // ---------------------------------------------------------------- M-1·M-7
 
@@ -73,7 +75,8 @@ public class ProfileService {
                 row.hasPassword(),
                 row.role(),
                 DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(
-                        row.createdAt().atZone(ClockConfig.KST).toOffsetDateTime()));
+                        row.createdAt().atZone(ClockConfig.KST).toOffsetDateTime()),
+                benefits.tierOf(memberId).name());
     }
 
     @Transactional(readOnly = true)

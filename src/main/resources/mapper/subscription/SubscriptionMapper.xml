@@ -1,0 +1,219 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agrihungry.subscription.mapper.SubscriptionMapper">
+
+    <resultMap id="subscriptionRow" type="com.agrihungry.subscription.mapper.SubscriptionMapper$SubscriptionRow">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="memberId" column="member_id" javaType="_long"/>
+            <arg name="status" column="status" javaType="java.lang.String"/>
+            <arg name="billingMethodId" column="billing_method_id" javaType="java.lang.Long"/>
+            <arg name="currentPeriodStart" column="current_period_start" javaType="java.time.LocalDateTime"/>
+            <arg name="currentPeriodEnd" column="current_period_end" javaType="java.time.LocalDateTime"/>
+            <arg name="benefitUntil" column="benefit_until" javaType="java.time.LocalDateTime"/>
+            <arg name="nextBillingAt" column="next_billing_at" javaType="java.time.LocalDateTime"/>
+            <arg name="cancelScheduled" column="cancel_scheduled" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="billingMethodRow" type="com.agrihungry.subscription.mapper.SubscriptionMapper$BillingMethodRow">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="memberId" column="member_id" javaType="_long"/>
+            <arg name="customerKey" column="customer_key" javaType="java.lang.String"/>
+            <arg name="billingKeyCipher" column="billing_key_cipher" javaType="java.lang.String"/>
+            <arg name="cardIssuerCode" column="card_issuer_code" javaType="java.lang.String"/>
+            <arg name="cardLast4" column="card_last4" javaType="java.lang.String"/>
+            <arg name="deleteRequestedAt" column="delete_requested_at" javaType="java.time.LocalDateTime"/>
+            <arg name="deletedAt" column="deleted_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="paymentRow" type="com.agrihungry.subscription.mapper.SubscriptionMapper$PaymentRow">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="orderNo" column="order_no" javaType="java.lang.String"/>
+            <arg name="status" column="status" javaType="java.lang.String"/>
+            <arg name="paymentKey" column="payment_key" javaType="java.lang.String"/>
+            <arg name="approvedAt" column="approved_at" javaType="java.time.LocalDateTime"/>
+            <arg name="paidHoldUntil" column="paid_hold_until" javaType="java.time.LocalDateTime"/>
+            <arg name="paidUsedAt" column="paid_used_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="subscriptionColumns">
+        id, member_id, status, billing_method_id, current_period_start, current_period_end, benefit_until,
+        next_billing_at, cancel_scheduled
+    </sql>
+
+    <sql id="billingMethodColumns">
+        id, member_id, customer_key, billing_key_cipher, card_issuer_code, card_last4, delete_requested_at, deleted_at
+    </sql>
+
+    <sql id="paymentColumns">
+        id, order_no, status, payment_key, approved_at, paid_hold_until, paid_used_at
+    </sql>
+
+    <select id="findLive" resultMap="subscriptionRow">
+        SELECT <include refid="subscriptionColumns"/> FROM subscription WHERE live_member_id = #{memberId}
+    </select>
+
+    <select id="findLatestVisible" resultMap="subscriptionRow">
+        SELECT <include refid="subscriptionColumns"/> FROM subscription
+        WHERE member_id = #{memberId} AND status &lt;&gt; 'FAILED' ORDER BY id DESC LIMIT 1
+    </select>
+
+    <select id="lockById" resultMap="subscriptionRow">
+        SELECT <include refid="subscriptionColumns"/> FROM subscription WHERE id = #{id} FOR UPDATE
+    </select>
+
+    <insert id="insertSubscriptionRow" useGeneratedKeys="true" keyProperty="row.id" keyColumn="id">
+        INSERT INTO subscription (member_id, plan_code, status, created_at, updated_at)
+        VALUES (#{memberId}, #{planCode}, 'PENDING', #{now}, #{now})
+    </insert>
+
+    <update id="attachBillingMethod">
+        UPDATE subscription SET billing_method_id = #{billingMethodId}, updated_at = #{now} WHERE id = #{id}
+    </update>
+
+    <update id="activate">
+        UPDATE subscription SET status = 'ACTIVE', current_period_start = #{start}, current_period_end = #{end},
+        benefit_until = #{end}, next_billing_at = #{end}, updated_at = #{now}
+        WHERE id = #{id} AND status = 'PENDING'
+    </update>
+
+    <update id="markFailed">
+        UPDATE subscription SET status = 'FAILED', end_reason = 'FIRST_PAYMENT_FAILED', ended_at = #{now},
+        updated_at = #{now} WHERE id = #{id} AND status = 'PENDING'
+    </update>
+
+    <update id="scheduleCancel">
+        UPDATE subscription SET cancel_scheduled = TRUE, next_billing_at = NULL, updated_at = #{now}
+        WHERE id = #{id} AND status = 'ACTIVE'
+    </update>
+
+    <update id="resume">
+        UPDATE subscription SET cancel_scheduled = FALSE, next_billing_at = current_period_end, updated_at = #{now}
+        WHERE id = #{id} AND status = 'ACTIVE'
+    </update>
+
+    <update id="startRefund">
+        UPDATE subscription SET status = 'REFUNDING', updated_at = #{now} WHERE id = #{id} AND status = 'ACTIVE'
+    </update>
+
+    <update id="restoreAfterRefund">
+        UPDATE subscription SET status = 'ACTIVE', updated_at = #{now} WHERE id = #{id} AND status = 'REFUNDING'
+    </update>
+
+    <update id="end">
+        UPDATE subscription SET status = 'EXPIRED', end_reason = #{endReason}, ended_at = #{now},
+        benefit_until = #{now}, next_billing_at = NULL, updated_at = #{now}
+        WHERE id = #{id} AND status IN ('PENDING', 'ACTIVE', 'PAST_DUE', 'REFUNDING')
+    </update>
+
+    <select id="findLatestBillingMethod" resultMap="billingMethodRow">
+        SELECT <include refid="billingMethodColumns"/> FROM billing_method
+        WHERE member_id = #{memberId} ORDER BY id DESC LIMIT 1
+    </select>
+
+    <select id="findBillingMethod" resultMap="billingMethodRow">
+        SELECT <include refid="billingMethodColumns"/> FROM billing_method WHERE id = #{id}
+    </select>
+
+    <insert id="insertBillingMethodRow" useGeneratedKeys="true" keyProperty="row.id" keyColumn="id">
+        INSERT INTO billing_method (member_id, customer_key, created_at, updated_at)
+        VALUES (#{memberId}, #{customerKey}, #{now}, #{now})
+    </insert>
+
+    <update id="storeBillingKey">
+        UPDATE billing_method SET billing_key_cipher = #{cipher},
+        card_issuer_code = #{issuerCode,jdbcType=VARCHAR}, card_last4 = #{last4,jdbcType=VARCHAR}, updated_at = #{now}
+        WHERE id = #{id}
+    </update>
+
+    <update id="requestDeletion">
+        UPDATE billing_method SET delete_requested_at = #{now}, updated_at = #{now}
+        WHERE id = #{id} AND billing_key_cipher IS NOT NULL AND delete_requested_at IS NULL
+    </update>
+
+    <select id="billingMethodsInUse" resultType="java.lang.Long">
+        SELECT id FROM billing_method
+        WHERE member_id = #{memberId} AND billing_key_cipher IS NOT NULL AND delete_requested_at IS NULL
+        ORDER BY id
+    </select>
+
+    <select id="pendingDeletions" resultMap="billingMethodRow">
+        SELECT <include refid="billingMethodColumns"/> FROM billing_method
+        WHERE member_id = #{memberId} AND delete_requested_at IS NOT NULL AND deleted_at IS NULL
+        AND billing_key_cipher IS NOT NULL ORDER BY id
+    </select>
+
+    <update id="markDeleted">
+        UPDATE billing_method SET deleted_at = #{now}, billing_key_cipher = NULL, updated_at = #{now}
+        WHERE id = #{id} AND deleted_at IS NULL
+    </update>
+
+    <insert id="insertPayment">
+        INSERT INTO subscription_payment
+        (subscription_id, sequence_no, order_no, amount, status, requested_at, created_at, updated_at)
+        VALUES (#{subscriptionId}, #{sequenceNo}, #{orderNo}, #{amount}, 'REQUESTED', #{now}, #{now}, #{now})
+    </insert>
+
+    <select id="lockLatestSucceeded" resultMap="paymentRow">
+        SELECT <include refid="paymentColumns"/> FROM subscription_payment
+        WHERE subscription_id = #{subscriptionId} AND status = 'SUCCEEDED'
+        ORDER BY sequence_no DESC LIMIT 1 FOR UPDATE
+    </select>
+
+    <select id="findLatestSucceeded" resultMap="paymentRow">
+        SELECT <include refid="paymentColumns"/> FROM subscription_payment
+        WHERE subscription_id = #{subscriptionId} AND status = 'SUCCEEDED'
+        ORDER BY sequence_no DESC LIMIT 1
+    </select>
+
+    <update id="succeed">
+        UPDATE subscription_payment SET status = 'SUCCEEDED', payment_key = #{paymentKey},
+        approved_at = #{approvedAt}, updated_at = #{now}
+        WHERE order_no = #{orderNo} AND status IN ('REQUESTED', 'UNKNOWN')
+    </update>
+
+    <update id="fail">
+        UPDATE subscription_payment SET status = 'FAILED', failure_code = #{failureCode}, updated_at = #{now}
+        WHERE order_no = #{orderNo} AND status IN ('REQUESTED', 'UNKNOWN')
+    </update>
+
+    <update id="unknown">
+        UPDATE subscription_payment SET status = 'UNKNOWN', updated_at = #{now}
+        WHERE order_no = #{orderNo} AND status = 'REQUESTED'
+    </update>
+
+    <update id="holdPaidUsage">
+        UPDATE subscription_payment SET paid_hold_until = GREATEST(COALESCE(paid_hold_until, #{until}), #{until}),
+        updated_at = #{now} WHERE id = #{id}
+    </update>
+
+    <update id="markPaidUsed">
+        UPDATE subscription_payment SET paid_used_at = #{now}, updated_at = #{now}
+        WHERE id = #{id} AND paid_used_at IS NULL
+    </update>
+
+    <update id="requestRefund">
+        UPDATE subscription_payment SET refund_requested_at = #{now}, updated_at = #{now}
+        WHERE id = #{id} AND status = 'SUCCEEDED'
+    </update>
+
+    <update id="declineRefund">
+        UPDATE subscription_payment SET refund_requested_at = NULL, failure_code = #{failureCode}, updated_at = #{now}
+        WHERE id = #{id} AND status = 'SUCCEEDED'
+    </update>
+
+    <update id="refunded">
+        UPDATE subscription_payment SET status = 'REFUNDED', refunded_at = #{now}, updated_at = #{now}
+        WHERE id = #{id} AND status = 'SUCCEEDED'
+    </update>
+
+    <insert id="insertConsent">
+        INSERT INTO subscription_consent (member_id, terms_version, agreed_at)
+        VALUES (#{memberId}, #{termsVersion}, #{now})
+    </insert>
+</mapper>

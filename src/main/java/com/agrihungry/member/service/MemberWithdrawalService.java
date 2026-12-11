@@ -17,6 +17,7 @@ import com.agrihungry.member.mapper.MemberPasswordMapper.ActiveSocialLink;
 import com.agrihungry.member.mapper.ProfileMapper;
 import com.agrihungry.member.mapper.ProfileMapper.ProfileImageLock;
 import com.agrihungry.post.mapper.PostLikeMapper;
+import com.agrihungry.subscription.service.SubscriptionWithdrawal;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
@@ -51,6 +52,7 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>이 회원이 누른 좋아요와 양방향 팔로우 관계 hard delete. 작성한 게시글·댓글은 건드리지 않는다.
  *   <li>이 회원의 챌린지 인증·참여 행 hard delete(SCRUM-112)와 인증 사진 삭제 기록({@link ChallengeImageCleanup#record}, 삭제는 스케줄러). 회원 잠금 뒤에 하므로 참여·인증
  *       쓰기(회원 공유 잠금 → 챌린지 → 참여 → 인증)와 직렬화된다. 등록한 챌린지는 건드리지 않는다.
+ *   <li>살아 있는 유료 구독 종료와 빌링키 삭제 필요 표시({@link SubscriptionWithdrawal#record}). 결제사의 빌링키 삭제는 커밋 뒤에 한 번 시도한다. 자동 환불은 하지 않는다.
  * </ol>
  *
  * <h2>교착과 부수 효과</h2>
@@ -75,6 +77,7 @@ public class MemberWithdrawalService {
     private final DeadlockRetryTransaction tx;
     private final Clock clock;
     private final ProviderRevocationOutbox revocations;
+    private final SubscriptionWithdrawal subscriptions;
 
     /** 폐기 작업자 설정이 만든 암호화 빈. 있으면 폐기 기록이 켜진 것이다(이 서비스는 복호화·암호화하지 않는다). */
     private final ObjectProvider<ProviderTokenCipher> revocationCipher;
@@ -145,6 +148,7 @@ public class MemberWithdrawalService {
                 () -> withdrawOnce(memberId, verifiedAuthVersion, provider, subject, custody, recordRevocations));
         sessionCleanup.purgeNow(memberId);
         cleanup.deleteNow(recorded.profileImageKey());
+        subscriptions.deleteBillingKeysNow(memberId);
         // 인증 사진은 기록만 했고 저장소 삭제는 스케줄러가 한다(사진이 많아도 탈퇴 요청이 저장소를 하나씩 기다리지 않는다).
     }
 
@@ -192,6 +196,7 @@ public class MemberWithdrawalService {
         }
         challengeParticipations.deleteCheckinsByMember(memberId);
         challengeParticipations.deleteByMember(memberId);
+        subscriptions.record(memberId, now);
         return new Recorded(recordedKey);
     }
 

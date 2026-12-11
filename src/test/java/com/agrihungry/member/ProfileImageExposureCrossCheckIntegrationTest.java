@@ -91,7 +91,8 @@ class ProfileImageExposureCrossCheckIntegrationTest {
             "socialProviders",
             "hasPassword",
             "role",
-            "createdAt");
+            "createdAt",
+            "tier");
 
     @TestConfiguration(proxyBeanMethods = false)
     static class StorageConfig {

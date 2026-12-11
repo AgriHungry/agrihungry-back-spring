@@ -27,6 +27,8 @@ import com.agrihungry.member.repository.ProfileReader.ProfileRow;
 import com.agrihungry.member.service.ProfileService.ProfileUpdate;
 import com.agrihungry.post.dto.PostResponses.PostSummary;
 import com.agrihungry.post.service.PostQueryService;
+import com.agrihungry.subscription.domain.MembershipTier;
+import com.agrihungry.subscription.service.SubscriptionBenefits;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -64,8 +66,13 @@ class ProfileServiceAcceptanceTest {
     private final ProfileReader reader = mock(ProfileReader.class);
     private final PostQueryService postQueries = mock(PostQueryService.class);
     private final LikedPostsAccessPolicy policy = new LikedPostsAccessPolicy();
-    private final ProfileService service =
-            new ProfileService(repo, reader, postQueries, policy, Clock.fixed(NOW, ClockConfig.KST));
+    private final ProfileService service = new ProfileService(
+            repo,
+            reader,
+            postQueries,
+            policy,
+            Clock.fixed(NOW, ClockConfig.KST),
+            mock(SubscriptionBenefits.class, call -> MembershipTier.FREE));
     private final JsonMapper json = JsonMapper.builder().build();
 
     // ---------------------------------------------------------------- 노출 필드
@@ -116,7 +123,9 @@ class ProfileServiceAcceptanceTest {
                         "socialProviders",
                         "hasPassword",
                         "role",
-                        "createdAt");
+                        "createdAt",
+                        "tier");
+        assertThat(body.get("tier")).isEqualTo("FREE");
         assertThat(body.get("email")).isEqualTo("owner@example.com");
         assertThat(body.get("socialProviders")).isEqualTo(List.of("GOOGLE"));
     }

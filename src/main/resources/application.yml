@@ -212,6 +212,33 @@ app:
       confirm-token-ttl: 10m
       # 동시에 처리(디코드)하는 사진 수(인스턴스당). 자리가 없으면 기다리지 않고 503 AI_UNAVAILABLE(횟수 미차감).
       max-concurrent-decodes: 2
+  subscription:
+    # 유료 구독(agrimate 플러스, EXP-subscription 실험). docs/subscription/subscription-contract.md.
+    # 기본 꺼짐 = 모든 회원이 무료이고 AI 한도는 app.ai의 값 그대로이며 구독 API는 503 SUBSCRIPTION_UNAVAILABLE. 값은 true/false만. prod에서 켜면 기동을 거부한다.
+    enabled: ${SUBSCRIPTION_ENABLED:false}
+    # fake(기본, 로컬·테스트용 가짜 결제사) | toss(토스페이먼츠 테스트 환경)
+    gateway: ${SUBSCRIPTION_GATEWAY:fake}
+    plan:
+      code: plus-monthly
+      name: agrimate 플러스
+      # 월 요금(원, KRW)
+      amount: 990
+      # 유료 약관 버전. 구독 시작 요청의 값과 같아야 한다.
+      terms-version: plus-2026-12-11
+      refund-window: P7D
+      # 플러스의 용도별 하루 한도. app.ai의 무료 한도보다 작으면 기동 실패.
+      daily-limits:
+        price-chat: 100
+        crop-coaching: 30
+    toss:
+      base-url: https://api.tosspayments.com
+      # 비밀 값. 환경 변수로만 주입한다. test_로 시작하지 않으면 기동을 거부한다.
+      secret-key: ${TOSS_SECRET_KEY:}
+      connect-timeout: 3s
+      # 자동결제 승인은 최대 60초 걸린다.
+      response-timeout: 65s
+    # 빌링키 저장 암호화(AES-256-GCM). 켜면 필수이며 환경 변수로만 준다(이 파일에 두지 않는다):
+    # APP_SUBSCRIPTION_ENCRYPTION_KEYS_<version>(Base64 32바이트, JWT 키와 다름)과 APP_SUBSCRIPTION_ENCRYPTION_ACTIVEKEYVERSION.
   oauth:
     # 소셜 로그인 A-7·A-8(SCRUM-25). 기본 꺼짐(503 OAUTH_UNAVAILABLE). 제공자를 켜면 아래 두 주소와 그 제공자의 client-id·client-secret이 필요하다(없으면 기동 거부).
     # fe-callback-url: 콜백 뒤 돌아갈 FE 화면의 절대 URL(?status=만 붙인다). callback-base-url: API 공개 origin(경로 없음).
