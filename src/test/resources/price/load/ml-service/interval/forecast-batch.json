@@ -1,0 +1,12 @@
+{
+  "artifact_id": "agrihungry-forecast-batch-v2",
+  "artifact_schema": 2,
+  "base_date": "2026-11-07",
+  "batch_key": "synthetic-model-v1-20261107",
+  "evaluation_id": "synthetic-evaluation",
+  "forecast_file": "forecast_artifact.json",
+  "forecast_sha256": "fe805dc69d28bb3a41a8989ab627931a9591acf3a199e68dd696581d223f6621",
+  "generated_at": "2026-11-07T09:30:00",
+  "model_version": "synthetic-model-v1",
+  "prediction_interval": "D1_D7_D14_D28"
+}

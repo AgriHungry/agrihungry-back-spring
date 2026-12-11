@@ -15,6 +15,8 @@
         <constructor>
             <arg name="targetDate" column="target_date" javaType="java.time.LocalDate"/>
             <arg name="price" column="predicted_price" javaType="java.math.BigDecimal"/>
+            <arg name="lower" column="lower_bound" javaType="java.math.BigDecimal"/>
+            <arg name="upper" column="upper_bound" javaType="java.math.BigDecimal"/>
         </constructor>
     </resultMap>
 
@@ -27,7 +29,7 @@
     </select>
 
     <select id="points" resultMap="pointRow">
-        SELECT target_date, predicted_price FROM price_prediction_result
+        SELECT target_date, predicted_price, lower_bound, upper_bound FROM price_prediction_result
         WHERE batch_id = #{batchId} AND item_id = #{itemId} AND region_id = #{regionId}
         AND prediction_interval = #{interval}
         <if test="from != null">

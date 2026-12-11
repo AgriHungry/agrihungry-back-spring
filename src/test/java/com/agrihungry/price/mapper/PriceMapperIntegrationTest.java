@@ -231,8 +231,8 @@ class PriceMapperIntegrationTest {
 
         assertThat(predictions.points(id, REGION, CABBAGE, INTERVAL, DAY.plusDays(2), DAY.plusDays(3)))
                 .containsExactly(
-                        new PointRow(DAY.plusDays(2), new BigDecimal("10.0001")),
-                        new PointRow(DAY.plusDays(3), new BigDecimal("10.0001")));
+                        new PointRow(DAY.plusDays(2), new BigDecimal("10.0001"), null, null),
+                        new PointRow(DAY.plusDays(3), new BigDecimal("10.0001"), null, null));
         assertThat(predictions.points(id, REGION, CABBAGE, INTERVAL, null, null))
                 .extracting(PointRow::targetDate)
                 .containsExactly(DAY.plusDays(1), DAY.plusDays(2), DAY.plusDays(3), DAY.plusDays(4));

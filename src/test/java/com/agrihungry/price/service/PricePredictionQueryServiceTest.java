@@ -118,17 +118,32 @@ class PricePredictionQueryServiceTest {
     }
 
     @Test
-    @DisplayName("가격은 HALF_UP 정수 원, 구간은 null, 생성 시각은 KST 오프셋")
+    @DisplayName("가격은 HALF_UP 정수 원, 저장된 구간이 없으면 null, 생성 시각은 KST 오프셋")
     void points() {
         when(predictions.latestSucceededBatch(10, 1, INTERVAL)).thenReturn(Optional.of(BATCH));
         when(predictions.points(7, 10, 1, INTERVAL, null, null))
-                .thenReturn(List.of(new PointRow(BASE.plusDays(1), new BigDecimal("3899.5000"))));
+                .thenReturn(List.of(new PointRow(BASE.plusDays(1), new BigDecimal("3899.5000"), null, null)));
 
         PredictionSeries series = service.predictions("9001", 1, null, null);
 
         assertThat(series.available()).isTrue();
         assertThat(series.generatedAt()).isEqualTo(OffsetDateTime.parse("2026-11-20T09:30:00+09:00"));
         assertThat(series.predictions()).containsExactly(new Prediction(BASE.plusDays(1), 3900L, null, null));
+    }
+
+    @Test
+    @DisplayName("저장된 구간은 가격과 같은 HALF_UP 정수 원으로 낸다")
+    void bounds() {
+        when(predictions.latestSucceededBatch(10, 1, INTERVAL)).thenReturn(Optional.of(BATCH));
+        when(predictions.points(7, 10, 1, INTERVAL, null, null))
+                .thenReturn(List.of(new PointRow(
+                        BASE.plusDays(1),
+                        new BigDecimal("3899.5000"),
+                        new BigDecimal("3500.4999"),
+                        new BigDecimal("4200.5000"))));
+
+        assertThat(service.predictions("9001", 1, null, null).predictions())
+                .containsExactly(new Prediction(BASE.plusDays(1), 3900L, 3500L, 4201L));
     }
 
     @ParameterizedTest
@@ -200,7 +215,7 @@ class PricePredictionQueryServiceTest {
     private void stubBatchWithPoint() {
         when(predictions.latestSucceededBatch(10, 1, INTERVAL)).thenReturn(Optional.of(BATCH));
         when(predictions.points(7, 10, 1, INTERVAL, null, null))
-                .thenReturn(List.of(new PointRow(BASE.plusDays(1), new BigDecimal("3900"))));
+                .thenReturn(List.of(new PointRow(BASE.plusDays(1), new BigDecimal("3900"), null, null)));
     }
 
     private void todayIs(LocalDate today) {

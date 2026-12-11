@@ -254,7 +254,6 @@ class PriceLoadGateTest {
                 Arguments.of("예측 간격만", null, predictions + ".intervals.1=D1", predictions),
                 Arguments.of("값이 빈 예측 키", null, predictions + ".model-version=", predictions),
                 Arguments.of("접두어 자체", null, predictions + "=x", predictions),
-                Arguments.of("v2 예측 머리", null, predictions + ".manifest=forecast-batch.json", predictions),
                 Arguments.of("값이 빈 v2 예측 머리", null, predictions + ".manifest=", predictions));
     }
 
@@ -338,10 +337,9 @@ class PriceLoadGateTest {
                 "APP_PRICE_LOAD_PREDICTIONS_BATCH_KEY",
                 "APP_PRICE_LOAD_PREDICTIONS_MODEL_VERSION",
                 "APP_PRICE_LOAD_PREDICTIONS_INTERVALS_1",
-                "APP_PRICE_LOAD_PREDICTIONS_MANIFEST",
                 "APP_PRICE_LOAD_PREDICTIONS"
             })
-    @DisplayName("환경 변수로 준 예측 적재 설정은 두 표기 모두 prod에서 거부한다")
+    @DisplayName("환경 변수로 준 v1 예측 설정은 두 표기 모두 prod에서 거부한다")
     void productionRefusesPredictionEnvironmentVariables(String variable) {
         environmentVariables(production("prod", PRODUCTION), Map.of(variable, "x"))
                 .run(context -> assertRefused(context, PriceLoadGate.PREDICTIONS_PROPERTY));
@@ -437,26 +435,151 @@ class PriceLoadGateTest {
         verifyNoInteractions(actuals, predictions);
     }
 
+    // ------------------------------------------------------------------ prod 예측 적재(SCRUM-122)
+
+    private static final String MANIFEST = PriceLoadGate.MANIFEST_PROPERTY + "=batch/forecast-batch.json";
+
+    @ParameterizedTest
+    @ValueSource(strings = {"prod", "prod,test", "prod,local"})
+    @DisplayName("prod는 v2 머리 하나만 더하면 기동하고, 범위만 있는 실측 설정과 머리가 바인딩된다")
+    void productionAllowsManifest(String profiles) {
+        production(profiles, PRODUCTION).withPropertyValues(MANIFEST).run(context -> {
+            assertThat(context).hasNotFailed();
+            PriceLoadProperties properties = context.getBean(PriceLoadProperties.class);
+            assertThat(properties.predictions()).isEqualTo(manifestOnly("batch/forecast-batch.json"));
+            assertThat(properties.actuals()).isEqualTo(new PriceLoadProperties.Actuals(null, null, "service-list"));
+        });
+    }
+
     @Test
-    @DisplayName("prod의 runner는 v2 머리만 있는 예측 입력도 실측까지 적재하지 않고 실패한다")
-    void productionRunnerRefusesManifest() {
-        ActualLoadService actuals = mock(ActualLoadService.class);
-        PredictionLoadService predictions = mock(PredictionLoadService.class);
-        PriceLoadRunner refused = new PriceLoadRunner(
-                new PriceLoadProperties(
-                        "r",
-                        new PriceLoadProperties.Actuals("snapshot", "RULE", "service-list"),
-                        manifestOnly("forecast-batch.json")),
+    @DisplayName("prod는 환경 변수로 준 v2 머리를 받는다")
+    void productionAllowsManifestEnvironmentVariable() {
+        environmentVariables(
+                        production("prod", PRODUCTION),
+                        Map.of("APP_PRICE_LOAD_PREDICTIONS_MANIFEST", "batch/forecast-batch.json"))
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context.getBean(PriceLoadProperties.class).predictions())
+                            .isEqualTo(manifestOnly("batch/forecast-batch.json"));
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "artifact=a.json",
+                "batch-key=k",
+                "model-version=",
+                "generated-at=2026-11-07T09:00:00",
+                "intervals.1=D1_D7_D14_D28",
+                "intervals.1=D1"
+            })
+    @DisplayName("prod는 머리와 함께라도 v1 예측 설정(간격 라벨 포함)이 있으면 기동 실패")
+    void productionRefusesLegacyKeyWithManifest(String legacy) {
+        production("prod", PRODUCTION)
+                .withPropertyValues(MANIFEST, PriceLoadGate.PREDICTIONS_PROPERTY + "." + legacy)
+                .run(context -> assertRefused(context, PriceLoadGate.PREDICTIONS_PROPERTY));
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "APP_PRICE_LOAD_PREDICTIONS_ARTIFACT",
+                "APP_PRICE_LOAD_PREDICTIONS_BATCHKEY",
+                "APP_PRICE_LOAD_PREDICTIONS_BATCH_KEY",
+                "APP_PRICE_LOAD_PREDICTIONS_MODEL_VERSION",
+                "APP_PRICE_LOAD_PREDICTIONS_GENERATEDAT",
+                "APP_PRICE_LOAD_PREDICTIONS_INTERVALS_1"
+            })
+    @DisplayName("prod는 머리와 함께 준 v1 환경 변수도 두 표기 모두 거부한다")
+    void productionRefusesLegacyEnvironmentVariableWithManifest(String variable) {
+        environmentVariables(
+                        production("prod", PRODUCTION),
+                        Map.of("APP_PRICE_LOAD_PREDICTIONS_MANIFEST", "batch/forecast-batch.json", variable, "x"))
+                .run(context -> assertRefused(context, PriceLoadGate.PREDICTIONS_PROPERTY));
+    }
+
+    @Test
+    @DisplayName("prod는 머리를 줘도 기존 조건(범위·승인·출처)을 그대로 요구한다")
+    void productionManifestKeepsConditions() {
+        for (String removed : List.of(KAMIS, SERVICE_SCOPE, APPROVAL)) {
+            List<String> settings = new ArrayList<>(PRODUCTION);
+            settings.remove(removed);
+            settings.add(MANIFEST);
+            production("prod", settings).run(context -> assertThat(context).hasFailed());
+        }
+    }
+
+    private static PriceLoadRunner productionRunOnce(
+            PriceLoadProperties.Actuals actual,
+            PriceLoadProperties.Predictions prediction,
+            ActualLoadService actuals,
+            PredictionLoadService predictions) {
+        return new PriceLoadRunner(
+                new PriceLoadProperties("r", actual, prediction),
                 actuals,
                 predictions,
                 ServiceItemList.bundled(),
                 true,
                 true);
+    }
+
+    @Test
+    @DisplayName("prod: 예측 설정이 없으면 지금처럼 실측만 적재한다")
+    void productionActualsOnlyUnchanged() {
+        ActualLoadService actuals = mock(ActualLoadService.class);
+        PredictionLoadService predictions = mock(PredictionLoadService.class);
+
+        productionRunOnce(
+                        new PriceLoadProperties.Actuals("snapshot", "RULE", "service-list"), null, actuals, predictions)
+                .run(new DefaultApplicationArguments());
+
+        verify(actuals).load(Path.of("snapshot"), "RULE", ServiceItemList.bundled());
+        verifyNoMoreInteractions(actuals);
+        verifyNoInteractions(predictions);
+    }
+
+    @Test
+    @DisplayName("prod: 실측과 머리를 함께 주면 둘 다, 범위와 머리만 주면 예측만 적재한다")
+    void productionLoadsManifest() {
+        ActualLoadService actuals = mock(ActualLoadService.class);
+        PredictionLoadService predictions = mock(PredictionLoadService.class);
+        PriceLoadProperties.Predictions manifest = manifestOnly("batch/forecast-batch.json");
+
+        productionRunOnce(
+                        new PriceLoadProperties.Actuals("snapshot", "RULE", "service-list"),
+                        manifest,
+                        actuals,
+                        predictions)
+                .run(new DefaultApplicationArguments());
+        verify(actuals).load(Path.of("snapshot"), "RULE", ServiceItemList.bundled());
+        verify(predictions).loadManifest(Path.of("batch/forecast-batch.json"));
+
+        ActualLoadService untouched = mock(ActualLoadService.class);
+        PredictionLoadService only = mock(PredictionLoadService.class);
+        productionRunOnce(new PriceLoadProperties.Actuals(null, null, "service-list"), manifest, untouched, only)
+                .run(new DefaultApplicationArguments());
+        verify(only).loadManifest(Path.of("batch/forecast-batch.json"));
+        verifyNoInteractions(untouched);
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+            value = {"NULL, RULE", "snapshot-is-blank, RULE"},
+            nullValues = "NULL")
+    @DisplayName("prod: 표본 폴더나 규칙 버전 중 하나라도 줬으면 \"예측만\"으로 보지 않는다")
+    void productionPartialActualsFail(String snapshot, String rule) {
+        ActualLoadService actuals = mock(ActualLoadService.class);
+        PredictionLoadService predictions = mock(PredictionLoadService.class);
+        PriceLoadRunner refused = productionRunOnce(
+                new PriceLoadProperties.Actuals(snapshot == null ? null : "", rule, "service-list"),
+                manifestOnly("batch/forecast-batch.json"),
+                actuals,
+                predictions);
 
         assertThatThrownBy(() -> refused.run(new DefaultApplicationArguments()))
                 .isInstanceOfSatisfying(
-                        PriceLoadException.class,
-                        e -> assertThat(e.code()).isEqualTo("PREDICTIONS_NOT_ALLOWED_IN_PRODUCTION"));
+                        PriceLoadException.class, e -> assertThat(e.code()).isEqualTo("SNAPSHOT_DIR_NOT_SET"));
         verifyNoInteractions(actuals, predictions);
     }
 

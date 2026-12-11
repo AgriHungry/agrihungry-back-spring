@@ -297,9 +297,9 @@ git 제외·접근 제한, 배타 생성으로 쓰고 덮어쓰거나 지우지 
 | --- | --- | --- | --- |
 | `batch_id` / `item_id` / `region_id` | FK | N | |
 | `target_date` | DATE | N | 예측 대상일(KST) = API `predictions[].date` |
-| `prediction_interval` | VARCHAR(20) as_cs | N | API `interval`(`INTERVAL`은 MySQL 예약어라 컬럼명을 바꿈). **허용 값 미정**: 검증된 간격만 제공, 주별은 검증 전 미제공 |
+| `prediction_interval` | VARCHAR(20) as_cs | N | API `interval`(`INTERVAL`은 MySQL 예약어라 컬럼명을 바꿈). 운영의 값은 ML v2 머리의 `D1_D7_D14_D28`(SCRUM-122). 스키마는 값을 제한하지 않으며 주별은 미제공 |
 | `predicted_price` | DECIMAL(14,4) | N | 원/단위. W5 규칙으로 변환한 값, 양수 |
-| `lower_bound`, `upper_bound` | DECIMAL(14,4) | Y | 구간 검증 전 NULL. 값이 있으면 W5 규칙으로 변환한 양수이고 `lower ≤ predicted ≤ upper` |
+| `lower_bound`, `upper_bound` | DECIMAL(14,4) | Y | 운영 참고용 산출물의 10~90% 구간(SCRUM-122, 보정되지 않음). 그 밖은 NULL. 둘 다 있거나 둘 다 NULL(적재기 규칙, DB CHECK 아님). 값이 있으면 W5 규칙으로 변환한 양수이고 `lower ≤ predicted ≤ upper` |
 | `created_at` | DATETIME(6) | N | 적재 후 수정하지 않으므로 `updated_at` 없음 |
 
 - 유일 키: `(batch_id, item_id, region_id, target_date, prediction_interval)`.
@@ -323,7 +323,9 @@ git 제외·접근 제한, 배타 생성으로 쓰고 덮어쓰거나 지우지 
 이것은 잘못된 숫자가 아니므로 위 거부·중단 대상이 아니며, 배치는 나머지 결과로 `SUCCEEDED`가 될 수 있다. 그 조합은 API에서 "미생성"(`available:false`, `predictions:[]`)이다.
 반면 NaN·±Infinity·0 이하처럼 **값으로 제공됐지만 유효하지 않은 숫자**는 예측 없음으로 바꾸지 않고 거부한다.
 
-구간(`lower_bound`·`upper_bound`)은 구간 검증 전까지 NULL로 둔다(NULL 구간은 거부 대상이 아님).
+구간(`lower_bound`·`upper_bound`): 운영 참고용 산출물(`SERVICE_REFERENCE`)의 값만 저장하며 점마다 둘 다 있거나 둘 다 NULL이다(NULL 구간은 거부 대상이 아님). 실험용 산출물에 구간 값이 있으면 거부한다. 참고용 구간이며 보정·검증된 예측구간이 아니다.
+
+**운영 참고용 배치(SCRUM-122):** `batch_key`·`model_version`·`generated_at`은 ML v2 머리의 값이다. `batch_key`는 모델·기준일마다 하나이므로 같은 날 새로 만든 산출물은 `generated_at`이 달라 거부되고, `FAILED`가 된 키는 다시 쓸 수 없다(8장 #16). 6.1의 "재생성은 새 배치 행"은 키가 다를 때의 이야기다. 받는 산출물·거부 코드·설정은 `../verification/SCRUM-122-service-forecast-load.md`.
 
 ### 6.3 최신 정상 배치 선택 (W7)
 
@@ -339,7 +341,7 @@ LIMIT 1;
 `base_date` 우선인 이유: `generated_at`만으로 고르면 과거 기준일 재실행(백필)이 늦게 생성됐다는 이유로 오늘 기준일 배치를 이긴다.
 같은 기준일 안에서는 나중에 생성된 재생성이 이기고, 생성 시각까지 같으면 `id`가 큰 쪽이다. 배치가 없으면 I-4 메타 필드는 `null`.
 I-4는 이렇게 고른 배치의 `base_date`가 서비스 날짜(KST 오늘)보다 8일 이상 지났으면 배치가 없는 것과 같이 답한다(7일 전까지 표시, `docs/price/price-read-api.md` 8.2). 조회 쪽 표시 규칙이며 오래된 배치·결과는 이력에 남긴다.
-이 스키마 작업에서 API 구현은 범위 밖이었고, 이후 I-4 조회(SCRUM-46, 기본 꺼짐)가 이 쿼리를 따른다(`docs/price/price-read-api.md` 8장).
+이 스키마 작업에서 API 구현은 범위 밖이었고, 이후 I-4 조회(SCRUM-46, 기본 꺼짐. 운영 참고용 SCRUM-122)가 이 쿼리를 따른다(`docs/price/price-read-api.md` 8장).
 
 ## 7. 계정·권한 요구 (문서만, GRANT·계정 생성은 범위 밖)
 

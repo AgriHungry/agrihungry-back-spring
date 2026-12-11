@@ -1,0 +1,45 @@
+# SCRUM-122: 서비스 `app`을 건드리지 않고 운영 참고용 예측(SERVICE_REFERENCE)만 한 번 적재하고 끝나는 일회성 컨테이너. 평소 명령(`bash dc.sh ...`)은 이 파일을 읽지 않는다.
+# 실측 전용 compose.price-load-once.yaml과 별개이며 그 파일은 바뀌지 않았다. 같은 이미지·prod.env·default 네트워크·게이트·기록(started/result.json)·종료 코드를 쓴다.
+#   bash dc.sh -f compose.price-forecast-load-once.yaml run --rm --no-deps forecast-load      # 종료 코드가 그대로 나온다(0 성공)
+# 아래 ${...} 세 값은 실행하는 셸에서 export 한다(prod.env에 두지 않는다). 하나라도 비면 compose가 거부한다. 비밀 값은 없다.
+# 절차·거부 코드·되돌리기: docs/verification/SCRUM-122-service-forecast-load.md
+name: agrihungry
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  forecast-load:
+    image: "${APP_IMAGE:?APP_IMAGE에 실제 이미지 참조를 prod.env에 지정한다}"
+    restart: "no"
+    profiles: ["price-forecast-load-once"]
+    env_file: ./prod.env
+    mem_limit: "${PRICE_LOAD_MEM_LIMIT:-640m}"
+    # depends_on을 두지 않는다(compose.price-load-once.yaml과 같은 이유). `run --rm --no-deps`로만 쓴다.
+    environment:
+      APP_PRICE_LOAD_EXITAFTERLOAD: "true"
+      APP_PRICE_LOAD_ENABLED: "true"
+      APP_PRICE_LOAD_DATAORIGIN: kamis
+      APP_PRICE_LOAD_REPORTDIR: /var/agrihungry/price-load/reports
+      # prod 게이트의 기존 조건. 표본 폴더·산출 규칙 버전을 주지 않으므로 실측은 적재하지 않는다.
+      APP_PRICE_LOAD_ACTUALS_SCOPE: service-list
+      APP_PRICE_LOAD_PRODUCTIONAPPROVAL: "${PRICE_LOAD_PRODUCTION_APPROVAL:?운영 적재를 승인한 날짜나 식별자를 지정한다}"
+      APP_PRICE_LOAD_PREDICTIONS_MANIFEST: /var/agrihungry/price-load/forecast/forecast-batch.json
+    volumes:
+      # ML service-forecast 출력 폴더(forecast-batch.json + forecast_artifact.json). 읽기 전용. 앱 사용자(uid 10001)가 읽을 수 있어야 한다.
+      - type: bind
+        source: "${PRICE_FORECAST_HOST_DIR:?예측 산출물 폴더의 호스트 절대 경로를 지정한다}"
+        target: /var/agrihungry/price-load/forecast
+        read_only: true
+        bind:
+          create_host_path: false
+      # 적재 기록 폴더. 앱 사용자(uid 10001)가 쓸 수 있어야 한다.
+      - type: bind
+        source: "${PRICE_LOAD_REPORT_HOST_DIR:?적재 기록 폴더의 호스트 절대 경로를 지정한다}"
+        target: /var/agrihungry/price-load/reports
+        bind:
+          create_host_path: false
+    logging: *default-logging

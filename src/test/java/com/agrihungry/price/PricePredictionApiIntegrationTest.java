@@ -127,13 +127,13 @@ class PricePredictionApiIntegrationTest {
     }
 
     @Test
-    @DisplayName("정상 조회: 대상일 오름차순 전부, 정수 원 HALF_UP, 저장된 구간이 있어도 null, KST 오프셋 시각")
+    @DisplayName("정상 조회: 대상일 오름차순 전부, 정수 원 HALF_UP, 저장된 구간은 같은 규칙으로 내고 없으면 null, KST 오프셋 시각")
     void series() throws Exception {
         long batch = batch("b1", "2026-11-20", "SUCCEEDED", "2026-11-20T09:30:00");
-        // 날짜 역순으로 넣고, 구간 값이 저장돼 있어도 내보내지 않는지 본다.
+        // 날짜 역순으로 넣는다. 앞의 두 점에만 구간 값을 저장한다.
         point(batch, CABBAGE, REGION, "2027-11-20", INTERVAL, "4100.4999");
         point(batch, CABBAGE, REGION, "2026-11-22", INTERVAL, "4000.5000");
-        jdbc.update("UPDATE price_prediction_result SET lower_bound = 3000, upper_bound = 5000");
+        jdbc.update("UPDATE price_prediction_result SET lower_bound = 3000.4999, upper_bound = 4999.5000");
         point(batch, CABBAGE, REGION, "2026-11-21", INTERVAL, "3900.0000");
         // 다른 품목·지역·간격(대소문자만 다른 라벨 포함)의 점은 섞이지 않는다.
         point(batch, ONION, REGION, "2026-11-23", INTERVAL, "1111");
@@ -157,9 +157,11 @@ class PricePredictionApiIntegrationTest {
                 .andExpect(jsonPath("$.interval").value(INTERVAL))
                 .andExpect(jsonPath("$.predictions[*].date", contains("2026-11-21", "2026-11-22", "2027-11-20")))
                 .andExpect(jsonPath("$.predictions[*].price", contains(3900, 4001, 4100)))
-                .andExpect(jsonPath("$.predictions[1]", hasKey("lowerBound")))
-                .andExpect(jsonPath("$.predictions[1].lowerBound").value(nullValue()))
-                .andExpect(jsonPath("$.predictions[1].upperBound").value(nullValue()));
+                .andExpect(jsonPath("$.predictions[0]", hasKey("lowerBound")))
+                .andExpect(jsonPath("$.predictions[0].lowerBound").value(nullValue()))
+                .andExpect(jsonPath("$.predictions[0].upperBound").value(nullValue()))
+                .andExpect(jsonPath("$.predictions[1].lowerBound").value(3000))
+                .andExpect(jsonPath("$.predictions[1].upperBound").value(5000));
     }
 
     @Test

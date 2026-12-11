@@ -15,8 +15,11 @@ import org.springframework.boot.ApplicationRunner;
  * 기동할 때 설정에 지정한 입력을 한 번 적재한다(실측 → 예측 순). 실패하면 예외로 기동이 실패한다. 일정 실행·HTTP 경로는 없다. 둘 다 지정하지 않으면 아무것도 하지 않아
  * 서비스 빈을 내부 호출에만 쓸 수 있다.
  *
- * <p>{@code prod}에서는 예측 입력이 바인딩돼 있으면 아무것도 적재하지 않고 {@code PREDICTIONS_NOT_ALLOWED_IN_PRODUCTION}으로 실패한다.
- * {@link PriceLoadGate}의 설정 키 검사와 별개의 두 번째 방어다. v1(산출물 + 실행 설정)·v2(머리 {@code manifest}) 어느 형식이든 같다.
+ * <p>{@code prod}의 예측 입력은 v2 머리({@code manifest}) 하나뿐이다. 다른 예측 값이 바인딩돼 있으면 아무것도 적재하지 않고
+ * {@code PREDICTIONS_NOT_ALLOWED_IN_PRODUCTION}으로 실패한다({@link PriceLoadGate}의 설정 키 검사와 별개의 두 번째 방어). 머리의 몸통이 운영 참고용이 아니면
+ * {@link PredictionLoadService}가 거부한다. 그때 같은 실행의 실측은 이미 적재돼 있다.
+ *
+ * <p>머리가 있고 실측의 표본 폴더·산출 규칙 버전이 둘 다 없으면 <b>예측만</b> 적재한다({@code prod}는 적재 범위 설정을 늘 요구해 실측 설정이 바인딩된다).
  *
  * <p>v2 머리와 v1 값을 섞은 설정은 실측을 포함해 아무것도 적재하지 않고 {@code PREDICTION_INPUT_MIXED}로 실패한다.
  */
@@ -60,21 +63,21 @@ class PriceLoadRunner implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        require(!production || properties.predictions() == null, "PREDICTIONS_NOT_ALLOWED_IN_PRODUCTION");
-        Actuals actual = properties.actuals();
-        require(!runOnce || actual != null || properties.predictions() != null, "NOTHING_TO_LOAD");
         Predictions prediction = properties.predictions();
         boolean manifest = prediction != null && prediction.manifest() != null;
+        require(
+                !production || prediction == null || (manifest && hasNoLegacyValue(prediction)),
+                "PREDICTIONS_NOT_ALLOWED_IN_PRODUCTION");
+        Actuals actual = properties.actuals();
+        require(!runOnce || actual != null || prediction != null, "NOTHING_TO_LOAD");
         if (manifest) {
             // 형식을 섞은 설정은 어느 값이 이기는지 정하지 않고 실측까지 적재하지 않는다.
-            require(
-                    prediction.artifact() == null
-                            && prediction.batchKey() == null
-                            && prediction.modelVersion() == null
-                            && prediction.generatedAt() == null
-                            && prediction.intervals() == null,
-                    "PREDICTION_INPUT_MIXED");
+            require(hasNoLegacyValue(prediction), "PREDICTION_INPUT_MIXED");
             require(isSet(prediction.manifest()), "MANIFEST_NOT_SET");
+            // 적재 범위만 있는 실측 설정은 "예측만"이다. 표본 폴더나 규칙 버전 중 하나라도 주면 아래 실측 검사를 그대로 받는다.
+            if (actual != null && actual.snapshotDir() == null && actual.calcRuleVersion() == null) {
+                actual = null;
+            }
         }
         if (actual != null) {
             require(isSet(actual.snapshotDir()), "SNAPSHOT_DIR_NOT_SET");
@@ -97,6 +100,14 @@ class PriceLoadRunner implements ApplicationRunner {
                             generatedAt(prediction.generatedAt()),
                             prediction.intervals()));
         }
+    }
+
+    private static boolean hasNoLegacyValue(Predictions prediction) {
+        return prediction.artifact() == null
+                && prediction.batchKey() == null
+                && prediction.modelVersion() == null
+                && prediction.generatedAt() == null
+                && prediction.intervals() == null;
     }
 
     private static boolean isSet(String value) {

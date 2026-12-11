@@ -22,14 +22,14 @@ import org.springframework.core.env.Profiles;
  *   <li>{@value #AVAILABILITY_SOURCE_PROPERTY}는 제공 목록의 출처다. {@code config}(없으면 기본, 설정 주입 허용 목록) 또는 {@code service-list}(저장소의 버전 관리
  *       목록). 그 밖의 값은 기동 실패.
  *   <li>{@code prod} 프로필에서 {@code true}는 출처가 {@code service-list}이고, {@value #DATA_ORIGIN_PROPERTY}가 {@code kamis}이며,
- *       {@value #CONFIGURED_REGIONS_PROPERTY} 아래 키가 하나도 없고 {@value #PREDICTION_INTERVAL_PROPERTY}를 지정하지 않았을 때만 허용한다. 하나라도 어긋나면 기동 실패.
+ *       {@value #CONFIGURED_REGIONS_PROPERTY} 아래 키가 하나도 없고 {@value #PREDICTION_INTERVAL_PROPERTY}가 없거나 {@value #PRODUCTION_PREDICTION_INTERVAL}일 때만 허용한다. 하나라도 어긋나면 기동 실패.
  *       목록 승인 상태({@code approved}) 검사는 목록을 읽는 {@code ServiceListRegionItemAvailability}가 한다.
  *   <li>{@code prod}가 아니면 {@code true}는 {@code local} 또는 {@code test} 프로필에서만 허용한다. 아니면 기동 실패.
  *   <li>{@code true}면 {@value #DATA_ORIGIN_PROPERTY}({@code kamis}·{@code synthetic})가 필수다. 응답 {@code source}가 이 선언을 따르며 기본값은 없다.
  *       꺼져 있으면 읽지 않는다.
- *   <li>{@value #PREDICTION_INTERVAL_PROPERTY}는 선택이며 I-4가 노출할 {@code prediction_interval} 라벨 하나다(<b>잠정, ML 확정 대기</b>). 켜진 상태에서
- *       값이 없거나 {@code false}면 I-4 조회 컨트롤러를 만들지 않고 {@code PricePredictionDisabledController}가 503 {@code PRICE_API_UNAVAILABLE}로 응답하며(잠정) I-0~I-3은 그대로다. 저장할 수 없는 모양(빈 값·앞뒤 공백·20자 초과·제어 문자)은 기동 실패.
- *       기본값은 없다. 꺼져 있으면 읽지 않는다. {@code prod}에서는 지정할 수 없으므로 I-4는 항상 503이다.
+ *   <li>{@value #PREDICTION_INTERVAL_PROPERTY}는 선택이며 I-4가 노출할 {@code prediction_interval} 라벨 하나다. 켜진 상태에서
+ *       값이 없거나 {@code false}면 I-4 조회 컨트롤러를 만들지 않고 {@code PricePredictionDisabledController}가 503 {@code PRICE_API_UNAVAILABLE}로 응답하며 I-0~I-3은 그대로다. 저장할 수 없는 모양(빈 값·앞뒤 공백·20자 초과·제어 문자)은 기동 실패.
+ *       기본값은 없다. 꺼져 있으면 읽지 않는다. {@code prod}에서는 {@value #PRODUCTION_PREDICTION_INTERVAL}만 받는다(운영 참고용 예측, SCRUM-122). 같은 값이 출하 관찰(SCRUM-118)의 예측도 켠다.
  * </ul>
  */
 @Configuration(proxyBeanMethods = false)
@@ -40,6 +40,9 @@ public class PriceReadApiGate {
     public static final String DATA_ORIGIN_PROPERTY = "app.price.read-api.data-origin";
 
     public static final String PREDICTION_INTERVAL_PROPERTY = "app.price.read-api.prediction-interval";
+
+    /** {@code prod}에서 지정할 수 있는 유일한 간격 라벨. ML v2 머리의 {@code prediction_interval}과 같다. */
+    public static final String PRODUCTION_PREDICTION_INTERVAL = "D1_D7_D14_D28";
 
     public static final String AVAILABILITY_SOURCE_PROPERTY = "app.price.read-api.availability.source";
 
@@ -85,8 +88,9 @@ public class PriceReadApiGate {
                 throw productionRefusal(DATA_ORIGIN_PROPERTY + "=kamis여야 합니다");
             }
             interval = interval(environment.getProperty(PREDICTION_INTERVAL_PROPERTY));
-            if (prod && interval != null) {
-                throw productionRefusal(PREDICTION_INTERVAL_PROPERTY + "를 지정할 수 없습니다(I-4 간격 라벨은 ML 확정 전 잠정)");
+            if (prod && interval != null && !interval.equals(PRODUCTION_PREDICTION_INTERVAL)) {
+                throw productionRefusal(
+                        PREDICTION_INTERVAL_PROPERTY + "는 " + PRODUCTION_PREDICTION_INTERVAL + "만 지정할 수 있습니다");
             }
         }
         this.production = prod;
@@ -132,7 +136,7 @@ public class PriceReadApiGate {
         return dataOrigin != null;
     }
 
-    /** I-4가 켜졌는지(가격 조회 API가 켜졌고 간격 라벨을 지정했다). {@code prod}에서는 항상 {@code false}다. */
+    /** I-4가 켜졌는지(가격 조회 API가 켜졌고 간격 라벨을 지정했다). */
     public boolean predictionEnabled() {
         return predictionInterval != null;
     }

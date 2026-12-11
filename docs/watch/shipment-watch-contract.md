@@ -164,7 +164,7 @@
 
 | `status` | 조건 | 값 필드 |
 | --- | --- | --- |
-| `DISABLED` | I-4가 꺼짐(`prediction-interval` 미지정, **운영은 항상 이 상태**) | 모두 `null` |
+| `DISABLED` | I-4가 꺼짐(`prediction-interval` 미지정. 운영은 `D1_D7_D14_D28`을 지정하기 전까지 이 상태, SCRUM-122) | 모두 `null` |
 | `NOT_SUPPORTED` | 켜져 있지만 이 계열에 대한 표시 가능한 정상 배치 결과가 없음. **예측 조회 중 오류가 나도 이 상태로 답한다**(서버 WARN 로그) | 모두 `null` |
 | `OUT_OF_RANGE` | 최신 정상 배치는 있으나 `shipDate`가 그 배치의 대상일 범위 밖 | `baseDate`만 |
 | `NO_DATA` | 범위 안이지만 `shipDate` 당일 결과가 없음(보간하지 않음) | `baseDate`만 |

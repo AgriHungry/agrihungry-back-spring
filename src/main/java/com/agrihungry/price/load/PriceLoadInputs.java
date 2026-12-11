@@ -12,6 +12,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.HexFormat;
 import java.util.regex.Pattern;
@@ -30,6 +31,10 @@ final class PriceLoadInputs {
             .build();
 
     private static final Pattern DATE = Pattern.compile("[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}");
+    /** 연도는 1000~9999로 {@link #date}·DB {@code DATETIME}과 같다. */
+    private static final Pattern GENERATED_AT =
+            Pattern.compile("[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?");
+
     private static final Pattern REGION_CODE = Pattern.compile("[0-9]{2,4}");
     private static final Pattern ITEM_CODE = Pattern.compile("[0-9A-Za-z]{1,10}");
 
@@ -85,6 +90,16 @@ final class PriceLoadInputs {
             return LocalDate.parse(raw);
         } catch (DateTimeParseException e) {
             throw new PriceLoadException(code, location);
+        }
+    }
+
+    /** KST 벽시계 시각. offset 없음, 소수 초는 1~6자리(DB {@code DATETIME(6)}). */
+    static LocalDateTime generatedAt(String raw) {
+        require(raw != null && GENERATED_AT.matcher(raw).matches(), "INVALID_GENERATED_AT");
+        try {
+            return LocalDateTime.parse(raw);
+        } catch (DateTimeParseException e) {
+            throw new PriceLoadException("INVALID_GENERATED_AT");
         }
     }
 
