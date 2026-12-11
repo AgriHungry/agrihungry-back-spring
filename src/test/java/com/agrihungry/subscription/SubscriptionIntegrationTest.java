@@ -17,6 +17,7 @@ import com.agrihungry.auth.support.MutableClockConfig;
 import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.member.service.MemberWithdrawalService;
+import com.agrihungry.subscription.mapper.SubscriptionMapper;
 import com.agrihungry.subscription.service.SubscriptionCycle;
 import com.agrihungry.subscription.service.SubscriptionService;
 import com.jayway.jsonpath.JsonPath;
@@ -90,6 +91,9 @@ class SubscriptionIntegrationTest {
 
     @Autowired
     private SubscriptionCycle cycle;
+
+    @Autowired
+    private SubscriptionMapper mapper;
 
     @Autowired
     private AiDailyLimits limits;
@@ -544,6 +548,87 @@ class SubscriptionIntegrationTest {
         assertThat(count("SELECT COUNT(*) FROM subscription_payment WHERE refund_requested_at IS NOT NULL"
                         + " AND status = 'SUCCEEDED' AND failure_code IS NULL"))
                 .isZero();
+    }
+
+    @Test
+    @DisplayName("회원 탓이 아닌 갱신 실패는 상태를 두고 1시간 뒤로 미루며 결제 내역에 없다")
+    void merchantFaultIsStoredAndHidden() throws Exception {
+        start("fake-renew-merchant").andExpect(status().isCreated());
+        billingDueNow();
+        cycle.runOnce();
+
+        assertThat(count("SELECT COUNT(*) FROM subscription WHERE status = 'ACTIVE' AND past_due_since IS NULL"))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT next_billing_at FROM subscription", LocalDateTime.class))
+                .isEqualTo(wallClock().plusHours(1));
+        assertThat(value("SELECT failure_kind FROM subscription_payment WHERE status = 'FAILED'"))
+                .isEqualTo("MERCHANT");
+        fetch(BASE + "/payments").andExpect(jsonPath("$.payments.length()").value(1));
+    }
+
+    @Test
+    @DisplayName("원인 모름으로 닫은 결제는 다시 열 수 있고 결제 내역에 없다")
+    void unconfirmedPaymentIsClosedAndReopened() throws Exception {
+        start("fake-ok").andExpect(status().isCreated());
+        jdbc.update(
+                "INSERT INTO subscription_payment (subscription_id, sequence_no, attempt_no, order_no, amount,"
+                        + " status, requested_at, created_at, updated_at)"
+                        + " SELECT id, 2, 1, 'sub-missing-order', 990, 'UNKNOWN', ?, ?, ? FROM subscription",
+                wallClock().minusMinutes(6),
+                wallClock(),
+                wallClock());
+
+        cycle.runOnce();
+
+        assertThat(value("SELECT failure_kind FROM subscription_payment WHERE order_no = 'sub-missing-order'"))
+                .isEqualTo("UNCONFIRMED");
+        fetch(BASE + "/payments").andExpect(jsonPath("$.payments.length()").value(1));
+        long subscriptionId = jdbc.queryForObject("SELECT id FROM subscription", Long.class);
+        long paymentId = mapper.attempts(subscriptionId, 2).getFirst().id();
+        assertThat(mapper.reopen(paymentId, wallClock())).isEqualTo(1);
+        assertThat(mapper.attempts(subscriptionId, 2).getFirst().status()).isEqualTo("UNKNOWN");
+    }
+
+    @Test
+    @DisplayName("탈퇴 뒤 승인된 갱신은 환불 요청만 남은 상태에서도 다시 보내 환불한다")
+    void interruptedAutoRefundIsResent() throws Exception {
+        start("fake-renew-unknown").andExpect(status().isCreated());
+        billingDueNow();
+        cycle.runOnce();
+        withdrawals.withdraw(member);
+        // 환불 요청을 적고 취소를 보내기 전에 멈춘 상태.
+        jdbc.update(
+                "UPDATE subscription_payment SET refund_requested_at = ?, refund_attempts = 1 WHERE status = 'UNKNOWN'",
+                wallClock());
+
+        clock.advance(Duration.ofMinutes(5));
+        cycle.runOnce();
+
+        assertThat(count("SELECT COUNT(*) FROM subscription_payment WHERE status = 'REFUNDED'"
+                        + " AND refund_attempts = 2 AND refunded_at IS NOT NULL"))
+                .isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("한 달 넘게 밀린 갱신은 승인 시각을 새 기준으로 한 번만 청구한다")
+    void overduePeriodsAreSkipped() throws Exception {
+        start("fake-ok").andExpect(status().isCreated());
+        jdbc.update(
+                "UPDATE subscription SET billing_anchor_at = ?, current_period_end = ?, next_billing_at = ?",
+                wallClock().minusMonths(3),
+                wallClock().minusMonths(2),
+                wallClock().minusMonths(2));
+
+        cycle.runOnce();
+        clock.advance(Duration.ofMinutes(5));
+        cycle.runOnce();
+
+        assertThat(count("SELECT COUNT(*) FROM subscription_payment")).isEqualTo(2);
+        assertThat(count("SELECT COUNT(*) FROM subscription WHERE billing_anchor_sequence = 1"
+                        + " AND current_period_start = billing_anchor_at"
+                        + " AND current_period_end = TIMESTAMPADD(MONTH, 1, billing_anchor_at)"
+                        + " AND next_billing_at = current_period_end AND benefit_until = current_period_end"))
+                .isEqualTo(1);
     }
 
     @Test

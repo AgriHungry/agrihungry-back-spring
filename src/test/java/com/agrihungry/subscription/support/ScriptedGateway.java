@@ -15,6 +15,8 @@ public class ScriptedGateway implements PaymentGateway {
     public GatewayResult<Void> cancelResult;
     public GatewayResult<Void> deleteResult;
     public GatewayResult<Optional<PaymentSnapshot>> findResult;
+    /** 승인 호출 때 실행한다(시간이 흐르는 상황). */
+    public Runnable onApprove = () -> {};
 
     public final List<Charge> charges = new ArrayList<>();
     public final List<String> cancels = new ArrayList<>();
@@ -35,6 +37,7 @@ public class ScriptedGateway implements PaymentGateway {
     @Override
     public GatewayResult<ApprovedPayment> approve(Charge charge) {
         charges.add(charge);
+        onApprove.run();
         return approveResult != null ? approveResult : fake.approve(charge);
     }
 

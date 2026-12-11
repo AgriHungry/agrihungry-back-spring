@@ -24,8 +24,6 @@ import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 
@@ -228,25 +226,6 @@ class SubscriptionCycleTest {
         assertThat(fx.mapper.onlySubscription().end).isEqualTo(FIRST_END.plusMonths(1));
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"ABORTED", "EXPIRED", "NOT_FOUND"})
-    @DisplayName("갱신 결제를 조회해 실패면 거절 처리(PAST_DUE)")
-    void renewalUnknownThenFailed(String state) {
-        subscribe("fake-ok");
-        toFirstPeriodEnd();
-        fx.gateway.approveResult = timeout();
-        fx.cycle.runOnce();
-
-        fx.gateway.findResult =
-                state.equals("NOT_FOUND") ? new GatewayResult.Success<>(Optional.empty()) : found(state);
-        fx.clock.advance(Duration.ofMinutes(5));
-        fx.cycle.runOnce();
-
-        assertThat(payment(1).status).isEqualTo("FAILED");
-        assertThat(fx.mapper.onlySubscription().status).isEqualTo("PAST_DUE");
-        assertThat(fx.gateway.charges).hasSize(2);
-    }
-
     @Test
     @DisplayName("결제사 설정 문제로 갱신하지 못하면 상태를 두고 1시간 뒤에 다시 시도한다")
     void providerFaultDoesNotPunishMember() {
@@ -421,7 +400,7 @@ class SubscriptionCycleTest {
 
         fx.cycle.runOnce();
 
-        assertThat(fx.gateway.cancels).containsExactly("autorefund-" + fx.mapper.onlyPayment().orderNo);
+        assertThat(fx.gateway.cancels).containsExactly("autorefund-" + fx.mapper.onlyPayment().orderNo + "-1");
         assertThat(fx.mapper.onlyPayment().status).isEqualTo("REFUNDED");
         assertThat(fx.mapper.onlySubscription().endReason).isEqualTo("WITHDRAWN");
     }
@@ -450,26 +429,6 @@ class SubscriptionCycleTest {
 
         assertThat(payment(1).status).isEqualTo("REFUNDED");
         assertThat(payment(0).status).isEqualTo("SUCCEEDED");
-    }
-
-    @Test
-    @DisplayName("자동 환불 결과를 모르면 다시 보내지 않고, 그래도 DONE이면 ERROR로 남긴다")
-    void autoRefundIsSentOnce(CapturedOutput output) {
-        subscribe("fake-pay-unknown");
-        new SubscriptionWithdrawal(fx.mapper).record(MEMBER, START);
-        fx.gateway.findResult = found("DONE");
-        fx.gateway.cancelResult = timeout();
-        fx.clock.advance(Duration.ofMinutes(5));
-        fx.cycle.runOnce();
-        assertThat(fx.mapper.onlyPayment().status).isEqualTo("UNKNOWN");
-
-        fx.clock.advance(Duration.ofMinutes(5));
-        fx.cycle.runOnce();
-
-        assertThat(fx.gateway.cancels).hasSize(1);
-        assertThat(fx.mapper.onlyPayment().status).isEqualTo("SUCCEEDED");
-        assertThat(fx.mapper.onlyPayment().failureCode).isEqualTo("AUTO_REFUND_NOT_APPLIED");
-        assertThat(output.getAll()).contains("refund manually");
     }
 
     @Test
@@ -537,30 +496,32 @@ class SubscriptionCycleTest {
         assertThat(fx.mapper.methods.values()).singleElement().satisfies(m -> {
             assertThat(m.cipher).isNull();
             assertThat(m.deletedAt).isNotNull();
-            assertThat(m.deleteAttempts).isZero();
+            assertThat(m.deleteAttempts).isEqualTo(1);
         });
     }
 
     @Test
-    @DisplayName("빌링키 삭제 확정 거절은 상한(3)까지만 시도하고, 설정 문제는 세지 않는다")
+    @DisplayName("빌링키 삭제 실패는 설정 문제·결과 불명도 세고 상한(3) 뒤에는 ERROR와 함께 그만둔다")
     void deletionGivesUp(CapturedOutput output) {
         subscribe("fake-ok");
         fx.service.refund(MEMBER);
-        fx.gateway.deleteResult = new GatewayResult.Declined<>("UNAUTHORIZED_KEY", true);
-        fx.cycle.runOnce();
-        fx.gateway.deleteResult = new GatewayResult.Declined<>("SOMETHING_ELSE");
+        List<GatewayResult<Void>> failures = List.of(
+                new GatewayResult.Declined<>("UNAUTHORIZED_KEY", true),
+                timeout(),
+                new GatewayResult.Declined<>("SOMETHING_ELSE"));
         for (int i = 0; i < 5; i++) {
-            fx.clock.advance(Duration.ofMinutes(3));
+            fx.gateway.deleteResult = failures.get(Math.min(i, 2));
             fx.cycle.runOnce();
+            fx.clock.advance(Duration.ofMinutes(3));
         }
 
-        assertThat(fx.gateway.deletedKeys).hasSize(4);
+        assertThat(fx.gateway.deletedKeys).hasSize(3);
         assertThat(fx.mapper.methods.values()).singleElement().satisfies(m -> {
             assertThat(m.deleteAttempts).isEqualTo(3);
             assertThat(m.deletedAt).isNull();
             assertThat(m.cipher).isNotNull();
         });
-        assertThat(output.getAll()).contains("billing key deletion refused").doesNotContain("fake_billing");
+        assertThat(output.getAll()).contains("billing key deletion gave up").doesNotContain("fake_billing");
     }
 
     // ---------------------------------------------------------------- 카드 변경·결제 내역

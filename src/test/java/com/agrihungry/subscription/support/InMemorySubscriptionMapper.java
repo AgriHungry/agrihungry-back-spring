@@ -1,5 +1,6 @@
 package com.agrihungry.subscription.support;
 
+import com.agrihungry.subscription.domain.FailureKind;
 import com.agrihungry.subscription.mapper.SubscriptionMapper;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -8,6 +9,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
+import java.util.function.ToLongFunction;
 
 /**
  * DB 없이 서비스 흐름을 보는 메모리 대역. SQL의 상태 조건(WHERE)을 그대로 흉내 낸다. SQL·잠금·제약 자체는 {@code SubscriptionIntegrationTest}가 실제 MySQL로 본다.
@@ -30,6 +33,7 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
         public LocalDateTime pastDueSince;
         public LocalDateTime createdAt;
         public LocalDateTime leaseUntil;
+        public int anchorSequence;
     }
 
     public static class Method {
@@ -62,6 +66,8 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
         public LocalDateTime paidUsedAt;
         public LocalDateTime refundRequestedAt;
         public LocalDateTime refundedAt;
+        public String failureKind;
+        public int refundAttempts;
     }
 
     public final Map<Long, Sub> subscriptions = new LinkedHashMap<>();
@@ -96,7 +102,8 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
                 s.anchor,
                 s.retryCount,
                 s.pastDueSince,
-                s.createdAt);
+                s.createdAt,
+                s.anchorSequence);
     }
 
     private static BillingMethodRow row(Method m) {
@@ -124,7 +131,9 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
                 p.paidHoldUntil,
                 p.paidUsedAt,
                 p.requestedAt,
-                p.refundRequestedAt);
+                p.refundRequestedAt,
+                p.failureKind,
+                p.refundAttempts);
     }
 
     @Override
@@ -194,6 +203,15 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
     }
 
     @Override
+    public void rebaseAnchor(long id, LocalDateTime anchorAt, int anchorSequence, LocalDateTime now) {
+        Sub s = subscriptions.get(id);
+        if (s.status.equals("ACTIVE") || s.status.equals("PAST_DUE")) {
+            s.anchor = anchorAt;
+            s.anchorSequence = anchorSequence;
+        }
+    }
+
+    @Override
     public void markPastDue(long id, LocalDateTime benefitUntil, LocalDateTime nextBillingAt, LocalDateTime now) {
         Sub s = subscriptions.get(id);
         if (s.status.equals("ACTIVE")) {
@@ -234,15 +252,19 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
     @Override
     public void scheduleCancel(long id, LocalDateTime now) {
         Sub s = subscriptions.get(id);
-        s.cancelScheduled = true;
-        s.nextBillingAt = null;
+        if (s.status.equals("ACTIVE")) {
+            s.cancelScheduled = true;
+            s.nextBillingAt = null;
+        }
     }
 
     @Override
     public void resume(long id, LocalDateTime now) {
         Sub s = subscriptions.get(id);
-        s.cancelScheduled = false;
-        s.nextBillingAt = s.end;
+        if (s.status.equals("ACTIVE")) {
+            s.cancelScheduled = false;
+            s.nextBillingAt = s.end;
+        }
     }
 
     @Override
@@ -320,8 +342,10 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
     @Override
     public void markDeleted(long id, LocalDateTime now) {
         Method m = methods.get(id);
-        m.deletedAt = now;
-        m.cipher = null;
+        if (m.deletedAt == null) {
+            m.deletedAt = now;
+            m.cipher = null;
+        }
     }
 
     @Override
@@ -377,13 +401,26 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
     }
 
     @Override
-    public int fail(String orderNo, String failureCode, LocalDateTime now) {
+    public int fail(String orderNo, String failureCode, FailureKind kind, LocalDateTime now) {
         Optional<Payment> found = inFlight(orderNo);
         found.ifPresent(p -> {
             p.status = "FAILED";
             p.failureCode = failureCode;
+            p.failureKind = kind == FailureKind.CARD ? null : kind.name();
         });
         return found.isPresent() ? 1 : 0;
+    }
+
+    @Override
+    public int reopen(long id, LocalDateTime now) {
+        Payment p = payments.get(id);
+        if (!p.status.equals("FAILED") || !"UNCONFIRMED".equals(p.failureKind)) {
+            return 0;
+        }
+        p.status = "UNKNOWN";
+        p.failureCode = null;
+        p.failureKind = null;
+        return 1;
     }
 
     @Override
@@ -409,14 +446,19 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
 
     @Override
     public void requestRefund(long id, LocalDateTime now) {
-        payments.get(id).refundRequestedAt = now;
+        Payment p = payments.get(id);
+        if (p.status.equals("SUCCEEDED")) {
+            p.refundRequestedAt = now;
+        }
     }
 
     @Override
     public void declineRefund(long id, String failureCode, LocalDateTime now) {
         Payment p = payments.get(id);
-        p.refundRequestedAt = null;
-        p.failureCode = failureCode;
+        if (p.status.equals("SUCCEEDED")) {
+            p.refundRequestedAt = null;
+            p.failureCode = failureCode;
+        }
     }
 
     @Override
@@ -434,10 +476,12 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
     }
 
     @Override
-    public int countAttempts(long subscriptionId, int sequenceNo) {
-        return (int) payments.values().stream()
+    public List<PaymentRow> attempts(long subscriptionId, int sequenceNo) {
+        return payments.values().stream()
                 .filter(p -> p.subscriptionId == subscriptionId && p.sequenceNo == sequenceNo)
-                .count();
+                .sorted(Comparator.comparingInt(p -> p.attemptNo))
+                .map(InMemorySubscriptionMapper::row)
+                .toList();
     }
 
     @Override
@@ -461,7 +505,7 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
     @Override
     public List<HistoryRow> history(long memberId, int limit) {
         return payments.values().stream()
-                .filter(p -> subscriptions.get(p.subscriptionId).memberId == memberId)
+                .filter(p -> subscriptions.get(p.subscriptionId).memberId == memberId && p.failureKind == null)
                 .sorted(Comparator.<Payment, LocalDateTime>comparing(p -> p.requestedAt)
                         .thenComparingLong(p -> p.id)
                         .reversed())
@@ -471,21 +515,20 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
     }
 
     @Override
-    public int requestAutoRefund(long id, LocalDateTime now) {
+    public int requestAutoRefund(long id, int maxAttempts, LocalDateTime now) {
         Payment p = payments.get(id);
-        if (!unresolved(p) || p.refundRequestedAt != null) {
+        if (!unresolved(p) || p.refundAttempts >= maxAttempts) {
             return 0;
         }
-        p.refundRequestedAt = now;
+        p.refundRequestedAt = p.refundRequestedAt == null ? now : p.refundRequestedAt;
+        p.refundAttempts++;
         return 1;
     }
 
-    @Override
-    public void clearAutoRefund(long id, LocalDateTime now) {
-        Payment p = payments.get(id);
-        if (unresolved(p)) {
-            p.refundRequestedAt = null;
-        }
+    /** XML의 {@code ORDER BY lease_until, id}. MySQL은 NULL이 먼저다. */
+    private static <T> Comparator<T> byLease(Function<T, LocalDateTime> lease, ToLongFunction<T> id) {
+        return Comparator.comparing(lease, Comparator.nullsFirst(Comparator.<LocalDateTime>naturalOrder()))
+                .thenComparingLong(id);
     }
 
     private static boolean free(LocalDateTime leaseUntil, LocalDateTime now) {
@@ -504,6 +547,8 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
                         && due(s.nextBillingAt, now)
                         && free(s.leaseUntil, now)
                         && countInFlight(s.id) == 0)
+                .sorted(Comparator.<Sub, LocalDateTime>comparing(s -> s.nextBillingAt)
+                        .thenComparingLong(s -> s.id))
                 .findFirst()
                 .map(InMemorySubscriptionMapper::row);
     }
@@ -516,6 +561,7 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
                         && due(s.end, now)
                         && free(s.leaseUntil, now)
                         && countInFlight(s.id) == 0)
+                .sorted(Comparator.<Sub, LocalDateTime>comparing(s -> s.end).thenComparingLong(s -> s.id))
                 .findFirst()
                 .map(InMemorySubscriptionMapper::row);
     }
@@ -527,6 +573,7 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
                         && due(s.createdAt, before)
                         && free(s.leaseUntil, now)
                         && countPayments(s.id) == 0)
+                .sorted(Comparator.<Sub>comparingLong(s -> s.id))
                 .findFirst()
                 .map(InMemorySubscriptionMapper::row);
     }
@@ -540,6 +587,7 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
     public Optional<PaymentRow> lockStalePayment(LocalDateTime before, LocalDateTime now) {
         return payments.values().stream()
                 .filter(p -> unresolved(p) && due(p.requestedAt, before) && free(p.leaseUntil, now))
+                .sorted(byLease((Payment p) -> p.leaseUntil, p -> p.id))
                 .findFirst()
                 .map(InMemorySubscriptionMapper::row);
     }
@@ -549,6 +597,7 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
         return payments.values().stream()
                 .filter(p ->
                         p.status.equals("SUCCEEDED") && due(p.refundRequestedAt, before) && free(p.leaseUntil, now))
+                .sorted(byLease((Payment p) -> p.leaseUntil, p -> p.id))
                 .findFirst()
                 .map(InMemorySubscriptionMapper::row);
     }
@@ -566,6 +615,7 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
                         && m.cipher != null
                         && m.deleteAttempts < maxAttempts
                         && free(m.leaseUntil, now))
+                .sorted(byLease((Method m) -> m.leaseUntil, m -> m.id))
                 .findFirst()
                 .map(InMemorySubscriptionMapper::row);
     }

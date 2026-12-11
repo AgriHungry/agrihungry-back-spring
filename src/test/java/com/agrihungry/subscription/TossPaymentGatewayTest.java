@@ -229,34 +229,86 @@ class TossPaymentGatewayTest {
         assertNoSecrets(output);
     }
 
-    @ParameterizedTest(name = "{0} {1} → 설정 문제={2}")
+    @ParameterizedTest(name = "{0} {1} → {2}")
     @CsvSource({
-        "400, INVALID_REJECT_CARD, false",
-        "400, NOT_SUPPORTED_CARD_TYPE, false",
-        "403, REJECT_CARD_PAYMENT, false",
-        "403, INVALID_PASSWORD, false",
-        "403, EXCEED_MAX_DAILY_PAYMENT_COUNT, false",
-        "403, NOT_CANCELABLE_PAYMENT, false",
-        "400, ALREADY_REMOVED_BILLING_KEY, false",
-        "404, NOT_FOUND_BILLING, false",
-        "401, UNAUTHORIZED_KEY, true",
-        "401, SOMETHING_NEW, true",
-        "403, FORBIDDEN_REQUEST, true",
-        "403, SOMETHING_NEW, true",
-        "400, NOT_SUPPORTED_METHOD, true",
-        "400, INVALID_REQUEST, true",
-        "400, NOT_MATCHES_CUSTOMER_KEY, true",
-        "400, INVALID_BILL_KEY_REQUEST, true"
+        // 실측한 코드(계약 문서 6장)
+        "403, REJECT_CARD_PAYMENT, CARD",
+        "403, REJECT_CARD_COMPANY, CARD",
+        "403, FORBIDDEN_REQUEST, MERCHANT",
+        "400, INVALID_REJECT_CARD, CARD",
+        "400, EXCEED_MAX_AMOUNT, CARD",
+        "400, INVALID_STOPPED_CARD, CARD",
+        "400, INVALID_CARD_EXPIRATION, CARD",
+        "400, NOT_SUPPORTED_CARD_TYPE, CARD",
+        "400, NOT_AVAILABLE_PAYMENT, CARD",
+        "400, PROVIDER_ERROR, UNKNOWN",
+        "400, INVALID_REQUEST, MERCHANT",
+        "400, NOT_SUPPORTED_METHOD, MERCHANT",
+        "400, NOT_MATCHES_CUSTOMER_KEY, CARD",
+        "400, ALREADY_REMOVED_BILLING_KEY, CARD",
+        "400, DUPLICATED_ORDER_ID, UNKNOWN",
+        "500, FAILED_INTERNAL_SYSTEM_PROCESSING, UNKNOWN",
+        "500, FAILED_CARD_COMPANY_RESPONSE, UNKNOWN",
+        "500, UNKNOWN_PAYMENT_ERROR, UNKNOWN",
+        "401, UNAUTHORIZED_KEY, MERCHANT",
+        // 그 밖
+        "400, INVALID_BILL_KEY_REQUEST, CARD",
+        "404, NOT_FOUND_BILLING, CARD",
+        "403, INVALID_PASSWORD, CARD",
+        "403, EXCEED_MAX_DAILY_PAYMENT_COUNT, CARD",
+        "400, ALREADY_PROCESSED_PAYMENT, UNKNOWN",
+        "400, FAILED_SOMETHING, UNKNOWN",
+        "409, SOMETHING_NEW, UNKNOWN",
+        "400, SOMETHING_NEW, MERCHANT",
+        "404, SOMETHING_NEW, MERCHANT",
+        "401, SOMETHING_NEW, MERCHANT",
+        "400, INVALID_API_KEY, MERCHANT"
     })
-    @DisplayName("회원 카드와 무관한 거절은 설정 문제로 나누고 ERROR에 코드만 남긴다")
-    void separatesProviderFaults(int status, String code, boolean providerFault, CapturedOutput output) {
+    @DisplayName("승인 실패는 코드로 카드 거절·결과 불명·그 밖을 나누고, 그 밖만 ERROR에 코드만 남긴다")
+    void classifiesApprovalCodes(int status, String code, String expected, CapturedOutput output) {
         reply(status, "{\"code\":\"" + code + "\",\"message\":\"MESSAGEVALUE\"}");
 
-        assertThat(gateway().approve(charge())).isEqualTo(new GatewayResult.Declined<>(code, providerFault));
+        var result = gateway().approve(charge());
 
-        assertThat(output.getAll().contains("ERROR")).isEqualTo(providerFault);
-        assertThat(output.getAll()).contains(code).doesNotContain("MESSAGEVALUE");
+        if (expected.equals("UNKNOWN")) {
+            assertThat(result).isInstanceOf(GatewayResult.Unknown.class);
+        } else {
+            assertThat(result).isEqualTo(new GatewayResult.Declined<>(code, expected.equals("MERCHANT")));
+            assertThat(output.getAll()).contains(code);
+        }
+        assertThat(output.getAll().contains("ERROR")).isEqualTo(expected.equals("MERCHANT"));
+        assertThat(output.getAll()).doesNotContain("MESSAGEVALUE");
         assertNoSecrets(output);
+    }
+
+    @ParameterizedTest(name = "{0} {1} → 멈춤={2}")
+    @CsvSource({
+        "500, FAILED_INTERNAL_SYSTEM_PROCESSING, true",
+        "503, SOMETHING, true",
+        "429, TOO_MANY, true",
+        "400, DUPLICATED_ORDER_ID, false",
+        "400, PROVIDER_ERROR, false",
+        "409, IDEMPOTENT_REQUEST_PROCESSING, false"
+    })
+    @DisplayName("결과 불명 중 결제사가 응답하지 못하는 것만 주기 처리를 멈추게 한다")
+    void marksOutage(int status, String code, boolean outage) {
+        reply(status, "{\"code\":\"" + code + "\"}");
+
+        assertThat(gateway().approve(charge()))
+                .isInstanceOfSatisfying(
+                        GatewayResult.Unknown.class,
+                        unknown -> assertThat(unknown.outage()).isEqualTo(outage));
+    }
+
+    @Test
+    @DisplayName("승인이 아닌 호출의 거절 분류: 취소 불가는 거절, 키·권한 문제는 설정 문제")
+    void classifiesOtherOperations() {
+        reply(403, "{\"code\":\"NOT_CANCELABLE_PAYMENT\"}");
+        assertThat(gateway().cancel("pk_1", "r", "k"))
+                .isEqualTo(new GatewayResult.Declined<>("NOT_CANCELABLE_PAYMENT"));
+        reply(403, "{\"code\":\"FORBIDDEN_REQUEST\"}");
+        assertThat(gateway().issueBillingKey(AUTH_KEY, CUSTOMER_KEY))
+                .isEqualTo(new GatewayResult.Declined<>("FORBIDDEN_REQUEST", true));
     }
 
     @Test
@@ -298,22 +350,29 @@ class TossPaymentGatewayTest {
     }
 
     @Test
-    @DisplayName("빌링키 삭제: 빈 본문 200과 이미 없는 키는 성공")
+    @DisplayName("빌링키 삭제: 빈 본문 200과 키가 없다는 코드는 성공이고, 이미 지움이 아닌 코드는 WARN")
     void deleteBillingKey(CapturedOutput output) {
         reply(200, "");
         assertThat(gateway().deleteBillingKey(BILLING_KEY)).isInstanceOf(GatewayResult.Success.class);
         assertThat(requests.getFirst().method()).isEqualTo("DELETE");
         assertThat(requests.getFirst().path()).isEqualTo("/v1/billing/" + BILLING_KEY);
 
-        reply(404, "{\"code\":\"NOT_FOUND_BILLING\",\"message\":\"m\"}");
-        assertThat(gateway().deleteBillingKey(BILLING_KEY)).isInstanceOf(GatewayResult.Success.class);
-
         reply(400, "{\"code\":\"ALREADY_REMOVED_BILLING_KEY\",\"message\":\"m\"}");
         assertThat(gateway().deleteBillingKey(BILLING_KEY)).isInstanceOf(GatewayResult.Success.class);
+        assertThat(output.getAll()).doesNotContain("treated as deleted");
 
+        reply(404, "{\"code\":\"NOT_FOUND_BILLING\",\"message\":\"m\"}");
+        assertThat(gateway().deleteBillingKey(BILLING_KEY)).isInstanceOf(GatewayResult.Success.class);
         reply(400, "{\"code\":\"INVALID_BILL_KEY_REQUEST\",\"message\":\"m\"}");
+        assertThat(gateway().deleteBillingKey(BILLING_KEY)).isInstanceOf(GatewayResult.Success.class);
+        assertThat(output.getAll())
+                .contains("treated as deleted. code=NOT_FOUND_BILLING")
+                .contains("treated as deleted. code=INVALID_BILL_KEY_REQUEST")
+                .doesNotContain("ERROR");
+
+        reply(401, "{\"code\":\"UNAUTHORIZED_KEY\",\"message\":\"m\"}");
         assertThat(gateway().deleteBillingKey(BILLING_KEY))
-                .isEqualTo(new GatewayResult.Declined<>("INVALID_BILL_KEY_REQUEST", true));
+                .isEqualTo(new GatewayResult.Declined<>("UNAUTHORIZED_KEY", true));
         assertNoSecrets(output);
     }
 
@@ -330,5 +389,13 @@ class TossPaymentGatewayTest {
         reply(404, "{\"code\":\"NOT_FOUND_PAYMENT\",\"message\":\"m\"}");
         assertThat(gateway().findByOrderId("sub-1-1-100"))
                 .isEqualTo(new GatewayResult.Success<>(Optional.<PaymentSnapshot>empty()));
+
+        reply(
+                200,
+                "{\"paymentKey\":\"pk_2\",\"status\":\"ABORTED\",\"approvedAt\":null,"
+                        + "\"failure\":{\"code\":\"NOT_SUPPORTED_CARD_TYPE\",\"message\":\"m\"}}");
+        assertThat(gateway().findByOrderId("sub-1-1-100"))
+                .isEqualTo(new GatewayResult.Success<>(
+                        Optional.of(new PaymentSnapshot("pk_2", "ABORTED", null, "NOT_SUPPORTED_CARD_TYPE"))));
     }
 }

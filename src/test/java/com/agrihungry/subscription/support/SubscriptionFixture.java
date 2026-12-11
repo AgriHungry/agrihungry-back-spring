@@ -70,9 +70,16 @@ public class SubscriptionFixture {
                         Duration.ofMinutes(3),
                         Duration.ofMinutes(5),
                         Duration.ofDays(1),
+                        3,
+                        Duration.ofMinutes(2),
+                        5,
                         3),
                 new SubscriptionProperties.Renewal(
-                        List.of(Duration.ofDays(1), Duration.ofDays(3)), Duration.ofDays(3), Duration.ofHours(1)));
+                        List.of(Duration.ofDays(1), Duration.ofDays(3)),
+                        Duration.ofDays(3),
+                        Duration.ofHours(1),
+                        Duration.ofDays(1),
+                        Duration.ofDays(1)));
         byte[] key = new byte[32];
         Arrays.fill(key, (byte) 7);
         cipher = new BillingKeyCipher(Map.of(1, key), 1, new byte[32]);
