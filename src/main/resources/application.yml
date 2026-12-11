@@ -235,8 +235,27 @@ app:
       # 비밀 값. 환경 변수로만 주입한다. test_로 시작하지 않으면 기동을 거부한다.
       secret-key: ${TOSS_SECRET_KEY:}
       connect-timeout: 3s
-      # 자동결제 승인은 최대 60초 걸린다.
+      # 자동결제 승인은 최대 60초 걸린다. 발급·취소·삭제·조회는 짧게 둔다.
       response-timeout: 65s
+      short-response-timeout: 15s
+    # 주기 처리(갱신 결제·만료·결과 맞추기·빌링키 삭제). 구독이 켜진 서비스 인스턴스에서만 돈다.
+    scheduler:
+      enabled: true
+      interval: PT1M
+      # 한 실행에서 종류별 최대 행 수
+      batch-size: 20
+      # 가져간 행을 다시 가져가지 않는 시간. 결제사 응답 제한의 합보다 길어야 한다.
+      lease: PT3M
+      # 결과를 모르는 행은 이만큼 지난 뒤에 맞추고, alert-after가 지나도 못 맞추면 ERROR
+      reconcile-after: PT5M
+      alert-after: P1D
+      max-delete-attempts: 5
+    renewal:
+      # 첫 실패 시각 기준 재시도 시각(개수 = 재시도 횟수)과 혜택 유예
+      retry-delays: P1D,P3D
+      grace: P3D
+      # 결제사 키·계약 문제로 청구하지 못했을 때 다음 시도까지
+      provider-error-delay: PT1H
     # 빌링키 저장 암호화(AES-256-GCM). 켜면 필수이며 환경 변수로만 준다(이 파일에 두지 않는다):
     # APP_SUBSCRIPTION_ENCRYPTION_KEYS_<version>(Base64 32바이트, JWT 키와 다름)과 APP_SUBSCRIPTION_ENCRYPTION_ACTIVEKEYVERSION.
   oauth:

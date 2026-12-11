@@ -7,7 +7,7 @@ public enum SubscriptionStatus {
     /** 첫 결제 결과를 아직 모른다. 혜택 없음. */
     PENDING,
     ACTIVE,
-    /** 갱신 결제 실패 뒤 유예(BE-2). */
+    /** 갱신 결제 실패 뒤 유예와 재시도. */
     PAST_DUE,
     /** 환불을 결제사에 요청했다. 혜택 없음. */
     REFUNDING,

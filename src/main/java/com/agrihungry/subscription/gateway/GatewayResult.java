@@ -5,8 +5,18 @@ public sealed interface GatewayResult<T> {
 
     record Success<T>(T value) implements GatewayResult<T> {}
 
-    /** 처리되지 않았음이 확실하다. @param code 결제사 오류 코드 */
-    record Declined<T>(String code) implements GatewayResult<T> {}
+    /**
+     * 처리되지 않았음이 확실하다.
+     *
+     * @param code 결제사 오류 코드
+     * @param providerFault 회원의 카드와 무관한 거절(키·계약·요청 형식). 회원에게 카드 거절로 알리지 않는다
+     */
+    record Declined<T>(String code, boolean providerFault) implements GatewayResult<T> {
+
+        public Declined(String code) {
+            this(code, false);
+        }
+    }
 
     /** 시간 초과·연결 끊김·5xx처럼 처리됐는지 모른다. @param reason 고정 분류값(비밀 값 없음) */
     record Unknown<T>(String reason) implements GatewayResult<T> {}

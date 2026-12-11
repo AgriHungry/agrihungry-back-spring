@@ -1,5 +1,6 @@
 package com.agrihungry.subscription.dto;
 
+import java.util.List;
 import java.util.Map;
 
 /** 구독 API 응답. 시각은 오프셋을 붙인 ISO-8601이다. 계약은 {@code docs/subscription/subscription-contract.md}. */
@@ -32,6 +33,12 @@ public final class SubscriptionResponses {
             Refund refund) {}
 
     public record Card(String issuerCode, String last4) {}
+
+    public record Payments(List<Payment> payments) {}
+
+    /** @param status {@code SUCCEEDED}·{@code FAILED}·{@code REFUNDED}·{@code PROCESSING} */
+    public record Payment(
+            int sequence, int amount, String status, String requestedAt, String approvedAt, String refundedAt) {}
 
     public record Refund(boolean available, String deadline, String reason) {}
 

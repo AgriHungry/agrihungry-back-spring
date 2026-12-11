@@ -7,14 +7,16 @@ import com.agrihungry.member.mapper.ProfileMapper;
 import com.agrihungry.member.mapper.ProfileMapper.MemberLock;
 import com.agrihungry.subscription.config.SubscriptionProperties;
 import com.agrihungry.subscription.crypto.BillingKeyCipher;
-import com.agrihungry.subscription.domain.BillingPeriod;
 import com.agrihungry.subscription.domain.EndReason;
 import com.agrihungry.subscription.domain.MembershipTier;
+import com.agrihungry.subscription.domain.PaymentStatus;
 import com.agrihungry.subscription.domain.RefundPolicy;
 import com.agrihungry.subscription.domain.SubscriptionStatus;
 import com.agrihungry.subscription.dto.SubscriptionResponses.BillingAuth;
 import com.agrihungry.subscription.dto.SubscriptionResponses.Card;
 import com.agrihungry.subscription.dto.SubscriptionResponses.MySubscription;
+import com.agrihungry.subscription.dto.SubscriptionResponses.Payment;
+import com.agrihungry.subscription.dto.SubscriptionResponses.Payments;
 import com.agrihungry.subscription.dto.SubscriptionResponses.Plan;
 import com.agrihungry.subscription.dto.SubscriptionResponses.Refund;
 import com.agrihungry.subscription.gateway.GatewayResult;
@@ -42,10 +44,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 구독 시작·조회·해지·해지 취소·환불.
+ * 구독 시작·조회·해지·해지 취소·환불·카드 변경·결제 내역.
  *
  * <p><b>결제사 호출은 DB 트랜잭션 밖에서 한다.</b> 의도를 먼저 커밋하고(구독 PENDING·결제 REQUESTED, 또는 구독 REFUNDING) → 호출 → 결과를 적는다. 중간에 멈춰도 남은 행으로
- * 나중에 맞출 수 있다(BE-2). 승인·취소를 다시 보내지 않는다.
+ * 주기 처리({@link SubscriptionCycle})가 맞춘다. 승인·취소를 다시 보내지 않는다. 빌링키 삭제는 표시만 남기고 주기 처리가 한다.
  *
  * <p>상태를 바꾸는 트랜잭션은 회원 행을 먼저 잠근다. 같은 회원의 동시 요청은 여기서 직렬화되고 살아 있는 구독은 하나뿐이라 두 번 청구되지 않는다.
  */
@@ -56,6 +58,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class SubscriptionService {
 
     static final String REFUND_REASON = "구독 환불 요청";
+    static final int HISTORY_LIMIT = 24;
     private static final String NO_SUBSCRIPTION = "NONE";
 
     private final SubscriptionProperties properties;
@@ -64,7 +67,7 @@ public class SubscriptionService {
     private final ProfileMapper members;
     private final BillingKeyCipher cipher;
     private final PaymentGateway gateway;
-    private final BillingKeyDeletion deletion;
+    private final SubscriptionLedger ledger;
     private final TransactionTemplate tx;
     private final Clock clock;
 
@@ -104,9 +107,7 @@ public class SubscriptionService {
 
     // ---------------------------------------------------------------- 시작
 
-    private record Intent(long subscriptionId, String customerKey, LocalDateTime createdAt) {}
-
-    private record Pending(long billingMethodId, Charge charge) {}
+    private record Intent(long subscriptionId, String customerKey) {}
 
     public MySubscription start(long memberId, String authKey, String termsVersion) {
         if (!properties.plan().termsVersion().equals(termsVersion)) {
@@ -118,7 +119,7 @@ public class SubscriptionService {
             case GatewayResult.Success<IssuedBillingKey> success -> success.value();
             case GatewayResult.Declined<IssuedBillingKey> declined -> {
                 log.warn("billing key issue declined. memberId={} code={}", memberId, declined.code());
-                throw abandon(memberId, intent, ErrorCode.SUBSCRIPTION_PAYMENT_DECLINED);
+                throw abandon(memberId, intent, declinedError(declined.providerFault()));
             }
             case GatewayResult.Unknown<IssuedBillingKey> unknown -> {
                 // 청구 전이다. 발급됐더라도 빌링키를 모르므로 이 시도는 버린다.
@@ -126,27 +127,53 @@ public class SubscriptionService {
             }
         };
 
-        Optional<Pending> pending = tx.execute(status -> prepareCharge(memberId, intent, issued));
-        if (pending.isEmpty()) {
+        Optional<Charge> charge;
+        try {
+            charge = tx.execute(status -> prepareCharge(memberId, intent, issued));
+        } catch (RuntimeException e) {
+            compensate(memberId, intent, issued);
+            throw e;
+        }
+        if (charge.isEmpty()) {
             // 그 사이 탈퇴했다. 청구하지 않는다.
-            deletion.deleteNow(memberId);
             throw new BusinessException(ErrorCode.AUTH_UNAUTHORIZED);
         }
-        charge(memberId, intent.subscriptionId(), pending.get());
+        charge(memberId, intent.subscriptionId(), charge.get());
         return view(memberId);
     }
 
     /** 동의를 기록하고 PENDING 구독으로 자리를 잡는다. */
     private Intent reserve(long memberId, String termsVersion) {
         requireActiveMember(memberId);
-        if (mapper.findLive(memberId).isPresent()) {
-            throw new BusinessException(ErrorCode.SUBSCRIPTION_ALREADY_EXISTS);
-        }
         LocalDateTime now = SubscriptionTimes.now(clock);
+        // 해지 예약한 기간이 지난 구독은 주기 처리를 기다리지 않고 여기서 끝낸다.
+        mapper.findLive(memberId).flatMap(row -> mapper.lockById(row.id())).ifPresent(live -> {
+            if (!ledger.expireIfCancelDue(live, now)) {
+                throw new BusinessException(ErrorCode.SUBSCRIPTION_ALREADY_EXISTS);
+            }
+        });
         mapper.insertConsent(memberId, termsVersion, now);
         String customerKey = billingMethod(memberId, now).customerKey();
         long id = mapper.insertPending(memberId, properties.plan().code(), now);
-        return new Intent(id, customerKey, now);
+        return new Intent(id, customerKey);
+    }
+
+    /** 빌링키를 발급받고 저장하지 못했다. 발급된 키를 지워 보고 시작을 끝낸다. 이것도 실패하면 주기 처리가 멈춘 PENDING을 정리한다. */
+    private void compensate(long memberId, Intent intent, IssuedBillingKey issued) {
+        gateway.deleteBillingKey(issued.billingKey());
+        try {
+            tx.executeWithoutResult(status -> {
+                members.lockForUpdate(memberId);
+                LocalDateTime now = SubscriptionTimes.now(clock);
+                mapper.markFailed(intent.subscriptionId(), now);
+                ledger.requestKeyDeletion(memberId, now);
+            });
+        } catch (RuntimeException e) {
+            log.error(
+                    "subscription start not rolled back. subscriptionId={} cause={}",
+                    intent.subscriptionId(),
+                    e.getClass().getSimpleName());
+        }
     }
 
     private BusinessException abandon(long memberId, Intent intent, ErrorCode code) {
@@ -158,7 +185,7 @@ public class SubscriptionService {
     }
 
     /** 빌링키를 저장하고 결제 의도를 남긴다. 그 사이 탈퇴했으면 빌링키에 삭제 표시만 하고 빈 값이다. */
-    private Optional<Pending> prepareCharge(long memberId, Intent intent, IssuedBillingKey issued) {
+    private Optional<Charge> prepareCharge(long memberId, Intent intent, IssuedBillingKey issued) {
         boolean active =
                 members.lockForUpdate(memberId).filter(MemberLock::active).isPresent();
         LocalDateTime now = SubscriptionTimes.now(clock);
@@ -178,37 +205,26 @@ public class SubscriptionService {
             return Optional.empty();
         }
         mapper.attachBillingMethod(intent.subscriptionId(), methodId, now);
-        // 주문 번호는 구독·회차로 정한다. 생성 시각을 붙여 DB를 새로 만든 환경에서도 결제사의 이전 주문과 겹치지 않게 한다.
-        String orderNo =
-                "sub-" + intent.subscriptionId() + "-1-" + intent.createdAt().toEpochSecond(ZoneOffset.UTC);
+        String orderNo = SubscriptionCycle.orderNo(intent.subscriptionId(), 1, 1, now);
         int amount = properties.plan().amount();
-        mapper.insertPayment(intent.subscriptionId(), 1, orderNo, amount, now);
-        return Optional.of(new Pending(
-                methodId,
-                new Charge(
-                        issued.billingKey(),
-                        intent.customerKey(),
-                        orderNo,
-                        properties.plan().name(),
-                        amount,
-                        orderNo)));
+        mapper.insertPayment(intent.subscriptionId(), 1, 1, orderNo, amount, now);
+        return Optional.of(new Charge(
+                issued.billingKey(),
+                intent.customerKey(),
+                orderNo,
+                properties.plan().name(),
+                amount,
+                orderNo));
     }
 
-    private void charge(long memberId, long subscriptionId, Pending pending) {
-        String orderNo = pending.charge().orderId();
-        switch (gateway.approve(pending.charge())) {
+    private void charge(long memberId, long subscriptionId, Charge charge) {
+        String orderNo = charge.orderId();
+        switch (gateway.approve(charge)) {
             case GatewayResult.Success<ApprovedPayment> success ->
-                tx.executeWithoutResult(status -> approved(memberId, subscriptionId, orderNo, success.value()));
+                ledger.approved(memberId, subscriptionId, orderNo, 1, success.value());
             case GatewayResult.Declined<ApprovedPayment> declined -> {
-                tx.executeWithoutResult(status -> {
-                    members.lockForUpdate(memberId);
-                    LocalDateTime now = SubscriptionTimes.now(clock);
-                    mapper.markFailed(subscriptionId, now);
-                    mapper.fail(orderNo, declined.code(), now);
-                    mapper.requestDeletion(pending.billingMethodId(), now);
-                });
-                deletion.deleteNow(memberId);
-                throw new BusinessException(ErrorCode.SUBSCRIPTION_PAYMENT_DECLINED);
+                ledger.declined(memberId, subscriptionId, orderNo, declined.code(), declined.providerFault());
+                throw new BusinessException(declinedError(declined.providerFault()));
             }
             case GatewayResult.Unknown<ApprovedPayment> unknown ->
                 tx.executeWithoutResult(status -> {
@@ -218,33 +234,19 @@ public class SubscriptionService {
         }
     }
 
-    private void approved(long memberId, long subscriptionId, String orderNo, ApprovedPayment payment) {
-        members.lockForUpdate(memberId);
-        LocalDateTime now = SubscriptionTimes.now(clock);
-        LocalDateTime approvedAt = payment.approvedAt() == null ? now : SubscriptionTimes.at(payment.approvedAt());
-        boolean stillPending = mapper.lockById(subscriptionId)
-                .filter(row -> row.state() == SubscriptionStatus.PENDING)
-                .isPresent();
-        mapper.succeed(orderNo, payment.paymentKey(), approvedAt, now);
-        if (stillPending) {
-            mapper.activate(subscriptionId, approvedAt, BillingPeriod.endOf(approvedAt), now);
-        } else {
-            // 결제 중에 탈퇴했다. 자동 환불은 하지 않으므로 사람이 확인해야 한다.
-            log.error(
-                    "payment approved for an ended subscription. subscriptionId={} orderNo={}",
-                    subscriptionId,
-                    orderNo);
-        }
-    }
-
     // ---------------------------------------------------------------- 해지·해지 취소
 
-    /** 낸 기간 끝까지 쓰는 해지 예약. 이미 예약이면 그대로 성공이다. */
+    /** ACTIVE는 낸 기간 끝까지 쓰는 해지 예약(이미 예약이면 그대로), PAST_DUE는 재시도를 멈추고 바로 끝낸다. */
     public MySubscription cancel(long memberId) {
         return tx.execute(status -> {
-            SubscriptionRow live = lockActive(memberId);
-            if (!live.cancelScheduled()) {
-                mapper.scheduleCancel(live.id(), SubscriptionTimes.now(clock));
+            SubscriptionRow live = lockLive(memberId);
+            LocalDateTime now = SubscriptionTimes.now(clock);
+            if (live.state() == SubscriptionStatus.PAST_DUE) {
+                ledger.end(live, EndReason.CANCELED, now);
+            } else if (live.state() != SubscriptionStatus.ACTIVE) {
+                throw new BusinessException(ErrorCode.SUBSCRIPTION_STATE_CONFLICT);
+            } else if (!live.cancelScheduled()) {
+                mapper.scheduleCancel(live.id(), now);
             }
             return read(memberId);
         });
@@ -265,9 +267,81 @@ public class SubscriptionService {
         });
     }
 
+    // ---------------------------------------------------------------- 카드 변경·결제 내역
+
+    /** 새 빌링키를 발급해 결제 수단을 바꾼다. 이 자리에서 결제하지 않는다. 실패하면 기존 카드가 남는다. */
+    public MySubscription changeCard(long memberId, String authKey) {
+        String customerKey = tx.execute(status -> {
+            if (!cardChangeable(lockLive(memberId))) {
+                throw new BusinessException(ErrorCode.SUBSCRIPTION_STATE_CONFLICT);
+            }
+            return billingMethod(memberId, SubscriptionTimes.now(clock)).customerKey();
+        });
+        IssuedBillingKey issued = switch (gateway.issueBillingKey(authKey, customerKey)) {
+            case GatewayResult.Success<IssuedBillingKey> success -> success.value();
+            case GatewayResult.Declined<IssuedBillingKey> declined -> {
+                log.warn("billing key issue declined. memberId={} code={}", memberId, declined.code());
+                throw new BusinessException(declinedError(declined.providerFault()));
+            }
+            case GatewayResult.Unknown<IssuedBillingKey> unknown ->
+                throw new BusinessException(ErrorCode.SUBSCRIPTION_PAYMENT_UNAVAILABLE);
+        };
+        boolean replaced;
+        try {
+            replaced = tx.execute(status -> replaceCard(memberId, customerKey, issued));
+        } catch (RuntimeException e) {
+            gateway.deleteBillingKey(issued.billingKey());
+            throw e;
+        }
+        if (!replaced) {
+            throw new BusinessException(ErrorCode.SUBSCRIPTION_STATE_CONFLICT);
+        }
+        return view(memberId);
+    }
+
+    /** 그 사이 구독이 끝났으면 새 빌링키에 삭제 필요 표시만 하고 {@code false}. */
+    private boolean replaceCard(long memberId, String customerKey, IssuedBillingKey issued) {
+        boolean active =
+                members.lockForUpdate(memberId).filter(MemberLock::active).isPresent();
+        Optional<SubscriptionRow> live = mapper.findLive(memberId)
+                .flatMap(row -> mapper.lockById(row.id()))
+                .filter(row -> active && cardChangeable(row));
+        LocalDateTime now = SubscriptionTimes.now(clock);
+        long methodId = mapper.insertBillingMethod(memberId, customerKey, now);
+        mapper.storeBillingKey(
+                methodId,
+                cipher.encrypt(memberId, issued.billingKey()),
+                truncate(issued.cardIssuerCode(), 10),
+                truncate(issued.cardLast4(), 4),
+                now);
+        if (live.isEmpty()) {
+            mapper.requestDeletion(methodId, now);
+            return false;
+        }
+        mapper.attachBillingMethod(live.get().id(), methodId, now);
+        mapper.requestDeletion(live.get().billingMethodId(), now);
+        return true;
+    }
+
+    /** 회원의 모든 구독의 결제를 최신순으로. */
+    public Payments payments(long memberId) {
+        return tx.execute(status -> new Payments(mapper.history(memberId, HISTORY_LIMIT).stream()
+                .map(row -> new Payment(
+                        row.sequenceNo(),
+                        row.amount(),
+                        switch (PaymentStatus.valueOf(row.status())) {
+                            case REQUESTED, UNKNOWN -> "PROCESSING";
+                            case SUCCEEDED, FAILED, REFUNDED -> row.status();
+                        },
+                        SubscriptionTimes.format(row.requestedAt()),
+                        SubscriptionTimes.format(row.approvedAt()),
+                        SubscriptionTimes.format(row.refundedAt())))
+                .toList()));
+    }
+
     // ---------------------------------------------------------------- 환불
 
-    private record RefundIntent(long subscriptionId, Long billingMethodId, PaymentRow payment, LocalDateTime at) {}
+    private record RefundIntent(long subscriptionId, PaymentRow payment, LocalDateTime at) {}
 
     public MySubscription refund(long memberId) {
         RefundIntent intent = tx.execute(status -> reserveRefund(memberId));
@@ -275,20 +349,9 @@ public class SubscriptionService {
         String idempotencyKey = "cancel-" + intent.payment().orderNo() + "-"
                 + intent.at().toEpochSecond(ZoneOffset.UTC) + "-" + intent.at().getNano();
         switch (gateway.cancel(intent.payment().paymentKey(), REFUND_REASON, idempotencyKey)) {
-            case GatewayResult.Success<Void> success -> {
-                tx.executeWithoutResult(status -> {
-                    members.lockForUpdate(memberId);
-                    LocalDateTime now = SubscriptionTimes.now(clock);
-                    mapper.lockById(intent.subscriptionId())
-                            .filter(row -> row.state() == SubscriptionStatus.REFUNDING)
-                            .ifPresent(row -> mapper.end(row.id(), EndReason.REFUNDED.name(), now));
-                    mapper.refunded(intent.payment().id(), now);
-                    if (intent.billingMethodId() != null) {
-                        mapper.requestDeletion(intent.billingMethodId(), now);
-                    }
-                });
-                deletion.deleteNow(memberId);
-            }
+            case GatewayResult.Success<Void> success ->
+                ledger.refundCompleted(
+                        memberId, intent.subscriptionId(), intent.payment().id());
             case GatewayResult.Declined<Void> declined -> {
                 log.warn("refund declined. memberId={} code={}", memberId, declined.code());
                 tx.executeWithoutResult(status -> {
@@ -297,7 +360,10 @@ public class SubscriptionService {
                     mapper.restoreAfterRefund(intent.subscriptionId(), now);
                     mapper.declineRefund(intent.payment().id(), declined.code(), now);
                 });
-                throw new BusinessException(ErrorCode.SUBSCRIPTION_REFUND_DECLINED);
+                throw new BusinessException(
+                        declined.providerFault()
+                                ? ErrorCode.SUBSCRIPTION_PAYMENT_UNAVAILABLE
+                                : ErrorCode.SUBSCRIPTION_REFUND_DECLINED);
             }
             case GatewayResult.Unknown<Void> unknown ->
                 log.warn("refund result unknown. memberId={} subscriptionId={}", memberId, intent.subscriptionId());
@@ -320,17 +386,30 @@ public class SubscriptionService {
         }
         mapper.startRefund(live.id(), now);
         mapper.requestRefund(payment.id(), now);
-        return new RefundIntent(live.id(), live.billingMethodId(), payment, now);
+        return new RefundIntent(live.id(), payment, now);
     }
 
     // ---------------------------------------------------------------- 공통
 
-    /** 회원 행과 살아 있는 구독 행을 잠근다. 구독이 없으면 404, ACTIVE가 아니면 409. */
-    private SubscriptionRow lockActive(long memberId) {
+    /** 회원 행과 살아 있는 구독 행을 잠근다. 구독이 없으면 404. */
+    private SubscriptionRow lockLive(long memberId) {
         requireActiveMember(memberId);
-        SubscriptionRow live = mapper.findLive(memberId)
+        return mapper.findLive(memberId)
                 .flatMap(row -> mapper.lockById(row.id()))
                 .orElseThrow(() -> new BusinessException(ErrorCode.SUBSCRIPTION_NOT_FOUND));
+    }
+
+    private static boolean cardChangeable(SubscriptionRow row) {
+        return row.state() == SubscriptionStatus.ACTIVE || row.state() == SubscriptionStatus.PAST_DUE;
+    }
+
+    private static ErrorCode declinedError(boolean providerFault) {
+        return providerFault ? ErrorCode.SUBSCRIPTION_PAYMENT_UNAVAILABLE : ErrorCode.SUBSCRIPTION_PAYMENT_DECLINED;
+    }
+
+    /** {@link #lockLive}에 더해 ACTIVE가 아니면 409. */
+    private SubscriptionRow lockActive(long memberId) {
+        SubscriptionRow live = lockLive(memberId);
         if (live.state() != SubscriptionStatus.ACTIVE) {
             throw new BusinessException(ErrorCode.SUBSCRIPTION_STATE_CONFLICT);
         }

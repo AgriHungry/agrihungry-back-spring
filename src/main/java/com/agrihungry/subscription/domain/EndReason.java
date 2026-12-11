@@ -5,8 +5,8 @@ public enum EndReason {
     FIRST_PAYMENT_FAILED,
     REFUNDED,
     WITHDRAWN,
-    /** 해지 예약한 기간이 끝났다(BE-2). */
+    /** 해지 예약한 기간이 끝났거나 PAST_DUE에서 해지했다. */
     CANCELED,
-    /** 갱신 결제 재시도가 모두 실패했다(BE-2). */
+    /** 갱신 결제 재시도가 모두 실패했다. */
     PAYMENT_FAILED
 }

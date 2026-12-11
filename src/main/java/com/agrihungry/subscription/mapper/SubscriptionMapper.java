@@ -15,7 +15,8 @@ import org.apache.ibatis.annotations.Param;
  * 구독 테이블 4개의 SQL. 시각은 Asia/Seoul 벽시계({@code DATETIME(6)})다.
  *
  * <p><b>잠금 순서:</b> 구독 상태를 바꾸는 트랜잭션은 회원 행({@code FOR UPDATE})을 먼저 잠근다. 유료분 사용 시작과 환불은 같은 구독 행을 {@link #lockById}로 잠가
- * 직렬화한다. 없는 행을 잠그는 문장은 두지 않는다(간격 잠금 교착을 피한다): 먼저 평범하게 읽고 기본 키로 잠근다.
+ * 직렬화한다. 없는 행을 잠그는 문장은 두지 않는다(간격 잠금 교착을 피한다): 먼저 평범하게 읽고 기본 키로 잠근다. 예외는 주기 처리의 가져가기({@code lockDue*}·{@code lockStale*})로,
+ * {@code SKIP LOCKED}로 한 행만 잠가 임대를 적고 바로 커밋한다(그 트랜잭션은 다른 잠금을 기다리지 않는다).
  */
 @Mapper
 public interface SubscriptionMapper {
@@ -29,7 +30,11 @@ public interface SubscriptionMapper {
             LocalDateTime currentPeriodEnd,
             LocalDateTime benefitUntil,
             LocalDateTime nextBillingAt,
-            boolean cancelScheduled) {
+            boolean cancelScheduled,
+            LocalDateTime billingAnchorAt,
+            int retryCount,
+            LocalDateTime pastDueSince,
+            LocalDateTime createdAt) {
 
         public SubscriptionStatus state() {
             return SubscriptionStatus.valueOf(status);
@@ -44,7 +49,8 @@ public interface SubscriptionMapper {
             String cardIssuerCode,
             String cardLast4,
             LocalDateTime deleteRequestedAt,
-            LocalDateTime deletedAt) {
+            LocalDateTime deletedAt,
+            int deleteAttempts) {
 
         /** 빌링키를 아직 담은 적이 없는 행. */
         public boolean unused() {
@@ -59,17 +65,30 @@ public interface SubscriptionMapper {
 
     record PaymentRow(
             long id,
+            long subscriptionId,
+            int sequenceNo,
             String orderNo,
             String status,
             String paymentKey,
             LocalDateTime approvedAt,
             LocalDateTime paidHoldUntil,
-            LocalDateTime paidUsedAt) {
+            LocalDateTime paidUsedAt,
+            LocalDateTime requestedAt,
+            LocalDateTime refundRequestedAt) {
 
         public PaymentStatus state() {
             return PaymentStatus.valueOf(status);
         }
     }
+
+    /** 결제 내역 한 줄. 결제 키·주문 번호·실패 코드는 읽지 않는다. */
+    record HistoryRow(
+            int sequenceNo,
+            int amount,
+            String status,
+            LocalDateTime requestedAt,
+            LocalDateTime approvedAt,
+            LocalDateTime refundedAt) {}
 
     /** {@code useGeneratedKeys}가 써 넣을 ID를 가진 삽입 인자. */
     @Getter
@@ -106,12 +125,36 @@ public interface SubscriptionMapper {
     void attachBillingMethod(
             @Param("id") long id, @Param("billingMethodId") long billingMethodId, @Param("now") LocalDateTime now);
 
-    /** PENDING → ACTIVE. 혜택 종료·다음 결제 시각은 기간 끝이다. */
+    /** PENDING → ACTIVE. 혜택 종료·다음 결제 시각은 기간 끝이고, 기간 시작이 이후 기간 계산의 기준이 된다. */
     void activate(
             @Param("id") long id,
             @Param("start") LocalDateTime start,
             @Param("end") LocalDateTime end,
             @Param("now") LocalDateTime now);
+
+    /** 갱신 성공(ACTIVE·PAST_DUE → ACTIVE). 해지 예약은 유지하며 그때는 다음 결제 시각이 없다. */
+    void renew(
+            @Param("id") long id,
+            @Param("start") LocalDateTime start,
+            @Param("end") LocalDateTime end,
+            @Param("now") LocalDateTime now);
+
+    /** ACTIVE → PAST_DUE. {@code now}가 첫 실패 시각이다. */
+    void markPastDue(
+            @Param("id") long id,
+            @Param("benefitUntil") LocalDateTime benefitUntil,
+            @Param("nextBillingAt") LocalDateTime nextBillingAt,
+            @Param("now") LocalDateTime now);
+
+    void scheduleRetry(
+            @Param("id") long id,
+            @Param("retryCount") int retryCount,
+            @Param("nextBillingAt") LocalDateTime nextBillingAt,
+            @Param("now") LocalDateTime now);
+
+    /** 결제사 쪽 문제로 청구하지 못했다. 상태는 두고 다음 시도만 미룬다. */
+    void postponeBilling(
+            @Param("id") long id, @Param("nextBillingAt") LocalDateTime nextBillingAt, @Param("now") LocalDateTime now);
 
     /** PENDING → FAILED. */
     void markFailed(@Param("id") long id, @Param("now") LocalDateTime now);
@@ -126,7 +169,7 @@ public interface SubscriptionMapper {
     /** REFUNDING → ACTIVE(결제사가 환불을 거절). */
     void restoreAfterRefund(@Param("id") long id, @Param("now") LocalDateTime now);
 
-    /** 살아 있는 구독을 끝내고 혜택을 지금 끝낸다. */
+    /** 살아 있는 구독을 끝낸다. 남은 혜택은 지금 끝난다(이미 지난 혜택 종료 시각은 그대로). */
     void end(@Param("id") long id, @Param("endReason") String endReason, @Param("now") LocalDateTime now);
 
     // ---------------------------------------------------------------- 결제 수단
@@ -161,9 +204,6 @@ public interface SubscriptionMapper {
     /** 이 회원의 아직 표시하지 않은 빌링키 행. */
     List<Long> billingMethodsInUse(@Param("memberId") long memberId);
 
-    /** 삭제 필요 표시가 있고 아직 지우지 못한 행. */
-    List<BillingMethodRow> pendingDeletions(@Param("memberId") long memberId);
-
     /** 결제사에서 지웠다. 암호문도 지운다. */
     void markDeleted(@Param("id") long id, @Param("now") LocalDateTime now);
 
@@ -172,6 +212,7 @@ public interface SubscriptionMapper {
     void insertPayment(
             @Param("subscriptionId") long subscriptionId,
             @Param("sequenceNo") int sequenceNo,
+            @Param("attemptNo") int attemptNo,
             @Param("orderNo") String orderNo,
             @Param("amount") int amount,
             @Param("now") LocalDateTime now);
@@ -181,13 +222,27 @@ public interface SubscriptionMapper {
 
     Optional<PaymentRow> findLatestSucceeded(@Param("subscriptionId") long subscriptionId);
 
-    void succeed(
+    Optional<PaymentRow> findPayment(@Param("id") long id);
+
+    int countAttempts(@Param("subscriptionId") long subscriptionId, @Param("sequenceNo") int sequenceNo);
+
+    int countPayments(@Param("subscriptionId") long subscriptionId);
+
+    /** 결과를 아직 모르는({@code REQUESTED}·{@code UNKNOWN}) 결제 수. */
+    int countInFlight(@Param("subscriptionId") long subscriptionId);
+
+    /** 회원의 모든 구독의 결제, 최신순. */
+    List<HistoryRow> history(@Param("memberId") long memberId, @Param("limit") int limit);
+
+    /** @return 바뀐 행 수. 0이면 이미 결과를 적은 것이다 */
+    int succeed(
             @Param("orderNo") String orderNo,
             @Param("paymentKey") String paymentKey,
             @Param("approvedAt") LocalDateTime approvedAt,
             @Param("now") LocalDateTime now);
 
-    void fail(
+    /** @return 바뀐 행 수. 0이면 이미 결과를 적은 것이다 */
+    int fail(
             @Param("orderNo") String orderNo,
             @Param("failureCode") String failureCode,
             @Param("now") LocalDateTime now);
@@ -205,6 +260,36 @@ public interface SubscriptionMapper {
     void declineRefund(@Param("id") long id, @Param("failureCode") String failureCode, @Param("now") LocalDateTime now);
 
     void refunded(@Param("id") long id, @Param("now") LocalDateTime now);
+
+    /** 끝난 구독의 승인 건을 자동 취소하기 전에 적는다. @return 0이면 이미 적었다 */
+    int requestAutoRefund(@Param("id") long id, @Param("now") LocalDateTime now);
+
+    void clearAutoRefund(@Param("id") long id, @Param("now") LocalDateTime now);
+
+    // ---------------------------------------------------------------- 주기 처리의 가져가기
+
+    Optional<SubscriptionRow> lockDueCharge(@Param("now") LocalDateTime now);
+
+    Optional<SubscriptionRow> lockDueExpiry(@Param("now") LocalDateTime now);
+
+    /** {@code before} 전에 만들었고 결제 행이 없는 PENDING. */
+    Optional<SubscriptionRow> lockStalePending(@Param("before") LocalDateTime before, @Param("now") LocalDateTime now);
+
+    void leaseSubscription(@Param("id") long id, @Param("until") LocalDateTime until);
+
+    /** {@code before} 전에 요청했고 결과를 모르는 결제. */
+    Optional<PaymentRow> lockStalePayment(@Param("before") LocalDateTime before, @Param("now") LocalDateTime now);
+
+    /** {@code before} 전에 환불을 요청했고 아직 {@code SUCCEEDED}인 결제. */
+    Optional<PaymentRow> lockStaleRefund(@Param("before") LocalDateTime before, @Param("now") LocalDateTime now);
+
+    void leasePayment(@Param("id") long id, @Param("until") LocalDateTime until);
+
+    Optional<BillingMethodRow> lockDueDeletion(@Param("maxAttempts") int maxAttempts, @Param("now") LocalDateTime now);
+
+    void leaseBillingMethod(@Param("id") long id, @Param("until") LocalDateTime until);
+
+    void countDeleteAttempt(@Param("id") long id, @Param("now") LocalDateTime now);
 
     // ---------------------------------------------------------------- 동의
 

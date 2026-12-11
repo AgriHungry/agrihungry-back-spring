@@ -2,9 +2,11 @@ package com.agrihungry.subscription.controller;
 
 import com.agrihungry.auth.security.AuthenticatedMember;
 import com.agrihungry.subscription.config.SubscriptionProperties;
+import com.agrihungry.subscription.dto.ChangePaymentMethodRequest;
 import com.agrihungry.subscription.dto.StartSubscriptionRequest;
 import com.agrihungry.subscription.dto.SubscriptionResponses.BillingAuth;
 import com.agrihungry.subscription.dto.SubscriptionResponses.MySubscription;
+import com.agrihungry.subscription.dto.SubscriptionResponses.Payments;
 import com.agrihungry.subscription.dto.SubscriptionResponses.Plan;
 import com.agrihungry.subscription.service.SubscriptionService;
 import jakarta.validation.Valid;
@@ -17,6 +19,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -41,6 +44,21 @@ public class SubscriptionController {
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<MySubscription> mine(@AuthenticationPrincipal AuthenticatedMember member) {
         return noStore(HttpStatus.OK, subscriptions.view(member.memberId()));
+    }
+
+    @GetMapping("/payments")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Payments> payments(@AuthenticationPrincipal AuthenticatedMember member) {
+        return noStore(HttpStatus.OK, subscriptions.payments(member.memberId()));
+    }
+
+    /** 카드만 바꾼다. 결제하지 않는다. */
+    @PutMapping("/payment-method")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<MySubscription> changePaymentMethod(
+            @AuthenticationPrincipal AuthenticatedMember member,
+            @Valid @RequestBody ChangePaymentMethodRequest request) {
+        return noStore(HttpStatus.OK, subscriptions.changeCard(member.memberId(), request.authKey()));
     }
 
     @PostMapping("/billing-auth")

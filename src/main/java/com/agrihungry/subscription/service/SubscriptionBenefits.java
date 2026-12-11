@@ -4,6 +4,7 @@ import com.agrihungry.ai.config.AiProperties;
 import com.agrihungry.ai.quota.AiDailyLimits;
 import com.agrihungry.subscription.config.SubscriptionProperties;
 import com.agrihungry.subscription.domain.MembershipTier;
+import com.agrihungry.subscription.domain.PaymentStatus;
 import com.agrihungry.subscription.mapper.SubscriptionMapper;
 import com.agrihungry.subscription.mapper.SubscriptionMapper.SubscriptionRow;
 import java.time.Clock;
@@ -11,6 +12,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -19,6 +21,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <p>PLUS는 상태가 혜택 대상이고 현재 시각이 혜택 종료 시각 전일 때만이다. 조회 오류는 삼키지 않는다.
  */
+@Slf4j
 @Component
 @RequiredArgsConstructor
 public class SubscriptionBenefits implements AiDailyLimits {
@@ -69,9 +72,21 @@ public class SubscriptionBenefits implements AiDailyLimits {
                         long paymentId = payment.id();
                         mapper.holdPaidUsage(
                                 paymentId, now.plus(ai.maxConversationTime()).plus(HOLD_MARGIN), now);
-                        return (PaidUsage) () -> tx.executeWithoutResult(
-                                confirm -> mapper.markPaidUsed(paymentId, SubscriptionTimes.now(clock)));
+                        return (PaidUsage) () -> confirmPaidUsage(paymentId);
                     });
+        });
+    }
+
+    /** 진행 중 표시가 끝난 뒤에 마친 호출은 그 사이 환불됐을 수 있다. 되돌리지 않고 남긴다. */
+    private void confirmPaidUsage(long paymentId) {
+        tx.executeWithoutResult(status -> {
+            mapper.markPaidUsed(paymentId, SubscriptionTimes.now(clock));
+            mapper.findPayment(paymentId)
+                    .filter(payment -> payment.state() == PaymentStatus.REFUNDED || payment.refundRequestedAt() != null)
+                    .ifPresent(payment -> log.error(
+                            "paid usage finished after refund was requested. paymentId={} status={}",
+                            paymentId,
+                            payment.status()));
         });
     }
 

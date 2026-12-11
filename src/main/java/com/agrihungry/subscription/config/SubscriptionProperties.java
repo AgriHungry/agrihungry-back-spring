@@ -4,6 +4,7 @@ import com.agrihungry.ai.config.AiProperties;
 import java.net.URI;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
@@ -14,6 +15,8 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * 유료 구독 설정({@code app.subscription.*}). 기본은 꺼짐이다. 값 검사는 켤 때만 한다({@link SubscriptionConfig}): 꺼져 있으면 어떤 값도 기동을 막지 않는다.
  *
  * @param gateway {@code fake} 또는 {@code toss}
+ * @param scheduler 주기 처리(갱신·만료·맞추기·빌링키 삭제)
+ * @param renewal 갱신 결제 실패 처리
  */
 @ConfigurationProperties(prefix = "app.subscription")
 public record SubscriptionProperties(
@@ -21,9 +24,66 @@ public record SubscriptionProperties(
         @DefaultValue("fake") String gateway,
         @DefaultValue Plan plan,
         @DefaultValue Toss toss,
-        @DefaultValue Encryption encryption) {
+        @DefaultValue Encryption encryption,
+        @DefaultValue Scheduler scheduler,
+        @DefaultValue Renewal renewal) {
 
     public static final String ENABLED_PROPERTY = "app.subscription.enabled";
+    public static final String SCHEDULER_ENABLED_PROPERTY = "app.subscription.scheduler.enabled";
+
+    /**
+     * @param enabled 이 인스턴스에서 주기 처리를 돌릴지(구독이 켜진 서비스 인스턴스에서만 의미가 있다)
+     * @param interval 실행 간격
+     * @param batchSize 한 실행에서 종류별로 처리할 행 수의 상한
+     * @param lease 가져간 행을 다시 가져가지 않는 시간. 결제사 호출의 응답 제한보다 길어야 한다
+     * @param reconcileAfter 결과를 모르는 행을 이만큼 지난 뒤에 맞춘다(요청이 아직 진행 중일 수 있다)
+     * @param alertAfter 이만큼 지나도 맞추지 못하면 ERROR
+     * @param maxDeleteAttempts 빌링키 삭제를 확정 거절당했을 때의 시도 상한
+     */
+    public record Scheduler(
+            @DefaultValue("true") boolean enabled,
+            @DefaultValue("PT1M") Duration interval,
+            @DefaultValue("20") int batchSize,
+            @DefaultValue("PT3M") Duration lease,
+            @DefaultValue("PT5M") Duration reconcileAfter,
+            @DefaultValue("P1D") Duration alertAfter,
+            @DefaultValue("5") int maxDeleteAttempts) {
+
+        void validate(Toss toss) {
+            require(positive(interval), "scheduler.interval은 0보다 커야 합니다.");
+            require(batchSize > 0, "scheduler.batch-size는 0보다 커야 합니다.");
+            require(maxDeleteAttempts > 0, "scheduler.max-delete-attempts는 0보다 커야 합니다.");
+            require(positive(alertAfter), "scheduler.alert-after는 0보다 커야 합니다.");
+            // 진행 중인 요청의 행을 다른 실행이 건드리지 않게 한다.
+            Duration longestCall = toss.responseTimeout().plus(toss.shortResponseTimeout());
+            require(lease != null && lease.compareTo(longestCall) > 0, "scheduler.lease는 결제사 응답 제한의 합보다 길어야 합니다.");
+            require(
+                    reconcileAfter != null && reconcileAfter.compareTo(longestCall) > 0,
+                    "scheduler.reconcile-after는 결제사 응답 제한의 합보다 길어야 합니다.");
+        }
+    }
+
+    /**
+     * @param retryDelays 첫 실패 시각부터 각 재시도까지. 개수가 재시도 횟수다
+     * @param grace 첫 실패 뒤 혜택을 유지하는 시간
+     * @param providerErrorDelay 결제사 설정 문제(키·계약)로 청구하지 못했을 때 다음 시도까지
+     */
+    public record Renewal(
+            @DefaultValue({"P1D", "P3D"}) List<Duration> retryDelays,
+            @DefaultValue("P3D") Duration grace,
+            @DefaultValue("PT1H") Duration providerErrorDelay) {
+
+        void validate() {
+            require(retryDelays != null && !retryDelays.isEmpty(), "renewal.retry-delays가 필요합니다.");
+            Duration previous = Duration.ZERO;
+            for (Duration delay : retryDelays) {
+                require(delay != null && delay.compareTo(previous) > 0, "renewal.retry-delays는 0보다 크고 점점 길어야 합니다.");
+                previous = delay;
+            }
+            require(positive(grace), "renewal.grace는 0보다 커야 합니다.");
+            require(positive(providerErrorDelay), "renewal.provider-error-delay는 0보다 커야 합니다.");
+        }
+    }
 
     /**
      * 요금제 하나.
@@ -65,7 +125,8 @@ public record SubscriptionProperties(
             @DefaultValue("https://api.tosspayments.com") String baseUrl,
             String secretKey,
             @DefaultValue("3s") Duration connectTimeout,
-            @DefaultValue("65s") Duration responseTimeout) {
+            @DefaultValue("65s") Duration responseTimeout,
+            @DefaultValue("15s") Duration shortResponseTimeout) {
 
         public Toss {
             // Windows에서 만든 env 파일의 줄 끝 CR이 헤더에 섞이지 않게 한다.
@@ -79,16 +140,14 @@ public record SubscriptionProperties(
             require(secretKey.startsWith("test_"), "toss.secret-key는 test_로 시작하는 테스트 키만 허용합니다.");
             String scheme = URI.create(baseUrl).getScheme();
             require("https".equals(scheme) || "http".equals(scheme), "toss.base-url은 http(s) 절대 URL이어야 합니다.");
-            require(positive(connectTimeout) && positive(responseTimeout), "toss의 시간 제한은 0보다 커야 합니다.");
+            require(
+                    positive(connectTimeout) && positive(responseTimeout) && positive(shortResponseTimeout),
+                    "toss의 시간 제한은 0보다 커야 합니다.");
         }
 
         @Override
         public String toString() {
             return "Toss[secretKey=" + (secretKey.isEmpty() ? "none" : "set") + "]";
-        }
-
-        private static boolean positive(Duration value) {
-            return value != null && value.toMillis() > 0;
         }
     }
 
@@ -128,6 +187,10 @@ public record SubscriptionProperties(
         public String toString() {
             return "Encryption[keyVersions=" + (keys == null ? "[]" : keys.keySet()) + "]";
         }
+    }
+
+    private static boolean positive(Duration value) {
+        return value != null && value.toMillis() > 0;
     }
 
     private static void require(boolean condition, String message) {

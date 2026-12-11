@@ -19,10 +19,10 @@ public interface PaymentGateway {
     /** 이미 없는 빌링키도 성공이다. */
     GatewayResult<Void> deleteBillingKey(String billingKey);
 
-    /** 주문 번호의 결제. 결제사에 그 주문이 없으면 성공이며 빈 값이다(BE-2의 결과 맞추기용). */
+    /** 주문 번호의 결제. 결제사에 그 주문이 없으면 성공이며 빈 값이다(결과 맞추기용). */
     GatewayResult<Optional<PaymentSnapshot>> findByOrderId(String orderId);
 
-    /** @param cardLast4 결제사가 가려 보낸 번호의 끝 4자리. 없으면 {@code null} */
+    /** @param cardLast4 결제사가 가려 보낸 번호의 끝 4글자(가림 문자 포함, 예 {@code 789*}). 없으면 {@code null} */
     record IssuedBillingKey(String billingKey, String cardIssuerCode, String cardLast4) {
         @Override
         public String toString() {

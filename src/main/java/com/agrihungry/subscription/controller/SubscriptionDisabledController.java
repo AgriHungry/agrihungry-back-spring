@@ -7,6 +7,7 @@ import io.swagger.v3.oas.annotations.Hidden;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -17,13 +18,18 @@ import org.springframework.web.bind.annotation.RestController;
 @ConditionalOnProperty(name = SubscriptionProperties.ENABLED_PROPERTY, havingValue = "false", matchIfMissing = true)
 public class SubscriptionDisabledController {
 
-    @GetMapping({"", "/plan"})
+    @GetMapping({"", "/plan", "/payments"})
     public void read() {
         throw new BusinessException(ErrorCode.SUBSCRIPTION_UNAVAILABLE);
     }
 
     @PostMapping({"", "/billing-auth", "/cancel", "/resume", "/refund"})
     public void write() {
+        throw new BusinessException(ErrorCode.SUBSCRIPTION_UNAVAILABLE);
+    }
+
+    @PutMapping("/payment-method")
+    public void replace() {
         throw new BusinessException(ErrorCode.SUBSCRIPTION_UNAVAILABLE);
     }
 }
