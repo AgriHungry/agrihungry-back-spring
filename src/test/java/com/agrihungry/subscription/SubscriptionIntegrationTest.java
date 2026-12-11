@@ -1,0 +1,409 @@
+package com.agrihungry.subscription;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.agrihungry.TestcontainersConfiguration;
+import com.agrihungry.ai.quota.AiDailyLimits;
+import com.agrihungry.ai.quota.AiQuota;
+import com.agrihungry.auth.support.MutableClock;
+import com.agrihungry.auth.support.MutableClockConfig;
+import com.agrihungry.global.exception.BusinessException;
+import com.agrihungry.member.service.MemberWithdrawalService;
+import com.agrihungry.subscription.service.SubscriptionService;
+import com.jayway.jsonpath.JsonPath;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.data.redis.core.RedisCallback;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+/** 구독을 켠 상태를 실제 MySQL·Redis와 가짜 결제사로 본다: 마이그레이션, API, 동시성, 탈퇴. */
+@Testcontainers(disabledWithoutDocker = true)
+@Import({TestcontainersConfiguration.class, MutableClockConfig.class})
+@ActiveProfiles("test")
+@AutoConfigureMockMvc
+@SpringBootTest(
+        properties = {
+            "app.subscription.enabled=true",
+            "app.subscription.encryption.keys.1=AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+            "app.subscription.encryption.active-key-version=1"
+        })
+class SubscriptionIntegrationTest {
+
+    private static final String PASSWORD = "correct-horse-1";
+    private static final String TERMS = "plus-2026-12-11";
+    private static final String BASE = "/api/v1/subscription";
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    @Autowired
+    private StringRedisTemplate redis;
+
+    @Autowired
+    private PasswordEncoder passwordEncoder;
+
+    @Autowired
+    private MutableClock clock;
+
+    @Autowired
+    private SubscriptionService subscriptions;
+
+    @Autowired
+    private AiDailyLimits limits;
+
+    @Autowired
+    private AiQuota quota;
+
+    @Autowired
+    private MemberWithdrawalService withdrawals;
+
+    private long member;
+    private String token;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        clean();
+        redis.execute((RedisCallback<Object>) connection -> {
+            connection.serverCommands().flushDb();
+            return null;
+        });
+        clock.setTo(Instant.now().truncatedTo(ChronoUnit.SECONDS));
+        jdbc.update(
+                "INSERT INTO member (email, password_hash, nickname, role, status, created_at, updated_at)"
+                        + " VALUES ('sub-one@example.com', ?, 'subone', 'USER', 'ACTIVE', NOW(6), NOW(6))",
+                passwordEncoder.encode(PASSWORD));
+        member = jdbc.queryForObject("SELECT id FROM member WHERE email = 'sub-one@example.com'", Long.class);
+        String login = mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"sub-one@example.com\",\"password\":\"" + PASSWORD + "\"}"))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        token = JsonPath.read(login, "$.accessToken");
+    }
+
+    @AfterEach
+    void clean() {
+        jdbc.update("DELETE FROM subscription_payment");
+        jdbc.update("DELETE FROM subscription");
+        jdbc.update("DELETE FROM billing_method");
+        jdbc.update("DELETE FROM subscription_consent");
+        jdbc.update("DELETE FROM auth_session_cleanup");
+        jdbc.update("DELETE FROM member WHERE email LIKE 'sub-%'");
+    }
+
+    private ResultActions fetch(String path) throws Exception {
+        return mockMvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, "Bearer " + token));
+    }
+
+    private ResultActions send(String path) throws Exception {
+        return mockMvc.perform(post(path).header(HttpHeaders.AUTHORIZATION, "Bearer " + token));
+    }
+
+    private ResultActions start(String authKey) throws Exception {
+        return mockMvc.perform(post(BASE)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"authKey\":\"" + authKey + "\",\"termsVersion\":\"" + TERMS + "\"}"));
+    }
+
+    private String value(String sql) {
+        return jdbc.queryForObject(sql, String.class);
+    }
+
+    private Map<String, Object> payment() {
+        return jdbc.queryForMap("SELECT * FROM subscription_payment");
+    }
+
+    @Test
+    @DisplayName("요금제는 공개, 나머지는 로그인이 필요하다")
+    void planIsPublic() throws Exception {
+        mockMvc.perform(get(BASE + "/plan"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.amount").value(990))
+                .andExpect(jsonPath("$.freeDailyLimits['price-chat']").value(30))
+                .andExpect(jsonPath("$.plusDailyLimits['crop-coaching']").value(30))
+                .andExpect(jsonPath("$.refundWindow").value("P7D"))
+                .andExpect(jsonPath("$.testPayment").value(true));
+        mockMvc.perform(get(BASE)).andExpect(status().isUnauthorized());
+        mockMvc.perform(post(BASE + "/refund")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("시작 성공 뒤 내 구독·내 정보·AI 사용량이 PLUS를 반영하고, 다시 시작하면 409")
+    void startAndRead() throws Exception {
+        fetch(BASE)
+                .andExpect(jsonPath("$.status").value("NONE"))
+                .andExpect(jsonPath("$.tier").value("FREE"));
+        send(BASE + "/billing-auth")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.customerKey").isNotEmpty());
+
+        start("fake-ok")
+                .andExpect(status().isCreated())
+                .andExpect(header().string("Cache-Control", "private, no-store"))
+                .andExpect(jsonPath("$.status").value("ACTIVE"))
+                .andExpect(jsonPath("$.card.last4").value("1234"))
+                .andExpect(jsonPath("$.refund.available").value(true));
+
+        fetch("/api/v1/members/me").andExpect(jsonPath("$.tier").value("PLUS"));
+        fetch("/api/v1/ai/usage")
+                .andExpect(jsonPath("$.profiles['price-chat'].dailyLimit").value(100))
+                .andExpect(jsonPath("$.profiles['price-chat'].remaining").value(100))
+                .andExpect(jsonPath("$.profiles['crop-coaching'].dailyLimit").value(30));
+        start("fake-ok")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("SUBSCRIPTION_ALREADY_EXISTS"));
+        assertThat(value("SELECT billing_key_cipher FROM billing_method")).startsWith("v1:");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM subscription_consent", Integer.class))
+                .isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("거절은 FAILED로 남고 다시 구독할 수 있다")
+    void declinedThenRetry() throws Exception {
+        start("fake-pay-decline")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("SUBSCRIPTION_PAYMENT_DECLINED"));
+        assertThat(value("SELECT status FROM subscription")).isEqualTo("FAILED");
+        assertThat(payment().get("status")).isEqualTo("FAILED");
+        assertThat(value("SELECT billing_key_cipher FROM billing_method")).isNull();
+
+        start("fake-ok").andExpect(status().isCreated());
+    }
+
+    @Test
+    @DisplayName("결과 불명은 202 PENDING·FREE")
+    void unknown() throws Exception {
+        start("fake-pay-unknown")
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.tier").value("FREE"));
+        assertThat(payment().get("status")).isEqualTo("UNKNOWN");
+        start("fake-ok").andExpect(status().isConflict());
+    }
+
+    @Test
+    @DisplayName("같은 회원의 동시 시작은 한 번만 청구한다")
+    void concurrentStartChargesOnce() throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(4);
+        CountDownLatch go = new CountDownLatch(1);
+        try {
+            List<Future<Boolean>> calls = new ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                calls.add(pool.submit(() -> {
+                    go.await();
+                    try {
+                        subscriptions.start(member, "fake-ok", TERMS);
+                        return true;
+                    } catch (BusinessException e) {
+                        return false;
+                    }
+                }));
+            }
+            go.countDown();
+            int succeeded = 0;
+            for (Future<Boolean> call : calls) {
+                succeeded += call.get(30, TimeUnit.SECONDS) ? 1 : 0;
+            }
+            assertThat(succeeded).isEqualTo(1);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM subscription_payment", Integer.class))
+                .isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("살아 있는 구독은 DB 제약으로 회원당 하나다")
+    void liveSubscriptionIsUnique() throws Exception {
+        start("fake-ok").andExpect(status().isCreated());
+
+        assertThatThrownBy(() -> jdbc.update(
+                        "INSERT INTO subscription (member_id, plan_code, status, created_at, updated_at)"
+                                + " VALUES (?, 'plus-monthly', 'PENDING', NOW(6), NOW(6))",
+                        member))
+                .hasMessageContaining("uk_subscription_live_member");
+    }
+
+    @Test
+    @DisplayName("해지 예약과 해지 취소")
+    void cancelAndResume() throws Exception {
+        start("fake-ok");
+
+        send(BASE + "/cancel")
+                .andExpect(jsonPath("$.cancelScheduled").value(true))
+                .andExpect(jsonPath("$.nextBillingAt").isEmpty());
+        send(BASE + "/cancel").andExpect(status().isOk());
+        send(BASE + "/resume").andExpect(jsonPath("$.cancelScheduled").value(false));
+        assertThat(jdbc.queryForObject("SELECT next_billing_at = current_period_end FROM subscription", Boolean.class))
+                .isTrue();
+    }
+
+    @Test
+    @DisplayName("환불 성공")
+    void refund() throws Exception {
+        start("fake-ok");
+
+        send(BASE + "/refund")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("EXPIRED"))
+                .andExpect(jsonPath("$.tier").value("FREE"));
+
+        assertThat(payment().get("status")).isEqualTo("REFUNDED");
+        assertThat(value("SELECT end_reason FROM subscription")).isEqualTo("REFUNDED");
+        assertThat(value("SELECT billing_key_cipher FROM billing_method")).isNull();
+    }
+
+    @Test
+    @DisplayName("환불 조건 불충족은 409와 사유")
+    void refundNotEligible() throws Exception {
+        start("fake-ok");
+        clock.advance(Duration.ofHours(168).plusSeconds(1));
+        // access token은 만료됐으므로 서비스를 직접 부른다.
+        assertThatThrownBy(() -> subscriptions.refund(member)).hasMessageContaining("기간");
+        assertThat(value("SELECT status FROM subscription")).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("결제사 거절은 ACTIVE로 되돌린다")
+    void refundDeclined() throws Exception {
+        start("fake-refund-decline");
+
+        send(BASE + "/refund")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("SUBSCRIPTION_REFUND_DECLINED"));
+
+        assertThat(value("SELECT status FROM subscription")).isEqualTo("ACTIVE");
+        assertThat(payment().get("refund_requested_at")).isNull();
+    }
+
+    @Test
+    @DisplayName("환불 결과 불명은 202 REFUNDING")
+    void refundUnknown() throws Exception {
+        start("fake-refund-unknown");
+
+        send(BASE + "/refund")
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.status").value("REFUNDING"))
+                .andExpect(jsonPath("$.tier").value("FREE"));
+    }
+
+    @Test
+    @DisplayName("31번째 질문이 유료분 사용 시각을 적고 환불은 PAID_USAGE")
+    void paidUsageBlocksRefund() throws Exception {
+        start("fake-ok");
+        OffsetDateTime at = OffsetDateTime.now(clock);
+        for (int i = 0; i < 30; i++) {
+            assertThat(quota.consume("price-chat", member, at)).isEmpty();
+        }
+        assertThat(payment().get("paid_used_at")).isNull();
+
+        quota.consume("price-chat", member, at).orElseThrow().confirm();
+
+        assertThat(payment().get("paid_used_at")).isNotNull();
+        send(BASE + "/refund")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("SUBSCRIPTION_REFUND_PAID_USAGE"));
+    }
+
+    @Test
+    @DisplayName("유료분 시작과 환불이 겹치면 둘 중 하나만 성립한다")
+    void paidUsageAndRefundRace() throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            for (int round = 0; round < 20; round++) {
+                subscriptions.start(member, "fake-ok", TERMS);
+                CountDownLatch go = new CountDownLatch(1);
+                Future<Boolean> used = pool.submit(() -> {
+                    go.await();
+                    return limits.beginPaidUsage(member).isPresent();
+                });
+                Future<Boolean> refunded = pool.submit(() -> {
+                    go.await();
+                    try {
+                        subscriptions.refund(member);
+                        return true;
+                    } catch (BusinessException e) {
+                        return false;
+                    }
+                });
+                go.countDown();
+
+                assertThat(used.get(30, TimeUnit.SECONDS))
+                        .as("round %d", round)
+                        .isNotEqualTo(refunded.get(30, TimeUnit.SECONDS));
+                if (!refunded.get()) {
+                    // 다음 판을 위해 표시를 풀고 환불한다.
+                    jdbc.update("UPDATE subscription_payment SET paid_hold_until = NULL");
+                    subscriptions.refund(member);
+                }
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("탈퇴하면 구독이 끝나고 빌링키가 지워지며 환불하지 않는다")
+    void withdrawal() throws Exception {
+        start("fake-ok");
+
+        withdrawals.withdraw(member);
+
+        assertThat(value("SELECT status FROM subscription")).isEqualTo("EXPIRED");
+        assertThat(value("SELECT end_reason FROM subscription")).isEqualTo("WITHDRAWN");
+        assertThat(payment().get("status")).isEqualTo("SUCCEEDED");
+        assertThat(value("SELECT billing_key_cipher FROM billing_method")).isNull();
+        assertThat(jdbc.queryForObject("SELECT deleted_at IS NOT NULL FROM billing_method", Boolean.class))
+                .isTrue();
+    }
+
+    @Test
+    @DisplayName("탈퇴 때 빌링키 삭제가 실패하면 삭제 필요 표시가 남는다")
+    void withdrawalWithDeleteFailure() throws Exception {
+        start("fake-delete-fail");
+
+        withdrawals.withdraw(member);
+
+        assertThat(jdbc.queryForObject(
+                        "SELECT delete_requested_at IS NOT NULL AND deleted_at IS NULL FROM billing_method",
+                        Boolean.class))
+                .isTrue();
+    }
+}
