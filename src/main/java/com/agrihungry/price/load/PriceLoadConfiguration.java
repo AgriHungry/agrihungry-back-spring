@@ -44,8 +44,10 @@ class PriceLoadConfiguration {
             PriceWriteMapper repository,
             PlatformTransactionManager transactionManager,
             PriceLoadJournal journal,
-            Clock clock) {
-        return new PredictionLoadService(repository, new TransactionTemplate(transactionManager), journal, kst(clock));
+            Clock clock,
+            PriceLoadGate gate) {
+        return new PredictionLoadService(
+                repository, new TransactionTemplate(transactionManager), journal, kst(clock), gate.production());
     }
 
     @Bean

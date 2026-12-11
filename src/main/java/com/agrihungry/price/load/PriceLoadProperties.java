@@ -28,7 +28,8 @@ public record PriceLoadProperties(String reportDir, Actuals actuals, Predictions
      *   <li>v2(SCRUM-71): {@code manifest} 하나. 나머지 값은 머리 파일에서 읽는다({@link ForecastBatchManifest}).
      * </ul>
      *
-     * <p>어느 형식이든 {@code prod}에서는 거부한다({@link PriceLoadGate}, {@link PriceLoadRunner}).
+     * <p>{@code prod}에서는 v2({@code manifest} 하나)만 허용하고 몸통은 운영 참고용 산출물이어야 한다({@link PriceLoadGate}, {@link PriceLoadRunner},
+     * {@link PredictionLoadService}).
      *
      * @param artifact ML {@code forecast-artifact}·{@code forecast-batch} 산출물 JSON
      * @param generatedAt KST 벽시계 시각(ISO-8601, offset 없음)

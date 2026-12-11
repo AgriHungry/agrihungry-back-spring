@@ -35,7 +35,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class PredictionLoadService {
 
     /**
-     * @param generatedAt KST 벽시계 시각. ML 산출물에는 없다
+     * @param generatedAt KST 벽시계 시각. 실험용 산출물에는 없어 실행 설정으로 준다
      * @param intervals {@code horizon_days} → {@code prediction_interval}. 허용 값이 미정이라 실행하는 쪽이 정한다
      */
     public record Request(
@@ -53,12 +53,20 @@ public class PredictionLoadService {
     private final PriceLoadJournal journal;
     private final Clock clock;
 
+    /** {@code prod}면 운영 참고용 산출물만 받는다. */
+    private final boolean production;
+
     PredictionLoadService(
-            PriceWriteMapper repository, TransactionTemplate transaction, PriceLoadJournal journal, Clock clock) {
+            PriceWriteMapper repository,
+            TransactionTemplate transaction,
+            PriceLoadJournal journal,
+            Clock clock,
+            boolean production) {
         this.repository = repository;
         this.transaction = transaction;
         this.journal = journal;
         this.clock = clock;
+        this.production = production;
     }
 
     public Result load(Path artifactFile, Request request) {
@@ -70,6 +78,9 @@ public class PredictionLoadService {
         return journal.record("predictions", declared, details -> {
             validate(request);
             ForecastArtifact artifact = ForecastArtifact.read(artifactFile);
+            requireAllowed(artifact);
+            // 운영 참고용 산출물의 배치 키·모델 버전·생성 시각은 머리가 정한다. 실행 설정으로 바꿔 넣지 않는다.
+            require(!artifact.service, "SERVICE_ARTIFACT_REQUIRES_MANIFEST");
             return store(artifact, request, details);
         });
     }
@@ -91,8 +102,13 @@ public class PredictionLoadService {
             details.put("predictionInterval", ForecastBatchManifest.PREDICTION_INTERVAL);
             details.put("evaluationId", manifest.evaluationId);
             validate(request);
+            requireAllowed(manifest.artifact);
             return store(manifest.artifact, request, details);
         });
+    }
+
+    private void requireAllowed(ForecastArtifact artifact) {
+        require(!production || artifact.service, "OFFLINE_ARTIFACT_NOT_ALLOWED_IN_PRODUCTION");
     }
 
     private Result store(ForecastArtifact artifact, Request request, Map<String, Object> details) {
@@ -186,7 +202,13 @@ public class PredictionLoadService {
                     "DUPLICATE_PREDICTION",
                     at);
             rows.add(new ResultRow(
-                    ids.itemId(), ids.regionId(), point.targetDate(), interval, point.price(), null, null));
+                    ids.itemId(),
+                    ids.regionId(),
+                    point.targetDate(),
+                    interval,
+                    point.price(),
+                    point.lower(),
+                    point.upper()));
         }
         return rows;
     }

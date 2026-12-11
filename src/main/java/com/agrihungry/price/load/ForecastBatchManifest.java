@@ -3,12 +3,12 @@ package com.agrihungry.price.load;
 import static com.agrihungry.price.load.PriceLoadException.require;
 import static com.agrihungry.price.load.PriceLoadInputs.text;
 
+import com.agrihungry.price.config.PriceReadApiGate;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeParseException;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -21,9 +21,9 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * ML {@code forecast-batch.json} 머리(SCRUM-71 팀 계약 초안, {@code agrihungry-forecast-batch-v2}, schema 2). 몸통은 같은 폴더의
- * {@code forecast_artifact.json}이며 v1 산출물({@code scrum70-offline-forecast-v1}, {@code OFFLINE_PROVISIONAL_NOT_FOR_SERVICE}) 그대로다.
- * 머리는 v1에서 실행 설정으로 주던 배치 키·모델 버전·생성 시각·간격 라벨과 몸통의 SHA-256, 평가 근거 참조를 싣는다. <b>서비스 승인을 뜻하지 않는다.</b>
+ * ML {@code forecast-batch.json} 머리({@code agrihungry-forecast-batch-v2}, schema 2). 몸통은 같은 폴더의 {@code forecast_artifact.json}이며
+ * {@link ForecastArtifact}가 받는 두 모양(운영 참고용·오프라인 실험용) 중 하나다. 머리는 배치 키·모델 버전·생성 시각·간격 라벨과 몸통의 SHA-256, 평가 근거 참조를
+ * 싣는다. 머리 자체는 <b>서비스 승인을 뜻하지 않는다.</b> 운영 참고용 몸통은 {@code model_version}·{@code generated_at}이 머리와 같아야 한다.
  *
  * <p>머리 검사와 몸통의 해시 대조·해석이 모두 끝나야 값을 돌려준다. 그래서 어느 하나라도 틀리면 예측 배치 행이 생기지 않는다. 몸통은 한 번만 읽고 해시를 확인한
  * 그 바이트를 해석한다(확인한 내용과 적재한 내용이 다를 수 없다).
@@ -35,7 +35,7 @@ final class ForecastBatchManifest {
     static final String FORECAST_FILE = "forecast_artifact.json";
 
     /** 모든 점이 같이 쓰는 간격 라벨. v1 실행 설정 {@code intervals}의 모든 horizon에 같은 값을 준 것과 같다. */
-    static final String PREDICTION_INTERVAL = "D1_D7_D14_D28";
+    static final String PREDICTION_INTERVAL = PriceReadApiGate.PRODUCTION_PREDICTION_INTERVAL;
 
     /** {@link ForecastArtifact}가 받는 horizon과 같다. 라벨은 이 넷에만 준다. */
     private static final int[] HORIZONS = {1, 7, 14, 28};
@@ -53,10 +53,6 @@ final class ForecastBatchManifest {
             "evaluation_id");
 
     private static final Pattern ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");
-    /** 연도는 1000~9999로 {@code base_date}({@link PriceLoadInputs#date})·DB {@code DATETIME}과 같다. */
-    private static final Pattern GENERATED_AT =
-            Pattern.compile("[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?");
-
     private static final Pattern SHA256 = Pattern.compile("[0-9a-f]{64}");
 
     /**
@@ -110,7 +106,7 @@ final class ForecastBatchManifest {
         require(isId(modelVersion, 64), "INVALID_MODEL_VERSION");
         String evaluationId = text(root, "evaluation_id");
         require(isId(evaluationId, 128), "INVALID_EVALUATION_ID");
-        LocalDateTime generatedAt = generatedAt(text(root, "generated_at"));
+        LocalDateTime generatedAt = PriceLoadInputs.generatedAt(text(root, "generated_at"));
         LocalDate baseDate = PriceLoadInputs.date(text(root, "base_date"), "INVALID_DATE", "base_date");
         String digest = text(root, "forecast_sha256");
         require(SHA256.matcher(digest).matches(), "INVALID_FORECAST_SHA256");
@@ -123,6 +119,10 @@ final class ForecastBatchManifest {
         require(digest.equals(PriceLoadInputs.sha256(body)), "FORECAST_DIGEST_MISMATCH");
         ForecastArtifact artifact = ForecastArtifact.parse(body);
         require(artifact.baseDate.equals(baseDate), "BASE_DATE_MISMATCH");
+        if (artifact.service) {
+            require(modelVersion.equals(artifact.modelVersion), "MODEL_VERSION_MISMATCH");
+            require(generatedAt.equals(artifact.generatedAt), "GENERATED_AT_MISMATCH");
+        }
 
         Map<Integer, String> intervals = new LinkedHashMap<>();
         for (int horizon : HORIZONS) {
@@ -151,15 +151,5 @@ final class ForecastBatchManifest {
                 && !value.isEmpty()
                 && value.length() <= maxLength
                 && ID.matcher(value).matches();
-    }
-
-    /** KST 벽시계 시각. offset 없음, 소수 초는 1~6자리(DB {@code DATETIME(6)}). */
-    private static LocalDateTime generatedAt(String raw) {
-        require(raw != null && GENERATED_AT.matcher(raw).matches(), "INVALID_GENERATED_AT");
-        try {
-            return LocalDateTime.parse(raw);
-        } catch (DateTimeParseException e) {
-            throw new PriceLoadException("INVALID_GENERATED_AT");
-        }
     }
 }

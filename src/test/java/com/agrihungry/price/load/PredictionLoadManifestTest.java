@@ -56,7 +56,8 @@ class PredictionLoadManifestTest {
                 repository,
                 new TransactionTemplate(mock(PlatformTransactionManager.class)),
                 new PriceLoadJournal(dir.resolve("reports"), "synthetic", null, clock()),
-                clock());
+                clock(),
+                false);
     }
 
     private static Clock clock() {

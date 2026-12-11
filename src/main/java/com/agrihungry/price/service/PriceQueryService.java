@@ -216,10 +216,14 @@ public class PriceQueryService {
         Optional<BatchRow> batch = predictionRows
                 .latestSucceededBatch(region.id(), item.id(), interval)
                 .filter(this::displayable);
-        // 구간은 검증된 산출 근거가 없어 저장값과 무관하게 null이다(price.md §6.2).
+        // 구간은 저장값이 있으면 가격과 같은 표시 규칙으로 낸다. 운영 참고용 산출물만 구간을 저장한다(price.md §6.2).
         List<Prediction> points = batch.map(b ->
                         predictionRows.points(b.id(), region.id(), item.id(), interval, from, to).stream()
-                                .map(p -> new Prediction(p.targetDate(), PriceDisplay.price(p.price()), null, null))
+                                .map(p -> new Prediction(
+                                        p.targetDate(),
+                                        PriceDisplay.price(p.price()),
+                                        PriceDisplay.price(p.lower()),
+                                        PriceDisplay.price(p.upper())))
                                 .toList())
                 .orElse(List.of());
         return new PredictionSeries(

@@ -6,6 +6,7 @@
 - 2026-12-05 추가: `prod`에서 **실측만 한 번** 적재할 수 있는 좁은 경로와 제공 목록 적재 범위(5.1·5.2·8장). 사용자(고경민)가 같은 날 이 경로를 승인했다. 아래 1~4·6.1~6.3장은 2026-12-04 기록이다.
 - 2026-12-06 추가(SCRUM-80): 서비스를 끄지 않고 **적재만 하고 스스로 끝나는** 실행 방식 `app.price.load.exit-after-load=true`와 일회성 컨테이너 `compose.price-load-once.yaml`(9장, 권장). 게이트 조건·적재 규칙은 바뀌지 않았다. 예약 실행·수집·알림은 이 문서의 범위가 아니다.
 - 새 마이그레이션 없음. 공개 HTTP 경로 없음. 이 문서에 적힌 테스트는 합성 데이터만 사용했다.
+- 2026-12-11 변경(SCRUM-122): `prod`에서 **운영 참고용 예측**(v2 머리 하나)도 적재할 수 있다. 이 문서의 "예측 적재는 `prod`에서 불가·거부" 서술(5.1·7·8.1·9.5·10장)은 그 전의 기록이며 현재 규칙은 5.1 표와 [`SCRUM-122-service-forecast-load.md`](SCRUM-122-service-forecast-load.md)다. 실측 전용 호출은 바뀌지 않았다.
 - 2026-12-07 추가(SCRUM-94): 실제 KAMIS 표본의 격리 적재(9장 방식)와 I-0~I-3 대조, 운영 적재 현황(마스터 확인)은 [`SCRUM-94-real-sample-load-evidence.md`](SCRUM-94-real-sample-load-evidence.md)에 있다.
 
 ## 1. 따른 계약
@@ -142,7 +143,7 @@ app:
 | 설정 | 조건 | 이유 |
 |---|---|---|
 | `app.price.load.data-origin` | `kamis` | |
-| `app.price.load.predictions.*` | 키가 하나도 없음(값이 비어 있어도, 밑줄 표기 환경 변수여도 거부). 이 검사를 지나도 예측 입력이 바인딩돼 있으면 runner가 `PREDICTIONS_NOT_ALLOWED_IN_PRODUCTION`으로 실측까지 적재하지 않고 기동 실패 | 운영 예측 적재는 간격 라벨·수용 기준 확정 전이라 범위 밖 |
+| `app.price.load.predictions.*` | 없거나 v2 머리 `manifest` 하나(값 있음). v1 키가 하나라도 있으면 거부(값이 비어 있어도, 밑줄 표기 환경 변수여도). 게이트를 지나와도 runner가 `PREDICTIONS_NOT_ALLOWED_IN_PRODUCTION`으로 실측까지 적재하지 않는다. 몸통이 실험용이면 `OFFLINE_ARTIFACT_NOT_ALLOWED_IN_PRODUCTION` | 운영은 참고용 산출물만(SCRUM-122) |
 | `app.price.load.actuals.scope` | `service-list` 명시 | 운영 카탈로그에 없는 계열을 싣지 않는다 |
 | 저장소의 제공 목록 | `approval_status=approved` | |
 | `app.price.load.production-approval` | 운영 적재를 승인한 날짜나 식별자. 앞뒤 공백 없는 1~64자, `true`·`false` 제외 | `local`용 설정이 실수로 `prod`에 실려 켜지는 것을 막는다. 적재 기록의 `productionApproval`에 남는다. 값의 진위는 앱이 확인하지 않는다 |
@@ -466,7 +467,7 @@ app:
 
 - `predictions.manifest`와 v1 키(`artifact`·`batch-key`·`model-version`·`generated-at`·`intervals`)를 **함께 주면** 값이 비어 있어도 실측을 포함해 아무것도 적재하지 않고 `PREDICTION_INPUT_MIXED`로 실패한다. `manifest`가 비어 있으면 `MANIFEST_NOT_SET`(실측도 적재하지 않음).
 - 환경 변수: `APP_PRICE_LOAD_PREDICTIONS_MANIFEST`.
-- `prod`: v1과 똑같이 막힌다. `app.price.load.predictions.manifest`(밑줄 표기 환경 변수 포함)가 있으면 `PriceLoadGate`가 기동을 거부하고, 지나오더라도 runner가 `PREDICTIONS_NOT_ALLOWED_IN_PRODUCTION`으로 실패한다(5.1). 이를 우회하는 설정은 없다.
+- `prod`: SCRUM-122부터 `manifest` 하나를 받되 몸통이 운영 참고용이어야 한다. 이 절의 실험용 몸통은 `OFFLINE_ARTIFACT_NOT_ALLOWED_IN_PRODUCTION`으로 거부한다(5.1).
 - 조회(I-4)에서 이 배치를 보려면 조회 설정 `prediction-interval`이 `D1_D7_D14_D28`이어야 한다(조회 쪽 설정·정책은 바꾸지 않았다).
 
 ### 10.4 테스트

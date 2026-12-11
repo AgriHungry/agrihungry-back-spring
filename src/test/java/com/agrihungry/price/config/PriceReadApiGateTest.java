@@ -189,21 +189,44 @@ class PriceReadApiGateTest {
                 "APP_PRICE_READAPI_PREDICTIONINTERVAL",
                 "APP_PRICE_READ_API_PREDICTION_INTERVAL"
             })
-    @DisplayName("prod는 승인 목록이어도 I-4 간격 라벨을 주면(환경 변수 두 표기 포함) 기동 실패")
-    void productionRefusesPredictionInterval(String key) {
+    @DisplayName("prod는 D1_D7_D14_D28이면(환경 변수 두 표기 포함) 기동하고 I-4 조회 컨트롤러가 등록된다")
+    void productionAllowsServiceInterval(String key) {
+        labelledProduction(key, "D1_D7_D14_D28").run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).hasSingleBean(PricePredictionController.class);
+            assertThat(context).doesNotHaveBean(PricePredictionDisabledController.class);
+            assertThat(context.getBean(PriceReadApiGate.class).predictionInterval())
+                    .isEqualTo("D1_D7_D14_D28");
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "app.price.read-api.prediction-interval",
+                "APP_PRICE_READAPI_PREDICTIONINTERVAL",
+                "APP_PRICE_READ_API_PREDICTION_INTERVAL"
+            })
+    @DisplayName("prod는 승인 목록이어도 다른 간격 라벨이면(환경 변수 두 표기 포함) 기동 실패")
+    void productionRefusesOtherPredictionInterval(String key) {
+        for (String label : List.of("TEST_DAY", "d1_d7_d14_d28", "D1")) {
+            labelledProduction(key, label).run(context -> {
+                assertThat(context).hasFailed();
+                assertThat(context.getStartupFailure())
+                        .rootCause()
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessageContaining(PriceReadApiGate.PREDICTION_INTERVAL_PROPERTY)
+                        .hasMessageContaining("D1_D7_D14_D28만");
+            });
+        }
+    }
+
+    private ApplicationContextRunner labelledProduction(String key, String label) {
         ApplicationContextRunner production =
                 runner.withPropertyValues("spring.profiles.active=prod", ON, SERVICE_LIST, KAMIS);
-        ApplicationContextRunner labelled = key.startsWith("APP_")
-                ? environmentVariables(production, Map.of(key, "TEST_DAY"))
-                : production.withPropertyValues(key + "=TEST_DAY");
-        labelled.run(context -> {
-            assertThat(context).hasFailed();
-            assertThat(context.getStartupFailure())
-                    .rootCause()
-                    .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining(PriceReadApiGate.PREDICTION_INTERVAL_PROPERTY)
-                    .hasMessageContaining("지정할 수 없습니다");
-        });
+        return key.startsWith("APP_")
+                ? environmentVariables(production, Map.of(key, label))
+                : production.withPropertyValues(key + "=" + label);
     }
 
     @Test
