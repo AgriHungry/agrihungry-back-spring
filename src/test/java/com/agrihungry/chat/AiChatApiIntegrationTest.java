@@ -227,7 +227,7 @@ class AiChatApiIntegrationTest {
                 .andExpect(jsonPath("$.links", hasSize(0)));
 
         assertThat(toolResult(1, 0).path("error").stringValue()).isEqualTo("UNSUPPORTED_ITEM");
-        assertThat(toolResult(1, 0).path("supportedItems").size()).isEqualTo(2);
+        assertThat(toolResult(1, 0).path("supportedItems").size()).isEqualTo(12);
         assertThat(toolResult(2, 1).path("error").stringValue()).isEqualTo("UNSUPPORTED_REGION");
         assertThat(toolResult(2, 1).path("supportedRegions").size()).isEqualTo(14);
     }

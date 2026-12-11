@@ -12,7 +12,7 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | SCRUM-118 추가(구현 중) | 출하 관찰 테이블 두 개(`watch_group`·`watch_item`, `V202612101000`)를 더했다(2026-12-10, 브랜치 `feat/SCRUM-118-shipment-watch-api`, 아직 `dev` 미병합). §2·§3·§4에 넣었고 **§5·§6의 컬럼·제약 표와 아래 ‘규모’ 개수, §9 대조에는 넣지 않았다**(병합 뒤 다시 확인한다). 규칙: [출하 관찰 API](../watch/watch-group-api.md) |
 | 원본의 우선순위 | 스키마의 원본은 [`src/main/resources/db/migration`](../../src/main/resources/db/migration)이다. 이 문서는 거기서 만든 통합 ERD이며, 어긋나면 마이그레이션이 맞다 |
 | 확인 방법 | 마이그레이션 18개를 버전 순서로 새 MySQL 8.4.13 컨테이너(포트 공개 없음, `--network none`)에 적용하고 `information_schema`를 읽었다(§9). 컬럼 상세(§5)와 인덱스·FK 표(§6.1·§6.2)는 그 결과에서 만들었다 |
-| 규모 | 애플리케이션 테이블 **27**개, 컬럼 236개, FK **34**개, PK 밖 UNIQUE 27개, 비유일 인덱스 43개, CHECK 53개, 생성 컬럼 5개. 트리거·뷰·저장 루틴 0개. 마이그레이션이 넣는 행: `price_region` 14행(5 + 2026-12-07의 9)·`price_item` 2행 |
+| 규모 | 애플리케이션 테이블 **27**개, 컬럼 236개, FK **34**개, PK 밖 UNIQUE 27개, 비유일 인덱스 43개, CHECK 53개, 생성 컬럼 5개. 트리거·뷰·저장 루틴 0개. 마이그레이션이 넣는 행: `price_region` 14행(5 + 2026-12-07의 9)·`price_item` 12행(2 + 2026-12-11의 10) |
 
 설계 이유와 서비스 규칙은 도메인 문서에 있다: [회원·인증](member-auth.md) · [커뮤니티](community.md) · [게시글 이미지](post-image.md) · [팔로우](follow.md) · [프로필 통계](profile.md) · [알림](notification.md) · [가격](price.md) · [생성형 AI](../ai/README.md).
 
@@ -24,7 +24,7 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | Flyway 메타 테이블 | `flyway_schema_history`는 Flyway가 자동으로 만드는 이력 테이블이라 ERD에서 뺐다. §9는 SQL을 직접 적용하므로 그 테이블이 생기지 않는다 |
 | DB 테이블 아님 | Redis 키, 객체 저장소(R2·로컬 디렉터리) 객체, 설정 기반 품목 목록(`app.community.items`), FE mock(§8) |
 | 미병합 | SCRUM-106의 `ai_usage_log`(`V202612081500`)는 아직 `dev`에 병합되지 않았다(2026-12-08 GitHub 조회: 열린 PR은 [#103](https://github.com/AgriHungry/agrihungry-back-spring/pull/103) 1건). 이 문서는 위 기준 `dev` commit의 스키마에 그 테이블을 더해 나타낸다 |
-| 데이터 | `V202612051000__seed_service_price_catalog`가 서비스 가격 카탈로그 `price_region` 5행(id 101~105)·`price_item` 2행(id 101·102)을 넣고, 마지막에 두 테이블의 `AUTO_INCREMENT`를 1000으로 올린다(ID 생략 INSERT가 예약 ID를 받지 않게. 규칙: [price.md](price.md) §3.3). `V202612071000__add_service_price_regions`가 `price_region` 9행(id 106~114)을 더한다(합계 14행, `AUTO_INCREMENT`는 다시 올리지 않음). 그 밖의 마이그레이션은 행을 넣지 않는다(`V202612021000`의 기존 행 백필 UPDATE만 있음). 로컬 전용 시드 디렉터리 `db/seed`에는 `.gitkeep`만 있다 |
+| 데이터 | `V202612051000__seed_service_price_catalog`가 서비스 가격 카탈로그 `price_region` 5행(id 101~105)·`price_item` 2행(id 101·102)을 넣고, 마지막에 두 테이블의 `AUTO_INCREMENT`를 1000으로 올린다(ID 생략 INSERT가 예약 ID를 받지 않게. 규칙: [price.md](price.md) §3.3). `V202612071000__add_service_price_regions`가 `price_region` 9행(id 106~114)을 더한다(합계 14행, `AUTO_INCREMENT`는 다시 올리지 않음). `V202612111000__add_service_price_items`가 `price_item` 10행(id 105~114)을 더한다(합계 12행, 103·104는 예약). 그 밖의 마이그레이션은 행을 넣지 않는다(`V202612021000`의 기존 행 백필 UPDATE만 있음). 로컬 전용 시드 디렉터리 `db/seed`에는 `.gitkeep`만 있다 |
 
 ## 2. Migration 출처
 

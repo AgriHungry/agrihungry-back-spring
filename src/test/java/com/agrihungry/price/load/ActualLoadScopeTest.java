@@ -19,6 +19,7 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.agrihungry.price.ServiceCatalogFixture;
 import com.agrihungry.price.load.PriceLoadInputs.SeriesId;
 import com.agrihungry.price.load.mapper.PriceWriteMapper;
 import com.agrihungry.price.load.mapper.PriceWriteMapper.CatalogRow;
@@ -99,18 +100,20 @@ class ActualLoadScopeTest {
         assertThat(report.get("outcome").asString()).isEqualTo("SUCCEEDED");
         assertThat(report.get("productionApproval").asString()).isEqualTo("TEST-APPROVAL-1");
         assertThat(report.get("declared").get("scope").asString()).isEqualTo("service-list");
-        assertThat(report.get("declared").get("listVersion").asString()).isEqualTo("service-actual-v2");
+        assertThat(report.get("declared").get("listVersion").asString()).isEqualTo("service-actual-v3");
         JsonNode details = report.get("details");
         assertThat(details.get("days").asInt()).isEqualTo(16);
         assertThat(details.get("seriesLoaded").asInt()).isEqualTo(4);
         assertThat(details.get("seriesSkipped").asInt()).isEqualTo(4);
-        assertThat(details.get("listSeriesNotInSample").asInt()).isEqualTo(24);
+        assertThat(details.get("listSeriesNotInSample").asInt()).isEqualTo(162);
         assertThat(details.get("daysSkipped").asInt()).isEqualTo(8);
-        // 28조합 중 표본(3211·3214 × 101·102)에 있는 4개를 뺀 24개가 목록 순서대로: 기존 3곳 뒤에 SCRUM-41의 새 9곳.
+        // 166조합 중 표본(3211·3214 × 101·102)에 있는 4개를 뺀 162개가 목록 순서대로: 3211의 새 품목(111 제외)부터.
         assertThat(missing(details))
-                .startsWith("3311|101", "3311|102", "3511|101", "3511|102", "3711|101", "3711|102", "3111|101")
-                .endsWith("3911|101", "3911|102")
-                .hasSize(24);
+                .startsWith("3211|105", "3211|106", "3211|107", "3211|108", "3211|109", "3211|110", "3211|112")
+                .contains("3311|101", "3112|114")
+                .doesNotContain("3112|105", "3211|111")
+                .endsWith("3911|113", "3911|114")
+                .hasSize(162);
         assertThat(report.toString()).doesNotContain("1500", "1200", "1100");
         assertThat(logged.list)
                 .filteredOn(event -> event.getLevel() == Level.WARN)
@@ -118,11 +121,37 @@ class ActualLoadScopeTest {
                 .extracting(ILoggingEvent::getFormattedMessage)
                 .asString()
                 .contains(
-                        "24건",
+                        "162건",
                         "regionCode=3311, itemId=101",
                         "regionCode=3711, itemId=102",
-                        "regionCode=3911, itemId=102")
+                        "regionCode=3911, itemId=114")
                 .doesNotContain("1500", "1200", "1100");
+    }
+
+    @Test
+    @DisplayName("새 10품목의 계열(원천 코드·단위)은 목록 범위에 들어 적재되고, 성남 바나나·춘천 시금치 계열은 카탈로그에 닿지 않고 건너뛴다")
+    void loadsAddedItemSeries() {
+        var result = actuals.load(
+                SyntheticFourItemSnapshot.writeAddedItems(dir.resolve("snapshot")), RULE, ServiceItemList.bundled());
+
+        // 3214의 새 10품목 + 3211의 9품목(시금치 제외) = 19계열, 계열마다 이틀.
+        assertThat(result.inserted()).isEqualTo(38);
+        ArgumentCaptor<SeriesId> series = ArgumentCaptor.forClass(SeriesId.class);
+        verify(repository, times(19)).findItem(series.capture());
+        assertThat(series.getAllValues())
+                .filteredOn(s -> s.region().equals("3214"))
+                .extracting(s -> String.join("|", s.category(), s.product(), s.variety(), s.grade(), s.unit()))
+                .containsExactlyInAnyOrderElementsOf(ServiceCatalogFixture.ITEMS.stream()
+                        .filter(i -> i.id() >= 105)
+                        .map(i -> String.join(
+                                "|", i.categoryCode(), i.productCode(), i.varietyCode(), i.gradeCode(), i.unit()))
+                        .toList());
+        assertThat(series.getAllValues())
+                .extracting(s -> s.region() + "|" + s.product())
+                .doesNotContain("3112|418", "3211|213");
+        JsonNode details = report().get("details");
+        assertThat(details.get("seriesLoaded").asInt()).isEqualTo(19);
+        assertThat(details.get("seriesSkipped").asInt()).isEqualTo(2);
     }
 
     @Test
@@ -248,7 +277,7 @@ class ActualLoadScopeTest {
         JsonNode report = report();
         assertThat(report.get("outcome").asString()).isEqualTo("REJECTED");
         assertThat(report.get("details").get("seriesSkipped").asInt()).isEqualTo(4);
-        assertThat(report.get("details").get("listSeriesNotInSample").asInt()).isEqualTo(28);
+        assertThat(report.get("details").get("listSeriesNotInSample").asInt()).isEqualTo(166);
     }
 
     private JsonNode report() {

@@ -167,7 +167,7 @@ class PriceReadApiGateTest {
                             .rootCause()
                             .isInstanceOf(IllegalStateException.class)
                             .hasMessageContaining("approval_status=approved")
-                            .hasMessageContaining("service-actual-v2")
+                            .hasMessageContaining("service-actual-v3")
                             .hasMessageContaining("상태 pending");
                 });
     }

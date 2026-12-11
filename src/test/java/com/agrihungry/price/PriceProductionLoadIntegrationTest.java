@@ -77,7 +77,7 @@ class PriceProductionLoadIntegrationTest {
     private ApplicationRunner loadRunner;
 
     @Test
-    @DisplayName("기동 때 초기 카탈로그의 두 품목만 적재되고 승인 값이 기록되며, 같은 입력의 재실행은 아무 행도 바꾸지 않는다")
+    @DisplayName("기동 때 표본에 있는 목록 품목(양파·사과)만 적재되고 승인 값이 기록되며, 같은 입력의 재실행은 아무 행도 바꾸지 않는다")
     void loadedAtStartupAndRerunChangesNothing() throws Exception {
         assertThat(jdbc.queryForList(
                         "SELECT CONCAT_WS('|', region_id, item_id, COUNT(*)) FROM price_daily_actual"
@@ -88,7 +88,7 @@ class PriceProductionLoadIntegrationTest {
                 .hasSize(3)
                 .doesNotContain(SyntheticFourItemSnapshot.SKIPPED_ONLY_MARKET);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM price_item", Long.class))
-                .isEqualTo(2);
+                .isEqualTo((long) ServiceCatalogFixture.ITEMS.size());
         assertThat(reports())
                 .isNotEmpty()
                 .allSatisfy(r -> assertThat(r).contains("TEST-APPROVAL-1", "KAMIS", "service-list"));
@@ -109,7 +109,7 @@ class PriceProductionLoadIntegrationTest {
                         "$[*].regionCode", contains(ServiceCatalogFixture.REGION_CODES_IN_API_ORDER.toArray())));
         mockMvc.perform(get("/api/v1/items").param("region", "3214"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[*].itemId", contains(101, 102)));
+                .andExpect(jsonPath("$[*].itemId", contains(ServiceCatalogFixture.offeredIds("3214"))));
         mockMvc.perform(get("/api/v1/prices/latest").param("region", "3214"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.source").value("KAMIS"))

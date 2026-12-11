@@ -14,6 +14,7 @@ import static org.mockito.Mockito.when;
 
 import com.agrihungry.ai.tool.AiToolContext;
 import com.agrihungry.chat.dto.ChatResponse.Evidence;
+import com.agrihungry.price.ServiceCatalogFixture;
 import com.agrihungry.price.domain.PriceStatus;
 import com.agrihungry.price.dto.PriceResponses.DailyPrice;
 import com.agrihungry.price.dto.PriceResponses.Item;
@@ -124,6 +125,78 @@ class PriceToolsTest {
                             .stringValue())
                     .as(item)
                     .isEqualTo("10개");
+        }
+    }
+
+    @Test
+    @DisplayName("서비스 12품목: 품목명·품종명·합친 이름 어느 것으로 불러도 그 품목 하나이고 AMBIGUOUS_ITEM이 없다")
+    void everyServiceItemNameResolvesToOneItem() {
+        List<Item> served = ServiceCatalogFixture.ITEMS.stream()
+                .map(i -> new Item(i.id(), i.productName(), i.varietyName(), i.gradeName(), i.unit()))
+                .toList();
+        when(service.items(null)).thenReturn(served);
+
+        for (Item item : served) {
+            for (String name : List.of(
+                    item.name(), item.kind(), item.name() + " " + item.kind(), item.kind() + " " + item.name())) {
+                assertThat(catalog.findItem(Map.of("item", name))).as(name).contains(item);
+            }
+        }
+        Map.of(
+                        "대파", 110L,
+                        "청양고추", 112L,
+                        "깐마늘", 106L,
+                        "상추", 113L,
+                        "고구마", 109L,
+                        "바나나", 105L,
+                        "당근", 107L,
+                        "토마토", 108L,
+                        "시금치", 111L,
+                        "팽이버섯", 114L)
+                .forEach((name, itemId) -> assertThat(catalog.findItem(Map.of("item", name)))
+                        .as(name)
+                        .map(Item::itemId)
+                        .contains(itemId));
+        // KAMIS 품종 명칭은 흔한 낱말이라 이름으로 두지 않았다. 어떤 품목으로도 이어지지 않는다.
+        for (String kamisKind : List.of("밤", "국산", "수입", "적", "무세척")) {
+            assertThat(catalog.findItem(Map.of("item", kamisKind)))
+                    .as(kamisKind)
+                    .isEmpty();
+        }
+        for (Map.Entry<String, Long> variety : Map.of("밤고구마", 109L, "적상추", 113L).entrySet()) {
+            assertThat(catalog.findItem(Map.of("item", variety.getKey())))
+                    .as(variety.getKey())
+                    .map(Item::itemId)
+                    .contains(variety.getValue());
+        }
+        // 부분 일치는 하지 않는다.
+        for (String partial : List.of("파", "마늘", "고추", "버섯")) {
+            assertThat(catalog.findItem(Map.of("item", partial))).as(partial).isEmpty();
+        }
+    }
+
+    @Test
+    @DisplayName("100g·150g 품목의 도구 결과와 근거는 카탈로그의 단위를 그대로 싣는다")
+    void smallUnitsAreCarried() {
+        List<Item> served =
+                List.of(new Item(105, "바나나", "바나나", "상품", "100g"), new Item(114, "팽이버섯", "팽이버섯", "상품", "150g"));
+        when(service.items(null)).thenReturn(served);
+        when(service.items(anyString())).thenReturn(served);
+
+        for (Item item : served) {
+            traded("3211", item, "2026-11-30", 300);
+            traded("3211", item, "2026-12-07", 350);
+            String arguments = "{\"item\":\"" + item.name() + "\",\"region\":\"춘천\"}";
+            for (PriceTool tool : List.of(
+                    new GetLatestPriceTool(catalog),
+                    new GetPriceChangeTool(catalog),
+                    new CompareRegionsTool(catalog))) {
+                JsonNode result = JSON.readTree(tool.execute(CONTEXT, arguments));
+                assertThat(result.path("item").path("unit").stringValue()).isEqualTo(item.unit());
+                assertThat(tool.evidence(result))
+                        .isNotEmpty()
+                        .allSatisfy(e -> assertThat(e.unit()).isEqualTo(item.unit()));
+            }
         }
     }
 
