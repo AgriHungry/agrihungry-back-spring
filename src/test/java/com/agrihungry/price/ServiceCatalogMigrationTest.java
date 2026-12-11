@@ -26,6 +26,8 @@ class ServiceCatalogMigrationTest {
 
     private static final String ADDED_VERSION = "202612071000";
 
+    private static final String ADDED_ITEMS_VERSION = "202612111000";
+
     @Container
     private static final MySQLContainer MYSQL = new MySQLContainer(DockerImageName.parse("mysql:8.4"))
             .withCommand("--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci")
@@ -81,7 +83,7 @@ class ServiceCatalogMigrationTest {
         flyway().load().migrate();
 
         assertThat(regions()).hasSize(14);
-        assertThat(items()).hasSize(2);
+        assertThat(items()).hasSize(12);
     }
 
     @Test
@@ -93,7 +95,7 @@ class ServiceCatalogMigrationTest {
                         + " FROM price_region ORDER BY id");
         assertThat(original).hasSize(5);
 
-        flyway().load().migrate();
+        flyway().target(ADDED_VERSION).load().migrate();
 
         assertThat(regions())
                 .containsExactly(
@@ -164,6 +166,70 @@ class ServiceCatalogMigrationTest {
                 .hasMessageContaining("PRIMARY");
 
         assertThat(regions()).hasSize(6).contains("110|9001|기존").doesNotContain("106|3111|수원");
+    }
+
+    @Test
+    @DisplayName("품목 추가 마이그레이션(V202612111000): 105~114의 ID·원천 값·단위·이름, 기존 101·102는 그대로이고 AUTO_INCREMENT는 1000")
+    void addedItems() {
+        flyway().target(ADDED_VERSION).load().migrate();
+        String all = "SELECT CONCAT_WS('|', id, category_code, product_code, variety_code, grade_code, unit,"
+                + " product_name, variety_name, grade_name, active, created_at, updated_at) FROM price_item";
+        List<String> original = jdbcRows(all + " ORDER BY id");
+        assertThat(original).hasSize(2);
+
+        flyway().load().migrate();
+
+        assertThat(jdbcRows("SELECT CONCAT_WS('|', id, category_code, product_code, variety_code, grade_code, unit,"
+                        + " product_name, variety_name, grade_name, active) FROM price_item ORDER BY id"))
+                .containsExactlyElementsOf(ServiceCatalogFixture.ITEMS.stream()
+                        .map(i -> String.join(
+                                "|",
+                                Long.toString(i.id()),
+                                i.categoryCode(),
+                                i.productCode(),
+                                i.varietyCode(),
+                                i.gradeCode(),
+                                i.unit(),
+                                i.productName(),
+                                i.varietyName(),
+                                i.gradeName(),
+                                "1"))
+                        .toList());
+        assertThat(jdbcRows(all + " WHERE id <= 102 ORDER BY id")).isEqualTo(original);
+        assertThat(jdbc().queryForObject(
+                                "SELECT AUTO_INCREMENT FROM information_schema.TABLES"
+                                        + " WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'price_item'",
+                                Long.class))
+                .isEqualTo(1000);
+    }
+
+    @Test
+    @DisplayName("새 품목의 ID를 다른 품목이 쓰고 있으면 실패하고 덮지 않으며 10행 중 아무것도 남지 않는다")
+    void addedItemIdConflict() {
+        flyway().target(ADDED_VERSION).load().migrate();
+        item(114, "900", "901", "01", "1개");
+
+        assertAddedItemsFail("PRIMARY");
+
+        assertThat(items()).hasSize(3).contains("114|900|901|01|1개|기존");
+    }
+
+    @Test
+    @DisplayName("새 품목의 코드·단위가 다른 ID로 이미 있으면 실패하고 10행 중 아무것도 남지 않는다")
+    void addedItemCodeConflict() {
+        flyway().target(ADDED_VERSION).load().migrate();
+        item(500, "300", "316", "00", "150g");
+
+        assertAddedItemsFail("uk_price_item_codes_unit");
+
+        assertThat(items()).hasSize(3).contains("500|300|316|00|150g|기존");
+    }
+
+    private void assertAddedItemsFail(String constraint) {
+        assertThatThrownBy(() -> flyway().load().migrate())
+                .isInstanceOf(FlywayException.class)
+                .hasMessageContaining(ADDED_ITEMS_VERSION)
+                .hasMessageContaining(constraint);
     }
 
     @Test

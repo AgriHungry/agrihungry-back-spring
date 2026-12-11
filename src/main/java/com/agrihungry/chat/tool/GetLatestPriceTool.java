@@ -35,7 +35,7 @@ class GetLatestPriceTool implements PriceTool {
         return """
                 {"type":"object",
                  "properties":{
-                   "item":{"type":"string","description":"품목 이름(예: 양파, 사과) 또는 itemId"},
+                   "item":{"type":"string","description":"사용자가 말한 품목 이름 그대로 또는 itemId. 제공 품목인지는 서버의 목록으로 확인한다"},
                    "region":{"type":"string","description":"지역 이름(예: 춘천) 또는 지역코드"}},
                  "required":["item","region"],
                  "additionalProperties":false}

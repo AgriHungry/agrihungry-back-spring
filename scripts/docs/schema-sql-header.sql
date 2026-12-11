@@ -14,5 +14,5 @@
 --   이 방법은 flyway_schema_history 를 만들지 않는다. 이렇게 만든 데이터베이스에 애플리케이션을 연결해 쓰지 말고,
 --   애플리케이션 실행용 데이터베이스는 Flyway 에 맡긴다.
 --
--- 초기 데이터: 가격 카탈로그(지역 price_region 14행, 품목 price_item 2행)의 INSERT 만 있다.
+-- 초기 데이터: 가격 카탈로그(지역 price_region 14행, 품목 price_item 12행)의 INSERT 만 있다.
 --   가격 관측값, 회원, 게시글 같은 운영 데이터는 없다.

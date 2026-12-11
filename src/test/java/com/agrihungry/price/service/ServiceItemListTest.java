@@ -7,6 +7,7 @@ import com.agrihungry.price.ServiceCatalogFixture;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
@@ -20,36 +21,49 @@ import org.springframework.core.io.ClassPathResource;
 class ServiceItemListTest {
 
     @Test
-    @DisplayName(
-            "저장소의 목록: service-actual-v2, 2026-12-07, 승인 상태 approved, 원천 값이 정확하고 열네 지역 × 101·102의 28조합(기존 5곳의 10조합이 앞에 그대로)")
+    @DisplayName("저장소의 목록: service-actual-v3, 2026-12-11, approved, 원천 값이 정확한 12품목과 14지역 166조합(성남 바나나·춘천 시금치만 제외)")
     void bundledList() {
         ServiceItemList list = ServiceItemList.bundled();
 
-        assertThat(list.listVersion()).isEqualTo("service-actual-v2");
-        assertThat(list.effectiveDate()).isEqualTo(LocalDate.of(2026, 12, 7));
+        assertThat(list.listVersion()).isEqualTo("service-actual-v3");
+        assertThat(list.effectiveDate()).isEqualTo(LocalDate.of(2026, 12, 11));
         assertThat(list.approvalStatus()).isEqualTo(ServiceItemList.ApprovalStatus.APPROVED);
         assertThat(list.evidence())
                 .contains(
                         "scrum69-actual-catalog-handoff.md",
                         "BE 승인 고경민 2026-12-05",
                         "BE 승인: 고경민 2026-12-07",
-                        "2026-12-07 KAMIS 조회");
+                        "2026-12-07 KAMIS 조회",
+                        "scrum121-item-expansion.md",
+                        "2025-12-01~2026-11-30",
+                        "3112×바나나",
+                        "3211×시금치",
+                        "강릉 3214",
+                        "BE 승인 2026-12-11");
         assertThat(list.items())
-                .containsExactly(
+                .containsExactlyElementsOf(List.of(
                         new ServiceItemList.Item("onion", 101, "200", "245", "00", "04", "1kg"),
-                        new ServiceItemList.Item("apple", 102, "400", "411", "05", "04", "10개"));
+                        new ServiceItemList.Item("apple", 102, "400", "411", "05", "04", "10개"),
+                        new ServiceItemList.Item("banana", 105, "400", "418", "02", "04", "100g"),
+                        new ServiceItemList.Item("garlic", 106, "200", "258", "01", "04", "1kg"),
+                        new ServiceItemList.Item("carrot", 107, "200", "232", "01", "04", "1kg"),
+                        new ServiceItemList.Item("tomato", 108, "200", "225", "00", "04", "1kg"),
+                        new ServiceItemList.Item("sweetpotato", 109, "100", "151", "00", "04", "1kg"),
+                        new ServiceItemList.Item("greenonion", 110, "200", "246", "00", "04", "1kg"),
+                        new ServiceItemList.Item("spinach", 111, "200", "213", "00", "04", "100g"),
+                        new ServiceItemList.Item("cheongyang", 112, "200", "242", "03", "04", "100g"),
+                        new ServiceItemList.Item("lettuce", 113, "200", "214", "01", "04", "100g"),
+                        new ServiceItemList.Item("enoki", 114, "300", "316", "00", "04", "150g")));
         assertThat(list.combinations())
                 .containsExactlyElementsOf(ServiceCatalogFixture.REGIONS.stream()
-                        .flatMap(r ->
-                                Stream.of(101L, 102L).map(id -> new ServiceItemList.Combination(r.code(), id, true)))
+                        .flatMap(r -> ServiceCatalogFixture.offeredIn(r.code()).stream()
+                                .map(i -> new ServiceItemList.Combination(r.code(), i.id(), true)))
                         .toList());
-        assertThat(list.combinations()).hasSize(28);
-        assertThat(list.combinations().subList(0, 10))
-                .as("기존 10조합은 순서까지 그대로")
-                .containsExactlyElementsOf(ServiceCatalogFixture.ORIGINAL_REGIONS.stream()
-                        .flatMap(r ->
-                                Stream.of(101L, 102L).map(id -> new ServiceItemList.Combination(r.code(), id, true)))
-                        .toList());
+        assertThat(list.combinations())
+                .hasSize(166)
+                .doesNotContain(
+                        new ServiceItemList.Combination("3112", 105, true),
+                        new ServiceItemList.Combination("3211", 111, true));
     }
 
     static Stream<Arguments> broken() {
@@ -84,13 +98,13 @@ class ServiceItemListTest {
                         "양의 정수"),
                 edit("문자열 active", "\"active\": true}", "\"active\": \"true\"}", "active는 true 또는 false"),
                 edit("앞뒤 공백", "\"unit\": \"1kg\"", "\"unit\": \"1kg \"", "앞뒤 공백"),
-                edit("빈 값", "\"service-actual-v2\"", "\"\"", "list_version"),
+                edit("빈 값", "\"service-actual-v3\"", "\"\"", "list_version"),
                 edit("알 수 없는 승인 상태", "\"approved\"", "\"BE 승인 대기\"", "pending 또는 approved"),
                 edit("승인 상태 대소문자", "\"approved\"", "\"Approved\"", "pending 또는 approved"),
                 edit("승인 상태 앞뒤 공백", "\"approved\"", "\"approved \"", "앞뒤 공백"),
                 edit("빈 승인 상태", "\"approved\"", "\"\"", "approval_status"),
                 edit("불리언 승인 상태", "\"approved\"", "true", "approval_status는 문자열"),
-                edit("날짜 형식", "\"2026-12-07\"", "\"2026/12/07\"", "YYYY-MM-DD"),
+                edit("날짜 형식", "\"2026-12-11\"", "\"2026/12/11\"", "YYYY-MM-DD"),
                 edit("JSON 문법", "\"items\": [", "\"items\": ", "해석할 수 없습니다"),
                 edit("뒤에 남은 내용", "  ]\n}", "  ]\n} {}", "해석할 수 없습니다"));
     }

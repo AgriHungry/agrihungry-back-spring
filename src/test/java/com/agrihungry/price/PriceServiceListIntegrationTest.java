@@ -25,6 +25,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.function.Function;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -92,7 +93,20 @@ class PriceServiceListIntegrationTest {
                         "SELECT CONCAT_WS('|', id, category_code, product_code, variety_code, grade_code, unit,"
                                 + " product_name, variety_name, grade_name, active) FROM price_item ORDER BY id",
                         String.class))
-                .containsExactly("101|200|245|00|04|1kg|양파|양파|상품|1", "102|400|411|05|04|10개|사과|후지|상품|1");
+                .containsExactlyElementsOf(ServiceCatalogFixture.ITEMS.stream()
+                        .map(i -> String.join(
+                                "|",
+                                Long.toString(i.id()),
+                                i.categoryCode(),
+                                i.productCode(),
+                                i.varietyCode(),
+                                i.gradeCode(),
+                                i.unit(),
+                                i.productName(),
+                                i.varietyName(),
+                                i.gradeName(),
+                                "1"))
+                        .toList());
         assertThat(jdbc.queryForObject(
                         "SELECT description FROM flyway_schema_history WHERE version = '202612051000' AND success = 1",
                         String.class))
@@ -101,6 +115,10 @@ class PriceServiceListIntegrationTest {
                         "SELECT description FROM flyway_schema_history WHERE version = '202612071000' AND success = 1",
                         String.class))
                 .isEqualTo("add service price regions");
+        assertThat(jdbc.queryForObject(
+                        "SELECT description FROM flyway_schema_history WHERE version = '202612111000' AND success = 1",
+                        String.class))
+                .isEqualTo("add service price items");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM price_region", Long.class))
                 .isEqualTo(14);
         LocalDateTime now = LocalDateTime.now(ZoneId.of("Asia/Seoul"));
@@ -109,12 +127,12 @@ class PriceServiceListIntegrationTest {
                                 + " UNION ALL SELECT created_at FROM price_item"
                                 + " UNION ALL SELECT updated_at FROM price_item",
                         LocalDateTime.class))
-                .hasSize(32)
+                .hasSize(52)
                 .allSatisfy(at -> assertThat(at).isBetween(now.minus(1, ChronoUnit.HOURS), now.plusMinutes(5)));
     }
 
     @Test
-    @DisplayName("I-0·I-1: 열네 지역, 지역마다 101·102, 지역 미지정은 합집합. 목록 밖의 활성 지역·품목은 제공하지 않는다")
+    @DisplayName("I-0·I-1: 열네 지역, 성남·춘천 11품목·나머지 12품목, 지역 미지정은 12품목 합집합. 목록 밖의 활성 지역·품목은 제공하지 않는다")
     void regionsAndItems() throws Exception {
         assertThat(availability).isInstanceOf(ServiceListRegionItemAvailability.class);
         mockMvc.perform(get("/api/v1/price-regions"))
@@ -127,15 +145,15 @@ class PriceServiceListIntegrationTest {
         for (var region : ServiceCatalogFixture.REGIONS) {
             mockMvc.perform(get("/api/v1/items").param("region", region.code()))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$[*].itemId", contains(101, 102)))
-                    .andExpect(jsonPath("$[*].name", contains("양파", "사과")))
-                    .andExpect(jsonPath("$[*].kind", contains("양파", "후지")))
-                    .andExpect(jsonPath("$[*].grade", contains("상품", "상품")))
-                    .andExpect(jsonPath("$[*].unit", contains("1kg", "10개")));
+                    .andExpect(jsonPath("$[*].itemId", contains(ServiceCatalogFixture.offeredIds(region.code()))))
+                    .andExpect(jsonPath("$[*].name", contains(column(region, ServiceCatalogFixture.Item::productName))))
+                    .andExpect(jsonPath("$[*].kind", contains(column(region, ServiceCatalogFixture.Item::varietyName))))
+                    .andExpect(jsonPath("$[*].grade", contains(column(region, ServiceCatalogFixture.Item::gradeName))))
+                    .andExpect(jsonPath("$[*].unit", contains(column(region, ServiceCatalogFixture.Item::unit))));
         }
         mockMvc.perform(get("/api/v1/items"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[*].itemId", contains(101, 102)));
+                .andExpect(jsonPath("$[*].itemId", contains(ServiceCatalogFixture.offeredIds("3214"))));
         mockMvc.perform(get("/api/v1/items").param("region", "9001"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(0)));
@@ -161,18 +179,18 @@ class PriceServiceListIntegrationTest {
     }
 
     @Test
-    @DisplayName("새 9곳 × 101·102: 자료가 없으면 I-1은 두 품목, I-2는 baseDate null·items [], I-3은 latest null·prices []")
+    @DisplayName("새 9곳: 자료가 없으면 I-1은 제공 품목, I-2는 baseDate null·items [], I-3은 latest null·prices []")
     void addedRegionsWithoutData() throws Exception {
         for (var region : ServiceCatalogFixture.ADDED_REGIONS) {
             mockMvc.perform(get("/api/v1/items").param("region", region.code()))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$[*].itemId", contains(101, 102)));
+                    .andExpect(jsonPath("$[*].itemId", contains(ServiceCatalogFixture.offeredIds(region.code()))));
             mockMvc.perform(get("/api/v1/prices/latest").param("region", region.code()))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.baseDate").value(nullValue()))
                     .andExpect(jsonPath("$.collectedAt").value(nullValue()))
                     .andExpect(jsonPath("$.items", hasSize(0)));
-            for (var item : ServiceCatalogFixture.ITEMS) {
+            for (var item : ServiceCatalogFixture.offeredIn(region.code())) {
                 mockMvc.perform(series(region.code(), item.id()))
                         .andExpect(status().isOk())
                         .andExpect(jsonPath("$.latest").value(nullValue()))
@@ -193,7 +211,7 @@ class PriceServiceListIntegrationTest {
         for (var region : ServiceCatalogFixture.ORIGINAL_REGIONS) {
             mockMvc.perform(get("/api/v1/items").param("region", region.code()))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$[*].itemId", contains(101, 102)));
+                    .andExpect(jsonPath("$[*].itemId", contains(ServiceCatalogFixture.offeredIds(region.code()))));
         }
         mockMvc.perform(get("/api/v1/prices/latest").param("region", "3211"))
                 .andExpect(status().isOk())
@@ -253,6 +271,28 @@ class PriceServiceListIntegrationTest {
     }
 
     @Test
+    @DisplayName("100g·150g 품목은 I-2·I-3에 그 단위로 나오고, 성남 바나나·춘천 시금치는 404 ITEM_NOT_AVAILABLE_IN_REGION")
+    void smallUnitItemsAndExcludedCombinations() throws Exception {
+        actual("3214", ServiceCatalogFixture.BANANA.id(), "2026-11-04", "350.0000");
+        actual("3214", ServiceCatalogFixture.ENOKI.id(), "2026-11-04", "500.0000");
+
+        mockMvc.perform(get("/api/v1/prices/latest").param("region", "3214"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[*].item.itemId", contains(105, 114)))
+                .andExpect(jsonPath("$.items[*].unit", contains("100g", "150g")))
+                .andExpect(jsonPath("$.items[*].price", contains(350, 500)));
+        mockMvc.perform(series("3214", ServiceCatalogFixture.BANANA.id()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.unit").value("100g"))
+                .andExpect(jsonPath("$.latest.price").value(350));
+        mockMvc.perform(series("3214", ServiceCatalogFixture.ENOKI.id()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.unit").value("150g"));
+        expect(series("3112", ServiceCatalogFixture.BANANA.id()), 404, "ITEM_NOT_AVAILABLE_IN_REGION");
+        expect(series("3211", ServiceCatalogFixture.SPINACH.id()), 404, "ITEM_NOT_AVAILABLE_IN_REGION");
+    }
+
+    @Test
     @DisplayName("목록 밖 조합은 404, 없는 지역·품목은 각 코드, 라벨 없는 I-4는 503, 게시글 품목은 설정 카탈로그 그대로")
     void outsideTheList() throws Exception {
         syntheticItem();
@@ -303,6 +343,13 @@ class PriceServiceListIntegrationTest {
                 .param("itemId", String.valueOf(itemId))
                 .param("from", "2026-11-01")
                 .param("to", "2026-11-30");
+    }
+
+    private static Object[] column(
+            ServiceCatalogFixture.Region region, Function<ServiceCatalogFixture.Item, String> value) {
+        return ServiceCatalogFixture.offeredIn(region.code()).stream()
+                .map(value)
+                .toArray();
     }
 
     /** 목록 밖의 활성 지역. */

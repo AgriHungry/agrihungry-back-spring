@@ -68,6 +68,32 @@ class ServiceListRegionItemAvailabilityTest {
     }
 
     @Test
+    @DisplayName("저장소 목록: 성남·춘천은 11품목, 나머지 12지역은 12품목이고 성남 바나나·춘천 시금치는 제공하지 않는다")
+    void itemCountsPerRegion() {
+        List<ItemRow> rows = ServiceCatalogFixture.ITEMS.stream()
+                .map(i -> new ItemRow(i.id(), i.productName(), i.varietyName(), i.gradeName(), i.unit(), true))
+                .toList();
+        when(catalog.activeItemsByIds(anyCollection())).thenAnswer(call -> {
+            Collection<Long> ids = call.getArgument(0);
+            return rows.stream().filter(i -> ids.contains(i.id())).toList();
+        });
+        ServiceListRegionItemAvailability availability = bundled();
+
+        for (ServiceCatalogFixture.Region region : ServiceCatalogFixture.REGIONS) {
+            RegionRow row = new RegionRow(region.id(), region.code(), region.name(), true);
+            int expected = region.code().equals("3112") || region.code().equals("3211") ? 11 : 12;
+            assertThat(availability.itemsIn(row)).as(region.name()).hasSize(expected);
+            for (ItemRow item : rows) {
+                boolean excluded = (region.code().equals("3112") && item.id() == 105)
+                        || (region.code().equals("3211") && item.id() == 111);
+                assertThat(availability.isAvailable(row, item))
+                        .as(region.name() + " " + item.productName())
+                        .isEqualTo(!excluded);
+            }
+        }
+    }
+
+    @Test
     @DisplayName("active=false 조합은 제공하지 않고 같은 품목의 다른 지역 조합은 그대로다")
     void inactiveCombination() {
         ServiceItemList list = withCombinations(List.of(
@@ -101,7 +127,7 @@ class ServiceListRegionItemAvailabilityTest {
         assertThatThrownBy(this::bundled)
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("일치하지 않습니다")
-                .hasMessageContaining("service-actual-v2");
+                .hasMessageContaining("service-actual-v3");
     }
 
     @Test

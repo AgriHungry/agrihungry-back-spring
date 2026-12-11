@@ -11,8 +11,8 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * 1단계 서비스 카탈로그의 <b>기대값</b>. 마이그레이션·제공 목록 파일에서 읽지 않고 ML 인계 문서(scrum69-actual-catalog-handoff.md 2장)의 값을 따로 적어
- * 두 산출물을 대조한다. 가격 값은 없다.
+ * 서비스 카탈로그의 <b>기대값</b>. 마이그레이션·제공 목록 파일에서 읽지 않고 ML 문서(scrum69-actual-catalog-handoff.md 2장,
+ * scrum121-item-expansion.md 5·9장)의 값을 따로 적어 두 산출물을 대조한다. 105~114의 화면 이름은 SCRUM-124에서 BE가 정한 값이다. 가격 값은 없다.
  */
 public final class ServiceCatalogFixture {
 
@@ -65,7 +65,53 @@ public final class ServiceCatalogFixture {
 
     public static final Item APPLE = new Item(102, "400", "411", "05", "04", "10개", "사과", "후지", "상품");
 
-    public static final List<Item> ITEMS = List.of(ONION, APPLE);
+    public static final Item BANANA = new Item(105, "400", "418", "02", "04", "100g", "바나나", "수입", "상품");
+
+    public static final Item GARLIC = new Item(106, "200", "258", "01", "04", "1kg", "깐마늘", "국산", "상품");
+
+    public static final Item CARROT = new Item(107, "200", "232", "01", "04", "1kg", "당근", "무세척", "상품");
+
+    public static final Item TOMATO = new Item(108, "200", "225", "00", "04", "1kg", "토마토", "토마토", "상품");
+
+    public static final Item SWEET_POTATO = new Item(109, "100", "151", "00", "04", "1kg", "고구마", "밤", "상품");
+
+    public static final Item GREEN_ONION = new Item(110, "200", "246", "00", "04", "1kg", "대파", "대파", "상품");
+
+    public static final Item SPINACH = new Item(111, "200", "213", "00", "04", "100g", "시금치", "시금치", "상품");
+
+    public static final Item CHEONGYANG = new Item(112, "200", "242", "03", "04", "100g", "청양고추", "청양고추", "상품");
+
+    public static final Item LETTUCE = new Item(113, "200", "214", "01", "04", "100g", "상추", "적", "상품");
+
+    public static final Item ENOKI = new Item(114, "300", "316", "00", "04", "150g", "팽이버섯", "팽이버섯", "상품");
+
+    /** itemId 오름차순. 103·104는 예약이라 없다. */
+    public static final List<Item> ITEMS = List.of(
+            ONION,
+            APPLE,
+            BANANA,
+            GARLIC,
+            CARROT,
+            TOMATO,
+            SWEET_POTATO,
+            GREEN_ONION,
+            SPINACH,
+            CHEONGYANG,
+            LETTUCE,
+            ENOKI);
+
+    /** 그 지역에서 제공하는 품목(itemId 오름차순). 성남은 바나나, 춘천은 시금치를 뺀다. */
+    public static List<Item> offeredIn(String regionCode) {
+        return ITEMS.stream()
+                .filter(item -> !(regionCode.equals("3112") && item == BANANA))
+                .filter(item -> !(regionCode.equals("3211") && item == SPINACH))
+                .toList();
+    }
+
+    /** JSON 경로 대조용 itemId(int). */
+    public static Object[] offeredIds(String regionCode) {
+        return offeredIn(regionCode).stream().map(item -> (int) item.id()).toArray();
+    }
 
     private ServiceCatalogFixture() {}
 

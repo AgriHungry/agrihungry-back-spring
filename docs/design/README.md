@@ -28,7 +28,7 @@
 
 | 과제 제출 항목 | 자료 | 상태(2026-12-08, 챌린지·AI 반영분만 2026-12-09) |
 | --- | --- | --- |
-| DB Schema.sql | [schema.sql](../db/schema.sql) — 테이블 생성 스크립트와 초기 데이터(INSERT는 가격 카탈로그 지역 14행·품목 2행뿐). 챌린지 테이블 4개 포함 | 작성됨. 마이그레이션을 바꾸면 `bash scripts/docs/build-schema-sql.sh`로 다시 만든다 |
+| DB Schema.sql | [schema.sql](../db/schema.sql) — 테이블 생성 스크립트와 초기 데이터(INSERT는 가격 카탈로그 지역 14행·품목 12행뿐). 챌린지 테이블 4개 포함 | 작성됨. 마이그레이션을 바꾸면 `bash scripts/docs/build-schema-sql.sh`로 다시 만든다 |
 | 외부 API 및 생성형 AI 활용 내용 정리 문서 | [external-api-and-ai-usage.md](external-api-and-ai-usage.md) | 작성됨(서비스 기능의 생성형 AI는 2026-12-09 운영 상태로 갱신). 이영후의 활용 방식은 작성 예정 |
 | 최종 README | — | 작성 전 |
 | 발표 자료 | — | 작성 전 |

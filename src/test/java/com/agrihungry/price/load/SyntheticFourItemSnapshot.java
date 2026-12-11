@@ -1,5 +1,6 @@
 package com.agrihungry.price.load;
 
+import com.agrihungry.price.ServiceCatalogFixture;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -13,6 +14,8 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * <p>지역 3211·3214 × 네 품목 = 8계열, 계열마다 이틀. 양파·사과는 {@code 합성중앙} 시장, 배추·무는 {@code 합성채소전용} 시장만 쓴다. 3214 양파의 첫날에는 공식 코드가
  * 없는 {@code C-유통} 값이 하나 더 있다(1000·1200 → 대표값 1100).
+ *
+ * <p>{@link #writeAddedItems}는 이 네 품목과 별개로 SCRUM-124가 더한 품목의 계열이다.
  */
 public final class SyntheticFourItemSnapshot {
 
@@ -47,6 +50,26 @@ public final class SyntheticFourItemSnapshot {
         return write(directory, false);
     }
 
+    /** SCRUM-124의 새 10품목: 3214·3211 전부와 3112 바나나. 3211 시금치와 3112 바나나는 제공 목록에 없는 조합이다. */
+    public static Path writeAddedItems(Path directory) {
+        List<String> rows = new ArrayList<>();
+        for (var added : ServiceCatalogFixture.ITEMS) {
+            if (added.id() < 105) {
+                continue;
+            }
+            Item item = new Item(added.categoryCode(), added.productCode(), added.varietyCode(), added.unit(), true);
+            List<String> regions = added.equals(ServiceCatalogFixture.BANANA)
+                    ? List.of("3214", "3211", "3112")
+                    : List.of("3214", "3211");
+            for (String region : regions) {
+                String code = region.substring(0, 2) + "00001";
+                rows.add(row(region, item, "2026-11-02", SHARED_MARKET, code, "1000"));
+                rows.add(row(region, item, "2026-11-03", SHARED_MARKET, code, "1500"));
+            }
+        }
+        return save(directory, rows);
+    }
+
     private static Path write(Path directory, boolean withOffered) {
         List<String> rows = new ArrayList<>();
         for (String region : List.of("3211", "3214")) {
@@ -63,6 +86,10 @@ public final class SyntheticFourItemSnapshot {
                 }
             }
         }
+        return save(directory, rows);
+    }
+
+    private static Path save(Path directory, List<String> rows) {
         String csv = HEADER + "\n" + String.join("\n", rows) + "\n";
         MlSyntheticOutputs.write(directory.resolve("market_rows.csv"), csv);
         MlSyntheticOutputs.write(
