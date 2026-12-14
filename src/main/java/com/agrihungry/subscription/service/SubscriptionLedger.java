@@ -78,13 +78,21 @@ public class SubscriptionLedger {
     }
 
     /**
-     * 다음 기간으로 넘긴다. 새 기간은 직전 기간 끝에서 시작한다. 혜택이 끝난 시각({@code benefit_until}: {@code ACTIVE}는 기간 끝, {@code PAST_DUE}는 유예 끝)보다
-     * {@code renewal.late-start-after} 넘게 늦게 승인됐으면 쓰지 못한 날은 청구하지 않는다: 승인 시각부터 한 달이고 기준일도 그때로 바뀐다.
+     * 다음 기간으로 넘긴다. 새 기간은 직전 기간 끝에서 시작한다. 쓰지 못한 날은 청구하지 않는다: 아래 둘 중 하나면 승인 시각부터 한 달이고 기준일도 그때로 바뀐다.
+     *
+     * <ul>
+     *   <li>혜택이 끊긴 시간이 {@code renewal.late-start-after}보다 길다. 기간 끝부터 혜택이 다시 이어진 시각({@code PAST_DUE}면 {@code past_due_since}, {@code
+     *       ACTIVE}면 승인 시각)까지다. 첫 거절이 늦어 유예를 새로 준 구독도 여기에 든다.
+     *   <li>승인이 혜택이 끝난 시각({@code benefit_until})보다 그 시간 넘게 늦다.
+     * </ul>
      */
     private void renew(SubscriptionRow row, int cycle, LocalDateTime approvedAt, LocalDateTime now) {
         LocalDateTime start = row.currentPeriodEnd();
         LocalDateTime end = row.periodEndOf(cycle);
-        if (approvedAt.isAfter(row.benefitUntil().plus(properties.renewal().lateStartAfter()))) {
+        Duration allowed = properties.renewal().lateStartAfter();
+        LocalDateTime resumedAt = row.state() == SubscriptionStatus.PAST_DUE ? row.pastDueSince() : approvedAt;
+        if (resumedAt.isAfter(start.plus(allowed))
+                || approvedAt.isAfter(row.benefitUntil().plus(allowed))) {
             mapper.rebaseAnchor(row.id(), approvedAt, cycle - 1, now);
             start = approvedAt;
             end = BillingPeriod.endOf(approvedAt, 1);

@@ -762,6 +762,36 @@ class SubscriptionIntegrationTest {
     }
 
     @Test
+    @DisplayName("기간 끝 40일 뒤에야 거절되고 하루 뒤 승인되면 승인 시각부터 한 달이다")
+    void lateFirstDeclineRestartsPeriod() throws Exception {
+        start("fake-renew-decline").andExpect(status().isCreated());
+        LocalDateTime lapsed = wallClock().minusDays(40);
+        jdbc.update(
+                "UPDATE subscription SET billing_anchor_at = ?, current_period_end = ?, benefit_until = ?,"
+                        + " next_billing_at = ?",
+                lapsed.minusMonths(1),
+                lapsed,
+                lapsed,
+                lapsed);
+        cycle.runOnce();
+        mockMvc.perform(put(BASE + "/payment-method")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"authKey\":\"fake-ok\"}"))
+                .andExpect(status().isOk());
+        // 진행 중 표시가 끝난 뒤의 재시도. access token이 살아 있도록 시계는 조금만 옮긴다.
+        clock.advance(Duration.ofMinutes(5));
+        billingDueNow();
+        cycle.runOnce();
+
+        assertThat(count("SELECT COUNT(*) FROM subscription WHERE status = 'ACTIVE' AND billing_anchor_sequence = 1"
+                        + " AND current_period_start = billing_anchor_at AND next_billing_at = current_period_end"))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT current_period_start FROM subscription", LocalDateTime.class))
+                .isEqualTo(wallClock());
+    }
+
+    @Test
     @DisplayName("카드 변경, 결제 내역, PAST_DUE 해지 API")
     void newEndpoints() throws Exception {
         start("fake-renew-decline").andExpect(status().isCreated());

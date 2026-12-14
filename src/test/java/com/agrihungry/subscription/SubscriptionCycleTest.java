@@ -181,7 +181,7 @@ class SubscriptionCycleTest {
     }
 
     @Test
-    @DisplayName("PAST_DUE 유예 안의 재시도 승인은 직전 기간 끝에서 시작한다")
+    @DisplayName("정상 흐름(기간 끝에 거절, 유예 안의 재시도 승인)은 직전 기간 끝에서 시작한다")
     void retryWithinGraceKeepsAnchor() {
         subscribe("fake-renew-decline");
         toFirstPeriodEnd();
@@ -224,6 +224,47 @@ class SubscriptionCycleTest {
         LocalDateTime start = restarted ? FIRST_END.plus(late) : FIRST_END;
         assertPeriod(start, start.plusMonths(1));
         assertThat(fx.mapper.onlySubscription().anchor).isEqualTo(restarted ? start : START);
+    }
+
+    @Test
+    @DisplayName("기간 끝 40일 뒤에야 처음 거절되고 하루 뒤 승인되면 승인 시각부터 한 달이고 다시 청구하지 않는다")
+    void lateFirstDeclineRestartsPeriod() {
+        subscribe("fake-renew-decline");
+        toFirstPeriodEnd();
+        fx.clock.advance(Duration.ofDays(40));
+        fx.cycle.runOnce();
+        // 뒤늦게 PAST_DUE가 돼도 카드를 고칠 유예는 새로 준다.
+        assertThat(fx.mapper.onlySubscription().benefitUntil).isEqualTo(FIRST_END.plusDays(43));
+
+        fx.clock.advance(Duration.ofDays(1));
+        fx.gateway.approveResult = approvedNow();
+        fx.cycle.runOnce();
+
+        LocalDateTime approved = FIRST_END.plusDays(41);
+        assertPeriod(approved, approved.plusMonths(1));
+        assertThat(fx.mapper.onlySubscription().anchor).isEqualTo(approved);
+        assertThat(fx.mapper.onlySubscription().nextBillingAt).isAfter(approved);
+        fx.cycle.runOnce();
+        assertThat(fx.gateway.charges).hasSize(3);
+    }
+
+    @ParameterizedTest(name = "첫 거절 = 기간 끝 + 1시간 + {0}초 → 다시 잡음 {1}")
+    @CsvSource({"0, false", "1, true"})
+    @DisplayName("끊긴 시간 경계: 첫 거절이 정확히 허용 시간만큼 늦으면 다시 잡지 않고 넘으면 다시 잡는다")
+    void pastDueGapBoundary(long extraSeconds, boolean restarted) {
+        subscribe("fake-renew-decline");
+        toFirstPeriodEnd();
+        fx.clock.advance(Duration.ofHours(1).plusSeconds(extraSeconds));
+        fx.cycle.runOnce();
+
+        fx.clock.advance(Duration.ofDays(1));
+        fx.gateway.approveResult = approvedNow();
+        fx.cycle.runOnce();
+
+        LocalDateTime approved = FIRST_END.plusDays(1).plusHours(1).plusSeconds(extraSeconds);
+        LocalDateTime start = restarted ? approved : FIRST_END;
+        assertPeriod(start, start.plusMonths(1));
+        assertThat(fx.mapper.onlySubscription().anchor).isEqualTo(restarted ? approved : START);
     }
 
     private GatewayResult<ApprovedPayment> approvedNow() {
