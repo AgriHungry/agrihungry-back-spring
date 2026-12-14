@@ -442,3 +442,17 @@ HTTP 상태가 아니라 **코드**로 나눈다(목록은 `PaymentErrorCodes` �
 - 진행 중 표시(약 3분)가 끝난 뒤에 마친 유료분 호출은 그 사이 환불됐을 수 있다. 되돌리지 않고 ERROR(`paid usage finished after refund was requested`)만 남긴다.
 - 유료분 사용 기록 저장이 실패하면 답은 정상이지만 진행 중 표시가 끝난 뒤 환불이 가능해진다(ERROR `ai paid usage record failed`).
 - 결제 중에 탈퇴한 승인 건의 자동 환불은 맞추기(5분 뒤)가 하며, 구독이 꺼져 있으면 돌지 않는다.
+
+## 10. 기존 공용 코드에 닿는 변경
+
+다른 작업을 하는 사람이 놓치지 않게 적는다. "꺼짐"은 `app.subscription.enabled=false`(기본)다.
+
+| 대상 | 변경 | 꺼져 있을 때 달라지는 것 |
+| --- | --- | --- |
+| `AiQuota`·`AiDailyLimits`(`AiConversationRunner`·`AiUsageQueryService` 포함) | 하루 한도를 `AiDailyLimits`에서 읽는다. `consume`이 유료분 사용 표지(`Optional<PaidUsage>`)를 돌려주고 실행 쪽이 `confirm()`한다 | 한도는 `app.ai` 값 그대로이고 DB를 읽지 않는다. 달라지는 동작은 없다(메서드 서명은 바뀌었다) |
+| `AuthRateLimiter` | `checkSubscriptionCard` 추가, 회원별 제한의 공통 코드를 묶음 | 없음. 탈퇴 재인증 제한의 키·한도는 그대로다 |
+| `PasswordResetMailer.sendNotice` | 코드 없는 알림 메일 메서드를 인터페이스에 추가(구현체는 모두 만들어야 한다) | 부르는 곳이 없다 |
+| `MemberWithdrawalService` | 탈퇴 트랜잭션에서 `SubscriptionWithdrawal.record`를 부른다 | **꺼져 있어도** 구독 테이블(`subscription`·`billing_method`)을 조회한다. 행이 있으면 끝내고 삭제 필요 표시를 한다(빌링키 삭제는 켜진 주기 처리만 한다) |
+| `ProfileService`의 `tier` | 내 정보 응답에 `tier` 추가 | 항상 `"FREE"`이고 DB를 더 읽지 않는다(필드는 생긴다) |
+| `ErrorCode` | `SUBSCRIPTION_*` 추가 | 구독 경로만 503 `SUBSCRIPTION_UNAVAILABLE`을 낸다 |
+| 새 테이블 5개(`billing_method`·`subscription`·`subscription_payment`·`subscription_consent`·`subscription_notice`) | Flyway `V202612111500`·`V202612141000`, [ERD](../db/erd.md) | **꺼져 있어도** 마이그레이션이 적용된다. 모두 `member`를 참조하므로 회원을 hard delete하는 작업·테스트 정리는 이 테이블을 먼저 지워야 한다 |
