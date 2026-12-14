@@ -354,6 +354,7 @@ HTTP 상태가 아니라 **코드**로 나눈다(목록은 `PaymentErrorCodes` �
 | 지운 빌링키 다시 삭제 / 없는(형식이 틀린) 키 삭제 | 400 `ALREADY_REMOVED_BILLING_KEY` / 400 `INVALID_BILL_KEY_REQUEST` | 삭제됨(뒤는 WARN). 삭제의 `NOT_FOUND_BILLING`은 실측한 적 없으나 같게 본다 |
 | 잘못된 `authKey`로 발급 | 404 `NOT_FOUND_BILLING` | 카드 거절 |
 | 발급 응답의 카드 | `number: "45184212****789*"`, `issuerCode: "41"` | `last4: "789*"` |
+| 같은 `customerKey`·같은 카드로 빌링키를 두 번 발급(2026-12-14, 카드 번호 직접 발급 API) | **서로 다른 빌링키**가 나오고, 첫 키를 지워도 둘째 키로 승인된다. 다른 `customerKey`도 다른 키다 | 주기 처리의 빌링키 삭제가 같은 회원의 다른 행에 영향을 주지 않는 근거 |
 
 **카드 앞자리 `433012`(`NOT_SUPPORTED_CARD_TYPE`)는 발급 경로에 따라 거절 단계가 다르다.**
 
