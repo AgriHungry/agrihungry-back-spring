@@ -27,9 +27,13 @@ import com.agrihungry.ai.usage.AiUsageRecorder;
 import com.agrihungry.chat.service.AiUsageQueryService;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
+import com.agrihungry.subscription.gateway.GatewayResult;
 import com.agrihungry.subscription.service.SubscriptionBenefits;
+import com.agrihungry.subscription.support.InMemorySubscriptionMapper.Payment;
 import com.agrihungry.subscription.support.SubscriptionFixture;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.util.HashMap;
 import java.util.List;
@@ -159,7 +163,7 @@ class SubscriptionAiQuotaTest {
     }
 
     @Test
-    @DisplayName("질문 30번째는 기록하지 않고 31번째 성공부터 처음 한 번 기록한다")
+    @DisplayName("질문 30번째는 기록하지 않고 31번째 성공부터 마지막으로 쓴 시각을 기록한다")
     void paidUsageStartsAtThirtyFirstQuestion() {
         fx.subscribe();
         use(CHAT, 30);
@@ -172,7 +176,122 @@ class SubscriptionAiQuotaTest {
 
         fx.clock.advance(Duration.ofMinutes(10));
         use(CHAT, 1);
-        assertThat(paidUsedAt()).isEqualTo(first);
+        assertThat(paidUsedAt()).isEqualTo(first.plusMinutes(10));
+    }
+
+    // ---------------------------------------------------------------- 갱신 뒤의 환불
+
+    /** 2026-12-11 10:00(KST)에 시작한 첫 기간의 끝(2027-01-11 10:00)으로 옮긴다. */
+    private void toFirstPeriodEnd() {
+        fx.clock.setTo(Instant.parse("2027-01-11T01:00:00Z"));
+    }
+
+    private void declineRenewal() {
+        fx.gateway.approveResult = new GatewayResult.Declined<>("REJECT_CARD_PAYMENT");
+        fx.cycle.runOnce();
+        assertThat(fx.mapper.onlySubscription().status).isEqualTo("PAST_DUE");
+    }
+
+    private void approveRetryAfter(Duration wait) {
+        fx.clock.advance(wait);
+        fx.gateway.approveResult = null;
+        fx.cycle.runOnce();
+        assertThat(fx.mapper.onlySubscription().status).isEqualTo("ACTIVE");
+    }
+
+    private Payment renewal() {
+        return fx.mapper.payments.values().stream()
+                .filter(p -> p.sequenceNo == 2 && p.status.equals("SUCCEEDED"))
+                .findFirst()
+                .orElseThrow();
+    }
+
+    private void assertRefundBlockedByUsage() {
+        assertThat(fx.service.view(MEMBER).refund().reason()).isEqualTo("PAID_USAGE");
+        assertThatThrownBy(() -> fx.service.refund(MEMBER))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.SUBSCRIPTION_REFUND_PAID_USAGE));
+    }
+
+    private void assertRefunded() {
+        Payment retried = renewal();
+        assertThat(retried.paidUsedAt).isNull();
+        assertThat(fx.service.view(MEMBER).refund().available()).isTrue();
+        fx.service.refund(MEMBER);
+        assertThat(retried.status).isEqualTo("REFUNDED");
+    }
+
+    @Test
+    @DisplayName("유예 중에 유료분을 썼으면 재시도 승인 뒤의 결제는 PAID_USAGE로 환불되지 않는다")
+    void usageDuringGraceBlocksRefundOfRetry() {
+        fx.subscribe();
+        toFirstPeriodEnd();
+        declineRenewal();
+        use(CHAT, 31);
+        LocalDateTime usedAt = fx.mapper.onlySubscription().pastDueSince;
+
+        approveRetryAfter(Duration.ofDays(1));
+
+        assertThat(renewal().paidUsedAt).isEqualTo(usedAt);
+        assertRefundBlockedByUsage();
+    }
+
+    @Test
+    @DisplayName("유예 중에 유료분을 쓰지 않았으면 재시도 승인 뒤의 결제는 환불된다")
+    void unusedGraceKeepsRefund() {
+        fx.subscribe();
+        toFirstPeriodEnd();
+        declineRenewal();
+        use(CHAT, 30);
+
+        approveRetryAfter(Duration.ofDays(1));
+
+        assertRefunded();
+    }
+
+    @Test
+    @DisplayName("직전 기간에만 유료분을 썼으면 새 결제는 환불된다")
+    void usageInPreviousPeriodIsNotCarried() {
+        fx.subscribe();
+        fx.clock.advance(Duration.ofDays(1));
+        use(CHAT, 31);
+        toFirstPeriodEnd();
+        declineRenewal();
+
+        approveRetryAfter(Duration.ofDays(1));
+
+        assertRefunded();
+    }
+
+    @Test
+    @DisplayName("승인 시각부터 다시 잡힌 기간에는 그 전의 유예 중 사용을 옮기지 않는다")
+    void usageBeforeRestartedPeriodIsNotCarried() {
+        fx.subscribe();
+        toFirstPeriodEnd();
+        fx.clock.advance(Duration.ofDays(40));
+        declineRenewal();
+        use(CHAT, 31);
+
+        approveRetryAfter(Duration.ofDays(1));
+
+        assertThat(fx.mapper.onlySubscription().start).isEqualTo(renewal().approvedAt);
+        assertRefunded();
+    }
+
+    @Test
+    @DisplayName("갱신이 승인될 때 직전 결제에 진행 중 표시가 남아 있으면 새 결제를 사용한 것으로 적는다")
+    void holdAtApprovalBlocksRefund() {
+        fx.subscribe();
+        toFirstPeriodEnd();
+        declineRenewal();
+        fx.clock.advance(Duration.ofDays(1));
+        fx.benefits.beginPaidUsage(MEMBER).orElseThrow();
+
+        approveRetryAfter(Duration.ZERO);
+
+        assertThat(renewal().paidUsedAt).isNotNull();
+        assertRefundBlockedByUsage();
     }
 
     @Test

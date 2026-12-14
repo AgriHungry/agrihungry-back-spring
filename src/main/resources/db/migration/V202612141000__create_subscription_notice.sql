@@ -1,4 +1,4 @@
--- 구독 결제 실패 안내 메일(EXP-subscription 실험). 계약은 docs/subscription/subscription-contract.md 4.1.2.
+-- 구독 결제 실패 안내 메일(SCRUM-129). 계약은 docs/subscription/subscription-contract.md 4.1.2.
 -- 결제 결과를 적는 트랜잭션이 보낼 안내를 행으로 남기고, 주기 처리가 트랜잭션 밖에서 메일을 보낸 뒤 결과를 적는다.
 -- 같은 구독·회차·종류의 안내는 하나뿐이다(두 번 만들지 않는다).
 CREATE TABLE subscription_notice (

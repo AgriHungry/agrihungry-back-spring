@@ -462,10 +462,7 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
 
     @Override
     public void markPaidUsed(long id, LocalDateTime now) {
-        Payment p = payments.get(id);
-        if (p.paidUsedAt == null) {
-            p.paidUsedAt = now;
-        }
+        payments.get(id).paidUsedAt = now;
     }
 
     @Override

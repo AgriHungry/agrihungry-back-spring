@@ -761,6 +761,43 @@ class SubscriptionIntegrationTest {
                 .isAfter(lapsed.plusDays(9));
     }
 
+    @ParameterizedTest(name = "유예 중 {0}번 질문 → 새 결제에 사용 기록 {1}")
+    @CsvSource({"30, false", "31, true"})
+    @DisplayName("유예 중에 쓴 유료분은 재시도 승인 때 새 결제로 옮겨 환불을 막는다")
+    void paidUsageDuringGraceIsCarried(int questions, boolean carried) throws Exception {
+        start("fake-renew-decline").andExpect(status().isCreated());
+        // 첫 기간이 방금 끝난 상태.
+        jdbc.update(
+                "UPDATE subscription SET billing_anchor_at = ?, current_period_end = ?, benefit_until = ?,"
+                        + " next_billing_at = ?",
+                wallClock().minusMonths(1),
+                wallClock(),
+                wallClock(),
+                wallClock());
+        cycle.runOnce();
+        assertThat(value("SELECT status FROM subscription")).isEqualTo("PAST_DUE");
+
+        OffsetDateTime at = OffsetDateTime.now(clock);
+        for (int i = 0; i < questions; i++) {
+            quota.consume("price-chat", member, at).ifPresent(AiDailyLimits.PaidUsage::confirm);
+        }
+        mockMvc.perform(put(BASE + "/payment-method")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"authKey\":\"fake-ok\"}"))
+                .andExpect(status().isOk());
+        // 진행 중 표시가 끝난 뒤의 재시도. access token이 살아 있도록 시계는 조금만 옮긴다.
+        clock.advance(Duration.ofMinutes(5));
+        billingDueNow();
+        cycle.runOnce();
+
+        assertThat(value("SELECT status FROM subscription")).isEqualTo("ACTIVE");
+        assertThat(count("SELECT COUNT(*) FROM subscription_payment WHERE sequence_no = 2 AND status = 'SUCCEEDED'"
+                        + " AND paid_used_at IS NOT NULL"))
+                .isEqualTo(carried ? 1 : 0);
+        fetch(BASE).andExpect(jsonPath("$.refund.available").value(!carried));
+    }
+
     @Test
     @DisplayName("기간 끝 40일 뒤에야 거절되고 하루 뒤 승인되면 승인 시각부터 한 달이다")
     void lateFirstDeclineRestartsPeriod() throws Exception {

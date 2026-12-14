@@ -979,7 +979,7 @@ VALUES
      UTC_TIMESTAMP(6) + INTERVAL 9 HOUR, UTC_TIMESTAMP(6) + INTERVAL 9 HOUR);
 
 -- ===== V202612111500__create_subscription.sql =====
--- 유료 구독(agrimate 플러스, EXP-subscription 실험). 계약은 docs/subscription/subscription-contract.md.
+-- 유료 구독(agrimate 플러스, SCRUM-129). 계약은 docs/subscription/subscription-contract.md.
 -- 회원당 살아 있는 구독(PENDING·ACTIVE·PAST_DUE·REFUNDING)은 하나다. member.active_email처럼 살아 있을 때만 값을 갖는 생성 컬럼에 UNIQUE를 건다.
 -- FAILED(첫 결제가 이루어지지 않음)와 EXPIRED는 다시 구독하는 것을 막지 않는다.
 CREATE TABLE billing_method (
@@ -1049,7 +1049,7 @@ CREATE TABLE subscription_payment (
     requested_at        DATETIME(6)  NOT NULL,
     approved_at         DATETIME(6)  NULL,
     paid_hold_until     DATETIME(6)  NULL COMMENT '무료 한도를 넘는 호출이 진행 중이라는 표시. 이 시각 전에는 환불하지 않는다',
-    paid_used_at        DATETIME(6)  NULL COMMENT '유료분을 처음 쓴 시각',
+    paid_used_at        DATETIME(6)  NULL COMMENT '유료분을 마지막으로 쓴 시각. 유예 중에 쓴 것은 갱신이 승인되면 새 결제로 옮겨 적는다',
     refund_requested_at DATETIME(6)  NULL,
     refund_attempts     INT          NOT NULL DEFAULT 0 COMMENT '자동 환불 취소를 보낸 횟수',
     refunded_at         DATETIME(6)  NULL,
@@ -1078,7 +1078,7 @@ CREATE TABLE subscription_consent (
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci;
 
 -- ===== V202612141000__create_subscription_notice.sql =====
--- 구독 결제 실패 안내 메일(EXP-subscription 실험). 계약은 docs/subscription/subscription-contract.md 4.1.2.
+-- 구독 결제 실패 안내 메일(SCRUM-129). 계약은 docs/subscription/subscription-contract.md 4.1.2.
 -- 결제 결과를 적는 트랜잭션이 보낼 안내를 행으로 남기고, 주기 처리가 트랜잭션 밖에서 메일을 보낸 뒤 결과를 적는다.
 -- 같은 구독·회차·종류의 안내는 하나뿐이다(두 번 만들지 않는다).
 CREATE TABLE subscription_notice (

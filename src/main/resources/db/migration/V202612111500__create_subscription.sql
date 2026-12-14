@@ -1,4 +1,4 @@
--- 유료 구독(agrimate 플러스, EXP-subscription 실험). 계약은 docs/subscription/subscription-contract.md.
+-- 유료 구독(agrimate 플러스, SCRUM-129). 계약은 docs/subscription/subscription-contract.md.
 -- 회원당 살아 있는 구독(PENDING·ACTIVE·PAST_DUE·REFUNDING)은 하나다. member.active_email처럼 살아 있을 때만 값을 갖는 생성 컬럼에 UNIQUE를 건다.
 -- FAILED(첫 결제가 이루어지지 않음)와 EXPIRED는 다시 구독하는 것을 막지 않는다.
 CREATE TABLE billing_method (
@@ -68,7 +68,7 @@ CREATE TABLE subscription_payment (
     requested_at        DATETIME(6)  NOT NULL,
     approved_at         DATETIME(6)  NULL,
     paid_hold_until     DATETIME(6)  NULL COMMENT '무료 한도를 넘는 호출이 진행 중이라는 표시. 이 시각 전에는 환불하지 않는다',
-    paid_used_at        DATETIME(6)  NULL COMMENT '유료분을 처음 쓴 시각',
+    paid_used_at        DATETIME(6)  NULL COMMENT '유료분을 마지막으로 쓴 시각. 유예 중에 쓴 것은 갱신이 승인되면 새 결제로 옮겨 적는다',
     refund_requested_at DATETIME(6)  NULL,
     refund_attempts     INT          NOT NULL DEFAULT 0 COMMENT '자동 환불 취소를 보낸 횟수',
     refunded_at         DATETIME(6)  NULL,

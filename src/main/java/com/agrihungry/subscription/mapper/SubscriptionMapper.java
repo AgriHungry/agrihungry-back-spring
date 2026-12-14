@@ -283,7 +283,7 @@ public interface SubscriptionMapper {
     /** 진행 중 표시를 늦추기만 한다(동시 호출이 먼저 남긴 더 늦은 시각을 줄이지 않는다). */
     void holdPaidUsage(@Param("id") long id, @Param("until") LocalDateTime until, @Param("now") LocalDateTime now);
 
-    /** 처음 한 번만 적는다. */
+    /** 유료분을 마지막으로 쓴 시각을 적는다. 쓸 때마다 갱신하며, 갱신 승인 때 직전 결제의 값을 옮길 때도 쓴다. */
     void markPaidUsed(@Param("id") long id, @Param("now") LocalDateTime now);
 
     void requestRefund(@Param("id") long id, @Param("now") LocalDateTime now);

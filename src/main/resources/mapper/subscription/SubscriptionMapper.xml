@@ -350,7 +350,7 @@
 
     <update id="markPaidUsed">
         UPDATE subscription_payment SET paid_used_at = #{now}, updated_at = #{now}
-        WHERE id = #{id} AND paid_used_at IS NULL
+        WHERE id = #{id}
     </update>
 
     <update id="requestRefund">

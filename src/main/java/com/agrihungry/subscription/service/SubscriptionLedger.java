@@ -15,6 +15,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -62,8 +63,13 @@ public class SubscriptionLedger {
                         // 결제가 진행 중일 때 해지했다. 연장하지 않고 주기 처리가 돌려준다.
                         mapper.unknown(orderNo, now);
                         log.warn("payment approved after cancellation; will refund. subscriptionId={}", subscriptionId);
-                    } else if (mapper.succeed(orderNo, payment.paymentKey(), approvedAt, now) > 0) {
-                        renew(row, cycle, approvedAt, now);
+                    } else {
+                        // 새 결제를 성공으로 적기 전에 읽어야 직전 회차의 결제다.
+                        Optional<PaymentRow> previous = mapper.lockLatestSucceeded(subscriptionId);
+                        if (mapper.succeed(orderNo, payment.paymentKey(), approvedAt, now) > 0) {
+                            LocalDateTime start = renew(row, cycle, approvedAt, now);
+                            previous.ifPresent(paid -> carryPaidUsage(subscriptionId, paid, start, now));
+                        }
                     }
                 }
                 case REFUNDING, EXPIRED, FAILED -> {
@@ -85,8 +91,10 @@ public class SubscriptionLedger {
      *       ACTIVE}면 승인 시각)까지다. 첫 거절이 늦어 유예를 새로 준 구독도 여기에 든다.
      *   <li>승인이 혜택이 끝난 시각({@code benefit_until})보다 그 시간 넘게 늦다.
      * </ul>
+     *
+     * @return 새 기간의 시작
      */
-    private void renew(SubscriptionRow row, int cycle, LocalDateTime approvedAt, LocalDateTime now) {
+    private LocalDateTime renew(SubscriptionRow row, int cycle, LocalDateTime approvedAt, LocalDateTime now) {
         LocalDateTime start = row.currentPeriodEnd();
         LocalDateTime end = row.periodEndOf(cycle);
         Duration allowed = properties.renewal().lateStartAfter();
@@ -99,6 +107,24 @@ public class SubscriptionLedger {
             log.warn("renewal approved late; period restarts at approval. subscriptionId={} cycle={}", row.id(), cycle);
         }
         mapper.renew(row.id(), start, end, now);
+        return start;
+    }
+
+    /**
+     * 직전 결제에 적힌 유료분 사용 가운데 새 기간에 속하는 것을 방금 성공한 결제로 옮긴다(유예 동안의 사용은 직전 결제에 적힌다). 새 기간의 시작 이후에 쓴 적이 있으면 그 시각을, 진행 중
+     * 표시가 남아 있으면 지금을 적는다. 뒤의 경우는 드문 경합에서 환불이 막히는 쪽을 고른 것이다.
+     */
+    private void carryPaidUsage(long subscriptionId, PaymentRow previous, LocalDateTime start, LocalDateTime now) {
+        LocalDateTime usedAt = previous.paidUsedAt();
+        if (usedAt == null || usedAt.isBefore(start)) {
+            if (previous.paidHoldUntil() == null || !previous.paidHoldUntil().isAfter(now)) {
+                return;
+            }
+            usedAt = now;
+        }
+        long currentId =
+                mapper.lockLatestSucceeded(subscriptionId).orElseThrow().id();
+        mapper.markPaidUsed(currentId, usedAt);
     }
 
     /**
