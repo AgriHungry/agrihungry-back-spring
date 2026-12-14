@@ -25,7 +25,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 유료 구독 API(EXP-subscription 실험). 요금제 안내만 공개이고 나머지는 본인 전용이며 공용 캐시를 금지한다. 계약은 {@code docs/subscription/subscription-contract.md}.
+ * 유료 구독 API(SCRUM-129). 요금제 안내만 공개이고 나머지는 본인 전용이며 공용 캐시를 금지한다. 계약은 {@code docs/subscription/subscription-contract.md}.
  */
 @RestController
 @RequestMapping("/api/v1/subscription")

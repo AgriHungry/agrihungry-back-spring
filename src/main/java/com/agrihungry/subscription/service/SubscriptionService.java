@@ -81,7 +81,7 @@ public class SubscriptionService {
         free.forEach(
                 (name, limit) -> plus.put(name, properties.plan().dailyLimits().getOrDefault(name, limit)));
         SubscriptionProperties.Plan plan = properties.plan();
-        // 실험 구현은 테스트 결제만 한다(실제 키는 기동에서 거부).
+        // 테스트 결제만 한다(실제 키는 기동에서 거부).
         return new Plan(
                 plan.code(),
                 plan.name(),

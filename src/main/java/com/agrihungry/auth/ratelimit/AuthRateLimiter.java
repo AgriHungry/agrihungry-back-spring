@@ -29,7 +29,7 @@ import org.springframework.stereotype.Component;
  *   <li>A-10 재설정 코드 발급: 이메일 3회/15분·IP 20회/시간, 이메일당 재발급 간격 60초. 대상 여부와 관계없이 센다.
  *   <li>A-13 소셜 가입 확인 코드 발송(잠정 값, API v2에 없음): 수신 주소 5회/시간·IP 20회/시간. 재발송 간격 60초는 가입 시도별(증명 저장소).
  *   <li>M-15 탈퇴 재인증 시작(잠정 값): 회원 10회/15분. M-18 탈퇴 확인 메일(잠정 값): 회원 5회/시간·IP 20회/시간, 재발송 간격 60초는 확인 기록별.
- *   <li>구독 시작·카드 변경(EXP-subscription 실험): 두 API를 합쳐 회원 10회/10분. 호출마다 결제사를 부르고 시작은 행도 남기므로 묶어 둔다.
+ *   <li>구독 시작·카드 변경(SCRUM-129): 두 API를 합쳐 회원 10회/10분. 호출마다 결제사를 부르고 시작은 행도 남기므로 묶어 둔다.
  * </ul>
  *
  * <p>로그인은 비밀번호 검증 <b>전에</b> 두 카운터를 한 스크립트로 원자적으로 확인·예약하고, 성공하면 되돌린다. 그래서 동시 요청이 검증 전에 한꺼번에 통과해 한도를
@@ -271,7 +271,7 @@ public class AuthRateLimiter {
         countByMember("withdrawal-reauth", WITHDRAWAL_REAUTH_START_WINDOW, WITHDRAWAL_REAUTH_START_LIMIT, memberId);
     }
 
-    /** 구독 시작·카드 변경이 함께 쓰는 회원별 한도(EXP-subscription 실험). */
+    /** 구독 시작·카드 변경이 함께 쓰는 회원별 한도(SCRUM-129). */
     public static final int SUBSCRIPTION_CARD_LIMIT = 10;
 
     public static final Duration SUBSCRIPTION_CARD_WINDOW = Duration.ofMinutes(10);

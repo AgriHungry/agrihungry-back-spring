@@ -20,7 +20,7 @@ public interface PasswordResetMailer {
     void sendWithdrawalCode(String email, String code);
 
     /**
-     * 코드가 없는 알림 메일(구독 결제 실패 안내, EXP-subscription). 제목·본문은 부르는 쪽이 만들며 메일 주소·결제 비밀 값을 넣지 않는다. 실패 분류는 코드 메일과 같다.
+     * 코드가 없는 알림 메일(구독 결제 실패 안내, SCRUM-129). 제목·본문은 부르는 쪽이 만들며 메일 주소·결제 비밀 값을 넣지 않는다. 실패 분류는 코드 메일과 같다.
      */
     void sendNotice(String email, String subject, String text);
 

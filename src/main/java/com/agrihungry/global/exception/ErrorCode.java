@@ -164,7 +164,7 @@ public enum ErrorCode {
     /** 제공처가 제한 시간 안에 응답하지 않았거나 504를 돌려줬다. */
     AI_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "AI 응답이 늦어지고 있습니다. 잠시 후 다시 시도해 주세요."),
 
-    // 유료 구독(EXP-subscription 실험, docs/subscription/subscription-contract.md)
+    // 유료 구독(SCRUM-129, docs/subscription/subscription-contract.md)
     /** 구독 기능이 꺼져 있다(기본값). */
     SUBSCRIPTION_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "유료 구독을 지금은 사용할 수 없습니다."),
     SUBSCRIPTION_TERMS_VERSION_MISMATCH(HttpStatus.BAD_REQUEST, "유료 약관 버전을 확인할 수 없습니다. 화면을 새로고침해 약관을 다시 확인해 주세요."),
