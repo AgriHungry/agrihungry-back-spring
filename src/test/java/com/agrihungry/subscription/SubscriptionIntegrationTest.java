@@ -696,8 +696,10 @@ class SubscriptionIntegrationTest {
     void overduePeriodsAreSkipped() throws Exception {
         start("fake-ok").andExpect(status().isCreated());
         jdbc.update(
-                "UPDATE subscription SET billing_anchor_at = ?, current_period_end = ?, next_billing_at = ?",
+                "UPDATE subscription SET billing_anchor_at = ?, current_period_end = ?, benefit_until = ?,"
+                        + " next_billing_at = ?",
                 wallClock().minusMonths(3),
+                wallClock().minusMonths(2),
                 wallClock().minusMonths(2),
                 wallClock().minusMonths(2));
 
@@ -711,6 +713,30 @@ class SubscriptionIntegrationTest {
                         + " AND current_period_end = TIMESTAMPADD(MONTH, 1, billing_anchor_at)"
                         + " AND next_billing_at = current_period_end AND benefit_until = current_period_end"))
                 .isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("혜택이 끝나고 10일 뒤에 승인된 갱신은 승인 시각부터 한 달이고 DB의 기준일·회차가 바뀐다")
+    void lateRenewalRestartsPeriod() throws Exception {
+        start("fake-ok").andExpect(status().isCreated());
+        LocalDateTime lapsed = wallClock().minusDays(10);
+        jdbc.update(
+                "UPDATE subscription SET billing_anchor_at = ?, current_period_end = ?, benefit_until = ?,"
+                        + " next_billing_at = ?",
+                lapsed.minusMonths(1),
+                lapsed,
+                lapsed,
+                lapsed);
+
+        cycle.runOnce();
+
+        assertThat(count("SELECT COUNT(*) FROM subscription WHERE billing_anchor_sequence = 1"
+                        + " AND current_period_start = billing_anchor_at"
+                        + " AND current_period_end = TIMESTAMPADD(MONTH, 1, billing_anchor_at)"
+                        + " AND next_billing_at = current_period_end AND benefit_until = current_period_end"))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT billing_anchor_at FROM subscription", LocalDateTime.class))
+                .isAfter(lapsed.plusDays(9));
     }
 
     @Test

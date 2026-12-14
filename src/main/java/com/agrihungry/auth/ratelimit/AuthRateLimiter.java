@@ -29,6 +29,7 @@ import org.springframework.stereotype.Component;
  *   <li>A-10 재설정 코드 발급: 이메일 3회/15분·IP 20회/시간, 이메일당 재발급 간격 60초. 대상 여부와 관계없이 센다.
  *   <li>A-13 소셜 가입 확인 코드 발송(잠정 값, API v2에 없음): 수신 주소 5회/시간·IP 20회/시간. 재발송 간격 60초는 가입 시도별(증명 저장소).
  *   <li>M-15 탈퇴 재인증 시작(잠정 값): 회원 10회/15분. M-18 탈퇴 확인 메일(잠정 값): 회원 5회/시간·IP 20회/시간, 재발송 간격 60초는 확인 기록별.
+ *   <li>구독 시작·카드 변경(EXP-subscription 실험): 두 API를 합쳐 회원 10회/10분. 호출마다 결제사를 부르고 시작은 행도 남기므로 묶어 둔다.
  * </ul>
  *
  * <p>로그인은 비밀번호 검증 <b>전에</b> 두 카운터를 한 스크립트로 원자적으로 확인·예약하고, 성공하면 되돌린다. 그래서 동시 요청이 검증 전에 한꺼번에 통과해 한도를
@@ -267,21 +268,35 @@ public class AuthRateLimiter {
 
     /** M-15 회원별 제한(잠정). 한도를 넘으면 429(Retry-After), 저장소 오류면 503. */
     public void checkWithdrawalReauthStart(long memberId) {
-        long window = WITHDRAWAL_REAUTH_START_WINDOW.toSeconds();
+        countByMember("withdrawal-reauth", WITHDRAWAL_REAUTH_START_WINDOW, WITHDRAWAL_REAUTH_START_LIMIT, memberId);
+    }
+
+    /** 구독 시작·카드 변경이 함께 쓰는 회원별 한도(EXP-subscription 실험). */
+    public static final int SUBSCRIPTION_CARD_LIMIT = 10;
+
+    public static final Duration SUBSCRIPTION_CARD_WINDOW = Duration.ofMinutes(10);
+
+    /** 구독 시작·카드 변경의 회원별 제한. 한도를 넘으면 429(Retry-After), 저장소 오류면 503. */
+    public void checkSubscriptionCard(long memberId) {
+        countByMember("subscription-card", SUBSCRIPTION_CARD_WINDOW, SUBSCRIPTION_CARD_LIMIT, memberId);
+    }
+
+    private void countByMember(String scope, Duration duration, int limit, long memberId) {
+        long window = duration.toSeconds();
         long bucket = bucket(window);
         Long count;
         try {
             count = redis.execute(
                     COUNT_SCRIPT,
-                    List.of("auth:rl:withdrawal-reauth:member:" + bucket + ":" + digest(Long.toString(memberId))),
+                    List.of("auth:rl:" + scope + ":member:" + bucket + ":" + digest(Long.toString(memberId))),
                     Long.toString(secondsLeft(window, bucket) + 1));
         } catch (DataAccessException e) {
-            throw unavailable("withdrawal-reauth", e);
+            throw unavailable(scope, e);
         }
         if (count == null) {
             throw new BusinessException(ErrorCode.AUTH_STATE_UNAVAILABLE);
         }
-        if (count > WITHDRAWAL_REAUTH_START_LIMIT) {
+        if (count > limit) {
             throw new RateLimitExceededException(secondsLeft(window, bucket));
         }
     }

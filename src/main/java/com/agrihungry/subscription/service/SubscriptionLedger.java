@@ -40,7 +40,7 @@ public class SubscriptionLedger {
     private final Clock clock;
 
     /**
-     * 승인 반영. 첫 결제면 PENDING → ACTIVE, 갱신이면 직전 기간 끝에서 이어지는 다음 기간으로 넘긴다. 환불 중이거나 이미 끝났거나 해지 예약한 구독이면 결제를 {@code UNKNOWN}으로
+     * 승인 반영. 첫 결제면 PENDING → ACTIVE, 갱신이면 다음 기간으로 넘긴다({@link #renew}). 환불 중이거나 이미 끝났거나 해지 예약한 구독이면 결제를 {@code UNKNOWN}으로
      * 남긴다: 주기 처리가 환불 결과를 기다렸다가 반영하거나, 끝났거나 해지한 구독이면 자동 환불한다.
      *
      * @param cycle 이 결제의 회차
@@ -77,15 +77,18 @@ public class SubscriptionLedger {
         });
     }
 
-    /** 다음 기간으로 넘긴다. 새 기간의 끝보다 늦게 승인됐으면(주기 처리가 한 달 넘게 멈췄다) 지난 기간을 건너뛰고 승인 시각부터 한 달이다. */
+    /**
+     * 다음 기간으로 넘긴다. 새 기간은 직전 기간 끝에서 시작한다. 혜택이 끝난 시각({@code benefit_until}: {@code ACTIVE}는 기간 끝, {@code PAST_DUE}는 유예 끝)보다
+     * {@code renewal.late-start-after} 넘게 늦게 승인됐으면 쓰지 못한 날은 청구하지 않는다: 승인 시각부터 한 달이고 기준일도 그때로 바뀐다.
+     */
     private void renew(SubscriptionRow row, int cycle, LocalDateTime approvedAt, LocalDateTime now) {
         LocalDateTime start = row.currentPeriodEnd();
         LocalDateTime end = row.periodEndOf(cycle);
-        if (approvedAt.isAfter(end)) {
+        if (approvedAt.isAfter(row.benefitUntil().plus(properties.renewal().lateStartAfter()))) {
             mapper.rebaseAnchor(row.id(), approvedAt, cycle - 1, now);
             start = approvedAt;
             end = BillingPeriod.endOf(approvedAt, 1);
-            log.warn("overdue periods skipped. subscriptionId={} cycle={}", row.id(), cycle);
+            log.warn("renewal approved late; period restarts at approval. subscriptionId={} cycle={}", row.id(), cycle);
         }
         mapper.renew(row.id(), start, end, now);
     }

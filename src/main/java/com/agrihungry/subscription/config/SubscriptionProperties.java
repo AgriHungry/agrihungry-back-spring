@@ -80,13 +80,15 @@ public record SubscriptionProperties(
      * @param providerErrorDelay 회원 탓이 아닌 이유로 청구하지 못했을 때 다음 시도까지(그 회차의 처음 {@code providerErrorWindow} 동안)
      * @param providerErrorWindow 그 회차에서 처음 그렇게 실패한 뒤 짧은 간격을 쓰는 시간
      * @param providerErrorSlowDelay 그 시간이 지난 뒤의 간격
+     * @param lateStartAfter 혜택이 끝난 뒤 이 시간 넘게 지나 갱신이 승인되면 새 기간을 승인 시각부터 잡는다
      */
     public record Renewal(
             @DefaultValue({"P1D", "P3D"}) List<Duration> retryDelays,
             @DefaultValue("P3D") Duration grace,
             @DefaultValue("PT1H") Duration providerErrorDelay,
             @DefaultValue("P1D") Duration providerErrorWindow,
-            @DefaultValue("P1D") Duration providerErrorSlowDelay) {
+            @DefaultValue("P1D") Duration providerErrorSlowDelay,
+            @DefaultValue("PT1H") Duration lateStartAfter) {
 
         void validate() {
             require(retryDelays != null && !retryDelays.isEmpty(), "renewal.retry-delays가 필요합니다.");
@@ -99,6 +101,7 @@ public record SubscriptionProperties(
             require(positive(providerErrorDelay), "renewal.provider-error-delay는 0보다 커야 합니다.");
             require(positive(providerErrorWindow), "renewal.provider-error-window는 0보다 커야 합니다.");
             require(positive(providerErrorSlowDelay), "renewal.provider-error-slow-delay는 0보다 커야 합니다.");
+            require(positive(lateStartAfter), "renewal.late-start-after는 0보다 커야 합니다.");
         }
     }
 

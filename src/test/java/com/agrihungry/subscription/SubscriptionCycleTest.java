@@ -12,6 +12,7 @@ import com.agrihungry.member.mapper.ProfileMapper.MemberLock;
 import com.agrihungry.subscription.domain.BillingPeriod;
 import com.agrihungry.subscription.dto.SubscriptionResponses.MySubscription;
 import com.agrihungry.subscription.gateway.GatewayResult;
+import com.agrihungry.subscription.gateway.PaymentGateway.ApprovedPayment;
 import com.agrihungry.subscription.gateway.PaymentGateway.PaymentSnapshot;
 import com.agrihungry.subscription.service.SubscriptionWithdrawal;
 import com.agrihungry.subscription.support.InMemorySubscriptionMapper.Payment;
@@ -25,6 +26,8 @@ import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 
@@ -109,14 +112,14 @@ class SubscriptionCycleTest {
     // ---------------------------------------------------------------- 갱신
 
     @Test
-    @DisplayName("갱신 성공: 늦게 결제해도 직전 기간 끝에서 이어지고 새 주문 번호를 쓴다. 때가 안 된 구독은 두고 본다")
+    @DisplayName("갱신 성공: 조금 늦게 결제해도 직전 기간 끝에서 이어지고 새 주문 번호를 쓴다. 때가 안 된 구독은 두고 본다")
     void renewalSuccess() {
         subscribe("fake-ok");
         fx.cycle.runOnce();
         assertThat(fx.gateway.charges).hasSize(1);
 
         toFirstPeriodEnd();
-        fx.clock.advance(Duration.ofHours(5));
+        fx.clock.advance(Duration.ofSeconds(60));
         fx.cycle.runOnce();
         fx.cycle.runOnce();
 
@@ -132,6 +135,99 @@ class SubscriptionCycleTest {
                 .doesNotHaveDuplicates()
                 .allMatch(id -> id.matches("[A-Za-z0-9_-]{6,64}"));
         assertThat(payment(1).status).isEqualTo("SUCCEEDED");
+        // 기준일은 밀리지 않는다.
+        assertThat(fx.mapper.onlySubscription().anchor).isEqualTo(START);
+        assertThat(fx.mapper.onlySubscription().anchorSequence).isZero();
+    }
+
+    // ---------------------------------------------------------------- 늦은 승인
+
+    private void assertPeriod(LocalDateTime start, LocalDateTime end) {
+        var sub = fx.mapper.onlySubscription();
+        assertThat(sub.status).isEqualTo("ACTIVE");
+        assertThat(sub.start).isEqualTo(start);
+        assertThat(sub.end).isEqualTo(end);
+        assertThat(sub.benefitUntil).isEqualTo(end);
+        assertThat(sub.nextBillingAt).isEqualTo(end);
+    }
+
+    @Test
+    @DisplayName("회원 탓이 아닌 실패로 10일 밀린 승인은 승인 시각부터 한 달이고 다음 갱신도 그 기준이다")
+    void lateApprovalRestartsPeriod() {
+        subscribe("fake-ok");
+        toFirstPeriodEnd();
+        fx.gateway.approveResult = new GatewayResult.Declined<>("INVALID_REQUEST", true);
+        fx.cycle.runOnce();
+        assertThat(fx.mapper.onlySubscription().status).isEqualTo("ACTIVE");
+
+        fx.gateway.approveResult = null;
+        fx.clock.advance(Duration.ofDays(10));
+        fx.cycle.runOnce();
+
+        LocalDateTime approved = FIRST_END.plusDays(10);
+        assertPeriod(approved, approved.plusMonths(1));
+        assertThat(fx.mapper.onlySubscription().anchor).isEqualTo(approved);
+        assertThat(fx.mapper.onlySubscription().anchorSequence).isEqualTo(1);
+
+        fx.clock.advance(Duration.between(approved, approved.plusMonths(1)).plusSeconds(60));
+        fx.cycle.runOnce();
+
+        assertPeriod(approved.plusMonths(1), approved.plusMonths(2));
+        assertThat(fx.mapper.onlySubscription().anchor).isEqualTo(approved);
+        assertThat(fx.mapper.payments.values())
+                .filteredOn(p -> p.status.equals("SUCCEEDED"))
+                .extracting(p -> p.sequenceNo)
+                .containsExactly(1, 2, 3);
+    }
+
+    @Test
+    @DisplayName("PAST_DUE 유예 안의 재시도 승인은 직전 기간 끝에서 시작한다")
+    void retryWithinGraceKeepsAnchor() {
+        subscribe("fake-renew-decline");
+        toFirstPeriodEnd();
+        fx.cycle.runOnce();
+
+        fx.clock.advance(Duration.ofDays(1));
+        fx.gateway.approveResult = approvedNow();
+        fx.cycle.runOnce();
+
+        assertPeriod(FIRST_END, FIRST_END.plusMonths(1));
+        assertThat(fx.mapper.onlySubscription().anchor).isEqualTo(START);
+    }
+
+    @Test
+    @DisplayName("유예가 끝나고 허용 시간 넘게 지난 PAST_DUE 승인은 승인 시각부터 다시 잡는다")
+    void retryAfterGraceRestartsPeriod() {
+        subscribe("fake-renew-decline");
+        toFirstPeriodEnd();
+        fx.cycle.runOnce();
+
+        fx.clock.advance(Duration.ofDays(3).plusHours(2));
+        fx.gateway.approveResult = approvedNow();
+        fx.cycle.runOnce();
+
+        LocalDateTime approved = FIRST_END.plusDays(3).plusHours(2);
+        assertPeriod(approved, approved.plusMonths(1));
+        assertThat(fx.mapper.onlySubscription().anchor).isEqualTo(approved);
+    }
+
+    @ParameterizedTest(name = "혜택 끝 + 1시간 + {0}초 → 다시 잡음 {1}")
+    @CsvSource({"0, false", "1, true"})
+    @DisplayName("허용 시간 경계: 정확히 같으면 다시 잡지 않고 넘으면 다시 잡는다")
+    void lateStartBoundary(long extraSeconds, boolean restarted) {
+        subscribe("fake-ok");
+        toFirstPeriodEnd();
+        Duration late = Duration.ofHours(1).plusSeconds(extraSeconds);
+        fx.clock.advance(late);
+        fx.cycle.runOnce();
+
+        LocalDateTime start = restarted ? FIRST_END.plus(late) : FIRST_END;
+        assertPeriod(start, start.plusMonths(1));
+        assertThat(fx.mapper.onlySubscription().anchor).isEqualTo(restarted ? start : START);
+    }
+
+    private GatewayResult<ApprovedPayment> approvedNow() {
+        return new GatewayResult.Success<>(new ApprovedPayment("pk_retry", fx.clock.instant()));
     }
 
     @Test

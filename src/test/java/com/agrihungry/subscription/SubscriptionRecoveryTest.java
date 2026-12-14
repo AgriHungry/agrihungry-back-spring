@@ -456,13 +456,14 @@ class SubscriptionRecoveryTest {
     }
 
     @Test
-    @DisplayName("며칠 늦은 승인은 직전 기간 끝에서 잇는다")
-    void lateByDaysKeepsAnchor() {
+    @DisplayName("주기 처리가 며칠 멈췄다 승인되면 쓰지 못한 날을 청구하지 않고 승인 시각부터 한 달이다")
+    void lateByDaysRestartsPeriod() {
         renewalDue();
         run(Duration.ofDays(20));
 
-        assertThat(subscription().start).isEqualTo(FIRST_END);
-        assertThat(subscription().end).isEqualTo(FIRST_END.plusMonths(1));
-        assertThat(subscription().anchorSequence).isZero();
+        LocalDateTime paidAt = FIRST_END.plusDays(20);
+        assertThat(subscription().start).isEqualTo(paidAt);
+        assertThat(subscription().end).isEqualTo(paidAt.plusMonths(1));
+        assertThat(subscription().anchorSequence).isEqualTo(1);
     }
 }

@@ -4,18 +4,24 @@ import static com.agrihungry.subscription.support.SubscriptionFixture.MEMBER;
 import static com.agrihungry.subscription.support.SubscriptionFixture.TERMS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.when;
 
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
+import com.agrihungry.global.exception.RateLimitExceededException;
 import com.agrihungry.member.mapper.ProfileMapper.MemberLock;
 import com.agrihungry.subscription.dto.SubscriptionResponses.MySubscription;
+import com.agrihungry.subscription.gateway.GatewayResult;
 import com.agrihungry.subscription.service.SubscriptionWithdrawal;
 import com.agrihungry.subscription.support.SubscriptionFixture;
 import java.time.Duration;
 import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.QueryTimeoutException;
 
 /** 구독 흐름(메모리 매퍼 + 가짜 결제사). SQL·잠금·동시성은 {@code SubscriptionIntegrationTest}가 실제 MySQL로 본다. */
 class SubscriptionServiceTest {
@@ -27,6 +33,78 @@ class SubscriptionServiceTest {
                 .isInstanceOfSatisfying(
                         BusinessException.class,
                         e -> assertThat(e.getErrorCode()).isEqualTo(code));
+    }
+
+    // ---------------------------------------------------------------- 요청 제한
+
+    private void assertLimited(Runnable call) {
+        assertThatThrownBy(call::run).isInstanceOfSatisfying(RateLimitExceededException.class, e -> {
+            assertThat(e.getErrorCode()).isEqualTo(ErrorCode.TOO_MANY_REQUESTS);
+            assertThat(e.getRetryAfterSeconds()).isBetween(1L, 600L);
+        });
+    }
+
+    private void declinedStarts(int times) {
+        for (int i = 0; i < times; i++) {
+            assertCode(
+                    () -> fx.service.start(MEMBER, "fake-issue-decline", TERMS),
+                    ErrorCode.SUBSCRIPTION_PAYMENT_DECLINED);
+        }
+    }
+
+    @Test
+    @DisplayName("11번째 시작 요청은 429이고 결제사를 부르지 않으며 행을 남기지 않는다. 10분 뒤에는 다시 된다")
+    void startIsRateLimited() {
+        fx.gateway.issueResult = new GatewayResult.Declined<>("NOT_FOUND_BILLING");
+        declinedStarts(10);
+        int consents = fx.mapper.consents.size();
+        int subscriptions = fx.mapper.subscriptions.size();
+        int methods = fx.mapper.methods.size();
+        fx.gateway.issueResult = null;
+
+        assertLimited(fx::subscribe);
+
+        assertThat(fx.gateway.charges).isEmpty();
+        assertThat(fx.mapper.consents).hasSize(consents);
+        assertThat(fx.mapper.subscriptions).hasSize(subscriptions);
+        assertThat(fx.mapper.methods).hasSize(methods);
+        fx.clock.advance(Duration.ofMinutes(10));
+        fx.subscribe();
+        assertThat(fx.service.view(MEMBER).status()).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("시작과 카드 변경은 한도를 함께 쓰고 다른 회원에게는 영향이 없다")
+    void startAndCardChangeShareLimit() {
+        fx.subscribe();
+        for (int i = 0; i < 9; i++) {
+            fx.service.changeCard(MEMBER, "fake-ok");
+        }
+        int methods = fx.mapper.methods.size();
+        fx.gateway.issueResult = new GatewayResult.Declined<>("NOT_FOUND_BILLING");
+
+        // 결제사를 불렀다면 429가 아니라 거절이 된다.
+        assertLimited(() -> fx.service.changeCard(MEMBER, "fake-ok"));
+        assertLimited(fx::subscribe);
+
+        assertThat(fx.mapper.methods).hasSize(methods);
+        assertCode(() -> fx.service.start(MEMBER + 1, "fake-ok", TERMS), ErrorCode.SUBSCRIPTION_PAYMENT_DECLINED);
+        fx.gateway.issueResult = null;
+        fx.clock.advance(Duration.ofMinutes(10));
+        assertThat(fx.service.changeCard(MEMBER, "fake-ok").status()).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("요청 제한 저장소를 쓸 수 없으면 503이고 결제사를 부르거나 행을 만들지 않는다")
+    void rateLimitStoreUnavailable() {
+        doThrow(new QueryTimeoutException("down")).when(fx.redis).execute(any(), anyList(), any(Object[].class));
+
+        assertCode(fx::subscribe, ErrorCode.AUTH_STATE_UNAVAILABLE);
+        assertCode(() -> fx.service.changeCard(MEMBER, "fake-ok"), ErrorCode.AUTH_STATE_UNAVAILABLE);
+
+        assertThat(fx.mapper.consents).isEmpty();
+        assertThat(fx.mapper.methods).isEmpty();
+        assertThat(fx.gateway.charges).isEmpty();
     }
 
     @Test

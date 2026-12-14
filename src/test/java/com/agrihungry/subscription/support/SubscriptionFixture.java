@@ -5,6 +5,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.agrihungry.ai.config.AiProperties;
+import com.agrihungry.auth.ratelimit.AuthRateLimiter;
 import com.agrihungry.auth.support.MutableClock;
 import com.agrihungry.member.mapper.ProfileMapper;
 import com.agrihungry.member.mapper.ProfileMapper.MemberLock;
@@ -19,9 +20,11 @@ import com.agrihungry.subscription.service.SubscriptionService;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -41,6 +44,9 @@ public class SubscriptionFixture {
     public final TransactionTemplate tx = new TransactionTemplate(mock(PlatformTransactionManager.class));
     public final BillingKeyCipher cipher;
     public final SubscriptionBenefits benefits;
+    /** 요청 제한의 카운터. 키에 창 번호가 있어 만료 없이도 창이 지나면 새로 센다. */
+    public final StringRedisTemplate redis = countingRedis();
+
     public final SubscriptionLedger ledger;
     public final SubscriptionService service;
     public final SubscriptionCycle cycle;
@@ -91,14 +97,16 @@ public class SubscriptionFixture {
                         Duration.ofDays(3),
                         Duration.ofHours(1),
                         Duration.ofDays(1),
-                        Duration.ofDays(1)),
+                        Duration.ofDays(1),
+                        Duration.ofHours(1)),
                 new SubscriptionProperties.Notice(manageUrl, Duration.ofMinutes(10), 3, Duration.ofDays(1)));
         byte[] key = new byte[32];
         Arrays.fill(key, (byte) 7);
         cipher = new BillingKeyCipher(Map.of(1, key), 1, new byte[32]);
         benefits = new SubscriptionBenefits(properties, ai, mapper, tx, clock);
         ledger = new SubscriptionLedger(properties, mapper, members, tx, clock);
-        service = new SubscriptionService(properties, ai, mapper, members, cipher, gateway, ledger, tx, clock);
+        service = new SubscriptionService(
+                properties, ai, mapper, members, cipher, gateway, ledger, new AuthRateLimiter(redis, clock), tx, clock);
         notices = new SubscriptionNotices(properties, mapper, mail, tx, clock);
         cycle = new SubscriptionCycle(properties, mapper, members, cipher, gateway, ledger, notices, tx, clock);
     }
@@ -106,6 +114,17 @@ public class SubscriptionFixture {
     /** 성공하는 카드로 구독을 시작한다. */
     public void subscribe() {
         service.start(MEMBER, "fake-ok", TERMS);
+    }
+
+    private static StringRedisTemplate countingRedis() {
+        Map<Object, Long> counts = new HashMap<>();
+        return mock(StringRedisTemplate.class, call -> {
+            if (!call.getMethod().getName().equals("execute")) {
+                return null;
+            }
+            List<?> keys = (List<?>) call.getRawArguments()[1];
+            return counts.merge(keys.getFirst(), 1L, Long::sum);
+        });
     }
 
     private static AiProperties aiProperties() {

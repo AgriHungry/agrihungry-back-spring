@@ -1,6 +1,7 @@
 package com.agrihungry.subscription.service;
 
 import com.agrihungry.ai.config.AiProperties;
+import com.agrihungry.auth.ratelimit.AuthRateLimiter;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.member.mapper.ProfileMapper;
@@ -69,6 +70,7 @@ public class SubscriptionService {
     private final BillingKeyCipher cipher;
     private final PaymentGateway gateway;
     private final SubscriptionLedger ledger;
+    private final AuthRateLimiter rateLimiter;
     private final TransactionTemplate tx;
     private final Clock clock;
 
@@ -111,6 +113,7 @@ public class SubscriptionService {
     private record Intent(long subscriptionId, String customerKey) {}
 
     public MySubscription start(long memberId, String authKey, String termsVersion) {
+        rateLimiter.checkSubscriptionCard(memberId);
         if (!properties.plan().termsVersion().equals(termsVersion)) {
             throw new BusinessException(ErrorCode.SUBSCRIPTION_TERMS_VERSION_MISMATCH);
         }
@@ -277,6 +280,7 @@ public class SubscriptionService {
 
     /** 새 빌링키를 발급해 결제 수단을 바꾼다. 이 자리에서 결제하지 않는다. 실패하면 기존 카드가 남는다. */
     public MySubscription changeCard(long memberId, String authKey) {
+        rateLimiter.checkSubscriptionCard(memberId);
         String customerKey = tx.execute(status -> {
             if (!cardChangeable(lockLive(memberId))) {
                 throw new BusinessException(ErrorCode.SUBSCRIPTION_STATE_CONFLICT);
