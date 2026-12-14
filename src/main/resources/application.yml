@@ -213,8 +213,8 @@ app:
       # 동시에 처리(디코드)하는 사진 수(인스턴스당). 자리가 없으면 기다리지 않고 503 AI_UNAVAILABLE(횟수 미차감).
       max-concurrent-decodes: 2
   subscription:
-    # 유료 구독(agrimate 플러스, EXP-subscription 실험). docs/subscription/subscription-contract.md.
-    # 기본 꺼짐 = 모든 회원이 무료이고 AI 한도는 app.ai의 값 그대로이며 구독 API는 503 SUBSCRIPTION_UNAVAILABLE. 값은 true/false만. prod에서 켜면 기동을 거부한다.
+    # 유료 구독(agrimate 플러스, SCRUM-129). docs/subscription/subscription-contract.md.
+    # 기본 꺼짐 = 모든 회원이 무료이고 AI 한도는 app.ai의 값 그대로이며 구독 API는 503 SUBSCRIPTION_UNAVAILABLE. 값은 true/false만. 테스트 키만 받으며 prod 프로필에서 켤 때는 gateway=toss만 허용한다.
     enabled: ${SUBSCRIPTION_ENABLED:false}
     # fake(기본, 로컬·테스트용 가짜 결제사) | toss(토스페이먼츠 테스트 환경)
     gateway: ${SUBSCRIPTION_GATEWAY:fake}

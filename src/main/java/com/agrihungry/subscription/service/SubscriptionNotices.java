@@ -34,7 +34,8 @@ public class SubscriptionNotices {
 
     static final String SUBJECT_PREFIX = "[AgriHungry] ";
 
-    private static final String FOOTER = "이 메일은 카드 번호나 비밀번호를 묻지 않습니다. 그런 요청을 받으면 응답하지 마세요.\n";
+    private static final String FOOTER =
+            "지금은 테스트 결제로 운영하며 실제로 청구되지 않습니다.\n" + "이 메일은 카드 번호나 비밀번호를 묻지 않습니다. 그런 요청을 받으면 응답하지 마세요.\n";
 
     private static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("yyyy년 M월 d일 HH:mm", Locale.KOREAN);
 

@@ -80,7 +80,7 @@ public record SubscriptionProperties(
      * @param providerErrorDelay 회원 탓이 아닌 이유로 청구하지 못했을 때 다음 시도까지(그 회차의 처음 {@code providerErrorWindow} 동안)
      * @param providerErrorWindow 그 회차에서 처음 그렇게 실패한 뒤 짧은 간격을 쓰는 시간
      * @param providerErrorSlowDelay 그 시간이 지난 뒤의 간격
-     * @param lateStartAfter 혜택이 끝난 뒤 이 시간 넘게 지나 갱신이 승인되면 새 기간을 승인 시각부터 잡는다
+     * @param lateStartAfter 혜택이 끊긴 시간(기간 끝부터 다시 이어질 때까지)이 이보다 길거나, 혜택이 끝난 뒤 이보다 늦게 갱신이 승인되면 새 기간을 승인 시각부터 잡는다
      */
     public record Renewal(
             @DefaultValue({"P1D", "P3D"}) List<Duration> retryDelays,
@@ -194,7 +194,7 @@ public record SubscriptionProperties(
         /** {@code toss}를 고르고 켰을 때만 부른다. 오류 문구에 키를 넣지 않는다. */
         void validate() {
             require(!secretKey.isEmpty(), "toss.secret-key가 필요합니다(gateway=toss).");
-            // 실험 구현이다. 실제 돈이 움직이는 키는 받지 않는다.
+            // 실제 결제 계약이 없다. 실제 돈이 움직이는 키는 받지 않는다.
             require(secretKey.startsWith("test_"), "toss.secret-key는 test_로 시작하는 테스트 키만 허용합니다.");
             String scheme = URI.create(baseUrl).getScheme();
             require("https".equals(scheme) || "http".equals(scheme), "toss.base-url은 http(s) 절대 URL이어야 합니다.");

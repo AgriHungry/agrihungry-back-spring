@@ -60,6 +60,7 @@ class SubscriptionNoticeTest {
                     .contains("다시 결제하는 때: 2027년 1월 12일 10:00")
                     .contains("플러스를 이용할 수 있는 기간: 2027년 1월 14일 10:00까지")
                     .contains("구독 관리: https://agrimate.example/subscription/manage")
+                    .contains("지금은 테스트 결제로 운영하며 실제로 청구되지 않습니다.")
                     .contains("카드 번호나 비밀번호를 묻지 않습니다")
                     .doesNotContain("sub-", "fake-", "agm_", "billing");
         });
@@ -93,7 +94,12 @@ class SubscriptionNoticeTest {
         assertThat(fx.mail.sent)
                 .extracting(Sent::subject)
                 .containsExactly("[AgriHungry] agrimate 플러스 정기 결제에 실패했습니다", "[AgriHungry] agrimate 플러스 구독이 끝났습니다");
-        assertThat(fx.mail.sent.get(1).text()).contains("다시 시도한 뒤에도 승인되지 않아 구독이 끝났습니다", "무료 이용 한도", "구독 관리: https://");
+        assertThat(fx.mail.sent.get(1).text())
+                .contains(
+                        "다시 시도한 뒤에도 승인되지 않아 구독이 끝났습니다",
+                        "무료 이용 한도",
+                        "구독 관리: https://",
+                        "지금은 테스트 결제로 운영하며 실제로 청구되지 않습니다.");
         assertThat(notices())
                 .extracting(n -> n.kind + "/" + n.status + "/" + n.sequenceNo)
                 .containsExactly("PAYMENT_FAILED/SENT/2", "ENDED_PAYMENT_FAILED/SENT/2");

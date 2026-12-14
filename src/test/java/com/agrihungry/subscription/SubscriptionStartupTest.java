@@ -24,11 +24,16 @@ import com.agrihungry.subscription.gateway.TossPaymentGateway;
 import com.agrihungry.subscription.service.SubscriptionCycle;
 import com.agrihungry.subscription.service.SubscriptionScheduler;
 import java.io.IOException;
+import java.io.Reader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -124,9 +129,52 @@ class SubscriptionStartupTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"prod", "prod,local"})
-    @DisplayName("prod 프로필에서 켜면 기동 거부")
-    void prodRefused(String profiles) {
-        assertFails(enabled().withPropertyValues("spring.profiles.active=" + profiles), "prod 프로필에서 허용하지 않습니다");
+    @DisplayName("prod에서 켜면 toss와 test_ 키로만 기동한다")
+    void prodWithTossTestKey(String profiles) {
+        enabled()
+                .withPropertyValues(
+                        "spring.profiles.active=" + profiles,
+                        "app.subscription.gateway=toss",
+                        "app.subscription.toss.secret-key=test_sk_local")
+                .run(started -> {
+                    assertThat(started).hasNotFailed();
+                    assertThat(started.getBean(PaymentGateway.class)).isInstanceOf(TossPaymentGateway.class);
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"prod", "prod,local"})
+    @DisplayName("prod에서 가짜 결제사(기본값 포함)나 test_가 아닌 키로 켜면 기동 거부")
+    void prodRefusesFakeAndLiveKey(String profiles) {
+        ApplicationContextRunner prod = enabled().withPropertyValues("spring.profiles.active=" + profiles);
+        assertFails(prod, "prod 프로필에서 toss여야");
+        assertFails(prod.withPropertyValues("app.subscription.gateway=fake"), "prod 프로필에서 toss여야");
+        assertFails(
+                prod.withPropertyValues(
+                        "app.subscription.gateway=toss", "app.subscription.toss.secret-key=live_sk_do_not_use"),
+                "test_로 시작하는");
+    }
+
+    @Test
+    @DisplayName("deploy/prod.env.example의 구독 값 그대로(꺼짐, 비밀 값은 빈 값) prod에서 기동한다")
+    void productionExampleStartsDisabled() throws IOException {
+        Properties example = new Properties();
+        try (Reader reader = Files.newBufferedReader(Path.of("deploy/prod.env.example"), StandardCharsets.UTF_8)) {
+            example.load(reader);
+        }
+        assertThat(example.getProperty("SUBSCRIPTION_ENABLED")).isEqualTo("false");
+        assertThat(example.getProperty("SUBSCRIPTION_GATEWAY")).isEqualTo("toss");
+        context.withPropertyValues(
+                        "spring.profiles.active=prod",
+                        "app.subscription.enabled=" + example.getProperty("SUBSCRIPTION_ENABLED"),
+                        "app.subscription.gateway=" + example.getProperty("SUBSCRIPTION_GATEWAY"),
+                        "app.subscription.toss.secret-key=" + example.getProperty("TOSS_SECRET_KEY"),
+                        "app.subscription.encryption.keys.1="
+                                + example.getProperty("APP_SUBSCRIPTION_ENCRYPTION_KEYS_1"),
+                        "app.subscription.encryption.active-key-version="
+                                + example.getProperty("APP_SUBSCRIPTION_ENCRYPTION_ACTIVEKEYVERSION"),
+                        "app.subscription.notice.manage-url=" + example.getProperty("SUBSCRIPTION_NOTICE_MANAGE_URL"))
+                .run(started -> assertThat(started).hasNotFailed().doesNotHaveBean(PaymentGateway.class));
     }
 
     @Test
