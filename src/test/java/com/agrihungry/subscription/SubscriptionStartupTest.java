@@ -5,11 +5,13 @@ import static org.mockito.Mockito.mock;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.agrihungry.ai.config.AiConfig;
 import com.agrihungry.auth.config.AuthProperties;
+import com.agrihungry.global.exception.BusinessException;
+import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.global.exception.GlobalExceptionHandler;
 import com.agrihungry.subscription.config.SubscriptionConfig;
 import com.agrihungry.subscription.config.SubscriptionGate;
@@ -29,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -37,14 +40,23 @@ import org.springframework.boot.context.properties.bind.PropertySourcesPlacehold
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.PropertySource;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
 
 /** DB 없이 구독 구성의 기동 검사, 저장소 기본 설정, 꺼짐 응답을 본다. */
+@ExtendWith(OutputCaptureExtension.class)
 class SubscriptionStartupTest {
 
     private static final String KEY = Base64.getEncoder().encodeToString(new byte[] {
@@ -212,23 +224,57 @@ class SubscriptionStartupTest {
     }
 
     @Test
-    @DisplayName("꺼져 있으면 구독 API는 모두 503 SUBSCRIPTION_UNAVAILABLE")
-    void disabledEndpoints() throws Exception {
+    @DisplayName("꺼져 있으면 구독 API는 모두 503 SUBSCRIPTION_UNAVAILABLE이고 본문은 같으며 ERROR를 남기지 않는다")
+    void disabledEndpoints(CapturedOutput output) throws Exception {
         MockMvc mvc = MockMvcBuilders.standaloneSetup(new SubscriptionDisabledController())
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
-        mvc.perform(put("/api/v1/subscription/payment-method"))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.code").value("SUBSCRIPTION_UNAVAILABLE"));
+        assertUnavailable(mvc, put("/api/v1/subscription/payment-method"), "/api/v1/subscription/payment-method");
         for (String path : new String[] {"", "/plan", "/payments"}) {
-            mvc.perform(get("/api/v1/subscription" + path))
-                    .andExpect(status().isServiceUnavailable())
-                    .andExpect(jsonPath("$.code").value("SUBSCRIPTION_UNAVAILABLE"));
+            assertUnavailable(mvc, get("/api/v1/subscription" + path), "/api/v1/subscription" + path);
         }
         for (String path : new String[] {"", "/billing-auth", "/cancel", "/resume", "/refund"}) {
-            mvc.perform(post("/api/v1/subscription" + path))
-                    .andExpect(status().isServiceUnavailable())
-                    .andExpect(jsonPath("$.code").value("SUBSCRIPTION_UNAVAILABLE"));
+            assertUnavailable(mvc, post("/api/v1/subscription" + path), "/api/v1/subscription" + path);
         }
+        // 본문·인증 헤더·Accept가 무엇이든 같은 응답이다.
+        assertUnavailable(
+                mvc,
+                post("/api/v1/subscription")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer not-a-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{broken"),
+                "/api/v1/subscription");
+        assertUnavailable(mvc, get("/api/v1/subscription").accept(MediaType.TEXT_HTML), "/api/v1/subscription");
+        assertThat(output.getAll()).doesNotContain("ERROR", "business error", "BusinessException");
+    }
+
+    @RestController
+    static class PaymentUnavailableController {
+        @GetMapping("/payment-unavailable")
+        void fail() {
+            throw new BusinessException(ErrorCode.SUBSCRIPTION_PAYMENT_UNAVAILABLE);
+        }
+    }
+
+    @Test
+    @DisplayName("다른 5xx BusinessException은 계속 ERROR를 남긴다")
+    void otherServerErrorsAreStillLogged(CapturedOutput output) throws Exception {
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new PaymentUnavailableController())
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
+        mvc.perform(get("/payment-unavailable")).andExpect(status().isServiceUnavailable());
+        assertThat(output.getAll())
+                .contains("ERROR", "business error. code=SUBSCRIPTION_PAYMENT_UNAVAILABLE", "BusinessException");
+    }
+
+    private static void assertUnavailable(MockMvc mvc, MockHttpServletRequestBuilder request, String instance)
+            throws Exception {
+        String expected = """
+                {"type":"about:blank","title":"Service Unavailable","status":503,\
+                "detail":"유료 구독을 지금은 사용할 수 없습니다.","instance":"%s","code":"SUBSCRIPTION_UNAVAILABLE"}""".formatted(instance);
+        mvc.perform(request)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(content().json(expected, JsonCompareMode.STRICT));
     }
 }
