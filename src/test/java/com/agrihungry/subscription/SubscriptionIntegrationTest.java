@@ -16,6 +16,7 @@ import com.agrihungry.auth.support.MutableClock;
 import com.agrihungry.auth.support.MutableClockConfig;
 import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.global.exception.BusinessException;
+import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.member.service.MemberWithdrawalService;
 import com.agrihungry.subscription.domain.NoticeKind;
 import com.agrihungry.subscription.mapper.SubscriptionMapper;
@@ -269,6 +270,25 @@ class SubscriptionIntegrationTest {
     }
 
     @Test
+    @DisplayName("같은 회원의 11번째 시작 요청은 429이고 구독·동의 행을 남기지 않는다")
+    void eleventhStartIsRateLimited() throws Exception {
+        // 약관 버전이 틀린 요청은 행 없이 거절되지만 횟수에는 든다.
+        for (int i = 0; i < 10; i++) {
+            assertThatThrownBy(() -> subscriptions.start(member, "fake-ok", "old-terms"))
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.SUBSCRIPTION_TERMS_VERSION_MISMATCH);
+        }
+
+        // 제한이 없으면 201이고 행이 생길 정상 요청이다.
+        start("fake-ok")
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().exists(HttpHeaders.RETRY_AFTER))
+                .andExpect(jsonPath("$.code").value("TOO_MANY_REQUESTS"));
+
+        assertThat(count("SELECT COUNT(*) FROM subscription")).isZero();
+        assertThat(count("SELECT COUNT(*) FROM subscription_consent")).isZero();
+    }
+
+    @Test
     @DisplayName("살아 있는 구독은 DB 제약으로 회원당 하나다")
     void liveSubscriptionIsUnique() throws Exception {
         start("fake-ok").andExpect(status().isCreated());
@@ -368,6 +388,8 @@ class SubscriptionIntegrationTest {
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
             for (int round = 0; round < 20; round++) {
+                // 회원별 시작 제한(10분 10회)은 이 테스트의 대상이 아니다. 판마다 그 카운터만 비운다.
+                redis.delete(redis.keys("auth:rl:subscription-card:*"));
                 subscriptions.start(member, "fake-ok", TERMS);
                 CountDownLatch go = new CountDownLatch(1);
                 Future<Boolean> used = pool.submit(() -> {
