@@ -14,6 +14,7 @@ import com.agrihungry.subscription.gateway.PaymentGateway.Charge;
 import com.agrihungry.subscription.gateway.PaymentGateway.PaymentSnapshot;
 import com.agrihungry.subscription.mapper.SubscriptionMapper;
 import com.agrihungry.subscription.mapper.SubscriptionMapper.BillingMethodRow;
+import com.agrihungry.subscription.mapper.SubscriptionMapper.NoticeRow;
 import com.agrihungry.subscription.mapper.SubscriptionMapper.PaymentRow;
 import com.agrihungry.subscription.mapper.SubscriptionMapper.SubscriptionRow;
 import java.time.Clock;
@@ -35,7 +36,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * 구독의 주기 처리 한 번: 해지 예약 만료, 멈춘 PENDING 정리, 결과를 모르는 결제·환불 맞추기, 갱신·재시도 결제, 빌링키 삭제.
+ * 구독의 주기 처리 한 번: 해지 예약 만료, 멈춘 PENDING 정리, 결과를 모르는 결제·환불 맞추기, 갱신·재시도 결제, 빌링키 삭제, 결제 실패 안내 메일.
  *
  * <p>행마다 <b>가져가기(짧은 트랜잭션: {@code FOR UPDATE SKIP LOCKED}로 잠그고 임대를 적는다) → 트랜잭션 밖의 결제사 호출 → 결과 기록(짧은 트랜잭션)</b>이다. 임대는 풀지 않고
  * 만료되게 둔다(같은 실행이 같은 행을 다시 집지 않고, 못 맞춘 행은 임대 길이 간격으로 다시 본다). 한 행의 실패는 다른 행을 막지 않는다.
@@ -61,6 +62,7 @@ public class SubscriptionCycle {
     private final BillingKeyCipher cipher;
     private final PaymentGateway gateway;
     private final SubscriptionLedger ledger;
+    private final SubscriptionNotices notices;
     private final TransactionTemplate tx;
     private final Clock clock;
 
@@ -71,6 +73,9 @@ public class SubscriptionCycle {
         private final Instant deadline;
         /** 결제사가 응답하지 못한다. 이 실행에서는 더 부르지 않는다. */
         private boolean providerDown;
+
+        /** 메일 서버에 안내를 넘기지 못했다. 이 실행에서는 더 보내지 않는다. */
+        private boolean mailDown;
 
         private int approvals;
 
@@ -125,6 +130,14 @@ public class SubscriptionCycle {
                 now -> mapper.lockDueDeletion(properties.scheduler().maxDeleteAttempts(), now),
                 (row, until) -> mapper.leaseBillingMethod(row.id(), until),
                 row -> deleteBillingKey(run, row));
+        // 메일은 결제사와 무관하다. 결제 처리를 늦추지 않도록 마지막에 보낸다.
+        step(
+                run,
+                "notice",
+                () -> !run.mailDown,
+                mapper::lockDueNotice,
+                (row, until) -> mapper.leaseNotice(row.id(), until),
+                row -> run.mailDown |= notices.deliver(row));
     }
 
     /** @param open 다음 행을 가져가도 되는지. 시간 예산을 넘으면 이것과 무관하게 가져가지 않는다 */
@@ -519,6 +532,7 @@ public class SubscriptionCycle {
             case SubscriptionRow subscription -> subscription.id();
             case PaymentRow payment -> payment.id();
             case BillingMethodRow method -> method.id();
+            case NoticeRow notice -> notice.id();
             default -> 0;
         };
     }

@@ -1,6 +1,6 @@
-# 유료 구독(agrimate 플러스) API 계약 — EXP-subscription BE-1·BE-2·BE-3·BE-4
+# 유료 구독(agrimate 플러스) API 계약 — EXP-subscription BE-1·BE-2·BE-3·BE-4·결제 실패 안내 메일
 
-> **상태: 실험 구현.** 브랜치 `exp/subscription`. 설정 기본값은 **꺼짐**이고 `prod` 프로필에서는 켤 수 없다. 결제는 가짜 결제사 또는 토스페이먼츠 **테스트 환경**만이다. 토스 서버 쪽 왕복은 마스터가 2026-12-11에 테스트 키로 직접 호출해 확인했다([6장](#6-토스-응답과-분류)). 이 구현 코드와 토스 테스트 환경의 통합 확인은 2026-12-14에 Mac 세션이 했다고 보고했다([6.3](#63-통합-확인)). 이 저장소의 자동 테스트는 토스를 호출하지 않으며(로컬 가짜 HTTP 서버), DB(MySQL)가 필요한 마이그레이션·매퍼 SQL·통합 테스트는 이 문서를 고친 환경에서 실행하지 못했다.
+> **상태: 실험 구현.** 브랜치 `exp/subscription`. 설정 기본값은 **꺼짐**이고 `prod` 프로필에서는 켤 수 없다. 결제는 가짜 결제사 또는 토스페이먼츠 **테스트 환경**만이다. 토스 서버 쪽 왕복은 마스터가 2026-12-11에 테스트 키로 직접 호출해 확인했다([6장](#6-토스-응답과-분류)). 이 구현 코드와 토스 테스트 환경의 통합 확인은 2026-12-14에 Mac 세션이 했다고 보고했다([6.3](#63-통합-확인)). 이 저장소의 자동 테스트는 토스를 호출하지 않으며(로컬 가짜 HTTP 서버), DB(MySQL)가 필요한 마이그레이션·매퍼 SQL·통합 테스트는 이 문서를 고친 환경에서 실행하지 못했다. 결제 실패 안내 메일([4.1.2](#412-결제-실패-안내-메일), `V202612141000`)은 2026-12-14 Mac 세션이 추가했고 그 MySQL 통합 테스트를 Mac에서 돌렸다. 실제 메일 공급자로 보내 보지는 않았다(로컬 TLS 수신기 테스트만).
 
 - 코드: `com.agrihungry.subscription`. AI 한도는 [공통 AI 모듈](../ai/README.md)의 `AiDailyLimits`를 구독 쪽이 구현한다.
 - 요금제 안내(`/plan`)만 공개이고 나머지는 회원 전용이다(비회원 401 `AUTH_UNAUTHORIZED`). 회원 전용 응답은 `Cache-Control: private, no-store`다. 오류는 ProblemDetail + `code`.
@@ -117,7 +117,7 @@
 
 하루 한도는 이 응답에 없다. `/plan`이나 `/api/v1/ai/usage`를 쓴다.
 
-`PAST_DUE`면 `benefitUntil`은 유예 끝, `nextBillingAt`은 다음 재시도 시각이고 `currentPeriodEnd`는 내지 못한 기간의 시작 그대로다. FE는 이 상태로 결제 실패를 안내한다(알림은 보내지 않는다).
+`PAST_DUE`면 `benefitUntil`은 유예 끝, `nextBillingAt`은 다음 재시도 시각이고 `currentPeriodEnd`는 내지 못한 기간의 시작 그대로다. FE는 이 상태로 결제 실패를 안내하고, 서버는 결제 실패 안내 메일을 보낸다([4.1.2](#412-결제-실패-안내-메일)). 앱 내 알림은 보내지 않는다.
 
 **주의:** 상태는 주기 처리(기본 1분 간격)가 바꾸므로 기간이 지난 직후에는 `ACTIVE`로 보일 수 있다. 혜택 여부는 `tier`(또는 `benefitUntil`)로 판단한다. 기간 끝과 갱신 결제 사이에는 잠깐 `FREE`다.
 
@@ -215,6 +215,7 @@ PENDING·ACTIVE·PAST_DUE·REFUNDING ─회원 탈퇴─▶ EXPIRED(WITHDRAWN)
 | 환불을 요청한 지 5분 지난 `SUCCEEDED` 결제(회원의 환불) | 조회. `CANCELED`: 환불 완료 · `DONE`: 환불 요청을 지우고 `REFUNDING`이면 `ACTIVE`로 · 그 밖: 다음에 |
 | `next_billing_at`이 지난 `ACTIVE`·`PAST_DUE`(결과를 모르는 결제가 없을 때) | 원인 모름으로 닫은 이전 시도를 다시 조회한 뒤 새 주문 번호로 승인 |
 | 삭제 필요 표시가 있는 빌링키 | 삭제(아래) |
+| 보낼 때가 된 결제 실패 안내(마지막 단계, 결제사 장애와 무관) | 메일 발송([4.1.2](#412-결제-실패-안내-메일)) |
 
 결과를 모르는 결제의 조회 결과:
 
@@ -233,6 +234,22 @@ PENDING·ACTIVE·PAST_DUE·REFUNDING ─회원 탈퇴─▶ EXPIRED(WITHDRAWN)
 - **빌링키 삭제:** 200·`ALREADY_REMOVED_BILLING_KEY`·`INVALID_BILL_KEY_REQUEST`·`NOT_FOUND_BILLING`은 결제사에 키가 없는 것이므로 암호문을 지운다(뒤의 둘은 WARN). **장애**(시간 초과·연결 실패·5xx·408·429)는 횟수를 세지 않고 상한 없이 다시 한다. 그 밖의 모든 실패(거절·설정 문제, 장애가 아닌 결과 불명, 복호화 실패 포함)는 시도 횟수를 세고 5번 뒤에는 ERROR(`billing key deletion gave up`)를 남기고 멈춘다.
 - **한 실행의 제한:** 시작한 지 2분이 지나면 새 행을 가져가지 않는다. 결제사 호출이 시간 초과·연결 실패·5xx·408·429로 끝나면 그 실행의 남은 결제사 호출을 하지 않는다. 승인은 한 실행에 5건까지다.
 - 하루(`scheduler.alert-after`)가 지나도 맞추지 못한 행은 계속 보며, 보는 실행마다 ERROR(`subscription result still unresolved`)를 남긴다. 빌링키 삭제(`delete_requested_at` 기준)와 자동 환불(`refund_requested_at` 기준)도 같다. 결제 조회부터 실패하는 자동 환불은 결제 요청 시각 기준의 ERROR다.
+
+### 4.1.2 결제 실패 안내 메일
+
+회원 탓인 갱신 결제 실패(카드 거절)를 메일로 알린다. 앱 내 알림은 보내지 않는다.
+
+| 때 | 안내(`kind`) | 내용 |
+| --- | --- | --- |
+| 갱신 결제가 처음 거절돼 `ACTIVE` → `PAST_DUE` | `PAYMENT_FAILED` | 금액, 카드 끝자리(결제사가 가린 값), 다시 결제하는 때(`nextBillingAt`), 이용할 수 있는 기간(`benefitUntil`), 카드를 바꾸라는 안내, 구독 관리 링크 |
+| 마지막 재시도까지 거절돼 `EXPIRED(PAYMENT_FAILED)` | `ENDED_PAYMENT_FAILED` | 구독이 끝났고 무료 한도가 적용된다는 것, 카드의 자동 결제 정보를 지운다는 것, 다시 시작하는 방법, 구독 관리 링크 |
+
+- **보내지 않는 경우:** 중간 재시도의 거절, 회원 탓이 아닌 실패·원인 모름(상태가 바뀌지 않는다), 첫 결제 실패(화면에서 바로 안내한다), 해지 예약 중 거절돼 끝난 `EXPIRED(CANCELED)`.
+- **기록과 발송:** 상태를 바꾸는 트랜잭션이 `subscription_notice` 행을 남긴다(같은 구독·회차·종류는 하나). 주기 처리가 마지막 단계에서 행을 가져가(`SKIP LOCKED`, 임대) 트랜잭션 밖에서 보내고 결과를 적는다.
+- **보내기 직전 확인:** 지금 값으로 다시 판단하고, 문구의 시각·카드도 보낼 때의 값이다. `PAYMENT_FAILED`는 아직 `PAST_DUE`일 때, `ENDED_PAYMENT_FAILED`는 아직 `EXPIRED(PAYMENT_FAILED)`이고 다시 구독하지 않았을 때만 보낸다. 아니면 `SKIPPED`(`STATE_CHANGED`)다. 탈퇴했거나 메일 주소가 없으면 `MEMBER_INACTIVE`, 메일 발송이 꺼져 있으면 `MAIL_OFF`, 만든 지 하루(`notice.max-age`)가 지났으면 `STALE`이다.
+- **발송 결과:** 메일 서버가 받으면 `SENT`(`ACCEPTED`). 전달되지 않은 것이 확실하면(연결·인증 실패, 4xx·5xx 거절) 10분 뒤 다시 보내고, 5번째에도 그러면 `FAILED`(`NOT_DELIVERED`)와 ERROR(`subscription notice gave up`)로 멈춘다. 받았는지 모르면(보내는 중 끊김·시간 초과) 두 번 보내지 않으려고 `SENT`(`OUTCOME_UNKNOWN`)로 닫는다. 한 실행에서 메일 서버 문제가 생기면 그 실행에서는 더 보내지 않는다.
+- **발송 수단:** 비밀번호 재설정 메일의 SMTP 설정(`app.password-reset.mail.*`, 환경 변수 `PASSWORD_RESET_MAIL_*`)과 발신 주소를 같이 쓴다. 제목 머리는 기존 메일과 같은 `[AgriHungry]`다.
+- **비밀 값:** 메일에는 카드 번호·빌링키·주문 번호를 넣지 않는다. 로그에는 안내 ID와 결과만 남기고 메일 주소는 남기지 않는다.
 
 ### 4.2 오류 코드
 
@@ -358,6 +375,7 @@ HTTP 상태가 아니라 **코드**로 나눈다(목록은 `PaymentErrorCodes` �
 | `encryption.active-key-version` | `APP_SUBSCRIPTION_ENCRYPTION_ACTIVEKEYVERSION` | 없음 | 켜면 필수 |
 | `plan.code`·`name`·`amount`·`terms-version`·`refund-window` | | `plus-monthly`·`agrimate 플러스`·`990`·`plus-2026-12-11`·`P7D` | |
 | `plan.daily-limits.<용도>` | | `price-chat` 100, `crop-coaching` 30 | 무료 한도보다 작으면 기동 실패 |
+| `notice.manage-url` | `SUBSCRIPTION_NOTICE_MANAGE_URL` | 없음 | 결제 실패 안내 메일의 구독 관리 링크(FE의 http(s) 절대 URL, 예: `https://<FE 도메인>/subscription/manage`). 비우면 "계정 메뉴의 ‘구독 관리’" 문구로 안내 |
 
 주기 처리:
 
@@ -378,8 +396,11 @@ HTTP 상태가 아니라 **코드**로 나눈다(목록은 `PaymentErrorCodes` �
 | `renewal.provider-error-delay` | `PT1H` | 회원 탓이 아닌 실패의 다음 시도(짧은 간격) |
 | `renewal.provider-error-window` | `P1D` | 그 회차의 첫 실패 뒤 짧은 간격을 쓰는 시간 |
 | `renewal.provider-error-slow-delay` | `P1D` | 그 뒤의 간격 |
+| `notice.retry-delay` | `PT10M` | 전달되지 않은 것이 확실한 안내 메일의 다음 시도 |
+| `notice.max-attempts` | `5` | 그 시도의 상한 |
+| `notice.max-age` | `P1D` | 안내를 만든 뒤 이 시간이 지나도록 못 보냈으면 보내지 않음 |
 
-값 검사는 켰을 때만 한다. 데이터베이스 마이그레이션(`V202612111500`, 테이블 `billing_method`·`subscription`·`subscription_payment`·`subscription_consent`)은 스위치와 무관하게 적용된다.
+값 검사는 켰을 때만 한다. 데이터베이스 마이그레이션(`V202612111500`, 테이블 `billing_method`·`subscription`·`subscription_payment`·`subscription_consent`; `V202612141000`, 테이블 `subscription_notice`)은 스위치와 무관하게 적용된다.
 
 ## 8. 데이터와 보안
 
@@ -390,7 +411,7 @@ HTTP 상태가 아니라 **코드**로 나눈다(목록은 `PaymentErrorCodes` �
 
 ## 9. 남은 것
 
-- 웹훅, 영수증·알림 발송, 가격 알림, 관리자 화면, 요금제 변경, 부분 환불, 약관 문서 본문, 운영 설정.
+- 웹훅, 영수증 메일, 앱 내 알림, 가격 알림, 관리자 화면, 요금제 변경, 부분 환불, 약관 문서 본문, 운영 설정.
 - MySQL로 하는 자동 검증(마이그레이션·매퍼 SQL·통합 테스트).
 
 ### 알려진 한계
@@ -398,6 +419,7 @@ HTTP 상태가 아니라 **코드**로 나눈다(목록은 `PaymentErrorCodes` �
 - 재시도 시각이 이미 지난 `PAST_DUE`(주기 처리가 멈췄거나 회원 탓이 아닌 실패가 이어진 뒤)는 거절되면 다음 재시도를 곧바로(임대 3분 뒤) 한다.
 - 원인 모름으로 닫은 시도의 재조회는 **다음 승인을 보내기 전**에만 한다. 그 뒤에 `DONE`이 되거나, 첫 결제였거나, 그 사이 구독이 끝났으면 발견하지 못한다(웹훅이 필요하다).
 - 한 실행의 시간 예산은 새 행을 가져가는 것만 막는다. 이미 가져간 행의 호출은 끝까지 기다린다(승인 최대 65초).
+- 결제 실패 안내 메일: 메일 서버가 받은 뒤 결과를 적기 전에 멈추면 임대(3분)가 끝난 뒤 한 번 더 보낼 수 있다. 받았는지 모르는 발송은 다시 보내지 않으므로 회원이 못 받을 수 있다. 메일 발송(`PASSWORD_RESET_MAIL_ENABLED`)이 꺼진 환경에서는 안내가 나가지 않는다.
 - 결제사가 응답하지 못하는 행이 계속 있으면 그 행을 가져가는 실행마다 뒤의 처리가 밀린다.
 - 카드 등록 결과를 받지 못하거나, 발급 뒤 저장과 삭제가 모두 실패하면 결제사에 쓰지 않는 빌링키가 남을 수 있다.
 - 삭제에 5번 실패한 빌링키는 암호문과 삭제 필요 표시가 남은 채 더 시도하지 않는다(포기할 때의 ERROR뿐이다). 거절은 시도 간격이 임대(3분)라서 15분쯤이면 상한에 이른다. 자동 환불의 상한도 같다.

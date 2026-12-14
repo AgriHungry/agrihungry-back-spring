@@ -2,6 +2,7 @@ package com.agrihungry.subscription.mapper;
 
 import com.agrihungry.subscription.domain.BillingPeriod;
 import com.agrihungry.subscription.domain.FailureKind;
+import com.agrihungry.subscription.domain.NoticeKind;
 import com.agrihungry.subscription.domain.PaymentStatus;
 import com.agrihungry.subscription.domain.SubscriptionStatus;
 import java.time.LocalDateTime;
@@ -14,7 +15,7 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
 /**
- * 구독 테이블 4개의 SQL. 시각은 Asia/Seoul 벽시계({@code DATETIME(6)})다.
+ * 구독 테이블 5개의 SQL. 시각은 Asia/Seoul 벽시계({@code DATETIME(6)})다.
  *
  * <p><b>잠금 순서:</b> 구독 상태를 바꾸는 트랜잭션은 회원 행({@code FOR UPDATE})을 먼저 잠근다. 유료분 사용 시작과 환불은 같은 구독 행을 {@link #lockById}로 잠가
  * 직렬화한다. 없는 행을 잠그는 문장은 두지 않는다(간격 잠금 교착을 피한다): 먼저 평범하게 읽고 기본 키로 잠근다. 예외는 주기 처리의 가져가기({@code lockDue*}·{@code lockStale*})로,
@@ -321,6 +322,64 @@ public interface SubscriptionMapper {
     void leaseBillingMethod(@Param("id") long id, @Param("until") LocalDateTime until);
 
     void countDeleteAttempt(@Param("id") long id, @Param("now") LocalDateTime now);
+
+    // ---------------------------------------------------------------- 결제 실패 안내
+
+    /** 보낼 안내 한 건. */
+    record NoticeRow(long id, long subscriptionId, int sequenceNo, String kind, int attempts, LocalDateTime createdAt) {
+
+        public NoticeKind type() {
+            return NoticeKind.valueOf(kind);
+        }
+    }
+
+    /**
+     * 안내를 보낼지 정하고 메일을 만드는 데 쓰는 지금 값.
+     *
+     * @param otherLive 이 회원에게 이 구독이 아닌 살아 있는 구독이 있다(다시 구독했다)
+     */
+    record NoticeTarget(
+            long memberId,
+            String memberStatus,
+            String email,
+            String subscriptionStatus,
+            String endReason,
+            boolean cancelScheduled,
+            LocalDateTime nextBillingAt,
+            LocalDateTime benefitUntil,
+            String cardLast4,
+            boolean otherLive) {
+
+        @Override
+        public String toString() {
+            // 기본 record toString은 메일 주소를 드러낸다.
+            return "NoticeTarget[memberId=" + memberId + ", subscriptionStatus=" + subscriptionStatus + "]";
+        }
+    }
+
+    /** 같은 구독·회차·종류가 이미 있으면 아무것도 하지 않는다. 결제 결과를 적는 트랜잭션 안에서 부른다. */
+    void insertNotice(
+            @Param("subscriptionId") long subscriptionId,
+            @Param("sequenceNo") int sequenceNo,
+            @Param("kind") NoticeKind kind,
+            @Param("now") LocalDateTime now);
+
+    Optional<NoticeRow> lockDueNotice(@Param("now") LocalDateTime now);
+
+    void leaseNotice(@Param("id") long id, @Param("until") LocalDateTime until);
+
+    Optional<NoticeTarget> noticeTarget(@Param("subscriptionId") long subscriptionId);
+
+    /** @return 0이면 이미 끝난 안내다 */
+    int finishNotice(
+            @Param("id") long id,
+            @Param("status") String status,
+            @Param("resultCode") String resultCode,
+            @Param("now") LocalDateTime now);
+
+    /** 전달되지 않은 것이 확실한 발송을 세고 다음 시도 시각을 적는다. */
+    void retryNotice(
+            @Param("id") long id, @Param("nextAttemptAt") LocalDateTime nextAttemptAt, @Param("now") LocalDateTime now);
 
     // ---------------------------------------------------------------- 동의
 

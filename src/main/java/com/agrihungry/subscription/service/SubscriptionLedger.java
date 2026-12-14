@@ -5,6 +5,7 @@ import com.agrihungry.subscription.config.SubscriptionProperties;
 import com.agrihungry.subscription.domain.BillingPeriod;
 import com.agrihungry.subscription.domain.EndReason;
 import com.agrihungry.subscription.domain.FailureKind;
+import com.agrihungry.subscription.domain.NoticeKind;
 import com.agrihungry.subscription.domain.SubscriptionStatus;
 import com.agrihungry.subscription.gateway.PaymentGateway.ApprovedPayment;
 import com.agrihungry.subscription.mapper.SubscriptionMapper;
@@ -91,7 +92,7 @@ public class SubscriptionLedger {
 
     /**
      * 청구되지 않았음이 확실한 결과. 첫 결제면 FAILED. 갱신이면 카드 거절은 PAST_DUE와 재시도 일정(재시도를 다 썼으면 EXPIRED)이고, 회원 탓이 아닌 실패는 상태를 두고 다음 시도만
-     * 미룬다.
+     * 미룬다. PAST_DUE가 될 때와 재시도를 다 써서 끝날 때는 같은 트랜잭션에서 결제 실패 안내 행을 남긴다(메일은 주기 처리가 보낸다).
      */
     public void declined(long memberId, long subscriptionId, String orderNo, String code, FailureKind kind) {
         tx.executeWithoutResult(status -> {
@@ -125,11 +126,13 @@ public class SubscriptionLedger {
                 end(row, EndReason.CANCELED, now);
             } else if (row.state() == SubscriptionStatus.ACTIVE) {
                 mapper.markPastDue(subscriptionId, now.plus(renewal.grace()), now.plus(delays.getFirst()), now);
+                mapper.insertNotice(subscriptionId, row.nextCycle(), NoticeKind.PAYMENT_FAILED, now);
             } else if (row.retryCount() + 1 < delays.size()) {
                 int retried = row.retryCount() + 1;
                 mapper.scheduleRetry(subscriptionId, retried, row.pastDueSince().plus(delays.get(retried)), now);
             } else {
                 end(row, EndReason.PAYMENT_FAILED, now);
+                mapper.insertNotice(subscriptionId, row.nextCycle(), NoticeKind.ENDED_PAYMENT_FAILED, now);
             }
         });
     }

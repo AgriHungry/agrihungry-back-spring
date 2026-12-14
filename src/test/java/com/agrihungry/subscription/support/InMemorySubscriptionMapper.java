@@ -1,10 +1,12 @@
 package com.agrihungry.subscription.support;
 
 import com.agrihungry.subscription.domain.FailureKind;
+import com.agrihungry.subscription.domain.NoticeKind;
 import com.agrihungry.subscription.mapper.SubscriptionMapper;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -73,6 +75,28 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
     public final Map<Long, Sub> subscriptions = new LinkedHashMap<>();
     public final Map<Long, Method> methods = new LinkedHashMap<>();
     public final Map<Long, Payment> payments = new LinkedHashMap<>();
+    public final Map<Long, Notice> notices = new LinkedHashMap<>();
+    /** 회원 상태(없으면 ACTIVE). 메일 주소는 {@link #emailOf}. */
+    public final Map<Long, String> memberStatus = new HashMap<>();
+
+    public static class Notice {
+        public long id;
+        public long subscriptionId;
+        public int sequenceNo;
+        public String kind;
+        public String status = "PENDING";
+        public String resultCode;
+        public int attempts;
+        public LocalDateTime nextAttemptAt;
+        public LocalDateTime leaseUntil;
+        public LocalDateTime finishedAt;
+        public LocalDateTime createdAt;
+    }
+
+    public static String emailOf(long memberId) {
+        return "member-" + memberId + "@example.com";
+    }
+
     public final List<String> consents = new ArrayList<>();
     private long sequence;
 
@@ -635,6 +659,83 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
     @Override
     public void countDeleteAttempt(long id, LocalDateTime now) {
         methods.get(id).deleteAttempts++;
+    }
+
+    // ---------------------------------------------------------------- 결제 실패 안내
+
+    @Override
+    public void insertNotice(long subscriptionId, int sequenceNo, NoticeKind kind, LocalDateTime now) {
+        boolean exists = notices.values().stream()
+                .anyMatch(n ->
+                        n.subscriptionId == subscriptionId && n.sequenceNo == sequenceNo && n.kind.equals(kind.name()));
+        if (exists) {
+            return;
+        }
+        Notice n = new Notice();
+        n.id = ++sequence;
+        n.subscriptionId = subscriptionId;
+        n.sequenceNo = sequenceNo;
+        n.kind = kind.name();
+        n.nextAttemptAt = now;
+        n.createdAt = now;
+        notices.put(n.id, n);
+    }
+
+    @Override
+    public Optional<NoticeRow> lockDueNotice(LocalDateTime now) {
+        return notices.values().stream()
+                .filter(n -> n.status.equals("PENDING") && !n.nextAttemptAt.isAfter(now) && free(n.leaseUntil, now))
+                .sorted(Comparator.comparing((Notice n) -> n.nextAttemptAt).thenComparingLong(n -> n.id))
+                .findFirst()
+                .map(n -> new NoticeRow(n.id, n.subscriptionId, n.sequenceNo, n.kind, n.attempts, n.createdAt));
+    }
+
+    @Override
+    public void leaseNotice(long id, LocalDateTime until) {
+        notices.get(id).leaseUntil = until;
+    }
+
+    @Override
+    public Optional<NoticeTarget> noticeTarget(long subscriptionId) {
+        Sub s = subscriptions.get(subscriptionId);
+        if (s == null) {
+            return Optional.empty();
+        }
+        Method method = s.billingMethodId == null ? null : methods.get(s.billingMethodId);
+        boolean otherLive =
+                subscriptions.values().stream().anyMatch(o -> o.memberId == s.memberId && o.id != s.id && live(o));
+        return Optional.of(new NoticeTarget(
+                s.memberId,
+                memberStatus.getOrDefault(s.memberId, "ACTIVE"),
+                emailOf(s.memberId),
+                s.status,
+                s.endReason,
+                s.cancelScheduled,
+                s.nextBillingAt,
+                s.benefitUntil,
+                method == null ? null : method.last4,
+                otherLive));
+    }
+
+    @Override
+    public int finishNotice(long id, String status, String resultCode, LocalDateTime now) {
+        Notice n = notices.get(id);
+        if (!n.status.equals("PENDING")) {
+            return 0;
+        }
+        n.status = status;
+        n.resultCode = resultCode;
+        n.finishedAt = now;
+        return 1;
+    }
+
+    @Override
+    public void retryNotice(long id, LocalDateTime nextAttemptAt, LocalDateTime now) {
+        Notice n = notices.get(id);
+        if (n.status.equals("PENDING")) {
+            n.attempts++;
+            n.nextAttemptAt = nextAttemptAt;
+        }
     }
 
     @Override

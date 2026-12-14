@@ -19,6 +19,11 @@ public interface PasswordResetMailer {
     /** M-18 소셜 탈퇴 본인 확인 코드. 재설정·가입 문구와 다른 탈퇴 전용 제목·본문을 쓴다. */
     void sendWithdrawalCode(String email, String code);
 
+    /**
+     * 코드가 없는 알림 메일(구독 결제 실패 안내, EXP-subscription). 제목·본문은 부르는 쪽이 만들며 메일 주소·결제 비밀 값을 넣지 않는다. 실패 분류는 코드 메일과 같다.
+     */
+    void sendNotice(String email, String subject, String text);
+
     /** 수신자에게 전달되지 않은 것이 확실한 실패(발송 거절 등). 해당 발급 코드는 무효가 된다. */
     class NotDeliveredException extends RuntimeException {
 

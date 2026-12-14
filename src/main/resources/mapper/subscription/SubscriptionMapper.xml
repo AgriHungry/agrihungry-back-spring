@@ -368,6 +368,70 @@
         WHERE id = #{id} AND status = 'SUCCEEDED'
     </update>
 
+    <!-- 결제 실패 안내: 결제 결과를 적는 트랜잭션이 행을 남기고, 주기 처리가 SKIP LOCKED로 가져가 트랜잭션 밖에서 보낸 뒤 결과를 적는다. -->
+
+    <resultMap id="noticeRow" type="com.agrihungry.subscription.mapper.SubscriptionMapper$NoticeRow">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="subscriptionId" column="subscription_id" javaType="_long"/>
+            <arg name="sequenceNo" column="sequence_no" javaType="_int"/>
+            <arg name="kind" column="kind" javaType="java.lang.String"/>
+            <arg name="attempts" column="attempts" javaType="_int"/>
+            <arg name="createdAt" column="created_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="noticeTarget" type="com.agrihungry.subscription.mapper.SubscriptionMapper$NoticeTarget">
+        <constructor>
+            <arg name="memberId" column="member_id" javaType="_long"/>
+            <arg name="memberStatus" column="member_status" javaType="java.lang.String"/>
+            <arg name="email" column="email" javaType="java.lang.String"/>
+            <arg name="subscriptionStatus" column="status" javaType="java.lang.String"/>
+            <arg name="endReason" column="end_reason" javaType="java.lang.String"/>
+            <arg name="cancelScheduled" column="cancel_scheduled" javaType="_boolean"/>
+            <arg name="nextBillingAt" column="next_billing_at" javaType="java.time.LocalDateTime"/>
+            <arg name="benefitUntil" column="benefit_until" javaType="java.time.LocalDateTime"/>
+            <arg name="cardLast4" column="card_last4" javaType="java.lang.String"/>
+            <arg name="otherLive" column="other_live" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
+    <insert id="insertNotice">
+        INSERT INTO subscription_notice (subscription_id, sequence_no, kind, status, next_attempt_at, created_at, updated_at)
+        VALUES (#{subscriptionId}, #{sequenceNo}, #{kind}, 'PENDING', #{now}, #{now}, #{now})
+        ON DUPLICATE KEY UPDATE id = id
+    </insert>
+
+    <select id="lockDueNotice" resultMap="noticeRow">
+        SELECT id, subscription_id, sequence_no, kind, attempts, created_at FROM subscription_notice
+        WHERE status = 'PENDING' AND next_attempt_at &lt;= #{now} AND (lease_until IS NULL OR lease_until &lt;= #{now})
+        ORDER BY next_attempt_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
+    </select>
+
+    <update id="leaseNotice">
+        UPDATE subscription_notice SET lease_until = #{until} WHERE id = #{id}
+    </update>
+
+    <select id="noticeTarget" resultMap="noticeTarget">
+        SELECT s.member_id, m.status AS member_status, m.email, s.status, s.end_reason, s.cancel_scheduled,
+        s.next_billing_at, s.benefit_until, b.card_last4,
+        EXISTS (SELECT 1 FROM subscription o WHERE o.live_member_id = s.member_id AND o.id &lt;&gt; s.id) AS other_live
+        FROM subscription s
+        JOIN member m ON m.id = s.member_id
+        LEFT JOIN billing_method b ON b.id = s.billing_method_id
+        WHERE s.id = #{subscriptionId}
+    </select>
+
+    <update id="finishNotice">
+        UPDATE subscription_notice SET status = #{status}, result_code = #{resultCode}, finished_at = #{now}, updated_at = #{now}
+        WHERE id = #{id} AND status = 'PENDING'
+    </update>
+
+    <update id="retryNotice">
+        UPDATE subscription_notice SET attempts = attempts + 1, next_attempt_at = #{nextAttemptAt}, updated_at = #{now}
+        WHERE id = #{id} AND status = 'PENDING'
+    </update>
+
     <insert id="insertConsent">
         INSERT INTO subscription_consent (member_id, terms_version, agreed_at)
         VALUES (#{memberId}, #{termsVersion}, #{now})

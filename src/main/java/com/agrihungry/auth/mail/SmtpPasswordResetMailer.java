@@ -54,6 +54,8 @@ public class SmtpPasswordResetMailer implements PasswordResetMailer {
 
     private static final String WITHDRAWAL_LOG = "withdrawal reauth mail";
 
+    private static final String NOTICE_LOG = "notice mail";
+
     /** SMTP AUTH 성공 응답 코드(RFC 4954). */
     private static final int AUTH_SUCCEEDED = 235;
 
@@ -100,6 +102,12 @@ public class SmtpPasswordResetMailer implements PasswordResetMailer {
     @Override
     public void sendWithdrawalCode(String email, String code) {
         deliver(WITHDRAWAL_LOG, email, WITHDRAWAL_SUBJECT, withdrawalBody(code));
+    }
+
+    /** 코드가 없는 알림. 제목·본문은 부르는 쪽이 정한다. 전송·실패 분류는 코드 메일과 같다. */
+    @Override
+    public void sendNotice(String email, String subject, String text) {
+        deliver(NOTICE_LOG, email, subject, text);
     }
 
     private void deliver(String purpose, String email, String subject, String text) {

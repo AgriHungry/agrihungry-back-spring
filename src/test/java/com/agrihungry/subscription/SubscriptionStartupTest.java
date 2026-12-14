@@ -90,6 +90,20 @@ class SubscriptionStartupTest {
     }
 
     @Test
+    @DisplayName("결제 실패 안내: 관리 링크는 http(s) 절대 URL이어야 하고, 시도 상한·간격·유효 시간은 0보다 커야 한다")
+    void noticeSettings() {
+        enabled()
+                .withPropertyValues("app.subscription.notice.manage-url=https://agrimate.example/subscription/manage")
+                .run(started -> assertThat(started).hasNotFailed());
+        assertFails(
+                enabled().withPropertyValues("app.subscription.notice.manage-url=/subscription/manage"),
+                "notice.manage-url");
+        assertFails(enabled().withPropertyValues("app.subscription.notice.max-attempts=0"), "notice.max-attempts");
+        assertFails(enabled().withPropertyValues("app.subscription.notice.retry-delay=0s"), "notice.retry-delay");
+        assertFails(enabled().withPropertyValues("app.subscription.notice.max-age=0s"), "notice.max-age");
+    }
+
+    @Test
     @DisplayName("기본은 꺼짐: 결제사·암호화 빈이 없고 키가 필요 없다")
     void disabledByDefault() {
         context.withPropertyValues("app.subscription.gateway=toss", "app.subscription.plan.daily-limits.price-chat=1")

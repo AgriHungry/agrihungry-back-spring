@@ -27,6 +27,7 @@ public class SubscriptionConfig {
             properties.plan().validate(ai);
             properties.renewal().validate();
             properties.scheduler().validate(properties.toss());
+            properties.notice().validate();
         }
 
         @Bean

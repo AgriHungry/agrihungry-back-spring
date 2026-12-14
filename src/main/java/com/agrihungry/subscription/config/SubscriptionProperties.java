@@ -17,6 +17,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param gateway {@code fake} 또는 {@code toss}
  * @param scheduler 주기 처리(갱신·만료·맞추기·빌링키 삭제)
  * @param renewal 갱신 결제 실패 처리
+ * @param notice 결제 실패 안내 메일
  */
 @ConfigurationProperties(prefix = "app.subscription")
 public record SubscriptionProperties(
@@ -26,7 +27,8 @@ public record SubscriptionProperties(
         @DefaultValue Toss toss,
         @DefaultValue Encryption encryption,
         @DefaultValue Scheduler scheduler,
-        @DefaultValue Renewal renewal) {
+        @DefaultValue Renewal renewal,
+        @DefaultValue Notice notice) {
 
     public static final String ENABLED_PROPERTY = "app.subscription.enabled";
     public static final String SCHEDULER_ENABLED_PROPERTY = "app.subscription.scheduler.enabled";
@@ -97,6 +99,44 @@ public record SubscriptionProperties(
             require(positive(providerErrorDelay), "renewal.provider-error-delay는 0보다 커야 합니다.");
             require(positive(providerErrorWindow), "renewal.provider-error-window는 0보다 커야 합니다.");
             require(positive(providerErrorSlowDelay), "renewal.provider-error-slow-delay는 0보다 커야 합니다.");
+        }
+    }
+
+    /**
+     * 결제 실패 안내 메일. 발송 수단·발신 주소는 {@code app.password-reset.mail}(SMTP)을 함께 쓴다. 그 메일이 꺼져 있으면 안내 행은 남기되 보내지 않는다.
+     *
+     * @param manageUrl 메일에 넣을 구독 관리 화면(FE)의 절대 주소. 비우면 링크 없이 안내한다
+     * @param retryDelay 전달되지 않은 것이 확실한 발송의 다음 시도까지
+     * @param maxAttempts 그런 발송의 시도 상한. 넘으면 ERROR를 남기고 그만둔다
+     * @param maxAge 안내를 만든 뒤 이 시간이 지나도록 보내지 못했으면 보내지 않는다
+     */
+    public record Notice(
+            String manageUrl,
+            @DefaultValue("PT10M") Duration retryDelay,
+            @DefaultValue("5") int maxAttempts,
+            @DefaultValue("P1D") Duration maxAge) {
+
+        public Notice {
+            manageUrl = manageUrl == null ? "" : manageUrl.strip();
+        }
+
+        void validate() {
+            require(positive(retryDelay), "notice.retry-delay는 0보다 커야 합니다.");
+            require(maxAttempts > 0, "notice.max-attempts는 0보다 커야 합니다.");
+            require(positive(maxAge), "notice.max-age는 0보다 커야 합니다.");
+            if (!manageUrl.isEmpty()) {
+                URI uri;
+                try {
+                    uri = URI.create(manageUrl);
+                } catch (IllegalArgumentException e) {
+                    uri = null;
+                }
+                require(
+                        uri != null
+                                && ("https".equals(uri.getScheme()) || "http".equals(uri.getScheme()))
+                                && uri.getHost() != null,
+                        "notice.manage-url은 http(s) 절대 URL이어야 합니다.");
+            }
         }
     }
 

@@ -17,7 +17,10 @@ import com.agrihungry.auth.support.MutableClockConfig;
 import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.member.service.MemberWithdrawalService;
+import com.agrihungry.subscription.domain.NoticeKind;
 import com.agrihungry.subscription.mapper.SubscriptionMapper;
+import com.agrihungry.subscription.mapper.SubscriptionMapper.NoticeRow;
+import com.agrihungry.subscription.mapper.SubscriptionMapper.NoticeTarget;
 import com.agrihungry.subscription.service.SubscriptionCycle;
 import com.agrihungry.subscription.service.SubscriptionService;
 import com.jayway.jsonpath.JsonPath;
@@ -133,6 +136,7 @@ class SubscriptionIntegrationTest {
 
     @AfterEach
     void clean() {
+        jdbc.update("DELETE FROM subscription_notice");
         jdbc.update("DELETE FROM subscription_payment");
         jdbc.update("DELETE FROM subscription");
         jdbc.update("DELETE FROM billing_method");
@@ -489,6 +493,10 @@ class SubscriptionIntegrationTest {
         fetch(BASE)
                 .andExpect(jsonPath("$.status").value("PAST_DUE"))
                 .andExpect(jsonPath("$.tier").value("PLUS"));
+        // 테스트 프로필은 메일이 꺼져 있다: 안내 행은 같은 트랜잭션에서 생기고 주기 처리가 MAIL_OFF로 닫는다.
+        assertThat(count("SELECT COUNT(*) FROM subscription_notice WHERE kind = 'PAYMENT_FAILED' AND sequence_no = 2"
+                        + " AND status = 'SKIPPED' AND result_code = 'MAIL_OFF' AND finished_at IS NOT NULL"))
+                .isEqualTo(1);
 
         clock.advance(Duration.ofDays(1));
         cycle.runOnce();
@@ -504,6 +512,61 @@ class SubscriptionIntegrationTest {
         assertThat(count("SELECT COUNT(*) FROM subscription_payment WHERE sequence_no = 2 AND status = 'FAILED'"))
                 .isEqualTo(3);
         assertThat(value("SELECT billing_key_cipher FROM billing_method")).isNull();
+        assertThat(jdbc.queryForList(
+                        "SELECT CONCAT(kind, '/', status, '/', result_code) FROM subscription_notice ORDER BY id",
+                        String.class))
+                .containsExactly("PAYMENT_FAILED/SKIPPED/MAIL_OFF", "ENDED_PAYMENT_FAILED/SKIPPED/MAIL_OFF");
+    }
+
+    @Test
+    @DisplayName("결제 실패 안내 SQL: 같은 회차·종류는 한 행, 시각·임대를 지켜 가져가고, 대상 조회는 회원·카드·다시 구독 여부를 읽는다")
+    void noticeSql() throws Exception {
+        start("fake-ok").andExpect(status().isCreated());
+        long sub = Long.parseLong(value("SELECT id FROM subscription"));
+        LocalDateTime now = wallClock();
+
+        mapper.insertNotice(sub, 2, NoticeKind.PAYMENT_FAILED, now);
+        mapper.insertNotice(sub, 2, NoticeKind.PAYMENT_FAILED, now.plusMinutes(1));
+        mapper.insertNotice(sub, 2, NoticeKind.ENDED_PAYMENT_FAILED, now);
+        assertThat(count("SELECT COUNT(*) FROM subscription_notice WHERE status = 'PENDING' AND attempts = 0"))
+                .isEqualTo(2);
+
+        assertThat(mapper.lockDueNotice(now.minusSeconds(1))).isEmpty();
+        NoticeRow first = mapper.lockDueNotice(now).orElseThrow();
+        assertThat(first.type()).isEqualTo(NoticeKind.PAYMENT_FAILED);
+        assertThat(first.sequenceNo()).isEqualTo(2);
+        mapper.leaseNotice(first.id(), now.plusMinutes(3));
+        NoticeRow second = mapper.lockDueNotice(now).orElseThrow();
+        assertThat(second.type()).isEqualTo(NoticeKind.ENDED_PAYMENT_FAILED);
+        mapper.leaseNotice(second.id(), now.plusMinutes(3));
+        assertThat(mapper.lockDueNotice(now)).isEmpty();
+
+        assertThat(mapper.finishNotice(second.id(), "SKIPPED", "STATE_CHANGED", now))
+                .isEqualTo(1);
+        assertThat(mapper.finishNotice(second.id(), "SENT", "ACCEPTED", now)).isZero();
+        mapper.retryNotice(first.id(), now.plusMinutes(10), now);
+        assertThat(mapper.lockDueNotice(now.plusMinutes(5))).isEmpty();
+        assertThat(mapper.lockDueNotice(now.plusMinutes(10)))
+                .hasValueSatisfying(row -> assertThat(row.attempts()).isEqualTo(1));
+
+        NoticeTarget target = mapper.noticeTarget(sub).orElseThrow();
+        assertThat(target.memberId()).isEqualTo(member);
+        assertThat(target.memberStatus()).isEqualTo("ACTIVE");
+        assertThat(target.email()).isEqualTo("sub-one@example.com");
+        assertThat(target.subscriptionStatus()).isEqualTo("ACTIVE");
+        assertThat(target.cardLast4()).isEqualTo("789*");
+        assertThat(target.otherLive()).isFalse();
+        assertThat(target.toString()).doesNotContain("sub-one@example.com");
+
+        jdbc.update(
+                "UPDATE subscription SET status = 'EXPIRED', end_reason = 'PAYMENT_FAILED', ended_at = NOW(6),"
+                        + " next_billing_at = NULL WHERE id = ?",
+                sub);
+        start("fake-ok").andExpect(status().isCreated());
+        assertThat(mapper.noticeTarget(sub)).hasValueSatisfying(again -> {
+            assertThat(again.endReason()).isEqualTo("PAYMENT_FAILED");
+            assertThat(again.otherLive()).isTrue();
+        });
     }
 
     @Test
