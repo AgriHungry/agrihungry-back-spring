@@ -9,10 +9,6 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.reset;
 
-import com.agrihungry.TestcontainersConfiguration;
-import com.agrihungry.member.ProfileImageApiIntegrationTest.RecordingImageStorage;
-import com.agrihungry.member.mapper.MemberPurgeMapper;
-import com.agrihungry.member.mapper.ProfileImageCleanupMapper;
 import com.agrihungry.member.service.WithdrawnMemberPurge;
 import com.zaxxer.hikari.HikariDataSource;
 import java.sql.Connection;
@@ -30,13 +26,8 @@ import org.junit.jupiter.api.Test;
 import org.mockito.invocation.InvocationOnMock;
 import org.mockito.stubbing.Answer;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.SimpleJdbcInsert;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
  * 개인정보 정리({@link WithdrawnMemberPurge}, 실제 트랜잭션 없이 동기화만 켜진 {@code NEVER} 범위)가 한 스레드에서 풀 커넥션을 몇 개 잡는지 실제 Hikari 풀로 본다.
@@ -44,17 +35,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
  *
  * <p>각 지점의 값은 그 시점의 풀 활성 커넥션 수다. 이 테스트 스레드 말고 풀을 쓰는 작업은 없다(스케줄은 1월 1일 0시 cron).
  */
-@Testcontainers(disabledWithoutDocker = true)
-@Import({TestcontainersConfiguration.class, ProfileImageApiIntegrationTest.StorageConfig.class})
-@ActiveProfiles("test")
-@SpringBootTest(
-        properties = {
-            "spring.datasource.hikari.maximum-pool-size=3",
-            "spring.datasource.hikari.connection-timeout=3000",
-            "app.member.withdrawal-purge.enabled=true",
-            "app.member.withdrawal-purge.cron=0 0 0 1 1 *"
-        })
-class WithdrawnMemberPurgeConnectionIntegrationTest {
+class WithdrawnMemberPurgeConnectionIntegrationTest extends WithdrawnMemberPurgeContextBase {
 
     private static final int POOL_SIZE = 3;
 
@@ -69,15 +50,6 @@ class WithdrawnMemberPurgeConnectionIntegrationTest {
 
     @Autowired
     private Clock clock;
-
-    @MockitoSpyBean
-    private RecordingImageStorage storage;
-
-    @MockitoSpyBean
-    private MemberPurgeMapper mapper;
-
-    @MockitoSpyBean
-    private ProfileImageCleanupMapper imageQueue;
 
     /** 지점 이름 = 활성 커넥션 수. 호출 순서대로 쌓인다. */
     private final List<String> observed = new ArrayList<>();

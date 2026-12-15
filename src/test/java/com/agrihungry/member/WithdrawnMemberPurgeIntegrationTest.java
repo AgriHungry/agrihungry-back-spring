@@ -10,10 +10,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.image.ProfileImageUrls;
-import com.agrihungry.member.ProfileImageApiIntegrationTest.RecordingImageStorage;
-import com.agrihungry.member.mapper.MemberPurgeMapper;
 import com.agrihungry.member.service.MemberWithdrawalService;
 import com.agrihungry.member.service.WithdrawnMemberPurge;
 import com.jayway.jsonpath.JsonPath;
@@ -37,11 +34,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
@@ -50,29 +44,16 @@ import org.springframework.jdbc.core.simple.SimpleJdbcInsert;
 import org.springframework.scheduling.config.CronTask;
 import org.springframework.scheduling.config.ScheduledTaskHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
  * 탈퇴 회원 개인정보 정리(SCRUM-143)를 실제 MySQL·Redis로 검증한다. 탈퇴는 실제 서비스로 하고 탈퇴 시각만 과거로 옮긴다. 데이터는 모두 합성 값이다. 스케줄은 테스트 중에
  * 돌지 않는 cron(1월 1일 0시)으로 두고 작업을 직접 부른다.
  */
-@Testcontainers(disabledWithoutDocker = true)
-@Import({TestcontainersConfiguration.class, ProfileImageApiIntegrationTest.StorageConfig.class})
-@ActiveProfiles("test")
-@AutoConfigureMockMvc
 @ExtendWith(OutputCaptureExtension.class)
-@SpringBootTest(
-        properties = {
-            "app.member.withdrawal-purge.enabled=true",
-            "app.member.withdrawal-purge.batch-size=3",
-            "app.member.withdrawal-purge.cron=0 0 0 1 1 *"
-        })
-class WithdrawnMemberPurgeIntegrationTest {
+class WithdrawnMemberPurgeIntegrationTest extends WithdrawnMemberPurgeContextBase {
 
     private static final String PASSWORD = "correct-horse-1";
     private static final long REGION = 901;
@@ -97,9 +78,6 @@ class WithdrawnMemberPurgeIntegrationTest {
     private Clock clock;
 
     @Autowired
-    private RecordingImageStorage storage;
-
-    @Autowired
     private MemberWithdrawalService withdrawals;
 
     @Autowired
@@ -107,9 +85,6 @@ class WithdrawnMemberPurgeIntegrationTest {
 
     @Autowired
     private ScheduledTaskHolder scheduledTasks;
-
-    @MockitoSpyBean
-    private MemberPurgeMapper mapper;
 
     private final LocalDateTime base = LocalDateTime.of(2026, 9, 1, 9, 0);
 
