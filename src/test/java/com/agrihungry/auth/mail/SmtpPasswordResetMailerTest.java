@@ -135,7 +135,7 @@ class SmtpPasswordResetMailerTest {
         mailer(Security.STARTTLS, loopback.clientSocketFactory())
                 .sendNotice(
                         RECIPIENT,
-                        "[AgriHungry] agrimate 플러스 정기 결제에 실패했습니다",
+                        "[agrimate] agrimate 플러스 정기 결제에 실패했습니다",
                         "결제 카드: 끝자리 789*\n다시 결제하는 때: 2027년 1월 12일 10:00\n");
 
         Received mail = receiver.await(5000);
@@ -143,7 +143,7 @@ class SmtpPasswordResetMailerTest {
         assertThat(mail.recipients()).containsExactly(RECIPIENT);
         assertThat(receiver.events()).containsSubsequence("STARTTLS", "TLS", "AUTH", "MAIL", "RCPT", "DATA");
         MimeMessage message = parse(mail);
-        assertThat(message.getSubject()).isEqualTo("[AgriHungry] agrimate 플러스 정기 결제에 실패했습니다");
+        assertThat(message.getSubject()).isEqualTo("[agrimate] agrimate 플러스 정기 결제에 실패했습니다");
         assertThat((String) message.getContent()).contains("끝자리 789*", "2027년 1월 12일 10:00");
         assertSecretsAbsent(output);
     }

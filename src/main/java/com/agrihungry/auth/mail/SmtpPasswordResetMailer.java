@@ -42,15 +42,15 @@ import org.eclipse.angus.mail.smtp.SMTPTransport;
 @Slf4j
 public class SmtpPasswordResetMailer implements PasswordResetMailer {
 
-    static final String SUBJECT = "[AgriHungry] 비밀번호 재설정 코드";
-    static final String SIGNUP_SUBJECT = "[AgriHungry] 회원가입 이메일 인증 코드";
+    static final String SUBJECT = "[agrimate] 비밀번호 재설정 코드";
+    static final String SIGNUP_SUBJECT = "[agrimate] 회원가입 이메일 인증 코드";
 
     /** 로그의 용도 표시. 주소·코드는 넣지 않는다. */
     private static final String RESET_LOG = "password reset mail";
 
     private static final String SIGNUP_LOG = "social signup mail";
 
-    static final String WITHDRAWAL_SUBJECT = "[AgriHungry] 회원 탈퇴 본인 확인 코드";
+    static final String WITHDRAWAL_SUBJECT = "[agrimate] 회원 탈퇴 본인 확인 코드";
 
     private static final String WITHDRAWAL_LOG = "withdrawal reauth mail";
 
@@ -186,7 +186,7 @@ public class SmtpPasswordResetMailer implements PasswordResetMailer {
 
     static String signupBody(String code) {
         return """
-                AgriHungry 소셜 회원가입 이메일 인증 코드입니다.
+                agrimate 소셜 회원가입 이메일 인증 코드입니다.
 
                 %s
 
@@ -200,7 +200,7 @@ public class SmtpPasswordResetMailer implements PasswordResetMailer {
 
     static String withdrawalBody(String code) {
         return """
-                AgriHungry 회원 탈퇴 본인 확인 코드입니다.
+                agrimate 회원 탈퇴 본인 확인 코드입니다.
 
                 %s
 
@@ -212,7 +212,7 @@ public class SmtpPasswordResetMailer implements PasswordResetMailer {
 
     static String body(String code) {
         return """
-                AgriHungry 비밀번호 재설정 코드입니다.
+                agrimate 비밀번호 재설정 코드입니다.
 
                 %s
 

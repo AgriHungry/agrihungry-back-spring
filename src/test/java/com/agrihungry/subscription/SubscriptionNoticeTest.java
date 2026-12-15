@@ -53,7 +53,7 @@ class SubscriptionNoticeTest {
 
         assertThat(fx.mail.sent).singleElement().satisfies(mail -> {
             assertThat(mail.email()).isEqualTo(InMemorySubscriptionMapper.emailOf(MEMBER));
-            assertThat(mail.subject()).isEqualTo("[AgriHungry] agrimate 플러스 정기 결제에 실패했습니다");
+            assertThat(mail.subject()).isEqualTo("[agrimate] agrimate 플러스 정기 결제에 실패했습니다");
             assertThat(mail.text())
                     .contains("agrimate 플러스 정기 결제(990원)가 카드사에서 승인되지 않았습니다.")
                     .contains("결제 카드: 끝자리 789*")
@@ -93,7 +93,7 @@ class SubscriptionNoticeTest {
         assertThat(fx.mapper.onlySubscription().endReason).isEqualTo("PAYMENT_FAILED");
         assertThat(fx.mail.sent)
                 .extracting(Sent::subject)
-                .containsExactly("[AgriHungry] agrimate 플러스 정기 결제에 실패했습니다", "[AgriHungry] agrimate 플러스 구독이 끝났습니다");
+                .containsExactly("[agrimate] agrimate 플러스 정기 결제에 실패했습니다", "[agrimate] agrimate 플러스 구독이 끝났습니다");
         assertThat(fx.mail.sent.get(1).text())
                 .contains(
                         "다시 시도한 뒤에도 승인되지 않아 구독이 끝났습니다",
