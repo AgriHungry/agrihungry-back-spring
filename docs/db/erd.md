@@ -53,6 +53,7 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | 202612101000 | [create_watch_group](../../src/main/resources/db/migration/V202612101000__create_watch_group.sql) | `watch_group`, `watch_item` 생성(FK 4개, `UNIQUE (member_id, name)`·`UNIQUE (group_id, region_id, item_id, ship_date)`, 기준가·관측일 동시 NULL CHECK). 규칙: [출하 관찰 API](../watch/watch-group-api.md). SCRUM-118(구현 중, 미병합) |
 | 202612111500 | [create_subscription](../../src/main/resources/db/migration/V202612111500__create_subscription.sql) | `billing_method`, `subscription`, `subscription_payment`, `subscription_consent` 생성(FK 5개, 생성 컬럼 `live_member_id`의 UNIQUE로 회원당 살아 있는 구독 하나). 규칙: [유료 구독](subscription.md). SCRUM-129(구현 중, 미병합) |
 | 202612141000 | [create_subscription_notice](../../src/main/resources/db/migration/V202612141000__create_subscription_notice.sql) | `subscription_notice` 생성(`subscription` FK, `UNIQUE (subscription_id, sequence_no, kind)`). SCRUM-129(구현 중, 미병합) |
+| 202612151000 | [add_member_purged_at](../../src/main/resources/db/migration/V202612151000__add_member_purged_at.sql) | `member.purged_at`과 `idx_member_status_purged_at_withdrawn_at` 추가. 데이터는 바꾸지 않는다. 규칙: [탈퇴 회원 개인정보 정리](member-withdrawal-purge.md). SCRUM-143 |
 
 202612041000·202612041500·202612041600·202612051000은 이전 판(기준 `5207747`)에서 ‘기준 commit 뒤 추가’로 따로 적었던 것이며, 이번 갱신에서 §3~§9의 표·그림·개수에 넣고 §9로 다시 확인했다. 202612081000은 2026-12-08 갱신에서 넣었고, 16개 전부를 §9로 다시 확인했다.
 
@@ -62,7 +63,7 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 
 | # | 영역 | 테이블 | 생성(변경) | BE 사용 |
 | --- | --- | --- | --- | --- |
-| 1 | 회원 | `member` | 202611301000 (202612011800) | 읽기·쓰기. 탈퇴(M-6)는 `WITHDRAWN`·`withdrawn_at`과 프로필 이미지 해제를 쓴다([member-auth.md](member-auth.md) ‘탈퇴 DB 트랜잭션’) |
+| 1 | 회원 | `member` | 202611301000 (202612011800, 202612151000) | 읽기·쓰기. 탈퇴(M-6)는 `WITHDRAWN`·`withdrawn_at`과 프로필 이미지 해제를 쓴다([member-auth.md](member-auth.md) ‘탈퇴 DB 트랜잭션’). 보관 기간 뒤 개인정보 정리(기본 꺼짐)는 [member-withdrawal-purge.md](member-withdrawal-purge.md) |
 | 2 | 인증 | `social_account` | 202611301010 | 읽기·쓰기. 소셜 최초 가입이 행을 만들고(W11, HTTP 경로는 기본 꺼짐), 탈퇴가 `unlinked_at`을 채운다. M-1 `socialProviders` 읽기. 소셜 탈퇴 재인증(M-15~M-18, 기본 꺼짐)과 폐기 기록·작업자(기본 꺼짐)가 활성 연결을 읽는다 |
 | 3 | 회원 | `member_signup_consent` | 202612010900 (202612031000) | 가입(A-3) 쓰기 |
 | 4 | 커뮤니티 | `post` | 202612010910 | 읽기·쓰기 |
@@ -184,6 +185,7 @@ erDiagram
         VARCHAR(20) status "ACTIVE, WITHDRAWN"
         INT auth_version "DEFAULT 0, 세션 무효화"
         DATETIME(6) withdrawn_at "NULL"
+        DATETIME(6) purged_at "NULL · 개인정보 정리 시각"
         VARCHAR(255) active_email UK "NULL · 생성 컬럼"
         VARCHAR(12) active_nickname UK "NULL · 생성 컬럼"
         DATETIME(6) created_at
