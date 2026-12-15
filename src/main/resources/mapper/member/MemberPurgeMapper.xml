@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agrihungry.member.mapper.MemberPurgeMapper">
+
+    <resultMap id="target" type="com.agrihungry.member.mapper.MemberPurgeMapper$Target">
+        <constructor>
+            <idArg name="memberId" column="id" javaType="_long"/>
+            <arg name="profileImageKey" column="profile_image_key" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="due">
+        status = 'WITHDRAWN' AND purged_at IS NULL AND withdrawn_at &lt; #{cutoff}
+    </sql>
+
+    <select id="selectDueIds" resultType="java.lang.Long">
+        SELECT id FROM member WHERE <include refid="due"/>
+        ORDER BY withdrawn_at, id LIMIT #{limit}
+    </select>
+
+    <select id="lockDue" resultMap="target">
+        SELECT id, profile_image_key FROM member WHERE id = #{memberId} AND <include refid="due"/>
+        FOR UPDATE
+    </select>
+
+    <delete id="deleteSocialAccounts">
+        DELETE FROM social_account WHERE member_id = #{memberId}
+    </delete>
+
+    <delete id="deleteProviderRevocations">
+        DELETE FROM provider_revocation_outbox WHERE member_id = #{memberId}
+    </delete>
+
+    <delete id="deleteReceivedNotifications">
+        DELETE FROM notification WHERE recipient_id = #{memberId}
+    </delete>
+
+    <delete id="deleteWatchItems">
+        DELETE i FROM watch_item i JOIN watch_group g ON g.id = i.group_id WHERE g.member_id = #{memberId}
+    </delete>
+
+    <delete id="deleteWatchGroups">
+        DELETE FROM watch_group WHERE member_id = #{memberId}
+    </delete>
+
+    <!-- 행 수가 조회수이므로 지우지 않는다. CHECK가 member_id와 guest_hash 중 정확히 하나를 요구하고 (post_id, view_date, guest_hash)가 UNIQUE라
+         행마다 새 32바이트 난수를 넣는다. 회원 값에서 계산하지 않으므로 되짚을 수 없다. -->
+    <update id="unlinkDailyViews">
+        UPDATE post_daily_view SET member_id = NULL, guest_hash = RANDOM_BYTES(32) WHERE member_id = #{memberId}
+    </update>
+
+    <update id="clearAiContent">
+        UPDATE ai_usage_log SET question = NULL, answer = NULL
+        WHERE member_id = #{memberId} AND (question IS NOT NULL OR answer IS NOT NULL)
+    </update>
+
+    <!-- 빌링키 암호문과 삭제 상태는 건드리지 않는다. 결제사 삭제가 남아 있으면 구독 주기 처리가 암호문으로 마저 지운다. -->
+    <update id="clearCardDisplay">
+        UPDATE billing_method SET card_issuer_code = NULL, card_last4 = NULL, updated_at = #{now}
+        WHERE member_id = #{memberId} AND (card_issuer_code IS NOT NULL OR card_last4 IS NOT NULL)
+    </update>
+
+    <!-- 이메일: '.invalid'는 배달되지 않는 예약 도메인(RFC 2606)이고, 점 없는 도메인이라 가입·재설정 입력 검증(MemberInputPolicy)도 통과하지 못한다. -->
+    <update id="anonymizeMember">
+        UPDATE member SET email = CONCAT('withdrawn-', id, '@invalid'), nickname = #{nickname}, password_hash = NULL,
+        bio = NULL, email_verified_at = NULL, profile_image_url = NULL, profile_image_key = NULL,
+        purged_at = #{now}, updated_at = #{now}
+        WHERE id = #{memberId} AND status = 'WITHDRAWN' AND purged_at IS NULL
+    </update>
+</mapper>
