@@ -23,6 +23,8 @@ import org.springframework.transaction.annotation.Transactional;
  * <ul>
  *   <li><b>대상</b>: {@code WITHDRAWN}이고 {@code withdrawn_at < 지금 - 보관 기간}이며 {@code purged_at}이 없는 회원. 정확히 보관 기간이 된 회원은 다음 실행까지 남는다.
  *   <li><b>회원마다 한 트랜잭션</b>: 회원 행 {@code FOR UPDATE} → 대상 재확인 → 정리 → {@code purged_at}. 겹쳐 실행해도 나중 쪽은 재확인에서 건너뛴다.
+ *   <li><b>커넥션</b>: 이 메서드는 동기화만 켜진 범위라 매퍼 호출을 모두 짧은 트랜잭션 안에서 한다({@code docs/db/mybatis.md} 9.1). 대상 조회도 그렇다. 객체 저장소 삭제는
+ *       트랜잭션 밖이다.
  *   <li><b>실패</b>: 그 회원의 변경만 롤백하고 다음 회원을 계속한다. {@code purged_at}이 없으므로 다음 실행에서 다시 시도한다.
  *   <li><b>로그</b>: 수·회원 번호·예외 종류만 남긴다. 지우는 값은 남기지 않는다(예외 메시지에는 값이 들어갈 수 있어 기록하지 않는다).
  * </ul>
@@ -60,7 +62,10 @@ public class WithdrawnMemberPurge {
         LocalDateTime cutoff = now.minus(properties.retention());
         List<Long> purged = new ArrayList<>();
         List<Long> failed = new ArrayList<>();
-        for (long memberId : mapper.selectDueIds(cutoff, properties.batchSize())) {
+        // 트랜잭션 밖에서 조회하면 커넥션이 이 메서드가 끝날 때까지 반환되지 않는다(mybatis.md 9.1).
+        List<Long> due =
+                tx.execute("withdrawn-member-purge-select", () -> mapper.selectDueIds(cutoff, properties.batchSize()));
+        for (long memberId : due) {
             try {
                 Optional<Purged> done = tx.execute("withdrawn-member-purge", () -> purgeOnce(memberId, cutoff, now));
                 if (done.isPresent()) {

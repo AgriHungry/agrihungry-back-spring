@@ -4,7 +4,7 @@
 
 - 코드: `member/service/WithdrawnMemberPurge`·`WithdrawnMemberPurgeScheduler`, `member/mapper/MemberPurgeMapper`, `member/config/WithdrawalPurgeProperties`
 - 스키마: `V202612151000__add_member_purged_at.sql`(`member.purged_at`, `idx_member_status_purged_at_withdrawn_at`). 이 마이그레이션은 데이터를 바꾸지 않는다.
-- 검증: `WithdrawnMemberPurgeIntegrationTest`, `WithdrawnMemberPurgeDisabledIntegrationTest`, `MemberPurgeMigrationTest`, `WithdrawalPurgePropertiesTest`
+- 검증: `WithdrawnMemberPurgeIntegrationTest`, `WithdrawnMemberPurgeConnectionIntegrationTest`(풀 커넥션 수), `WithdrawnMemberPurgeDisabledIntegrationTest`, `MemberPurgeMigrationTest`, `WithdrawalPurgePropertiesTest`
 - 근거: 2026-12-15 요청자 결정(30일, 하루 1회). Notion D02(2026-12-04)의 ‘최대 5일’을 이 기간이 대신한다. 가입 문서 반영은 이 작업 범위가 아니다(아래 ‘남은 일’).
 
 ## 1. 대상과 처리

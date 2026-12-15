@@ -225,6 +225,12 @@ SCRUM-93 전(JPA 혼용 시기)에 확인한 경로의 기록이다. 아래 "JPA
 여유 커넥션 하나로 실측 적재와 예측 생성·재실행·실패 표시가 끝나는 것을 `PriceLoadIntegrationTest.loadPathsNeedOneConnection`이 고정한다. 적재 서비스를
 `NEVER` 같은 범위에서 부르는 코드를 만들면 이 점검을 다시 한다.
 
+2026-12-15 점검(SCRUM-143 탈퇴 회원 개인정보 정리).
+
+| 동기화만 켜진 범위 | 안에서 부르는 매퍼 | 결과 |
+| --- | --- | --- |
+| `WithdrawnMemberPurge.purgeDue` → 회원별 트랜잭션, `ProfileImageCleanup.deleteNow` | `MemberPurgeMapper`, 이미지 삭제 대기열 매퍼 | 대상 조회(`selectDueIds`)를 짧은 트랜잭션으로 감쌌다. 회원별 매퍼 호출과 `record`는 `DeadlockRetryTransaction` 안이고, `deleteNow`의 호출은 이미 짧은 트랜잭션이다. `WithdrawnMemberPurgeConnectionIntegrationTest` |
+
 ## 10. 테스트
 
 - **매퍼 테스트:** `<도메인>/mapper/<대상>MapperIntegrationTest`(1단계는 `price/mapper/PriceMapperIntegrationTest`). 실제 MySQL(Testcontainers,
