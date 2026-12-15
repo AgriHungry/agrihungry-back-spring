@@ -15,6 +15,10 @@ public class CapturingPasswordResetMailer implements PasswordResetMailer {
     private final BlockingQueue<Mail> sent = new LinkedBlockingQueue<>();
     private final BlockingQueue<Mail> signupSent = new LinkedBlockingQueue<>();
     private final BlockingQueue<Mail> withdrawalSent = new LinkedBlockingQueue<>();
+    private final BlockingQueue<Notice> noticeSent = new LinkedBlockingQueue<>();
+
+    public record Notice(String email, String subject, String text) {}
+
     private final AtomicReference<Consumer<Mail>> behavior = new AtomicReference<>(mail -> {});
 
     @Override
@@ -43,6 +47,21 @@ public class CapturingPasswordResetMailer implements PasswordResetMailer {
         behavior.get().accept(mail);
     }
 
+    @Override
+    public void sendNotice(String email, String subject, String text) {
+        noticeSent.add(new Notice(email, subject, text));
+    }
+
+    /** 알림 메일(구독 결제 안내) 발송을 기다린다. 시간 안에 없으면 {@code null}. */
+    public Notice awaitNotice(long millis) {
+        try {
+            return noticeSent.poll(millis, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
     /** 탈퇴 확인 메일 발송을 기다린다. 시간 안에 없으면 {@code null}. */
     public Mail awaitWithdrawal(long millis) {
         return poll(withdrawalSent, millis);
@@ -52,6 +71,7 @@ public class CapturingPasswordResetMailer implements PasswordResetMailer {
         sent.clear();
         signupSent.clear();
         withdrawalSent.clear();
+        noticeSent.clear();
         behavior.set(mail -> {});
     }
 

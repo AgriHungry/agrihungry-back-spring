@@ -162,7 +162,25 @@ public enum ErrorCode {
     /** AI-2 확인 단계: 없음·만료·사용됨이거나 다른 회원의 확인 토큰. 구분하지 않는다(docs/ai/crop-coaching-api.md). */
     AI_CONFIRM_TOKEN_INVALID(HttpStatus.BAD_REQUEST, "확인 시간이 지났거나 이미 사용했습니다. 사진을 다시 올려 주세요."),
     /** 제공처가 제한 시간 안에 응답하지 않았거나 504를 돌려줬다. */
-    AI_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "AI 응답이 늦어지고 있습니다. 잠시 후 다시 시도해 주세요.");
+    AI_TIMEOUT(HttpStatus.GATEWAY_TIMEOUT, "AI 응답이 늦어지고 있습니다. 잠시 후 다시 시도해 주세요."),
+
+    // 유료 구독(SCRUM-129, docs/subscription/subscription-contract.md)
+    /** 구독 기능이 꺼져 있다(기본값). */
+    SUBSCRIPTION_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "유료 구독을 지금은 사용할 수 없습니다."),
+    SUBSCRIPTION_TERMS_VERSION_MISMATCH(HttpStatus.BAD_REQUEST, "유료 약관 버전을 확인할 수 없습니다. 화면을 새로고침해 약관을 다시 확인해 주세요."),
+    /** 살아 있는 구독(또는 환불할 결제)이 없다. */
+    SUBSCRIPTION_NOT_FOUND(HttpStatus.NOT_FOUND, "구독 중이 아닙니다."),
+    /** 살아 있는 구독이나 결제를 확인 중인 구독이 이미 있다. */
+    SUBSCRIPTION_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 구독 중이거나 결제를 확인하고 있습니다."),
+    /** 지금 상태에서 할 수 없는 요청(결제 확인 중, 환불 중, 기간이 끝난 뒤의 해지 취소 등). */
+    SUBSCRIPTION_STATE_CONFLICT(HttpStatus.CONFLICT, "지금 구독 상태에서는 처리할 수 없습니다."),
+    /** 결제사가 카드 등록이나 결제를 거절했다. 청구되지 않았다. */
+    SUBSCRIPTION_PAYMENT_DECLINED(HttpStatus.BAD_REQUEST, "카드 등록 또는 결제가 거절되었습니다. 카드를 확인해 주세요."),
+    /** 결제 전 단계(카드 등록)에서 결제사의 응답을 받지 못했다. 청구되지 않았다. */
+    SUBSCRIPTION_PAYMENT_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "결제 서비스에 연결할 수 없습니다. 잠시 후 카드 등록부터 다시 해 주세요."),
+    SUBSCRIPTION_REFUND_PERIOD_EXPIRED(HttpStatus.CONFLICT, "환불 가능 기간이 지났습니다."),
+    SUBSCRIPTION_REFUND_PAID_USAGE(HttpStatus.CONFLICT, "유료 혜택을 사용해 환불할 수 없습니다."),
+    SUBSCRIPTION_REFUND_DECLINED(HttpStatus.CONFLICT, "결제 서비스가 환불을 거절했습니다. 고객 지원으로 문의해 주세요.");
 
     private final HttpStatus status;
     private final String message;

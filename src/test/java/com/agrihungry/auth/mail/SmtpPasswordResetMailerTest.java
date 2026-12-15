@@ -128,6 +128,27 @@ class SmtpPasswordResetMailerTest {
     }
 
     @Test
+    @DisplayName("알림 메일(구독 결제 안내): 같은 TLS·인증 경로로 부르는 쪽의 제목·본문을 그대로 보낸다")
+    void noticeUsesCallerCopy(CapturedOutput output) throws Exception {
+        receiver = start(Mode.STARTTLS, loopback);
+
+        mailer(Security.STARTTLS, loopback.clientSocketFactory())
+                .sendNotice(
+                        RECIPIENT,
+                        "[AgriHungry] agrimate 플러스 정기 결제에 실패했습니다",
+                        "결제 카드: 끝자리 789*\n다시 결제하는 때: 2027년 1월 12일 10:00\n");
+
+        Received mail = receiver.await(5000);
+        assertThat(mail).isNotNull();
+        assertThat(mail.recipients()).containsExactly(RECIPIENT);
+        assertThat(receiver.events()).containsSubsequence("STARTTLS", "TLS", "AUTH", "MAIL", "RCPT", "DATA");
+        MimeMessage message = parse(mail);
+        assertThat(message.getSubject()).isEqualTo("[AgriHungry] agrimate 플러스 정기 결제에 실패했습니다");
+        assertThat((String) message.getContent()).contains("끝자리 789*", "2027년 1월 12일 10:00");
+        assertSecretsAbsent(output);
+    }
+
+    @Test
     @DisplayName("SSL(암묵적 TLS): 처음부터 TLS로 연결해 발송한다")
     void implicitTlsDelivers(CapturedOutput output) throws Exception {
         receiver = start(Mode.IMPLICIT_TLS, loopback);

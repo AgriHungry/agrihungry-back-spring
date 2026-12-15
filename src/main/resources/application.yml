@@ -212,6 +212,69 @@ app:
       confirm-token-ttl: 10m
       # 동시에 처리(디코드)하는 사진 수(인스턴스당). 자리가 없으면 기다리지 않고 503 AI_UNAVAILABLE(횟수 미차감).
       max-concurrent-decodes: 2
+  subscription:
+    # 유료 구독(agrimate 플러스, SCRUM-129). docs/subscription/subscription-contract.md.
+    # 기본 꺼짐 = 모든 회원이 무료이고 AI 한도는 app.ai의 값 그대로이며 구독 API는 503 SUBSCRIPTION_UNAVAILABLE. 값은 true/false만. 테스트 키만 받으며 prod 프로필에서 켤 때는 gateway=toss만 허용한다.
+    enabled: ${SUBSCRIPTION_ENABLED:false}
+    # fake(기본, 로컬·테스트용 가짜 결제사) | toss(토스페이먼츠 테스트 환경)
+    gateway: ${SUBSCRIPTION_GATEWAY:fake}
+    plan:
+      code: plus-monthly
+      name: agrimate 플러스
+      # 월 요금(원, KRW)
+      amount: 990
+      # 유료 약관 버전. 구독 시작 요청의 값과 같아야 한다.
+      terms-version: plus-2026-12-11
+      refund-window: P7D
+      # 플러스의 용도별 하루 한도. app.ai의 무료 한도보다 작으면 기동 실패.
+      daily-limits:
+        price-chat: 100
+        crop-coaching: 30
+    toss:
+      base-url: https://api.tosspayments.com
+      # 비밀 값. 환경 변수로만 주입한다. test_로 시작하지 않으면 기동을 거부한다.
+      secret-key: ${TOSS_SECRET_KEY:}
+      connect-timeout: 3s
+      # 자동결제 승인은 최대 60초 걸린다. 발급·취소·삭제·조회는 짧게 둔다.
+      response-timeout: 65s
+      short-response-timeout: 15s
+    # 주기 처리(갱신 결제·만료·결과 맞추기·빌링키 삭제). 구독이 켜진 서비스 인스턴스에서만 돈다.
+    scheduler:
+      enabled: true
+      interval: PT1M
+      # 한 실행에서 종류별 최대 행 수
+      batch-size: 20
+      # 가져간 행을 다시 가져가지 않는 시간. 결제사 응답 제한의 합보다 길어야 한다.
+      lease: PT3M
+      # 결과를 모르는 행은 이만큼 지난 뒤에 맞추고, alert-after가 지나도 못 맞추면 ERROR
+      reconcile-after: PT5M
+      alert-after: P1D
+      max-delete-attempts: 5
+      # 한 실행의 시간 예산(넘으면 새 행을 가져가지 않는다), 한 실행의 승인 상한, 자동 환불 취소의 상한
+      run-budget: PT2M
+      max-approvals-per-run: 5
+      max-refund-attempts: 5
+    renewal:
+      # 첫 실패 시각 기준 재시도 시각(개수 = 재시도 횟수)과 혜택 유예
+      retry-delays: P1D,P3D
+      grace: P3D
+      # 회원 탓이 아닌 이유(가맹점 문제·모르는 코드·원인 모름)로 청구하지 못했을 때: 그 회차의 처음 window 동안은 delay, 그 뒤는 slow-delay 간격
+      provider-error-delay: PT1H
+      provider-error-window: P1D
+      provider-error-slow-delay: P1D
+      # 혜택이 끝난 뒤(ACTIVE는 기간 끝, PAST_DUE는 유예 끝) 이 시간 넘게 지나 갱신이 승인되면 새 기간을 승인 시각부터 한 달로 잡는다
+      late-start-after: PT1H
+    # 결제 실패 안내 메일(갱신 결제가 처음 거절됐을 때, 재시도까지 거절돼 끝났을 때). 발송은 app.password-reset.mail(SMTP)을 함께 쓴다.
+    # 그 메일이 꺼져 있으면 안내 행만 남고(SKIPPED·MAIL_OFF) 보내지 않는다.
+    notice:
+      # 메일에 넣을 구독 관리 화면 주소(예: https://<FE 도메인>/subscription/manage). 비우면 링크 없이 안내한다.
+      manage-url: ${SUBSCRIPTION_NOTICE_MANAGE_URL:}
+      # 전달되지 않은 것이 확실한 발송의 재시도 간격·상한, 이 시간이 지나면 보내지 않는다
+      retry-delay: PT10M
+      max-attempts: 5
+      max-age: P1D
+    # 빌링키 저장 암호화(AES-256-GCM). 켜면 필수이며 환경 변수로만 준다(이 파일에 두지 않는다):
+    # APP_SUBSCRIPTION_ENCRYPTION_KEYS_<version>(Base64 32바이트, JWT 키와 다름)과 APP_SUBSCRIPTION_ENCRYPTION_ACTIVEKEYVERSION.
   oauth:
     # 소셜 로그인 A-7·A-8(SCRUM-25). 기본 꺼짐(503 OAUTH_UNAVAILABLE). 제공자를 켜면 아래 두 주소와 그 제공자의 client-id·client-secret이 필요하다(없으면 기동 거부).
     # fe-callback-url: 콜백 뒤 돌아갈 FE 화면의 절대 URL(?status=만 붙인다). callback-base-url: API 공개 origin(경로 없음).

@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessException;
@@ -20,6 +21,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * 회원당 하루 한도(Redis, 용도별). 하루는 Asia/Seoul 날짜이며 키에 날짜를 넣어 자정에 새로 센다. 확인과 증가는 한 스크립트라 동시 요청이 한도를 넘지 못한다.
+ *
+ * <p>한도는 회원마다 다를 수 있다({@link AiDailyLimits}). 무료 한도를 넘는 호출은 유료분 사용을 시작할 수 있을 때만 통과한다.
  *
  * <p>Redis를 쓸 수 없으면 <b>막는다</b>({@code AI_UNAVAILABLE}): 한도 없이 호출하면 외부 비용이 상한 없이 나갈 수 있고, 기존 요청 제한(AuthRateLimiter)도 통과시키지 않는다.
  */
@@ -47,16 +50,19 @@ public class AiQuota {
 
     private final StringRedisTemplate redis;
     private final AiProperties properties;
+    private final AiDailyLimits limits;
     private final Clock clock;
 
     /**
      * 질문 한 번을 쓴다.
      *
      * @param requestedAt 질문을 받은 시각. 이 시각의 Asia/Seoul 날짜에서 센다
-     * @throws BusinessException 한도를 넘으면 {@code AI_QUOTA_EXCEEDED}, 저장소 오류면 {@code AI_UNAVAILABLE}
+     * @return 이번 사용이 무료 한도를 넘었으면 유료분 사용 표지. 횟수를 돌려받지 않고 끝나면 {@link AiDailyLimits.PaidUsage#confirm()}을 부른다(기록에 실패해도 던지지 않는다)
+     * @throws BusinessException 한도를 넘거나 무료 한도 밖인데 유료분을 쓸 수 없으면 {@code AI_QUOTA_EXCEEDED}, 저장소 오류면 {@code AI_UNAVAILABLE}
      */
-    public void consume(String profile, long memberId, OffsetDateTime requestedAt) {
-        int limit = properties.profile(profile).dailyLimit();
+    public Optional<AiDailyLimits.PaidUsage> consume(String profile, long memberId, OffsetDateTime requestedAt) {
+        int freeLimit = properties.profile(profile).dailyLimit();
+        int limit = limits.dailyLimit(profile, memberId);
         Long result;
         try {
             result = redis.execute(
@@ -73,6 +79,38 @@ public class AiQuota {
         if (result < 0) {
             throw new BusinessException(ErrorCode.AI_QUOTA_EXCEEDED);
         }
+        if (result <= freeLimit) {
+            return Optional.empty();
+        }
+        return Optional.of(beginPaidUsage(profile, memberId, requestedAt));
+    }
+
+    /** 유료분 시작에 성공한 호출만 무료 한도를 넘어 실행한다. 시작하지 못하면 방금 쓴 횟수를 돌려놓는다. */
+    private AiDailyLimits.PaidUsage beginPaidUsage(String profile, long memberId, OffsetDateTime requestedAt) {
+        Optional<AiDailyLimits.PaidUsage> started;
+        try {
+            started = limits.beginPaidUsage(memberId);
+        } catch (RuntimeException e) {
+            refund(profile, memberId, requestedAt);
+            throw e;
+        }
+        if (started.isEmpty()) {
+            refund(profile, memberId, requestedAt);
+            throw new BusinessException(ErrorCode.AI_QUOTA_EXCEEDED);
+        }
+        AiDailyLimits.PaidUsage usage = started.get();
+        return () -> {
+            try {
+                usage.confirm();
+            } catch (RuntimeException e) {
+                // 답은 이미 만들었다. 기록이 빠지면 환불 판정이 틀릴 수 있으므로 ERROR로 남긴다.
+                log.error(
+                        "ai paid usage record failed. profile={} memberId={} cause={}",
+                        profile,
+                        memberId,
+                        e.getClass().getSimpleName());
+            }
+        };
     }
 
     /**
@@ -97,7 +135,7 @@ public class AiQuota {
      * @throws BusinessException 저장소 오류면 {@code AI_UNAVAILABLE}
      */
     public int remaining(String profile, long memberId) {
-        int limit = properties.profile(profile).dailyLimit();
+        int limit = limits.dailyLimit(profile, memberId);
         String used;
         try {
             used = redis.opsForValue().get(key(profile, memberId, clock.instant()));
