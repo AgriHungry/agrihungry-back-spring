@@ -12,7 +12,10 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # push 실행은 취소하지 않는다. push의 문서 전용 판정은 직전 커밋과의 차이만 보므로,
+  # 코드 변경 push 실행이 도중에 취소되고 뒤따른 문서 전용 push가 verify를 건너뛰면
+  # 그 코드 변경은 push 기준 전체 검사를 받지 못한다. PR 실행만 새 커밋이 오면 취소한다.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   ci:
