@@ -1,7 +1,7 @@
 # 화면 설계서
 
 - 기준일: 2026-12-16 (운영 상태와 출하 지켜보기·구독 화면은 2026-12-16, 챌린지 화면은 2026-12-09)
-- 출처: FE 저장소 `origin/main` `af5bb25`(SCRUM-113·114 반영)의 `src/router/index.js`·화면 이동 코드·README(2026-12-16 추가분 X6~X10과 가입 문서 경로는 FE `origin/dev` `5b1965d`의 `src/router/index.js`·`subscriptionRoutes.js`·`docs/scrum119-shipment-watch.md`, 읽기만 함), 26화면 SVG 시안(v2), 챌린지 시안 묶음(`v2_challenge_mobile` 13장·`v2_challenge_pc` 4장), 초기 와이어프레임, 35 API 명세 v2의 화면-API 매핑. 챌린지 화면과 메뉴는 `src/router/index.js`·`mainNav.js`·`AccountMenu.vue`·`views/challenges/`·README에서 확인했다.
+- 출처: FE 저장소 `origin/main` `af5bb25`(SCRUM-113·114 반영)의 `src/router/index.js`·화면 이동 코드·README(2026-12-16 추가분 X6~X10과 가입 문서 v1·v2 경로는 FE `origin/dev` `5b1965d`의 `src/router/index.js`·`subscriptionRoutes.js`·`docs/scrum119-shipment-watch.md`, 읽기만 함), 26화면 SVG 시안(v2), 챌린지 시안 묶음(`v2_challenge_mobile` 13장·`v2_challenge_pc` 4장), 초기 와이어프레임, 35 API 명세 v2의 화면-API 매핑. 챌린지 화면과 메뉴는 `src/router/index.js`·`mainNav.js`·`AccountMenu.vue`·`views/challenges/`·README에서 확인했다.
 - 디자인 원본: Figma 서비스 와이어프레임 v2. 챌린지 시안은 같은 파일의 디자인 초안 페이지에 있으며 A1~E6과 별도 묶음이다.
 - 기록에 있는 링크: [모바일 와이어프레임](https://www.figma.com/design/DwwXKIztOTHXKDy8BaNtIk?node-id=37-438) (v2와 같은 파일인지는 미확인)
 - 화면 이미지는 저장소에 넣지 않았다.
@@ -15,7 +15,7 @@
 - 초기 와이어프레임은 KAMIS **도매**가·4개 권역이었다. 지금은 **소매**가·조사 지역 코드다.
 - 소셜 로그인(2026-12-10부터)과 소셜 탈퇴 본인 확인, 가격 예측은 2026-12-16 기준 운영에서 제공한다(이전 판은 "운영 꺼짐").
 - FE는 2026-12-14~15에 디자인 v5.1 시안(SCRUM-128~140)을 화면에 적용했다(FE `origin/dev`). 이 문서의 화면 모양 서술은 v2 시안과 2026-12-09의 FE 기준이며 v5.1과 하나하나 대조하지 않았다(미확인). 경로와 화면 구성은 위 라우터 기준으로 다시 확인했다.
-- 출하 전 시세 지켜보기(X6·X7)와 유료 구독(X8~X10)은 12-09 이후 더한 화면이다. 두 기능은 FE 설정 스위치(`VITE_SHIPMENT_WATCH`, `VITE_SUBSCRIPTION`)가 켜져야 경로가 생기며, 운영에서 제공한다는 사실은 전달받은 것이다(2026-12-16).
+- 출하 전 시세 지켜보기(X6·X7)와 유료 구독(X8~X10)은 12-09 이후 더한 화면이다. 두 기능은 FE 설정 스위치(`VITE_SHIPMENT_WATCH`, `VITE_SUBSCRIPTION`)가 켜져야 경로가 생기며, 운영에서 제공한다는 사실은 2026-12-16 운영 확인 결과다.
 - 챌린지(F1312·F1313) 화면은 시안 A1~E6이 아니라 챌린지 시안(CH-M*)을 따르며, 시안과 다르게 만든 점은 1.3절에 있다. 운영 FE는 `VITE_CHALLENGE=true`로 챌린지가 켜져 있다.
 - 주요 메뉴가 바뀌었다(SCRUM-113). 알림은 주요 메뉴에서 빠지고 로그인하면 헤더 오른쪽의 프로필 버튼 메뉴에 있다(1.4절).
 
@@ -80,7 +80,7 @@ ID `X1`~`X5`는 이 문서에서 붙였다.
 | --- | --- | --- | --- | --- | --- |
 | X1 | 소셜 로그인 처리 | `/auth/oauth/callback` | 누구나 | 제공자 결과 확인 후 다음 화면으로 이동 (운영 제공, 2026-12-10부터) | A-5 (A-8의 도착 화면) |
 | X2 | 탈퇴 본인 확인 | `/auth/oauth/reauth` | 로그인 상태에서 진행(라우트 자체는 막지 않음) | 재인증 결과, 메일 코드, 최종 탈퇴. FE 설정이 켜진 경우에만 경로가 있다 (운영 제공, 2026-12-16 기준) | M-17, M-18, M-6 (M-16의 도착 화면) |
-| X3 | 약관 문서 | `/legal/v1/terms`, `/legal/v1/privacy`, `/legal/v2/terms`, `/legal/v2/privacy` | 누구나 | 이용약관, 개인정보 처리방침. 버전마다 경로가 따로 있고 시행한 원문은 바꾸지 않는다. v3는 2026-12-16에 시행했다(운영 확인을 전달받음). 이 문서를 쓰며 읽은 FE `origin/dev` `5b1965d`에는 v1·v2 경로만 있어 v3의 경로는 확인하지 못했다 | — |
+| X3 | 약관 문서 | `/legal/v1/terms`, `/legal/v1/privacy`, `/legal/v2/terms`, `/legal/v2/privacy`, `/legal/v3/terms`, `/legal/v3/privacy` | 누구나 | 이용약관, 개인정보 처리방침. 버전마다 경로가 따로 있고 시행한 원문은 바꾸지 않는다. v3는 2026-12-16에 시행했다(FE `main`, 2026-12-16 운영 확인) | — |
 | X4 | 페이지 없음 | `/:pathMatch(.*)*` | 누구나 | 홈으로 이동 | — |
 | X5 | AI 농사 도우미 | `/ai` | 회원 전용이나 가드로 보내지 않고 화면이 로그인 안내 뒤 `/login?redirect=…`로 보낸다. FE 설정 `VITE_AI_CHAT=true`일 때만 경로가 있고 꺼져 있으면 X4. 운영은 켜져 있다 | 시세 질문 대화(근거·"시험용 자료" 표시), 남은 횟수 안내, 사진 출하 준비 코칭(여러 작물이 섞이면 후보 확인 단계). 운영에서 확인(2026-12-09). 1200px 이상은 이 경로 대신 홈·가격 화면의 오른쪽 패널. 진입은 홈·가격 화면의 `AI 도우미` 버튼과 가격 화면의 `이 시세 물어보기`. 대화는 탭 메모리에만 둔다(SCRUM-109) | AI-1, AI-3, AI-2([AI 문서](../ai/README.md)). 요구사항 FR-AI-01~03, 유스케이스 UC-28~31 |
 

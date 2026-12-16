@@ -2,7 +2,7 @@
 
 - 기준일: 2026-12-16 (외부 API 목록의 운영 상태와 가격 예측은 2026-12-16, 생성형 AI 서비스 기능의 운영 확인은 2026-12-09, 아래 2.3의 커밋 집계는 2026-12-08 기준 그대로)
 - 기준 커밋(`dev`, 2.3의 집계 기준): BE `d403801`, FE `f9d6947`, ML `711562f`
-- 출처: 세 저장소의 코드·문서·커밋 이력, 저장소 밖의 팀 작업 기록(작업 규칙, 지시서 틀, 지시서). 이 문서를 만들며 운영 서버·DB와 외부 API는 호출하지 않았다. 생성형 AI 서비스 기능의 운영 상태와 운영 확인(2026-12-09), 2026-12-16 운영 상태(소셜 로그인, 가격 예측, 유료 구독 결제)는 운영에서 확인한 결과를 전달받아 옮긴 것이다. 2026-12-16 갱신에서도 운영 서버·DB와 외부 API는 호출하지 않았다.
+- 출처: 세 저장소의 코드·문서·커밋 이력, 저장소 밖의 팀 작업 기록(작업 규칙, 지시서 틀, 지시서). 이 문서를 만들며 운영 서버·DB와 외부 API는 호출하지 않았다. 생성형 AI 서비스 기능의 운영 상태와 운영 확인(2026-12-09), 2026-12-16 운영 상태(소셜 로그인, 가격 예측, 유료 구독 결제)는 운영에서 확인한 결과다. 2026-12-16 갱신에서도 운영 서버·DB와 외부 API는 호출하지 않았다.
 - 이 문서의 초안도 아래 2.2의 방식으로 AI 작업자 세션이 만들었다.
 
 ## 요약
@@ -19,7 +19,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | KAMIS 일별 품목별 소매가격 | 지역·품목별 최신 가격, 기간 차트·표의 원천(12품목, 운영은 지역별 11~12개 품목 제공, 2026-12-16 기준) | ML 저장소의 수집기(일일 배치) | `KAMIS_CERT_ID`, `KAMIS_CERT_KEY` | 요청 1건의 조회 기간 최대 1년. 공식 쿼터·요청 간격은 미확인이며, 수집기는 자체 선택값(간격 2초, 질의당 3회 시도, 일일 실행의 요청 예산 90)을 쓴다. 이용·재배포·출처 표시 조건 미확인 | 사용 중(2026-12-07 전달 기록) | [원본 계약](https://github.com/AgriHungry/agrihungry-ml/blob/dev/docs/kamis-source-contract.md), [수집 계획](https://github.com/AgriHungry/agrihungry-ml/blob/dev/docs/collection-plan.md), [데이터 계약](https://github.com/AgriHungry/agrihungry-ml/blob/dev/docs/price-data-contract.md), [수집기 이미지](https://github.com/AgriHungry/agrihungry-ml/blob/dev/docs/scrum80-collector-image.md), [운영 적재 현황](../verification/SCRUM-94-real-sample-load-evidence.md) 10장 |
 | 메일 발송(SMTP) | 비밀번호 재설정 코드, 소셜 가입·탈퇴의 이메일 확인 코드, 구독 결제 실패 안내 | BE | `PASSWORD_RESET_MAIL_HOST`, `_PORT`, `_USERNAME`, `_PASSWORD`, `_FROM`(켜기 `_ENABLED`) | TLS 필수(STARTTLS 또는 SSL), 무인증 발송 없음. 발송 스레드 2개·대기열 100건. 메일 공급자는 저장소 문서에 정해 적은 것이 없다 | 재설정 메일 사용 중(2026-12-04부터 켜졌다는 기록). 소셜 가입 확인 메일은 켠 기록 없음. 결제 실패 안내 메일은 실제 메일 공급자로 보내 보지 않았다 | [`application.yml`](../../src/main/resources/application.yml), [OAuth 롤아웃](../deployment/SCRUM-25-oauth-rollout.md) 0장 |
-| Google OAuth(OpenID Connect) | 소셜 로그인·가입, 탈퇴 본인 재확인. 제공자 연결 폐기는 작업자와 탈퇴 트랜잭션 연결이 코드에 있고([폐기 3단계](../deployment/SCRUM-27-revocation-withdrawal.md)), 운영에서 켰는지는 확인하지 못했다 | BE(브라우저는 제공자 화면으로 이동만 한다) | `OAUTH_GOOGLE_CLIENT_ID`, `OAUTH_GOOGLE_CLIENT_SECRET`(켜기 `OAUTH_GOOGLE_ENABLED`) | 시도마다 state·nonce·PKCE 값을 새로 만든다. `prod`에서 탈퇴 재인증을 켜려면 폐기 작업자 설정 등 운영 조건을 갖춰야 한다(`WithdrawalReauthSettings`). 실제 제공자 왕복은 BE 저장소 검증에 없다(가짜 제공자) | **켜짐**(소셜 로그인 2026-12-10부터, 탈퇴 본인 확인 2026-12-16 기준 제공. 운영에서 확인한 결과를 전달받음) | [OAuth 롤아웃](../deployment/SCRUM-25-oauth-rollout.md), [소셜 탈퇴](../deployment/SCRUM-27-social-withdrawal.md), [폐기 작업자](../deployment/SCRUM-27-revocation-worker.md) |
+| Google OAuth(OpenID Connect) | 소셜 로그인·가입, 탈퇴 본인 재확인. 제공자 연결 폐기는 작업자와 탈퇴 트랜잭션 연결이 코드에 있고([폐기 3단계](../deployment/SCRUM-27-revocation-withdrawal.md)), 운영에서 켰는지는 확인하지 못했다 | BE(브라우저는 제공자 화면으로 이동만 한다) | `OAUTH_GOOGLE_CLIENT_ID`, `OAUTH_GOOGLE_CLIENT_SECRET`(켜기 `OAUTH_GOOGLE_ENABLED`) | 시도마다 state·nonce·PKCE 값을 새로 만든다. `prod`에서 탈퇴 재인증을 켜려면 폐기 작업자 설정 등 운영 조건을 갖춰야 한다(`WithdrawalReauthSettings`). 실제 제공자 왕복은 BE 저장소 검증에 없다(가짜 제공자) | **켜짐**(소셜 로그인 2026-12-10부터, 탈퇴 본인 확인 2026-12-16 기준 제공. 2026-12-16 운영 확인) | [OAuth 롤아웃](../deployment/SCRUM-25-oauth-rollout.md), [소셜 탈퇴](../deployment/SCRUM-27-social-withdrawal.md), [폐기 작업자](../deployment/SCRUM-27-revocation-worker.md) |
 | 네이버 로그인(OAuth) | 위와 같음 | BE | `OAUTH_NAVER_CLIENT_ID`, `OAUTH_NAVER_CLIENT_SECRET`(켜기 `OAUTH_NAVER_ENABLED`) | 신규 가입은 항상 이메일 코드 확인이 필요하다. 그 밖은 위와 같음 | **켜짐**(위와 같음) | 위와 같음 |
 | 토스페이먼츠(자동결제 빌링) | 유료 구독(agrimate 플러스)의 카드 등록(빌링키)·정기 결제·환불 | BE(카드 등록창은 브라우저가 결제사 화면으로 연다) | `TOSS_SECRET_KEY`(서버 환경 변수. 이 문서에 값은 없다) | 테스트 키만 받으며 `prod`에서는 `gateway=toss`만 허용한다. 카드 번호·빌링키 원문·주문 번호는 메일·로그에 넣지 않고 빌링키는 암호문으로 저장한다. 시작·카드 변경은 회원별 10분 10번 | 테스트 키로 제공 중(실제 청구 없음, 2026-12-16 기준). 카드 변경, 결제 실패·재시도·만료, 갱신 결제는 운영에서 확인하지 않음 | [유료 구독 API 계약](../subscription/subscription-contract.md), [유료 구독 DB](../db/subscription.md) |
 | Cloudflare R2(S3 호환 객체 저장소) | 프로필 사진, 게시글 이미지 저장 | BE | `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, 게시글용 `POST_IMAGE_R2_*` | 버킷은 비공개이고 이미지는 앱 경로로 전달한다. 키가 빠지면 기동을 거부한다 | 프로필 사진: 사용 중(2026-12-06 운영 확인, 저장소 밖 작업 기록). 게시글 이미지: 2026-12-04 기록은 꺼짐, 이후 상태 미확인 | [비공개 버킷 전달](../deployment/SCRUM-32-private-bucket-delivery.md), [프로필 이미지 배포 절차](../deployment/SCRUM-38-r2-profile-image-rollout.md) |
@@ -86,7 +86,7 @@
 
 가격 예측은 생성형 AI가 아니라 통계·ML 모델이다.
 
-- 아래 세 줄(persistence 선택안, 릿지 후보, 1년 주별 후보)은 2026-12-08 기준 ML 저장소 검토 기록이다. **2026-12-16 운영 모델은 `lgbm-price-v1`이다**(운영에서 확인한 결과를 전달받음. 이 모델의 학습·검증 문서는 이 갱신에서 읽지 않았다).
+- 아래 세 줄(persistence 선택안, 릿지 후보, 1년 주별 후보)은 2026-12-08 기준 ML 저장소 검토 기록이다. **2026-12-16 운영 모델은 `lgbm-price-v1`이다**(2026-12-16 운영 확인. 이 모델의 학습·검증 문서는 이 갱신에서 읽지 않았다).
 - 2026-12-08 기준 선택안은 **persistence**(마지막 유효 관측값을 그대로 예측값으로 쓰는 기준 모델, 입력은 7일 이내)였다. 잠정 정책이며 팀 확정이 아니었다([선택·수용 정책](https://github.com/AgriHungry/agrihungry-ml/blob/dev/docs/scrum44-selection-policy.md)).
 - 학습 후보로 릿지 회귀(`ridge_candidate`)를 만들어 이동 평균·계절 기준·평균 회귀와 시간순 검증으로 비교했고, persistence를 일관되게 이기지 못해 채택하지 않았다([모델 비교](https://github.com/AgriHungry/agrihungry-ml/blob/dev/docs/scrum69-model-selection.md)).
 - 1년 주별 예측 후보도 채택하지 않았다([장기 후보 검증](https://github.com/AgriHungry/agrihungry-ml/blob/dev/docs/scrum70-year-candidate.md)).
