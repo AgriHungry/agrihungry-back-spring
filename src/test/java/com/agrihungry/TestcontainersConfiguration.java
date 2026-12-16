@@ -20,7 +20,9 @@ public class TestcontainersConfiguration {
     @Bean
     @ServiceConnection
     MySQLContainer mysqlContainer() {
-        // 캐시된 테스트 컨텍스트마다 MySQL이 떠 있어, CI 실행기의 커널 AIO 한도(fs.aio-max-nr)를 다 쓰면 io_setup EAGAIN으로 기동에 실패한다. 네이티브 AIO를 끈다.
+        // 캐시된 테스트 컨텍스트마다 MySQL이 떠 있다(캐시 상한은 src/test/resources/spring.properties, 8개). 컨텍스트가 캐시에서 밀려나 닫히면 빈 소멸로 컨테이너도
+        // 멈춘다.
+        // 컨테이너가 많이 남으면 CI 실행기의 커널 AIO 한도(fs.aio-max-nr)를 다 써 io_setup EAGAIN으로 기동에 실패한다. 네이티브 AIO를 끈다.
         return new MySQLContainer(DockerImageName.parse("mysql:8.4"))
                 .withCommand(
                         "--character-set-server=utf8mb4",
