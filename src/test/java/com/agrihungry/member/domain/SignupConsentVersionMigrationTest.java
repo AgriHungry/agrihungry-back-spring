@@ -2,6 +2,7 @@ package com.agrihungry.member.domain;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.agrihungry.TestcontainersConfiguration;
 import java.util.List;
 import java.util.Map;
 import org.flywaydb.core.Flyway;
@@ -23,6 +24,7 @@ class SignupConsentVersionMigrationTest {
 
     @Container
     private static final MySQLContainer MYSQL = new MySQLContainer(DockerImageName.parse("mysql:8.4"))
+            .withTmpFs(TestcontainersConfiguration.MYSQL_DATA_TMPFS)
             .withCommand("--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci");
 
     @Test
