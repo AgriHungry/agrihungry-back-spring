@@ -34,7 +34,7 @@
 | --- | --- | --- |
 | DB Schema.sql | [schema.sql](../db/schema.sql) — 테이블 생성 스크립트와 초기 데이터(INSERT는 가격 카탈로그 지역 14행·품목 12행뿐). 챌린지·출하 관찰·구독 테이블과 탈퇴 정리용 `member.purged_at`(`V202612151000`)까지 포함(`docs/db/schema.sql`의 파일 이름 주석 기준) | 작성됨. 마이그레이션을 바꾸면 `bash scripts/docs/build-schema-sql.sh`로 다시 만든다 |
 | 외부 API 및 생성형 AI 활용 내용 정리 문서 | [external-api-and-ai-usage.md](external-api-and-ai-usage.md) | 작성됨(서비스 기능의 생성형 AI는 2026-12-09 운영 상태, 외부 API 목록과 가격 예측은 2026-12-16 운영 상태로 갱신). 이영후의 활용 방식은 작성 예정 |
-| 최종 README | — | 작성 전 |
+| 최종 README | [루트 README.md](../../README.md) | 초안(팀원별 느낀점 작성 전) |
 | 발표 자료 | — | 작성 전 |
 | 활용 데이터셋 | — | 작성 전(저장소에 올릴지 결정 대기) |
 
