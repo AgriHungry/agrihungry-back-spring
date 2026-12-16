@@ -16,7 +16,15 @@ class DocsOnlyTest(unittest.TestCase):
         return judge(list(paths))[0]
 
     def test_md_only(self):
-        self.assertTrue(self.docs("README.md", "docs/db/mybatis.md", "src/main/resources/x.MD"))
+        self.assertTrue(self.docs("README.md", "docs/db/mybatis.md"))
+        self.assertTrue(self.docs(".github/pull_request_template.md"))
+
+    def test_md_under_src_is_not_doc(self):
+        self.assertFalse(self.docs("src/main/resources/ai/prompts/price-chat.v3.md"))
+        self.assertFalse(self.docs("src/test/resources/ai/prompts/ai-test.v1.md"))
+        self.assertFalse(self.docs("README.md", "src/main/resources/ai/prompts/price-chat.v3.md"))
+        self.assertFalse(self.docs("SRC/x.md"))
+        self.assertFalse(self.docs("src\\main\\resources\\x.md"))
 
     def test_md_and_java(self):
         self.assertFalse(self.docs("README.md", "src/main/java/A.java"))

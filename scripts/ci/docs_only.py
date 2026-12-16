@@ -10,15 +10,17 @@ import sys
 
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".svg", ".gif")
 
-# 테스트가 읽는 .md는 문서로 치지 않는다. 지금은 없다(테스트가 읽는 저장소 파일은 .sql·.example·Caddyfile뿐이라 확장자로 자동 제외).
-# 테스트가 .md를 읽게 되면 그 경로를 여기에 더한다.
+# src/ 아래는 확장자와 상관없이 문서가 아니다. AI 프롬프트 .md(src/main/resources/ai/prompts/*.md)는 실행 중에 읽히고
+# 테스트가 검사하는 운영 자원이고, src/test/resources/ai/prompts/ai-test.v1.md도 테스트 자원이라 src/ 전체를 제외한다.
 TEST_READ_DOCS: frozenset[str] = frozenset()
 
 
 def is_doc(path: str) -> bool:
     if path in TEST_READ_DOCS:
         return False
-    lower = path.lower()
+    lower = path.lower().replace("\\", "/")
+    if lower.startswith("src/"):
+        return False
     if lower.endswith(".md"):
         return True
     return lower.startswith("docs/") and lower.endswith(IMAGE_SUFFIXES)
