@@ -253,7 +253,7 @@ PENDING·ACTIVE·PAST_DUE·REFUNDING ─회원 탈퇴─▶ EXPIRED(WITHDRAWN)
 - **기록과 발송:** 상태를 바꾸는 트랜잭션이 `subscription_notice` 행을 남긴다(같은 구독·회차·종류는 하나). 주기 처리가 마지막 단계에서 행을 가져가(`SKIP LOCKED`, 임대) 트랜잭션 밖에서 보내고 결과를 적는다.
 - **보내기 직전 확인:** 지금 값으로 다시 판단하고, 문구의 시각·카드도 보낼 때의 값이다. `PAYMENT_FAILED`는 아직 `PAST_DUE`일 때, `ENDED_PAYMENT_FAILED`는 아직 `EXPIRED(PAYMENT_FAILED)`이고 다시 구독하지 않았을 때만 보낸다. 아니면 `SKIPPED`(`STATE_CHANGED`)다. 탈퇴했거나 메일 주소가 없으면 `MEMBER_INACTIVE`, 메일 발송이 꺼져 있으면 `MAIL_OFF`, 만든 지 하루(`notice.max-age`)가 지났으면 `STALE`이다.
 - **발송 결과:** 메일 서버가 받으면 `SENT`(`ACCEPTED`). 전달되지 않은 것이 확실하면(연결·인증 실패, 4xx·5xx 거절) 10분 뒤 다시 보내고, 5번째에도 그러면 `FAILED`(`NOT_DELIVERED`)와 ERROR(`subscription notice gave up`)로 멈춘다. 받았는지 모르면(보내는 중 끊김·시간 초과) 두 번 보내지 않으려고 `SENT`(`OUTCOME_UNKNOWN`)로 닫는다. 한 실행에서 메일 서버 문제가 생기면 그 실행에서는 더 보내지 않는다.
-- **발송 수단:** 비밀번호 재설정 메일의 SMTP 설정(`app.password-reset.mail.*`, 환경 변수 `PASSWORD_RESET_MAIL_*`)과 발신 주소를 같이 쓴다. 제목 머리는 기존 메일과 같은 `[AgriHungry]`다.
+- **발송 수단:** 비밀번호 재설정 메일의 SMTP 설정(`app.password-reset.mail.*`, 환경 변수 `PASSWORD_RESET_MAIL_*`)과 발신 주소를 같이 쓴다. 제목 머리는 기존 메일과 같은 `[agrimate] `다(코드 `SubscriptionNotices.SUBJECT_PREFIX`).
 - **비밀 값:** 메일에는 카드 번호·빌링키·주문 번호를 넣지 않는다. 로그에는 안내 ID와 결과만 남기고 메일 주소는 남기지 않는다.
 
 ### 4.2 오류 코드
