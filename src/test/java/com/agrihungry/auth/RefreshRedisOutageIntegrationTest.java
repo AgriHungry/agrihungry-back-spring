@@ -3,6 +3,7 @@ package com.agrihungry.auth;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
+import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.auth.support.RedisFaultProxy;
 import com.agrihungry.auth.support.RedisFaultProxy.Fault;
 import com.agrihungry.auth.token.RefreshTokenCodec;
@@ -70,6 +71,7 @@ class RefreshRedisOutageIntegrationTest {
         @ServiceConnection
         MySQLContainer mysqlContainer() {
             return new MySQLContainer(DockerImageName.parse("mysql:8.4"))
+                    .withTmpFs(TestcontainersConfiguration.MYSQL_DATA_TMPFS)
                     .withCommand("--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci");
         }
 

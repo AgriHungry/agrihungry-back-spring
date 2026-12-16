@@ -82,6 +82,7 @@ class AiModuleIntegrationTest {
         @ServiceConnection
         MySQLContainer mysqlContainer() {
             return new MySQLContainer(DockerImageName.parse("mysql:8.4"))
+                    .withTmpFs(TestcontainersConfiguration.MYSQL_DATA_TMPFS)
                     .withCommand("--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci")
                     .withStartupTimeoutSeconds(TestcontainersConfiguration.MYSQL_STARTUP_TIMEOUT_SECONDS);
         }

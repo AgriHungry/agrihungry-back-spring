@@ -3,6 +3,7 @@ package com.agrihungry.challenge;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.agrihungry.TestcontainersConfiguration;
 import java.util.List;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.configuration.FluentConfiguration;
@@ -29,6 +30,7 @@ class ChallengeMigrationTest {
 
     @Container
     private static final MySQLContainer MYSQL = new MySQLContainer(DockerImageName.parse("mysql:8.4"))
+            .withTmpFs(TestcontainersConfiguration.MYSQL_DATA_TMPFS)
             .withCommand("--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci")
             .withStartupTimeoutSeconds(300);
 
