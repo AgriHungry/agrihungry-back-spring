@@ -28,12 +28,12 @@ agrimate는 농산물 소매가격을 보고 농사 경험과 질문을 나누�
 
 ## 주요 기능
 
-기능별 요구사항 번호와 구현 상태는 [요구사항 정의서](docs/design/requirements.md)에 있다. 아래 "운영"은 2026-12-16(챌린지·AI는 2026-12-09) 운영에서 확인한 결과를 문서에서 옮긴 것이며, 이 저장소에서 직접 실행해 확인한 것이 아니다.
+기능별 요구사항 번호와 구현 상태는 [요구사항 정의서](docs/design/requirements.md)에 있다. 아래 "운영"은 2026-12-16(챌린지·AI는 2026-12-09) 운영 확인 기준이다.
 
 | 기능 | 내용 | 문서 |
 | --- | --- | --- |
 | 가격 조회·예측 | KAMIS 일별 소매가격을 지역·품목별 최신 가격, 기간 차트·표로 본다. 14개 지역, 12개 품목 가운데 승인한 166개 조합만 제공한다(운영은 지역별 11~12개 품목). 예측은 모델 `lgbm-price-v1`의 참고값이며 10~90% 범위를 함께 낸다. 정확도를 보증하지 않는다. 운영에서 제공 중이다. | [가격 조회 API](docs/price/price-read-api.md), [가격 DB](docs/db/price.md) |
-| 커뮤니티 | 게시글(자유·병충해·작물)과 댓글, 좋아요, 검색·정렬, `@닉네임` 언급, 이미지 첨부를 지원한다. 품목 태그와 게시글 이미지는 코드가 있으나 운영에서 켠 기록을 확인하지 못했다. | [커뮤니티 DB](docs/db/community.md), [게시글 이미지](docs/db/post-image.md) |
+| 커뮤니티 | 게시글(자유·병충해·작물)과 댓글, 좋아요, 검색·정렬, `@닉네임` 언급, 이미지 첨부를 지원한다. 게시글 사진 첨부와 표시는 운영에서 확인했다(2026-12-09). 품목 태그는 코드가 있으나 운영에서 켠 기록을 확인하지 못했다. | [커뮤니티 DB](docs/db/community.md), [게시글 이미지](docs/db/post-image.md) |
 | 프로필·팔로우 | 공개 프로필, 프로필 사진, 팔로우·팔로워 목록, 좋아요한 글을 본다. | [팔로우](docs/db/follow.md), [프로필 통계](docs/db/profile.md) |
 | 알림(SSE) | 새 팔로워, 팔로우한 회원의 새 글, 내 글의 댓글, 댓글 언급을 알린다. 서버가 보내는 이벤트(SSE)로 새 알림을 알리고, 연결이 안 되면 폴링한다. 90일 지난 알림을 지우는 정리는 운영에서 꺼져 있다(2026-12-08 기록). | [알림](docs/db/notification.md), [알림 인수 기록](docs/verification/SCRUM-49-notification-acceptance.md) |
 | 챌린지 | 관리자가 등록한 챌린지에 참여하고 하루 한 번 메모·사진으로 인증한다. 운영에서 관리자 계정으로 확인했다(2026-12-09). 일반 회원 계정, 실기기는 확인하지 않았다. | [챌린지](docs/db/challenge.md), [화면 설계서](docs/design/screen-design.md#111-챌린지-화면-시안-ch-m) |
@@ -56,8 +56,7 @@ agrimate는 농산물 소매가격을 보고 농사 경험과 질문을 나누�
 | AI 식단 분석 (F1316) | 해당 기능 없음. 이 서비스 영역의 생성형 AI로 시세 질문 챗봇을 만들었다 | 명세 항목은 구현하지 않음 |
 | AI 운동 코칭 (F1317) | 작물 사진 출하 준비 코칭 | 구현, 운영 제공 |
 
-가격 조회·예측, 알림, 유료 구독은 명세에 대응이 없는 이 서비스의 기능이다. 가격 예측은 `심화`로 이 문서의 분류에 따랐다.
-
+가격 조회·예측, 알림, 유료 구독은 명세에 대응이 없는 이 서비스의 기능이다.
 ## 아키텍처
 
 브라우저는 Vercel의 프런트엔드와 API 서버를 호출한다. API 서버는 MySQL, Redis, 객체 저장소와 외부 서비스를 쓴다. KAMIS는 사용자 요청마다 부르지 않고, 일일 배치가 수집·적재해 DB에 넣는다. 그래서 KAMIS 키는 브라우저에 전달되지 않는다.
@@ -75,7 +74,7 @@ flowchart LR
     loader["가격 적재기<br/>같은 이미지의 일회성 컨테이너"]
   end
 
-  subgraph batch["일일 배치 (agrihungry-ml)"]
+  subgraph batch["일일 배치 (서버 cron, agrihungry-ml)"]
     collector["KAMIS 수집기"]
     forecast["가격 예측<br/>LightGBM"]
   end
@@ -119,7 +118,7 @@ flowchart LR
 | 결제사 | 토스페이먼츠. 테스트 키만 쓴다. | [유료 구독 API 계약](docs/subscription/subscription-contract.md) |
 | 메일 | SMTP. 비밀번호 재설정·이메일 확인 코드, 결제 실패 안내 | [외부 API 정리 1.1](docs/design/external-api-and-ai-usage.md) |
 
-일일 배치가 서버에서 어떤 방식으로 예약돼 실행되는지(스케줄러 종류 등)는 이 저장소에서 확인하지 못해 그림에 넣지 않았다. 수집기와 적재기를 이어 주는 것은 파일(표본, 예측 산출물)이며, ML 저장소가 DB에 직접 쓰는 경로는 그리지 않았다.
+일일 배치는 서버의 cron이 하루 한 번 실행한다. 가격 수집·적재 뒤에 예측 생성·적재가 이어진다(2026-12-16 운영 확인: 12-11~12-16 실행 기록이 모두 정상). 수집기와 적재기는 파일(표본, 예측 산출물)로 이어진다.
 
 ## 기술 스택
 
@@ -243,7 +242,7 @@ python scripts\hooks\test_hooks.py    # 커밋 훅 규칙 테스트
 | 화면 설계서 | [docs/design/screen-design.md](docs/design/screen-design.md) | 작성됨 |
 | DB Schema.sql | [docs/db/schema.sql](docs/db/schema.sql) | 작성됨. 원본은 Flyway 마이그레이션이다 |
 | 외부 API 및 생성형 AI 활용 내용 정리 | [docs/design/external-api-and-ai-usage.md](docs/design/external-api-and-ai-usage.md) | 작성됨. 팀원 한 명의 활용 방식은 작성 예정이다 |
-| API 문서 | 실행 중인 BE의 Swagger UI(`/swagger-ui.html`, 로컬 실행 시 `http://localhost:8080/swagger-ui.html`)와 도메인별 명세: [가격](docs/price/price-read-api.md) · [AI 시세 질문](docs/ai/chat-api.md) · [AI 사진 코칭](docs/ai/crop-coaching-api.md) · [출하 관찰](docs/watch/watch-group-api.md) · [유료 구독](docs/subscription/subscription-contract.md) · [챌린지](docs/db/challenge.md) | 운영 주소는 `/api/v1/*`와 `/actuator/health`만 열도록 프록시를 구성했다(배포 문서 기준). 운영 응답으로 확인하지는 않았다 |
+| API 문서 | 실행 중인 BE의 Swagger UI(`/swagger-ui.html`, 로컬 실행 시 `http://localhost:8080/swagger-ui.html`)와 도메인별 명세: [가격](docs/price/price-read-api.md) · [AI 시세 질문](docs/ai/chat-api.md) · [AI 사진 코칭](docs/ai/crop-coaching-api.md) · [출하 관찰](docs/watch/watch-group-api.md) · [유료 구독](docs/subscription/subscription-contract.md) · [챌린지](docs/db/challenge.md) | 운영에서는 Swagger UI와 `/v3/api-docs`를 열지 않는다(2026-12-16 운영 확인, 둘 다 404). 로컬 실행으로 본다. |
 | 발표 자료 | — | 준비 중 |
 | 활용 데이터셋 | — | 준비 중(저장소에 올릴지 결정 대기). 원천은 KAMIS 일별 소매가격이다 |
 
@@ -266,7 +265,7 @@ python scripts\hooks\test_hooks.py    # 커밋 훅 규칙 테스트
 
 ## 알려진 한계와 확인하지 않은 것
 
-[설계 문서 목록의 "계획과 실제가 다른 곳"](docs/design/README.md#계획과-실제가-다른-곳)과 [요구사항 정의서](docs/design/requirements.md)의 서술을 옮겼다.
+[설계 문서 목록의 "계획과 실제가 다른 곳"](docs/design/README.md#계획과-실제가-다른-곳)과 [요구사항 정의서](docs/design/requirements.md)에 자세한 내용이 있다.
 
 - 가격 예측은 정확도를 보증하지 않는 참고값이다. 승인된 수용 기준이 없고 구간은 보정되지 않았다.
 - 식단 대응인 출하 지켜보기에서 F1305(분석)의 충족 범위는 확인이 필요하다. F1316(AI 식단 분석)에 해당하는 기능은 구현하지 않았다.
@@ -274,11 +273,9 @@ python scripts\hooks\test_hooks.py    # 커밋 훅 규칙 테스트
 - 탈퇴 회원 개인정보 정리는 켰으나 정리 대상 회원이 없어 실제 삭제를 확인하지 못했다. 로그·백업 순환 보관도 확인하지 못했다.
 - 챌린지는 관리자 계정으로 운영에서 확인했다. 일반 회원 계정, 실기기, 스크린리더는 확인하지 않았다. 인증 사진의 위치정보 제거와 탈퇴 시 삭제는 운영 확인에 없다.
 - AI 농사 도우미의 조언은 일반적인 문장이 많고 품목 판정이 흔들릴 때가 있다. 서버는 숫자와 근거를 도구 결과로만 만든다. 실기기와 시세 질문의 여러 사례는 확인하지 않았다.
-- 게시글 품목 태그와 게시글 이미지는 코드가 있으나 운영에서 켠 기록을 확인하지 못했다. 알림 90일 보관 정리는 운영에서 꺼져 있다(2026-12-08 기록).
+- 게시글 품목 태그는 코드가 있으나 운영에서 켠 기록을 확인하지 못했다. 알림 90일 보관 정리는 운영에서 꺼져 있다(2026-12-08 기록).
 - 응답 시간 목표와 부하 시험 기준, 가동률 목표, 백업 주기·복구 목표 시간은 정하지 못했다. 접근성 평가와 사용성 시험 기록도 없다.
 - WBS와 Gantt의 시간·일정은 계획값이며 실제 투입 시간 기록은 없다.
-- 이 문서의 운영 상태는 운영에서 확인한 결과를 옮긴 것이다. 이 문서를 쓰면서 운영 사이트·API·서버·DB를 호출하지 않았다.
-
 ## 팀원별 느낀점
 
 팀은 2명이다. 느낀점은 각자 직접 쓴다.
