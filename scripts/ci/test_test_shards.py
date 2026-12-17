@@ -43,15 +43,42 @@ class FindClassesTest(unittest.TestCase):
             write(root, "a/SubTest.java", "class SubTest extends AbstractBaseTest { }")
             write(root, "a/OnlyNestedTest.java", "class OnlyNestedTest { @Nested class In { @Test void t() {} } }")
             write(root, "a/TestFilter.java", "final class TestFilter extends TypeExcludeFilter { }")
+            # 이름 규칙에 맞으면 추상 클래스·테스트 없는 클래스도 전부 묶음에 넣는다
             self.assertEqual(
                 test_shards.find_classes(root),
-                ["a.FooTest", "a.FooTestCase", "a.FooTests", "a.OnlyNestedTest", "a.SubTest", "a.TestFoo"],
+                [
+                    "a.AbstractBaseTest",
+                    "a.FooTest",
+                    "a.FooTestCase",
+                    "a.FooTests",
+                    "a.OnlyNestedTest",
+                    "a.SubTest",
+                    "a.TestFilter",
+                    "a.TestFoo",
+                    "a.TestImages",
+                ],
             )
+            # 테스트가 없을 것 같은 클래스는 집계에서 기록이 없어도 되는 쪽으로만 가려낸다
+            self.assertEqual(
+                test_shards.find_optional_classes(root),
+                ["a.AbstractBaseTest", "a.TestFilter", "a.TestImages"],
+            )
+
+    def test_wrong_guess_never_drops_a_class(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            write(root, "a/ComposedTest.java", "class ComposedTest { @MyIntegrationTest void t() {} }")  # 합성 애너테이션
+            write(root, "a/DefaultMethodTest.java", "class DefaultMethodTest implements Shared { }")  # 인터페이스 기본 메서드
+            self.assertEqual(test_shards.find_classes(root), ["a.ComposedTest", "a.DefaultMethodTest"])
+            self.assertEqual(test_shards.find_optional_classes(root), ["a.ComposedTest", "a.DefaultMethodTest"])
+            rc = test_shards.main(["--shards", "1", "--index", "1", "--test-dir", str(root), "--durations", str(root / "x")])
+            self.assertEqual(rc, 0)
 
     def test_matches_real_repository(self):
         found = test_shards.find_classes()
         self.assertGreater(len(found), 100)
         self.assertEqual(len(found), len(set(found)))
+        self.assertTrue(set(test_shards.find_optional_classes()) <= set(found))
 
 
 class SplitTest(unittest.TestCase):
@@ -141,7 +168,8 @@ class CliTest(unittest.TestCase):
             rc, out = self.run_cli("--shards", "2", "--summary", "--test-dir", str(root), "--durations", str(root / "x"))
             self.assertEqual(rc, 0)
             self.assertIn("shard 1: 클래스 2개", out)
-            self.assertIn("합계: 클래스 4개", out)
+            self.assertIn("합계: 묶음에 들어간 클래스 4개", out)
+            self.assertIn("실행 기록이 없어도 되는 클래스 0개", out)
 
 
 class ReportCountsTest(unittest.TestCase):
@@ -166,6 +194,12 @@ class ReportCountsTest(unittest.TestCase):
             self.assertEqual(report_counts.main(["aggregate", "--counts-dir", str(out.parent), "--expected", str(exp)]), 0)
             exp.write_text("p.ATest\np.BTest\n", encoding="utf-8")
             self.assertEqual(report_counts.main(["aggregate", "--counts-dir", str(out.parent), "--expected", str(exp)]), 1)
+            opt = root / "optional.txt"
+            opt.write_text("p.BTest\n", encoding="utf-8")
+            args = ["aggregate", "--counts-dir", str(out.parent), "--expected", str(exp), "--optional", str(opt)]
+            self.assertEqual(report_counts.main(args), 0)
+            exp.write_text("p.ATest\np.BTest\np.CTest\n", encoding="utf-8")
+            self.assertEqual(report_counts.main(args), 1)
 
 
 if __name__ == "__main__":

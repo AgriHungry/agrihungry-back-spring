@@ -2,8 +2,9 @@
 
   collect   --reports target/surefire-reports --out counts.txt
             TEST-*.xml을 읽어 바깥 클래스(`$Nested`는 합산)별로 `클래스 실행 실패 오류 건너뜀` 한 줄씩 쓴다. 표준 출력에 요약을 낸다.
-  aggregate --counts-dir DIR --expected expected.txt
+  aggregate --counts-dir DIR --expected expected.txt [--optional optional.txt]
             DIR 아래 모든 counts 파일을 합친다. expected(한 줄에 클래스 하나)에 있는데 기록이 없는 클래스는 이름을 출력하고 1로 끝난다.
+            optional(테스트가 없을 것 같은 클래스)에 든 클래스는 기록이 없어도 실패로 보지 않는다.
             기록이 없다는 것은 그 클래스에서 테스트가 하나도 실행되지 않았다는 뜻이라(surefire는 테스트가 없는 클래스의 리포트를 만들지 않는다)
             조용히 빠진 테스트를 놓치지 않으려고 실패로 처리한다.
 """
@@ -66,11 +67,15 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
             row = merged.setdefault(c, [0, 0, 0, 0])
             for k in range(4):
                 row[k] += r[k]
-    missing = [c for c in expected if c not in merged]
+    optional = set(args.optional.read_text(encoding="utf-8").split()) if args.optional else set()
+    missing = [c for c in expected if c not in merged and c not in optional]
+    skipped_ok = [c for c in expected if c not in merged and c in optional]
     unexpected = sorted(c for c in merged if c not in set(expected))
     tests = sum(r[0] for r in merged.values())
     skipped = sum(r[3] for r in merged.values())
     print(f"묶음에 넣은 클래스 {len(expected)}개, 실행 기록이 있는 클래스 {len(merged)}개, 테스트 {tests}건(건너뜀 {skipped}건), 기록 파일 {len(files)}개")
+    if skipped_ok:
+        print(f"실행 기록이 없지만 테스트가 없을 것 같은 클래스 {len(skipped_ok)}개(실패로 보지 않음): {', '.join(skipped_ok)}")
     if unexpected:
         print(f"묶음 목록에 없는데 실행된 클래스 {len(unexpected)}개: {', '.join(unexpected)}")
     if missing:
@@ -92,6 +97,7 @@ def main(argv: list[str]) -> int:
     a = sub.add_parser("aggregate")
     a.add_argument("--counts-dir", type=pathlib.Path, required=True)
     a.add_argument("--expected", type=pathlib.Path, required=True)
+    a.add_argument("--optional", type=pathlib.Path, help="실행 기록이 없어도 되는 클래스 목록(한 줄에 하나)")
     a.set_defaults(func=cmd_aggregate)
     args = ap.parse_args(argv)
     return args.func(args)

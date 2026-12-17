@@ -129,7 +129,7 @@ flowchart LR
 | FE | Vue 3.5.46, Vue Router 5.5.3, Pinia 4.1.0, Axios 1.22.0, Vite 8.4.0, Node.js 24 이상 | FE `package.json`, `.nvmrc`(`origin/dev`) |
 | ML | Python 3.13, uv, LightGBM 4.6 이상, NumPy 2.1 이상, PyMySQL, 개발용 pytest·ruff | ML `pyproject.toml`(`origin/dev`) |
 | 운영 | Docker Compose, Caddy 2.11.9, Vercel(FE), 클라우드 서버 한 대(AWS EC2) | [`deploy/`](deploy), [HTTPS 배포](docs/deployment/SCRUM-76-ec2-https-deployment.md) |
-| CI | GitHub Actions(`checks`: 커밋 훅·검사 스크립트 테스트와 Spotless 검사, `test`: 테스트 클래스를 10개 묶음으로 나눠 동시에 `./mvnw verify`, `ci`: 둘의 결과를 모은 필수 체크. 묶음 나누기는 `scripts/ci/test_shards.py`) | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
+| CI | GitHub Actions(`checks`: 커밋 훅·검사 스크립트 테스트와 Spotless 검사, `test`: 테스트 클래스를 여러 묶음으로 나눠 동시에 `./mvnw verify`, `ci`: 둘의 결과를 모은 필수 체크. 묶음 나누기는 `scripts/ci/test_shards.py`) | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
 
 ## 실행 방법
 
