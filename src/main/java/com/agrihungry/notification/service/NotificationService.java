@@ -37,8 +37,8 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>N-3: 반복 요청도 200이며 처음 읽은 시각을 유지한다(API v2 가안, D15 미확정).
  *   <li>N-4: 서버가 이 요청을 처리하기 시작한 기준 시각까지(같은 시각 포함) 생성된 본인 미읽음을 일괄 처리한다(2026-12-04 요청자 결정). 기준 시각은 서버 시계로만 정하고
  *       클라이언트 값을 받지 않는다.
- *   <li>삭제된 게시글·댓글의 알림도 목록과 미읽음 수에 그대로 포함하고 {@code target}만 {@code null}로 내린다(2026-12-04 요청자 결정). 게시글이 삭제되면 그 아래
- *       댓글·언급 알림도 {@code null}이다. 대상이 살아 있으면 기존 target을 그대로 둔다.
+ *   <li>삭제된 게시글·댓글의 알림도 목록과 미읽음 수에 그대로 포함한다(2026-12-04 요청자 결정). 게시글이 삭제되면 {@code target}은 {@code null}이고 그 아래
+ *       댓글·언급 알림도 같다. 댓글만 삭제되면 글 target에 {@code commentDeleted:true}(2026-12-17 결정). 대상이 살아 있으면 기존 target을 그대로 둔다.
  *   <li>탈퇴 actor는 탈퇴 회원 공개 표시 규칙으로 가린다(D15·D25 미확정 가안). 보관 기간 정리는 {@link com.agrihungry.notification.retention.NotificationRetention}(개발·테스트 전용)이다.
  * </ul>
  *
@@ -119,15 +119,19 @@ public class NotificationService {
     }
 
     /**
-     * 종류별 target. 삭제된 게시글·댓글로 이동할 수 없도록 대상이 삭제됐으면 {@code null}이다(2026-12-04 요청자 결정). 댓글·언급은 댓글 또는 그 게시글 중 하나라도 삭제되면
-     * {@code null}이다(게시글 하위 접근은 404이므로). FOLLOW는 게시글·댓글 대상이 아니므로 이 결정과 무관하며 탈퇴 actor면 {@code memberId:null}(기존 가안)이다.
+     * 종류별 target. 삭제된 게시글로 이동할 수 없도록 글이 삭제됐으면 {@code null}이다(2026-12-04 요청자 결정). 댓글·언급은 글이 삭제되면(글 하위 접근은 404이므로)
+     * {@code null}, 글이 살아 있고 댓글만 삭제됐으면 글로 이동하되 댓글 id 없이 {@code commentDeleted:true}를 내린다(2026-12-17 결정). FOLLOW는 게시글·댓글 대상이 아니므로 이 결정과 무관하며 탈퇴 actor면 {@code memberId:null}(기존 가안)이다.
      */
     static Target target(NotificationRow row, Long actorId) {
         return switch (row.type()) {
             case FOLLOW -> new MemberTarget(actorId);
             case FOLLOWING_POST -> row.postLive() ? new PostTarget(row.postId()) : null;
             case COMMENT, MENTION ->
-                row.postLive() && row.commentLive() ? new CommentTarget(row.postId(), row.commentId()) : null;
+                !row.postLive()
+                        ? null
+                        : row.commentLive()
+                                ? CommentTarget.live(row.postId(), row.commentId())
+                                : CommentTarget.commentDeleted(row.postId());
         };
     }
 

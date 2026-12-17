@@ -1,6 +1,6 @@
 # 알림 저장·조회·읽음 (W35, SCRUM-49)
 
-> **상태**: N-1~N-4와 이벤트 저장의 BE 구현 초안. **실서비스 완료가 아니다.** 15 D15는 "세부 조건 미정"이다. 그중 **2026-12-04 요청자가 승인한 작업 기준 세 가지**(삭제된 글·댓글 알림은 남기고 `target:null`, N-4는 서버 처리 시작 시각까지, 보관 90일은 **개발 기준**)를 반영했다(§1·§6·§9). 그 밖의 D15 항목(댓글·언급 병합, N-3 반복, 탈퇴 actor 등)은 팀 승인 전 **가안**이며, 90일의 운영 적용·운영 보관 기간은 D25와 함께 별도 확인이다. 실제 완료 선행 W04(SCRUM-18)·W16(SCRUM-30)·W20(SCRUM-34)·W23(SCRUM-37)은 Jira상 완료다(2026-12-04 조회, 인수 기록 `docs/verification/SCRUM-49-notification-acceptance.md`). N-5 SSE의 BE 신호·연결 수명 주기는 SCRUM-73에서 구현한 초안이다(§8, 값은 되돌릴 수 있는 가안). FE 수신·재연결(SCRUM-51)과 배포 환경 검증은 남아 있다.
+> **상태**: N-1~N-4와 이벤트 저장의 BE 구현 초안. **실서비스 완료가 아니다.** 15 D15는 "세부 조건 미정"이다. 그중 **2026-12-04 요청자가 승인한 작업 기준 세 가지**(삭제된 글·댓글 알림은 남기고 글 삭제는 `target:null`·댓글만 삭제는 글 target+`commentDeleted`(2026-12-17 변경), N-4는 서버 처리 시작 시각까지, 보관 90일은 **개발 기준**)를 반영했다(§1·§6·§9). 그 밖의 D15 항목(댓글·언급 병합, N-3 반복, 탈퇴 actor 등)은 팀 승인 전 **가안**이며, 90일의 운영 적용·운영 보관 기간은 D25와 함께 별도 확인이다. 실제 완료 선행 W04(SCRUM-18)·W16(SCRUM-30)·W20(SCRUM-34)·W23(SCRUM-37)은 Jira상 완료다(2026-12-04 조회, 인수 기록 `docs/verification/SCRUM-49-notification-acceptance.md`). N-5 SSE의 BE 신호·연결 수명 주기는 SCRUM-73에서 구현한 초안이다(§8, 값은 되돌릴 수 있는 가안). FE 수신·재연결(SCRUM-51)과 배포 환경 검증은 남아 있다.
 
 - 근거: 35 API 명세 v2 §0(커서·오류·권한)·§6(N-1~N-5, 이벤트 표), 15 D15/D16, 16 서비스·설계 정책(알림), 42 WBS W35
 - 코드: `notification/` 패키지, `V202612011500__create_notification.sql`, 원천 쓰기 연결은 `FollowService#follow`·`PostCommandService#create`·`CommentService#create`
@@ -16,15 +16,20 @@
 
 모두 인증 필수(`@PreAuthorize("isAuthenticated()")`, 없으면 401 공통 인증 오류)이며 `Cache-Control: private, no-store`.
 
-`Notification` 형태는 API v2 §6 예시를 따른다: `notificationId, type, actor(MemberSummary), target, message, read, createdAt`. `target`은 종류별로 `{type:"MEMBER",memberId}` / `{type:"POST",postId}` / `{type:"POST",postId,commentId}`.
+`Notification` 형태는 API v2 §6 예시를 따른다: `notificationId, type, actor(MemberSummary), target, message, read, createdAt`. `target`은 종류별로 `{type:"MEMBER",memberId}` / `{type:"POST",postId}` / `{type:"POST",postId,commentId,commentDeleted:false}`(댓글이 삭제됐으면 아래 표).
 
-**삭제된 대상(2026-12-04 요청자 결정)**: 대상 글·댓글이 삭제(soft delete)돼도 알림은 목록과 미읽음 수에 그대로 남고, 삭제된 대상으로 이동하지 않도록 응답의 `target`만 `null`이다(키는 생략하지 않고 `"target": null`).
+**삭제된 대상(2026-12-04 요청자 결정, 2026-12-17 변경)**: 대상 글·댓글이 삭제(soft delete)돼도 알림은 목록과 미읽음 수에 그대로 남는다. 글이 삭제되면 삭제된 글로 이동하지 않도록 응답의 `target`이 `null`이다(키는 생략하지 않고 `"target": null`). 2026-12-17 요청자 결정으로, 댓글만 삭제되고 글이 살아 있으면 그 글로 이동할 수 있게 `target`을 글 대상으로 내리고 `commentDeleted:true`로 표시한다(FE는 글에서 "삭제된 댓글입니다"를 보여 주고, 글도 삭제됐으면 이동 없이 "삭제된 글입니다"를 안내한다).
 
-| 종류 | `target:null`이 되는 조건 | 그 밖 |
-| --- | --- | --- |
-| FOLLOWING_POST | 그 글이 삭제됨 | 글이 살아 있으면 `{type:"POST",postId}` |
-| COMMENT·MENTION | 그 댓글이 삭제됨 **또는** 그 댓글의 글이 삭제됨(삭제된 글 아래 댓글은 살아 있어도 숨김, 글 하위 접근 404와 일치) | 둘 다 살아 있으면 `{type:"POST",postId,commentId}`. 같은 글의 다른 살아 있는 댓글 알림은 영향 없음 |
-| FOLLOW | 해당 없음(글·댓글 대상이 아님) | actor가 탈퇴했으면 `memberId:null`(기존 가안, D15·D25 미확정) |
+| 종류 | 글 | 댓글 | `target` |
+| --- | --- | --- | --- |
+| FOLLOWING_POST | 살아 있음 | 해당 없음 | `{type:"POST",postId}` |
+| FOLLOWING_POST | 삭제됨 | 해당 없음 | `null` |
+| COMMENT·MENTION | 살아 있음 | 살아 있음 | `{type:"POST",postId,commentId,commentDeleted:false}`. 같은 글의 다른 댓글 알림은 영향 없음 |
+| COMMENT·MENTION | 살아 있음 | 삭제됨 | `{type:"POST",postId,commentId:null,commentDeleted:true}`. 삭제된 댓글의 id는 내리지 않는다(키는 있고 값은 `null`) |
+| COMMENT·MENTION | 삭제됨 | 무관 | `null`(삭제된 글 아래 댓글은 살아 있어도 숨김, 글 하위 접근 404와 일치) |
+| FOLLOW | 해당 없음 | 해당 없음 | `{type:"MEMBER",memberId}`. actor가 탈퇴했으면 `memberId:null`(기존 가안, D15·D25 미확정) |
+
+`commentDeleted`는 COMMENT·MENTION의 target에만 있고 항상 내린다(살아 있는 댓글은 `false`). 필드 모양이 고정이라 FE가 키 유무로 분기하지 않아도 되고, `commentId`가 `null`이면 글 링크만 만든다.
 
 - 목록(N-1)과 단건 읽음(N-3) 응답은 같은 SELECT로 판단하므로 같은 알림의 target이 서로 다르지 않다. DB의 `post_id`·`comment_id`는 지우지 않는다(응답에서만 숨김). 글·댓글 복구 기능은 없다.
 - 대상 글 작성자의 탈퇴는 글 삭제가 아니므로(D25, 공개 글 유지) target을 숨기지 않는다.
@@ -66,11 +71,11 @@
 | 항목 | 현재 동작(가안) | 결정 필요 |
 | --- | --- | --- |
 | 보관 기간 | **개발 기준 90일(2026-12-04 요청자 결정)**. 정리 작업은 기본 꺼짐이고 local·test 프로필에서만 켤 수 있다(§9). 운영은 정리 작업 없음(무기한) | 운영 보관 기간·운영 적용은 D25와 함께 별도 확인 |
-| 삭제된 게시글·댓글 대상 | **결정 반영(2026-12-04 요청자)**: 목록·미읽음 수에 유지, `target:null`(§1) | — |
+| 삭제된 게시글·댓글 대상 | **결정 반영(2026-12-04 요청자, 2026-12-17 변경)**: 목록·미읽음 수에 유지, 글이 삭제되면 `target:null`, 댓글만 삭제되면 글 target+`commentDeleted:true`(§1) | — |
 | 탈퇴 actor | actor를 탈퇴 회원 공개 표시(`memberId:null, nickname:"탈퇴한 회원"`)로 가리고, FOLLOW `target.memberId`도 null | D15·D25 숨김/삭제 여부 |
 | 탈퇴 수신자 | 알림 행 유지(로그인 불가) | W13 탈퇴 트랜잭션·D25 |
 | 언팔로우 후 재팔로우 | 관계 행이 새로 생기므로 FOLLOW 새 알림(반복 시 반복 알림) | 스팸 억제 필요 여부 |
-| 댓글 삭제·게시글 삭제 | 이미 만든 알림을 지우지 않음(결정과 일치, 응답 target만 null) | — |
+| 댓글 삭제·게시글 삭제 | 이미 만든 알림을 지우지 않음(결정과 일치, 응답 target만 바뀜: 글 삭제 null, 댓글만 삭제 `commentDeleted:true`) | — |
 | N-3 반복 | 200, 첫 읽음 시각 유지 | D15 확인 |
 | N-4 경계 | **결정 반영(2026-12-04 요청자)**: 서버 처리 시작 기준 시각까지(같은 시각 포함). 클라이언트 기준값 없음(§1·§10) | — |
 | message 문구 | 서버 생성, 조회 시점 닉네임 | 문구·FE 조립 여부 |
@@ -80,7 +85,7 @@
 
 - `NotificationUnitTest`(DB 없음): 수신자 결정·MENTION 우선·자기 제외, 응답 JSON 형태, N-3 본문.
 - `NotificationApiIntegrationTest`(Testcontainers MySQL 8.4·Redis 7.4, 실제 W08 로그인): 이벤트 4종, 롤백 양방향, MANDATORY, 스키마 제약, 동시성 4종, 커서 경계(동일 시각·크기별 전체 순회·새 항목 삽입 중 안정성·오류 커서·size), 실행 계획, 탈퇴 actor/삭제 대상, N-2~N-4와 본인 권한·401.
-- `NotificationApprovedPolicyIntegrationTest`(실제 API): 삭제 경계(댓글만 삭제·글 삭제 아래 살아 있는 댓글·같은 글의 다른 댓글·다른 글), 목록·커서·N-3 응답 일치(탈퇴 actor 포함), N-4 경계(T−1µs·T·T+1µs), N-4 동시 생성(미커밋 선행 알림·처리 중 생성 알림), 클라이언트 기준값 무시.
+- `NotificationApprovedPolicyIntegrationTest`(실제 API): 삭제 경계(댓글만 삭제 → 글 target+`commentDeleted`·글 삭제 아래 살아 있는 댓글 → `null`·같은 글의 다른 댓글·다른 글, COMMENT·MENTION 모두 목록과 N-3 일치), 목록·커서·N-3 응답 일치(탈퇴 actor 포함), N-4 경계(T−1µs·T·T+1µs), N-4 동시 생성(미커밋 선행 알림·처리 중 생성 알림), 클라이언트 기준값 무시.
 - `NotificationRetentionIntegrationTest`(MySQL): 90일 경계(정확히 90일 유지·1µs 초과 삭제), 묶음·상한·이어서 실행, 두 인스턴스 동시 실행, 중간 묶음 실패 후 재시도, 인덱스·실행 계획. `NotificationRetentionTest`·`NotificationRetentionGateTest`(DB 없음): 경계 계산·중복 실행 건너뜀·스케줄러 실패 처리, 프로필·값 검증·기본 꺼짐.
 - Docker가 없는 환경에서는 통합 테스트가 건너뛰어진다(`disabledWithoutDocker`). 결과 보고 시 원래 설정(Testcontainers)과 대체 격리 DB 결과를 구분한다.
 

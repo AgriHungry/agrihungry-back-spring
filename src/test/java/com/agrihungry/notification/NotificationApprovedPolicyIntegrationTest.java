@@ -144,7 +144,8 @@ class NotificationApprovedPolicyIntegrationTest {
     // =====================================================================================
 
     @Test
-    @DisplayName("삭제 경계: 댓글만 삭제되면 그 댓글 알림만 null, 같은 글의 다른 댓글·글 알림은 유지. 글이 삭제되면 그 아래 살아 있는 댓글 알림까지 null")
+    @DisplayName(
+            "삭제 경계(2026-12-17): 댓글만 삭제되면 그 알림은 글 target+commentDeleted, 글이 삭제되면 그 아래 살아 있는 댓글 알림까지 null, 다른 알림은 유지. 목록과 N-3 일치")
     void deletedTargets_onlyAffectedNotificationsLoseTarget() throws Exception {
         send(post("/api/v1/members/" + alice + "/followers"), bobToken, null).andExpect(status().isCreated());
         long keptPost = createPost(aliceToken);
@@ -168,17 +169,17 @@ class NotificationApprovedPolicyIntegrationTest {
         assertThat(entries(aliceToken))
                 .containsExactly(
                         entry("COMMENT", null),
-                        entry("COMMENT", Map.of("type", "POST", "postId", (int) keptPost, "commentId", (int)
-                                liveComment)),
-                        entry("COMMENT", null),
+                        entry("COMMENT", liveCommentTarget(keptPost, liveComment)),
+                        entry("COMMENT", deletedCommentTarget(keptPost)),
                         entry("FOLLOW", Map.of("type", "MEMBER", "memberId", (int) bob)));
         // 수신자 bob: 지워진 글의 FOLLOWING_POST만 null.
         assertThat(entries(bobToken))
                 .containsExactly(
                         entry("FOLLOWING_POST", null),
                         entry("FOLLOWING_POST", Map.of("type", "POST", "postId", (int) keptPost)));
-        // 수신자 carol: 지워진 글 아래(댓글은 살아 있음)와 지워진 댓글의 MENTION 둘 다 null.
-        assertThat(entries(carolToken)).containsExactly(entry("MENTION", null), entry("MENTION", null));
+        // 수신자 carol: 지워진 글 아래(댓글은 살아 있음)의 MENTION은 null, 댓글만 지워진 MENTION은 글 target+commentDeleted.
+        assertThat(entries(carolToken))
+                .containsExactly(entry("MENTION", null), entry("MENTION", deletedCommentTarget(keptPost)));
         assertThat(jdbc.queryForObject(
                         "SELECT deleted_at IS NULL FROM comment WHERE id = ?", Boolean.class, commentUnderDeletedPost))
                 .isTrue();
@@ -187,6 +188,10 @@ class NotificationApprovedPolicyIntegrationTest {
         unread(aliceToken, 4);
         unread(bobToken, 2);
         unread(carolToken, 2);
+
+        // N-3 단건 읽음 응답도 목록과 같은 target이다(COMMENT·MENTION 모두).
+        assertSingleReadsMatchList(aliceToken);
+        assertSingleReadsMatchList(carolToken);
     }
 
     @Test
@@ -217,7 +222,8 @@ class NotificationApprovedPolicyIntegrationTest {
         List<Map<String, Object>> whole = JsonPath.read(body(fetch(URL, aliceToken)), "$.content");
         assertThat(paged).isEqualTo(whole);
         assertThat(whole).hasSize(5); // FOLLOW×2, COMMENT×3
-        assertThat(whole.stream().filter(n -> n.get("target") == null)).hasSize(2);
+        // 글이 지워진 댓글 하나만 null. 댓글만 지워진 알림은 글 target(commentDeleted)이다.
+        assertThat(whole.stream().filter(n -> n.get("target") == null)).hasSize(1);
 
         for (Map<String, Object> listed : whole) {
             long id = ((Number) listed.get("notificationId")).longValue();
@@ -334,6 +340,37 @@ class NotificationApprovedPolicyIntegrationTest {
     /** 테스트 시계는 흐르지 않으므로 서버의 N-4 기준 시각은 이 값이다(KST, 마이크로초). */
     private LocalDateTime referenceTime() {
         return LocalDateTime.ofInstant(clock.instant(), ClockConfig.KST).truncatedTo(ChronoUnit.MICROS);
+    }
+
+    private static Map<String, Object> liveCommentTarget(long postId, long commentId) {
+        Map<String, Object> target = new HashMap<>();
+        target.put("type", "POST");
+        target.put("postId", (int) postId);
+        target.put("commentId", (int) commentId);
+        target.put("commentDeleted", false);
+        return target;
+    }
+
+    /** 댓글만 삭제된 알림의 target: 삭제된 댓글의 id는 내리지 않는다(키는 있고 값은 null). */
+    private static Map<String, Object> deletedCommentTarget(long postId) {
+        Map<String, Object> target = new HashMap<>();
+        target.put("type", "POST");
+        target.put("postId", (int) postId);
+        target.put("commentId", null);
+        target.put("commentDeleted", true);
+        return target;
+    }
+
+    /** 목록의 각 알림을 N-3으로 읽어 target이 목록과 같은지 확인한다(읽음 상태만 바뀐다). */
+    private void assertSingleReadsMatchList(String token) throws Exception {
+        List<Map<String, Object>> listed =
+                JsonPath.read(body(fetch(URL, token).andExpect(status().isOk())), "$.content");
+        for (Map<String, Object> item : listed) {
+            long id = ((Number) item.get("notificationId")).longValue();
+            Map<String, Object> read = JsonPath.read(
+                    body(send(patch(URL + "/" + id), token, "{\"read\":true}").andExpect(status().isOk())), "$");
+            assertThat(read).as("target of notification %d", id).containsEntry("target", item.get("target"));
+        }
     }
 
     private static Map<String, Object> entry(String type, Map<String, Object> target) {
