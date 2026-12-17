@@ -37,10 +37,18 @@ public record NotificationResponse(
         }
     }
 
-    /** COMMENT·MENTION: {@code {type:"POST", postId, commentId}}. */
-    public record CommentTarget(String type, long postId, long commentId) implements Target {
-        public CommentTarget(long postId, long commentId) {
-            this("POST", postId, commentId);
+    /**
+     * COMMENT·MENTION: 댓글이 살아 있으면 {@code {type:"POST", postId, commentId, commentDeleted:false}}, 댓글만 삭제됐으면
+     * {@code {type:"POST", postId, commentId:null, commentDeleted:true}}(2026-12-17 요청자 결정). 삭제된 댓글의 id는 내리지 않아 그 댓글을 가리키는 링크가
+     * 생기지 않는다.
+     */
+    public record CommentTarget(String type, long postId, Long commentId, boolean commentDeleted) implements Target {
+        public static CommentTarget live(long postId, long commentId) {
+            return new CommentTarget("POST", postId, commentId, false);
+        }
+
+        public static CommentTarget commentDeleted(long postId) {
+            return new CommentTarget("POST", postId, null, true);
         }
     }
 

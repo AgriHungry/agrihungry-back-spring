@@ -134,7 +134,8 @@ class NotificationUnitTest {
         assertThat(mention.get("notificationId")).isEqualTo(900);
         assertThat(mention.get("type")).isEqualTo("MENTION");
         assertThat(mention.get("actor")).isEqualTo(actor(5, "초보농부", false));
-        assertThat(mention.get("target")).isEqualTo(Map.of("type", "POST", "postId", 101, "commentId", 501));
+        assertThat(mention.get("target"))
+                .isEqualTo(Map.of("type", "POST", "postId", 101, "commentId", 501, "commentDeleted", false));
         assertThat(mention.get("message")).isEqualTo("초보농부님이 댓글에서 회원님을 언급했어요.");
         assertThat(mention.get("read")).isEqualTo(false);
         assertThat(mention.get("createdAt")).isEqualTo("2026-12-01T15:00:00+09:00");
@@ -155,7 +156,8 @@ class NotificationUnitTest {
     }
 
     @Test
-    @DisplayName("삭제 대상(2026-12-04 결정): 글·댓글이 삭제되면 target만 null, 글이 삭제되면 그 아래 댓글·언급도 null, 살아 있으면 그대로")
+    @DisplayName(
+            "삭제 대상(2026-12-17 결정): 글이 삭제되면 target null, 댓글만 삭제되면 글 target+commentDeleted(commentId null), 살아 있으면 그대로")
     void deletedTarget_nullTargetMatrix() throws Exception {
         record Case(
                 NotificationType type,
@@ -165,18 +167,26 @@ class NotificationUnitTest {
                 boolean commentLive,
                 Object expected) {}
         Map<String, Object> livePost = Map.of("type", "POST", "postId", 101);
-        Map<String, Object> liveComment = Map.of("type", "POST", "postId", 101, "commentId", 501);
+        Map<String, Object> liveComment =
+                Map.of("type", "POST", "postId", 101, "commentId", 501, "commentDeleted", false);
+        // 삭제된 댓글의 id는 숫자로 내리지 않는다(키는 있고 값은 null).
+        Map<String, Object> deletedComment = new HashMap<>();
+        deletedComment.put("type", "POST");
+        deletedComment.put("postId", 101);
+        deletedComment.put("commentId", null);
+        deletedComment.put("commentDeleted", true);
         Map<String, Object> liveMember = Map.of("type", "MEMBER", "memberId", 5);
         List<Case> cases = List.of(
                 new Case(NotificationType.FOLLOWING_POST, 101L, null, true, false, livePost),
                 new Case(NotificationType.FOLLOWING_POST, 101L, null, false, false, null),
                 new Case(NotificationType.COMMENT, 101L, 501L, true, true, liveComment),
-                new Case(NotificationType.COMMENT, 101L, 501L, true, false, null),
+                new Case(NotificationType.COMMENT, 101L, 501L, true, false, deletedComment),
                 new Case(NotificationType.COMMENT, 101L, 501L, false, true, null),
                 new Case(NotificationType.COMMENT, 101L, 501L, false, false, null),
                 new Case(NotificationType.MENTION, 101L, 501L, true, true, liveComment),
-                new Case(NotificationType.MENTION, 101L, 501L, true, false, null),
+                new Case(NotificationType.MENTION, 101L, 501L, true, false, deletedComment),
                 new Case(NotificationType.MENTION, 101L, 501L, false, true, null),
+                new Case(NotificationType.MENTION, 101L, 501L, false, false, null),
                 // FOLLOW는 게시글·댓글 대상이 아니다. 조인 결과(false)와 무관하게 MEMBER target을 유지한다.
                 new Case(NotificationType.FOLLOW, null, null, false, false, liveMember));
         for (Case c : cases) {
