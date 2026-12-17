@@ -57,8 +57,9 @@ import org.springframework.transaction.TransactionException;
  *       있고 회원·버전이 같으며 식별자가 <b>그 회원의 활성 연결과 정확히 같을</b> 때만 확인 기록을 만든다. Google은 서명된 {@code auth_time}이 시작 시각(초) 이후일
  *       때만 {@code SUCCESS}, 없거나 쓸 수 없거나 이전이면 {@code NEED_EMAIL_CODE}다. 네이버는 {@code auth_type=reauthenticate}와 식별자 일치로
  *       {@code SUCCESS}다. 다른 세션의 기록은 만들 수 없다(바인딩은 state에서만 온다).
- *   <li>M-18: 메일 확인이 남은 기록에서만, 서버에 저장된 회원 {@code email}이 검증됨({@code email_verified_at})일 때 그 주소로 6자리 코드를 보낸다. 요청
- *       본문 주소·제공자 이메일은 쓰지 않는다. 없으면 503 {@code REAUTH_UNAVAILABLE}(운영 지원 안내).
+ *   <li>M-18: 메일 확인이 남은 기록에서만, 서버에 저장된 회원 {@code email}로 6자리 코드를 보낸다. {@code email_verified_at}이 있거나, 이 기록의
+ *       제공자·식별자와 같은 활성 연결의 {@code provider_email}(가입 때 제공자가 검증해 준 주소)이 그 {@code email}과 같을 때만이다(2026-12-17 결정).
+ *       요청 본문 주소·재인증 때 제공자가 준 이메일은 쓰지 않는다. 아니면 503 {@code REAUTH_UNAVAILABLE}(운영 지원 안내).
  *   <li>M-17: 확인 기록을 소비하면서 같은 스크립트에서 증명을 만든다. 메일 확인 기록은 맞는 코드가 있어야 한다.
  * </ol>
  *
@@ -292,14 +293,16 @@ public class WithdrawalReauthService {
             if (!read.emailRequired() || read.codeId().isEmpty()) {
                 throw new BusinessException(ErrorCode.EMAIL_CODE_INVALID);
             }
-            ReauthTarget target = currentTarget(member);
-            if (!target.emailVerified()) {
+            // 발송(M-18)과 같은 판단으로 주소를 고른다. 다른 주소로는 같은 코드가 맞지 않는다.
+            Recipient recipient =
+                    recipient(currentTarget(member), member.memberId(), read).orElse(null);
+            if (recipient == null) {
                 throw new BusinessException(ErrorCode.EMAIL_CODE_INVALID);
             }
             issue = store.issueProof(
                     pendingToken,
                     binding,
-                    codeMac(pendingToken, member.memberId(), target.email(), code),
+                    codeMac(pendingToken, member.memberId(), recipient.email(), code),
                     read.codeId());
         }
         return switch (issue.outcome()) {
@@ -318,7 +321,7 @@ public class WithdrawalReauthService {
     /**
      * @return 코드가 실제로 유효한 남은 초. 최대 {@link WithdrawalReauthStore#CODE_TTL}이며 확인 기록의 남은 수명을 넘지 않는다
      * @throws BusinessException {@code REAUTH_REQUIRED}(기록 없음·만료·다른 세션·메일 확인이 필요 없음), {@code REAUTH_UNAVAILABLE}(꺼짐·발송
-     *     수단 없음·검증된 회원 이메일 없음), {@code AUTH_UNAUTHORIZED}, {@code TOO_MANY_REQUESTS}, {@code AUTH_STATE_UNAVAILABLE}
+     *     수단 없음·보낼 수 있는 회원 이메일 없음), {@code AUTH_UNAUTHORIZED}, {@code TOO_MANY_REQUESTS}, {@code AUTH_STATE_UNAVAILABLE}
      */
     public long requestEmailCode(AuthenticatedMember member, String pendingToken, String clientIp) {
         if (!settings.enabled()) {
@@ -334,10 +337,9 @@ public class WithdrawalReauthService {
             throw unavailable("mail transport unavailable");
         }
         ReauthTarget target = currentTarget(member);
-        // 서버가 소유를 확인한 회원 이메일만 쓴다. 가입·제공자 이메일에서 추론하거나 채우지 않는다.
-        if (!target.emailVerified() || !MemberInputPolicy.isValidEmail(target.email())) {
-            throw unavailable("no verified member email");
-        }
+        // DB에 저장된 값만 쓴다. 요청 본문·이번 재인증에서 제공자가 준 이메일은 쓰지 않는다.
+        Recipient recipient =
+                recipient(target, member.memberId(), read).orElseThrow(() -> unavailable("no verified member email"));
         long wait = read.resendAtMillis() - clock.millis();
         if (wait > 0) {
             // 간격 안의 재요청은 회원·IP 한도를 쓰지 않는다. 최종 판정은 저장 스크립트가 원자적으로 다시 한다.
@@ -346,11 +348,14 @@ public class WithdrawalReauthService {
         rateLimiter.reserveWithdrawalEmailCode(member.memberId(), clientIp);
         String code = String.format(Locale.ROOT, "%06d", random.nextInt(1_000_000));
         String codeId = randomId();
-        String email = target.email();
+        String email = recipient.email();
         CodeIssue issue =
                 store.saveCode(pendingToken, binding, codeId, codeMac(pendingToken, member.memberId(), email, code));
         return switch (issue.outcome()) {
             case SAVED -> {
+                if (recipient.viaProviderEmail()) {
+                    log.info("withdrawal reauth email code sent to provider-verified signup address");
+                }
                 // 미전달 무효화는 이 발급 식별자만 가리킨다. 그 사이 새로 발급됐으면 아무것도 바꾸지 않는다.
                 mail.dispatchWithdrawal(email, code, () -> store.revokeCode(pendingToken, codeId));
                 yield issue.expiresInSeconds();
@@ -379,6 +384,51 @@ public class WithdrawalReauthService {
         return guarded("target", () -> members.findReauthTarget(member.memberId()))
                 .filter(found -> found.authVersion() == member.authVersion())
                 .orElseThrow(() -> new BusinessException(ErrorCode.AUTH_UNAUTHORIZED));
+    }
+
+    /**
+     * M-18·M-17이 함께 쓰는 수신 주소 판단. 서버에 저장된 {@code member.email}만 돌려준다. 형식이 유효해야 하며, 아래 중 하나여야 한다.
+     *
+     * <ol>
+     *   <li>{@code email_verified_at}이 있다.
+     *   <li>이 확인 기록의 제공자·식별자와 같은 활성 연결의 {@code provider_email}(가입 당시 제공자가 검증해 준 주소)이 있고 {@code member.email}과 같다(정규화 후 비교).
+     * </ol>
+     */
+    private Optional<Recipient> recipient(ReauthTarget target, long memberId, PendingRead read) {
+        if (!MemberInputPolicy.isValidEmail(target.email())) {
+            return Optional.empty();
+        }
+        if (target.emailVerified()) {
+            return Optional.of(new Recipient(target.email(), false));
+        }
+        SocialProvider provider = socialProvider(read.provider());
+        if (provider == null || !SUBJECT.matcher(read.subject()).matches()) {
+            return Optional.empty();
+        }
+        String normalized = MemberInputPolicy.normalizeEmail(target.email());
+        return guarded(
+                        "provider email",
+                        () -> members.findActiveLinkProviderEmail(memberId, provider.name(), read.subject()))
+                .filter(providerEmail -> normalized.equals(MemberInputPolicy.normalizeEmail(providerEmail)))
+                .map(providerEmail -> new Recipient(target.email(), true));
+    }
+
+    private static SocialProvider socialProvider(String name) {
+        for (SocialProvider candidate : SocialProvider.values()) {
+            if (candidate.name().equals(name)) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    /** @param viaProviderEmail {@code email_verified_at} 없이 가입 때 제공자가 검증한 주소로 보내는 경우 */
+    private record Recipient(String email, boolean viaProviderEmail) {
+
+        @Override
+        public String toString() {
+            return "Recipient[viaProviderEmail=" + viaProviderEmail + "]";
+        }
     }
 
     /** 이 확인 기록·회원·서버 저장 이메일·코드에 묶인 값. 다른 기록·회원·주소로는 같은 코드가 맞지 않는다. */

@@ -461,15 +461,17 @@ class WithdrawalReauthIntegrationTest {
     }
 
     @Test
-    @DisplayName("메일 대체: 검증된 회원 이메일이 없으면 503 REAUTH_UNAVAILABLE, 메일·코드 없음. 요청 본문의 주소는 받지 않는다")
-    void emailFallbackWithoutVerifiedAddressFailsClosed() throws Exception {
+    @DisplayName(
+            "메일 대체(2026-12-17): email_verified_at 없이 가입 때 제공자가 검증해 준 주소(provider_email)가 member.email과 같으면 그 주소로 발송, M-17 코드 → M-6 204. 확인 시각은 채우지 않는다")
+    void emailFallbackToProviderVerifiedSignupAddress(CapturedOutput output) throws Exception {
         long id = member("farmer@example.com", "farmer1", false);
         link(id, SocialProvider.GOOGLE, "google-sub-1");
-        jdbc.update("UPDATE social_account SET provider_email = 'farmer@example.com' WHERE member_id = ?", id);
+        // 저장 규칙이 달라도(대소문자·앞뒤 공백) 정규화 뒤 같으면 같은 주소다. 발송 주소는 항상 member.email이다.
+        jdbc.update("UPDATE social_account SET provider_email = ? WHERE member_id = ?", "  Farmer@Example.COM ", id);
         String token = loginGoogle("google-sub-1");
         Cookie pending = needEmailCode(token);
 
-        assertProblem(emailCode(token, pending), 503, "REAUTH_UNAVAILABLE");
+        // 요청 본문의 주소는 받지 않는다.
         assertProblem(
                 send(post(EMAIL_CODES)
                         .header("Authorization", "Bearer " + token)
@@ -479,10 +481,82 @@ class WithdrawalReauthIntegrationTest {
                         .cookie(pending)),
                 400,
                 "INVALID_INPUT");
+        assertThat(mailer.awaitWithdrawal(50)).isNull();
+
+        assertThat(emailCode(token, pending).getStatus()).isEqualTo(202);
+        CapturingPasswordResetMailer.Mail mail = mailer.awaitWithdrawal(5_000);
+        assertThat(mail.email()).isEqualTo("farmer@example.com");
+        assertThat(mail.code()).matches("[0-9]{6}");
+        assertThat(mailer.await(50)).isNull();
+        assertThat(mailer.awaitSignup(50)).isNull();
+
+        assertProblem(verify(token, codeBody(other(mail.code())), pending), 400, "EMAIL_CODE_INVALID");
+        MockHttpServletResponse verified = verify(token, codeBody(mail.code()), pending);
+        assertThat(verified.getStatus()).isEqualTo(200);
+        String reauthToken = JsonPath.read(verified.getContentAsString(), "$.reauthToken");
+        assertThat(withdraw(token, reauthToken).getStatus()).isEqualTo(204);
+        assertThat(status(id)).isEqualTo("WITHDRAWN");
+        assertThat(emailVerifiedAt(id)).isNull();
+        assertThat(output.getAll())
+                .contains("withdrawal reauth email code sent to provider-verified signup address")
+                .doesNotContain(mail.code(), reauthToken, "farmer@example.com", "google-sub-1");
+    }
+
+    @Test
+    @DisplayName("메일 대체: provider_email이 NULL인 연결(A-14 가입 등)은 503 REAUTH_UNAVAILABLE, 메일·코드 없음")
+    void emailFallbackRefusedWhenProviderEmailIsNull() throws Exception {
+        long id = member("farmer@example.com", "farmer1", false);
+        link(id, SocialProvider.GOOGLE, "google-sub-1");
+        assertRefusedWithoutSending(id, "google-sub-1");
+    }
+
+    @Test
+    @DisplayName("메일 대체: provider_email이 member.email과 다르면 503 REAUTH_UNAVAILABLE, 메일·코드 없음")
+    void emailFallbackRefusedWhenProviderEmailDiffers() throws Exception {
+        long id = member("farmer@example.com", "farmer1", false);
+        link(id, SocialProvider.GOOGLE, "google-sub-1");
+        jdbc.update("UPDATE social_account SET provider_email = 'other@example.com' WHERE member_id = ?", id);
+        assertRefusedWithoutSending(id, "google-sub-1");
+    }
+
+    @Test
+    @DisplayName("메일 대체: 확인 기록 뒤 연결이 해제됐으면(unlinked_at) provider_email이 같아도 503 REAUTH_UNAVAILABLE, M-17도 거부")
+    void emailFallbackRefusedWhenLinkWasUnlinked() throws Exception {
+        long id = member("farmer@example.com", "farmer1", false);
+        link(id, SocialProvider.GOOGLE, "google-sub-1");
+        jdbc.update("UPDATE social_account SET provider_email = 'farmer@example.com' WHERE member_id = ?", id);
+        String token = loginGoogle("google-sub-1");
+        Cookie pending = needEmailCode(token);
+        jdbc.update("UPDATE social_account SET unlinked_at = NOW(6) WHERE member_id = ?", id);
+
+        assertProblem(emailCode(token, pending), 503, "REAUTH_UNAVAILABLE");
         assertThat(mailer.awaitWithdrawal(200)).isNull();
         assertThat(redis.keys("auth:rl:withdrawal-email:*")).isEmpty();
         assertProblem(verify(token, codeBody("123456"), pending), 400, "EMAIL_CODE_INVALID");
         assertThat(status(id)).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("메일 대체: 확인 기록의 식별자와 다른 활성 연결의 provider_email은 쓰지 않는다")
+    void emailFallbackIgnoresProviderEmailOfOtherLink() throws Exception {
+        long id = member("farmer@example.com", "farmer1", false);
+        link(id, SocialProvider.GOOGLE, "google-sub-1");
+        link(id, SocialProvider.NAVER, "naver-1");
+        jdbc.update(
+                "UPDATE social_account SET provider_email = 'farmer@example.com' WHERE member_id = ? AND provider = 'NAVER'",
+                id);
+        assertRefusedWithoutSending(id, "google-sub-1");
+    }
+
+    private void assertRefusedWithoutSending(long memberId, String googleSubject) throws Exception {
+        String token = loginGoogle(googleSubject);
+        Cookie pending = needEmailCode(token);
+
+        assertProblem(emailCode(token, pending), 503, "REAUTH_UNAVAILABLE");
+        assertThat(mailer.awaitWithdrawal(200)).isNull();
+        assertThat(redis.keys("auth:rl:withdrawal-email:*")).isEmpty();
+        assertProblem(verify(token, codeBody("123456"), pending), 400, "EMAIL_CODE_INVALID");
+        assertThat(status(memberId)).isEqualTo("ACTIVE");
     }
 
     @Test

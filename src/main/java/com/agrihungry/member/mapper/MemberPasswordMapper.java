@@ -25,7 +25,8 @@ public interface MemberPasswordMapper {
     record ResetTarget(long memberId, int authVersion) {}
 
     /**
-     * M-15~M-18 소셜 재인증 대상. 메일 대체 확인(M-18)은 {@code emailVerified}가 참인 서버 저장 {@code member.email}에만 보낸다.
+     * M-15~M-18 소셜 재인증 대상. 메일 대체 확인(M-18)은 서버 저장 {@code member.email}에만 보내며, {@code emailVerified}가 참이거나 이 확인 기록의 활성 연결
+     * {@code provider_email}이 {@code member.email}과 같을 때만 보낸다.
      *
      * @param emailVerified {@code email_verified_at}이 있는지. 가입·제공자 이메일에서 추론하지 않는다
      */
@@ -46,6 +47,13 @@ public interface MemberPasswordMapper {
      * 잠금 안 재확인이 같은 문장을 쓴다.
      */
     int countActiveSocialLink(
+            @Param("memberId") long memberId, @Param("provider") String provider, @Param("subject") String subject);
+
+    /**
+     * M-18·M-17 수신 주소 판단용. 이 회원의 활성 연결 중 제공자가 같고 식별자가 {@link #countActiveSocialLink}와 같은 방식으로 정확히 같은 행의
+     * {@code provider_email}. 연결이 없거나 해제됐거나 {@code provider_email}이 {@code NULL}이면 비어 있다. 이 값은 가입(A-8) 때 제공자가 검증해 준 주소만 담는다.
+     */
+    Optional<String> findActiveLinkProviderEmail(
             @Param("memberId") long memberId, @Param("provider") String provider, @Param("subject") String subject);
 
     /** 활성(해제되지 않은) 소셜 연결 하나. subject는 로그에 남기지 않는다. */

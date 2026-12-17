@@ -107,18 +107,18 @@ public class WithdrawalReauthStore {
             """;
 
     /**
-     * KEYS: pending. ARGV: now, member, sid, authVersion. {-1} 없음·만료, {-2} 다른 회원·세션·버전(남겨 둔다), {1, email, codeId, resendAt}
-     * 사용 가능.
+     * KEYS: pending. ARGV: now, member, sid, authVersion. {-1} 없음·만료, {-2} 다른 회원·세션·버전(남겨 둔다), {1, email, codeId, resendAt,
+     * provider, subject} 사용 가능.
      */
     private static final String READ_PENDING = """
-            local p = redis.call('HMGET', KEYS[1], 'expiresAt', 'member', 'sid', 'authVersion', 'email', 'codeId', 'resendAt')
+            local p = redis.call('HMGET', KEYS[1], 'expiresAt', 'member', 'sid', 'authVersion', 'email', 'codeId', 'resendAt', 'provider', 'subject')
             if not p[1] then return {-1} end
             if tonumber(p[1]) <= tonumber(ARGV[1]) then
               redis.call('DEL', KEYS[1])
               return {-1}
             end
             if p[2] ~= ARGV[2] or p[3] ~= ARGV[3] or p[4] ~= ARGV[4] then return {-2} end
-            return {1, p[5], p[6] or '', p[7] or '0'}
+            return {1, p[5], p[6] or '', p[7] or '0', p[8] or '', p[9] or ''}
             """;
 
     /**
@@ -355,7 +355,9 @@ public class WithdrawalReauthStore {
                         PendingStatus.FOUND,
                         "1".equals(text(result, 1)),
                         text(result, 2),
-                        Long.parseLong(text(result, 3)));
+                        Long.parseLong(text(result, 3)),
+                        text(result, 4),
+                        text(result, 5));
             case -2 -> PendingRead.of(PendingStatus.OTHER_BINDING);
             default -> PendingRead.of(PendingStatus.MISSING);
         };
@@ -577,11 +579,25 @@ public class WithdrawalReauthStore {
      * @param emailRequired 메일 대체 확인이 남았는지
      * @param codeId 진행 중인 발급 식별자. 없으면 빈 값
      * @param resendAtMillis 다음 M-18을 받는 시각(epoch ms). 없으면 0
+     * @param provider 이 확인 기록을 만든 M-16 제공자 이름. 없으면 빈 값
+     * @param subject 이 확인 기록을 만든 M-16 식별자. 없으면 빈 값
      */
-    public record PendingRead(PendingStatus status, boolean emailRequired, String codeId, long resendAtMillis) {
+    public record PendingRead(
+            PendingStatus status,
+            boolean emailRequired,
+            String codeId,
+            long resendAtMillis,
+            String provider,
+            String subject) {
 
         static PendingRead of(PendingStatus status) {
-            return new PendingRead(status, false, "", 0);
+            return new PendingRead(status, false, "", 0, "", "");
+        }
+
+        /** 식별자는 로그에 남기지 않는다. */
+        @Override
+        public String toString() {
+            return "PendingRead[status=" + status + ", emailRequired=" + emailRequired + "]";
         }
     }
 
