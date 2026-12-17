@@ -46,9 +46,9 @@
 - [ ] 제공자 콘솔에 로그인 콜백과 **별도로** 재인증 redirect URI 등록: Google `<callback-base-url>/api/v1/auth/oauth2/google/reauth/callback`, 네이버 `<callback-base-url>/api/v1/auth/oauth2/naver/reauth/callback`(글자 그대로 일치).
 - [ ] FE 운영 경로 확정: 로그인 콜백, 탈퇴 재인증 콜백 `/auth/oauth/reauth`. FE 제품 화면은 [agrihungry-front PR #89](https://github.com/AgriHungry/agrihungry-front/pull/89), BE 쪽 브라우저 탈퇴·가짜 폐기 확인은 [agrihungry-back-spring PR #102](https://github.com/AgriHungry/agrihungry-back-spring/pull/102)이며 둘 다 로컬 검증뿐이다(운영 FE·실제 제공자 미확인).
 - [ ] 재인증 판단은 [Jira SCRUM-24](https://rhrudals312.atlassian.net/browse/SCRUM-24) 최신 결정(2026-12-04)을 기준으로 한다:
-  - **Google:** 지금은 `auth_time`이 오지 않는 것을 전제로, 현재 승인된 경로는 `NEED_EMAIL_CODE` → 이미 검증된 회원 주소로 메일 확인(M-18)이다. 이 단계에서 Google 앱 게시·인증 신청이나 `auth_time` 활성화는 **필요 없다**. 유효한 `auth_time`이 오면 쓰는 기존 빠른 경로 코드는 그대로다(바꾸지 않음).
+  - **Google:** 지금은 `auth_time`이 오지 않는 것을 전제로, 현재 승인된 경로는 `NEED_EMAIL_CODE` → 검증된 회원 주소(`email_verified_at`이 있거나, 가입 때 제공자가 검증해 준 주소가 `member.email`과 같음, 2026-12-17 결정)로 메일 확인(M-18)이다. 이 단계에서 Google 앱 게시·인증 신청이나 `auth_time` 활성화는 **필요 없다**. 유효한 `auth_time`이 오면 쓰는 기존 빠른 경로 코드는 그대로다(바꾸지 않음).
   - **네이버:** `auth_type=reauthenticate` + state + 같은 식별자 일치.
-  - **검증된 이메일이 없는 회원:** 탈퇴를 미루고 기존 문의 주소 `agrimate.admin@gmail.com`로 안내한다.
+  - **보낼 수 있는 검증 주소가 없는 회원**(`email_verified_at`이 없고 가입 때 제공자가 검증한 주소도 `member.email`과 같지 않음): 탈퇴를 미루고 기존 문의 주소 `agrimate.admin@gmail.com`로 안내한다.
 - [ ] 실제 계정으로 위 경로(Google 메일 대체, 네이버 재인증)와 폐기 응답(Google 200·400, 네이버 200·`invalid_client`) 확인(§10.8). 실행 환경 확보는 기존 Notion 요청 [430790e5-6418-815e-b61b-dec27d275df6](https://www.notion.so/430790e56418815eb61bdec27d275df6)이 SCRUM-24·52 환경 가용성만 추적한다.
 - [ ] 운영 SMTP(`PASSWORD_RESET_MAIL_*`)와 M-18 메일 대체 확인(Google의 현재 경로이므로 필수). 꺼져 있으면 M-18은 503.
 - [ ] 키 생성·주입 담당과 회전 절차 합의. `prod.env` 권한 600.

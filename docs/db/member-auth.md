@@ -53,7 +53,7 @@ erDiagram
 - 이메일은 서비스에서 소문자로 정규화해 저장한다. 콜레이션(`utf8mb4_0900_ai_ci`)도 대소문자를 구분하지 않으므로 `A@x.com`과 `a@x.com`은 중복이다.
 - 소셜 `subject`는 제공자 고유 ID라 대소문자를 구분해야 하므로 `utf8mb4_bin`을 쓴다.
 - 이메일 계정과 소셜 계정은 같은 이메일이어도 자동 연결하지 않는다. 활성 이메일 충돌은 A-9의 `SOCIAL_EMAIL_CONFLICT`로 처리한다(W11).
-- `email_verified_at`은 서비스가 소유권을 확인한 시각이다. 소셜 탈퇴에서 Google `auth_time`을 확인할 수 없을 때 M-18 메일을 보낼 주소의 기준이 된다. 검증된 주소가 없으면 탈퇴를 보류한다.
+- `email_verified_at`은 서비스가 소유권을 확인한 시각이다. 소셜 탈퇴에서 Google `auth_time`을 확인할 수 없을 때 M-18 메일을 보낼 주소의 기준이 된다. 이 값이 없어도 가입 때 제공자가 검증해 준 주소(`social_account.provider_email`)가 `member.email`과 같으면 그 주소로 보낸다(2026-12-17 결정). 둘 다 아니면 탈퇴를 보류한다.
 - `auth_version`은 비밀번호 재설정(A-12)·비밀번호 변경·전체 로그아웃처럼 기존 세션을 무효화할 때 새 비밀번호(해당하는 경우)와 같은 트랜잭션에서 1 올린다. 보호 요청·재발급 시 Redis 세션의 값과 비교한다. **현재 코드에서 이 값을 올리는 곳은 비밀번호 변경(M-5, §3.4.1)뿐이다**(`MemberPasswordMapper`. 가입 시 0). 변경·재설정·전체 로그아웃의 상세는 §3이다. 승인된 것은 변경의 ‘`auth_version`+1·현재 세션 승격·다른 세션 무효’와 전체 로그아웃의 ‘모든 세션 무효’(및 재설정의 기존 방향)이다. 증가 조건(토큰 버전 조건부 UPDATE)과 Redis 정리 방식(새 버전 N 미만 세션만 지우는 버전 인식 정리)은 **엔지니어링 제안**이며 사용자 확인 전까지 확립된 계약이 아니다(§3.6, §3.7.2). 다만 회원 인덱스 전체 삭제 같은 정리는 새로 만든 세션까지 지우므로 제안의 전제로 쓰지 않는다.
 - 시간 컬럼은 KST `DATETIME(6)`이다. 생성·수정 시각은 서비스가 JVM 시간대와 무관하게 KST 시계(`ClockConfig`)로 만들어 매퍼에 넘긴다.
 
@@ -286,9 +286,9 @@ D02의 방향: 승인한 가입 문서 묶음은 `v1`과 시행일로 관리하�
 | 새 이메일 가입(A-3) | `NULL` |
 | 기존 행 | 값을 바꾸지 않는다(백필·초기화 없음) |
 
-M-18은 바꾸지 않았다. 이 값은 M-18 수신 주소 조건 중 하나일 뿐이다. M-18은 Google 재인증 시도가 실제로 `NEED_EMAIL_CODE`에 들어간 경우에만 쓰이며 기존 통제(확인 기록·연결 일치·한도 등, [SCRUM-27 문서 §3·§4](../deployment/SCRUM-27-social-withdrawal.md))를 모두 통과해야 한다. 네이버 재인증은 `NEED_EMAIL_CODE`를 내지 않는다. 테스트의 네이버 A-14 가입 픽스처는 DB 컬럼과 재인증 조회(`findReauthTarget`)의 경계만 확인하며, 네이버 회원이 Google M-18을 쓸 수 있다는 뜻이 아니다. 실제 제공자·SMTP 연동 확인과 기존 행의 확인 기록 처리는 이 범위 밖이며 미결이다. 값·응답·실패 처리는 [롤아웃 문서 §2.1](../deployment/SCRUM-25-oauth-rollout.md).
+이 값은 M-18 수신 주소 조건 중 하나일 뿐이다. `email_verified_at`이 `NULL`이어도 이 확인 기록의 제공자·식별자와 같은 활성 연결의 `provider_email`이 `member.email`과 같으면(정규화 후 비교) M-18이 `member.email`로 보내고, M-17은 같은 판단으로 주소를 골라 코드를 확인한다(2026-12-17 결정, SCRUM-154). 탈퇴가 성공해도 `email_verified_at`은 채우지 않는다. 연결에 `provider_email`이 없거나 두 주소가 다르거나 연결이 해제됐으면 503 `REAUTH_UNAVAILABLE`이다. M-18은 Google 재인증 시도가 실제로 `NEED_EMAIL_CODE`에 들어간 경우에만 쓰이며 기존 통제(확인 기록·연결 일치·한도 등, [SCRUM-27 문서 §3·§4](../deployment/SCRUM-27-social-withdrawal.md))를 모두 통과해야 한다. 네이버 재인증은 `NEED_EMAIL_CODE`를 내지 않는다. 테스트의 네이버 A-14 가입 픽스처는 DB 컬럼과 재인증 조회(`findReauthTarget`)의 경계만 확인하며, 네이버 회원이 Google M-18을 쓸 수 있다는 뜻이 아니다. 실제 제공자·SMTP 연동 확인과 기존 행의 확인 기록 처리는 이 범위 밖이며 미결이다. 값·응답·실패 처리는 [롤아웃 문서 §2.1](../deployment/SCRUM-25-oauth-rollout.md).
 
-**남은 결정·작업.** 제공자 자격 증명 등록, 증명 TTL 확정, A-13·A-14 잠정 값(6자리·5분·발급당 5회·60초·수신 주소 5회/시간·IP 20회/시간)과 상태 코드의 팀 확인(§3.8-15·18), A-9 요청 제한, 제공자 이메일 주장의 취급, 이메일 가입·재설정 등 A-14 밖 흐름의 `email_verified_at` 설정 여부와 기존 행 처리(§3.8-13. 검증 이메일 경로의 `social_account.provider_email`은 가입 당시 제공자 검증을 확인한 주소이며 `email_verified_at`으로 쓰지 않는다).
+**남은 결정·작업.** 제공자 자격 증명 등록, 증명 TTL 확정, A-13·A-14 잠정 값(6자리·5분·발급당 5회·60초·수신 주소 5회/시간·IP 20회/시간)과 상태 코드의 팀 확인(§3.8-15·18), A-9 요청 제한, 제공자 이메일 주장의 취급, 이메일 가입·재설정 등 A-14 밖 흐름의 `email_verified_at` 설정 여부와 기존 행 처리(§3.8-13. 검증 이메일 경로의 `social_account.provider_email`은 가입 당시 제공자 검증을 확인한 주소이며 `email_verified_at`으로 쓰지 않는다. A-14 경로의 `provider_email`은 `NULL`이다. M-18은 `provider_email`이 `member.email`과 같을 때만 그 주소로 보낸다. 마이그레이션에 적힌 컬럼 주석 ‘검증 여부와 무관하게 참고용’은 이 서술과 다르며, 이 문단이 기준이다).
 
 검증: `SocialAuthIntegrationTest`(Testcontainers MySQL 8.4 + Redis 7.4), `SocialSignupProofStoreTest`, `SocialSignupEmailIntegrationTest`.
 

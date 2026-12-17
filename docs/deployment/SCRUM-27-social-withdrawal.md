@@ -10,7 +10,7 @@ FE 화면은 고경민 [SCRUM-28](https://rhrudals312.atlassian.net/browse/SCRUM
 | --- | --- | --- | --- |
 | M-15 `POST /api/v1/auth/oauth2/{google\|naver}/reauth` | 본인(Bearer). 본문 없음 | 200 `{authorizationUrl}` + 시작 쿠키 | 400 `UNSUPPORTED_PROVIDER`, 503 `REAUTH_UNAVAILABLE`(꺼짐·제공자 꺼짐·**그 제공자 활성 연결 없음**), 429 `TOO_MANY_REQUESTS`(회원 10회/15분, 잠정), 401, 403(Origin), 503 `AUTH_STATE_UNAVAILABLE` |
 | M-16 `GET /api/v1/auth/oauth2/{google\|naver}/reauth/callback` | 제공자에서 돌아오는 최상위 GET | 302 → `<fe-callback-url>?status=SUCCESS\|NEED_EMAIL_CODE\|FAILED` | 꺼짐이면 503 `REAUTH_UNAVAILABLE`(돌아갈 FE 주소가 없다). 그 밖의 실패는 모두 `FAILED` |
-| M-18 `POST /api/v1/members/me/withdrawal-verifications/email-codes` | 본인 + 확인 쿠키. 본문 `{}`만 | 202 `{expiresIn}` | 400 `REAUTH_REQUIRED`(기록 없음·만료·다른 세션·메일 확인이 필요 없는 기록), 503 `REAUTH_UNAVAILABLE`(발송 수단 없음·**검증된 회원 이메일 없음**), 429(재발송 60초, 회원 5회/시간·IP 20회/시간), 400 `INVALID_INPUT`(빈 객체가 아님: 주소를 보낼 수 없다) |
+| M-18 `POST /api/v1/members/me/withdrawal-verifications/email-codes` | 본인 + 확인 쿠키. 본문 `{}`만 | 202 `{expiresIn}` | 400 `REAUTH_REQUIRED`(기록 없음·만료·다른 세션·메일 확인이 필요 없는 기록), 503 `REAUTH_UNAVAILABLE`(발송 수단 없음·**보낼 수 있는 회원 이메일 없음**: §4), 429(재발송 60초, 회원 5회/시간·IP 20회/시간), 400 `INVALID_INPUT`(빈 객체가 아님: 주소를 보낼 수 없다) |
 | M-17 `POST /api/v1/members/me/withdrawal-verifications` | 본인 + 확인 쿠키. `{}`(OAuth로 확인) 또는 `{"code":"000000"}`(메일 확인) | 200 `{reauthToken, expiresIn}`(1회 발급, 300초) + 확인 쿠키 삭제 | 400 `REAUTH_REQUIRED`(없음·만료·사용됨), 400 `REAUTH_TOKEN_INVALID`(다른 회원·세션·인증 버전의 기록), 400 `EMAIL_CODE_INVALID`(틀림·발급 없음·무효, 메일 확인이 필요한데 `{}`·필요 없는데 코드), 400 `EMAIL_CODE_EXPIRED`, 429(발급당 5번째 실패부터, `Retry-After`는 다음 발급까지), 400 `INVALID_INPUT`(다른 키·숫자 코드·형식 오류: 실패 횟수에 넣지 않는다) |
 | M-6 `POST /api/v1/members/me/withdrawal` | `{agreed:true, reauthToken}` | 204 + refresh 쿠키 삭제 | 400 `REAUTH_TOKEN_INVALID`(꺼짐·없음·만료·사용됨·다른 회원·세션·버전, 연결이 그 사이 해제됨), 401(버전 변경·이미 탈퇴), 503 `AUTH_STATE_UNAVAILABLE`. **`password` 경로는 바뀌지 않았다** |
 
@@ -27,7 +27,7 @@ M-16 (브라우저 쿠키 + state, 제공자 일치)
   └ state 1회 소비 → 같은 OAuth 클라이언트로 코드 교환·ID 토큰 검증(서명·iss·aud·azp·exp·nonce·PKCE)
   └ 재확인: 시작한 세션이 Redis에 살아 있고 회원 ACTIVE·auth_version 같음, 식별자가 그 회원의 활성 (provider, subject)와 정확히 같음
   └ 확인 기록(10분) = member/sid/auth_version + provider + subject + 메일 확인 필요 여부 → HttpOnly 쿠키
-M-18 (선택) 6자리 코드 → 서버 저장 member.email(email_verified_at 있음)
+M-18 (선택) 6자리 코드 → 서버 저장 member.email(email_verified_at 있음, 또는 가입 때 제공자가 검증한 provider_email과 같음)
 M-17 확인 기록 소비 + reauthToken 생성(한 Lua 스크립트) → 응답 본문
 M-6  reauthToken 1회 소비(member/sid/auth_version 일치) → 기존 탈퇴 트랜잭션
        회원 행 FOR UPDATE → 활성·auth_version 재확인 → 활성 연결 재확인 → WITHDRAWN·연결 해제·세션 정리 기록·관계 삭제
@@ -63,10 +63,12 @@ M-6  reauthToken 1회 소비(member/sid/auth_version 일치) → 기존 탈퇴 �
 
 ## 4. 메일 대체 확인과 복구 안내
 
-- 수신 주소는 **서버에 저장된 활성 회원의 `member.email`이고 `email_verified_at`이 있을 때만**이다. 요청 본문 주소(M-18은 `{}`만 받는다), `social_account.provider_email`, 제공자가 준 이메일은 쓰지 않으며 `email_verified_at`을 추론·백필하지 않는다.
+- 수신 주소는 **서버에 저장된 활성 회원의 `member.email`**이고, 형식이 유효하며 아래 중 하나일 때만이다(2026-12-17 결정으로 둘째를 추가했다). 요청 본문 주소(M-18은 `{}`만 받는다)와 재인증 때 제공자가 준 이메일은 쓰지 않으며 `email_verified_at`을 추론·백필하지 않는다. 판단은 DB에 저장된 값으로만 하고, M-18 발송과 M-17 코드 검증이 같은 판단으로 주소를 고른다(코드 확인값에 주소가 들어간다).
+  1. `email_verified_at`이 있다.
+  2. `email_verified_at`이 없고, 이 확인 기록의 제공자·식별자와 같은 **활성** 연결의 `social_account.provider_email`(가입 때 제공자가 검증해 준 주소. A-14 가입 연결은 `NULL`)이 있으며 `member.email`과 같다(앞뒤 공백·대소문자를 정규화한 뒤 비교). 코드를 맞히는 것이 서비스의 소유 확인이고, 탈퇴가 성공해도 `email_verified_at`은 채우지 않는다.
 - 코드: 6자리, 5분(확인 기록 만료로 잘림), 발급당 실패 5회(5번째부터 그 발급 무효, 429), 재발송 60초(이전 코드 무효), 회원 5회/시간·IP 20회/시간. D07 값을 별도 이름 공간(`withdrawal-reauth`)으로 쓴 **잠정 로컬 기본값**이다.
 - 발송은 기존 SMTP 발송 수단(`app.password-reset.mail.*`)과 발송 스레드를 쓰되 탈퇴 전용 제목·본문이다. 재설정·가입 메일과 로그인 동작은 바뀌지 않았다. 전달 실패가 확실하면 그 발급만 무효화하고 재발송 간격을 푼다.
-- **`email_verified_at`을 설정하는 경로는 소셜 최초 가입의 A-14 성공뿐이다**(SCRUM-25, member-auth.md ‘`email_verified_at`’). 새 이메일 가입과 제공자 이메일 주장만으로 가입한 소셜 회원(`NEED_PROFILE`)은 `NULL`이다. 기존 행은 바꾸지 않는다(백필·초기화 없음). 이 값은 수신 주소 조건 하나일 뿐이며 M-18의 적용 범위를 넓히지 않는다. M-18은 Google 재인증이 실제로 `NEED_EMAIL_CODE`에 들어간 시도에서만, 위 조건과 기존 통제(확인 기록·연결 일치·한도)를 모두 통과할 때 쓰인다. 네이버 재인증은 `NEED_EMAIL_CODE`를 내지 않으므로, SCRUM-25 테스트의 네이버 A-14 가입 픽스처는 DB 컬럼과 재인증 조회 경계만 확인한다. `email_verified_at`이 없는 회원의 M-18은 계속 503 `REAUTH_UNAVAILABLE`(의도한 fail-closed)이다. M-18 코드와 운영 스위치는 바꾸지 않았다.
+- **`email_verified_at`을 설정하는 경로는 소셜 최초 가입의 A-14 성공뿐이다**(SCRUM-25, member-auth.md ‘`email_verified_at`’). 새 이메일 가입과 제공자 이메일 주장만으로 가입한 소셜 회원(`NEED_PROFILE`)은 `NULL`이다. 기존 행은 바꾸지 않는다(백필·초기화 없음). 이 값은 수신 주소 조건 하나일 뿐이며 M-18의 적용 범위를 넓히지 않는다. M-18은 Google 재인증이 실제로 `NEED_EMAIL_CODE`에 들어간 시도에서만, 위 조건과 기존 통제(확인 기록·연결 일치·한도)를 모두 통과할 때 쓰인다. 네이버 재인증은 `NEED_EMAIL_CODE`를 내지 않으므로, SCRUM-25 테스트의 네이버 A-14 가입 픽스처는 DB 컬럼과 재인증 조회 경계만 확인한다. `email_verified_at`이 없고 위 둘째 조건도 맞지 않는 회원(연결의 `provider_email`이 없거나 `member.email`과 다르거나 연결이 해제됨)의 M-18은 503 `REAUTH_UNAVAILABLE`(의도한 fail-closed)이다. 운영 스위치는 바꾸지 않았다.
 - **복구 안내(운영 절차 초안, 팀 확인 필요):** `REAUTH_UNAVAILABLE`을 받은 회원에게 FE는 "고객 지원으로 문의" 안내를 보여 준다. 지원 담당은 별도 본인 확인 뒤에만 운영 절차로 탈퇴를 처리한다. 지원 경로의 본인 확인 기준·담당·기록 방식은 정해지지 않았고 이 작업에서 만들지 않았다.
 
 ## 5. FE 연동 메모 (SCRUM-28 참고, BE 동작만)
@@ -84,7 +86,7 @@ M-6  reauthToken 1회 소비(member/sid/auth_version 일치) → 기존 탈퇴 �
 | --- | --- |
 | **제공자 연결 폐기(token revocation)와 재시도 기록** | **현재: §10.7 1~4단계 코드 구현(모두 기본 꺼짐). 4단계는 prod opt-in 기동 가드와 env·문서(`SCRUM-27-revocation-rollout.md`)이며 운영 활성화가 아니다. 실제 제공자 응답·콘솔 등록·FE 콜백 화면·운영 SMTP 확인은 미결이다.** (아래는 3단계 시점 서술을 유지한다.) **§10.7 1~3단계 로컬 구현(기본 꺼짐), 4단계(운영 스위치) 미구현.** 1단계 `SCRUM-27-revocation-adapter.md`, 2단계 `SCRUM-27-revocation-worker.md`, 3단계 `SCRUM-27-revocation-withdrawal.md`. 설계는 §10(M-16 같은 계정 access token만 암호화 보관 → 탈퇴 트랜잭션 안 outbox → 커밋 뒤 작업자 폐기). 즉시 재가입(D01)은 기준 계약으로 유지하고 §10.5 대안 B는 별도 후속 변경이다. **기본 설정(`app.oauth.revocation.worker.enabled=false`)에서는 제공자를 부르지 않는다**(`social_account.unlinked_at`은 DB 해제일 뿐). 켜면 M-6 커밋 **뒤** 작업자가 `PENDING` 행만 폐기 요청한다(트랜잭션 안 호출 없음, `NEEDS_REAUTH`는 호출 없음). 소셜 재인증의 prod 활성화는 기존 가드로 차단되어 있다. 폐기 작업자·outbox 기록은 그와 별개인 opt-in이다. 운영 스위치는 §10.7 4단계 뒤에만 연다 |
 | 실제 제공자 동작 | Google의 `max_age=0`·`auth_time` 반환과 네이버 `auth_type=reauthenticate`를 실제 계정으로 확인하지 않았다(외부 접속 금지). 두 제공자 콘솔에 reauth redirect URI 등록도 하지 않았다 |
-| `email_verified_at` 설정 시점 | 소셜 A-14 성공 시 설정만 권장 로컬 구현으로 반영(SCRUM-25). 제공자 주장 취급·그 밖의 흐름·기존 행의 확인 기록은 미결(§3.8-13)이며, 값이 없는 Google 회원의 메일 대체 확인은 동작하지 않는다(§4). 실제 제공자·SMTP 발송은 확인하지 않았다 |
+| `email_verified_at` 설정 시점 | 소셜 A-14 성공 시 설정만 권장 로컬 구현으로 반영(SCRUM-25). 제공자 주장 취급·그 밖의 흐름·기존 행의 확인 기록은 미결(§3.8-13)이며, `email_verified_at`이 없어도 가입 때 제공자가 검증한 주소가 `member.email`이면 메일 대체 확인이 동작한다(§4). 실제 제공자·SMTP 발송은 확인하지 않았다 |
 | 잠정 값 | state·확인 기록 10분, 증명 5분, 코드 6자리·5분·5회·60초, M-15 회원 10회/15분, M-18 회원 5회/시간·IP 20회/시간. 팀 확인 전 |
 | 계약 해석 | §1의 BE 잠정 해석과 `REAUTH_UNAVAILABLE` 503. FE와 확인 필요 |
 | SSE 연결 즉시 종료 | 기존 M-6과 같이 없음 |
@@ -119,7 +121,7 @@ M-6  reauthToken 1회 소비(member/sid/auth_version 일치) → 기존 탈퇴 �
 | `WithdrawalReauthIntegrationTest.signupVerifiedEmailEnablesWithdrawalEmailFallback` | Google 미검증 이메일 최초 로그인 A-8 `NEED_EMAIL_VERIFICATION` → 실제 A-13(대소문자·공백 정규화) → A-14 204 → A-9 201. 회원의 `email_verified_at`은 테스트가 DB에 쓰지 않고 A-14 성공 시각(KST, ms)과 같다. 로그인(A-8 `SUCCESS` → A-5) 뒤 M-15/M-16에서 오래된·없는 `auth_time` → `NEED_EMAIL_CODE`. M-18 탈퇴 메일은 가입 메일과 같은 주소이자 `member.email`이고, 제공자 주장 주소가 아니며 가입·재설정 발송으로 나가지 않는다. 받은 탈퇴 코드로 M-17 200 → M-6 204 `WITHDRAWN`, refresh 쿠키 삭제·A-5 401, `email_verified_at`은 바뀌지 않음 |
 
 - 증거 구분: MockMvc + 실제 MySQL·Redis(Testcontainers), loopback `FakeOidcProvider`(실제 RS256·JWKS 검증, 가짜 자격 증명), 메모리 메일 대역(`CapturingPasswordResetMailer`, 목적별 발송 메서드로 가입·탈퇴·재설정 구분). 테스트 설정에서만 `app.oauth.signup-email.enabled=true`.
-- 검증 주소가 없는 회원의 M-18 503(`emailFallbackWithoutVerifiedAddressFailsClosed`)은 그대로다. 제품 코드는 바꾸지 않았다.
+- 제공자 검증 가입 주소(`email_verified_at` 없음): `emailFallbackToProviderVerifiedSignupAddress`(M-18 202 → M-17 → M-6 204, 확인 시각 `NULL` 유지). 보낼 주소가 없는 회원의 M-18 503: `emailFallbackRefusedWhenProviderEmailIsNull`·`...ProviderEmailDiffers`·`...LinkWasUnlinked`·`...IgnoresProviderEmailOfOtherLink`.
 - 실제 Google 재인증 동작과 운영 SMTP 발송(제목·본문 표시 포함)은 확인하지 않았다(§6).
 
 **검증하지 않은 것:** 실제 제공자·SMTP 왕복, 다중 인스턴스·Redis 클러스터, M-17·M-6 동시 요청의 부하 경합(원자성은 Lua 단일 실행에 기댄다), FE 화면.
