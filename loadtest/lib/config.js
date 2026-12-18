@@ -1,5 +1,7 @@
 // 환경 변수 해석과 안전장치. 모듈을 읽는 순간(init 단계) 검사하므로 잘못된 설정이면 요청이 한 건도 나가기 전에 멈춘다.
 
+import { planStages } from './stages.js';
+
 const LOCAL_HOSTS = ['localhost', '127.0.0.1'];
 
 export const PROFILE_NAMES = ['smoke', 'baseline', 'stress', 'spike', 'soak'];
@@ -71,14 +73,30 @@ export function resolveTarget() {
   return { baseUrl: raw.trim().replace(/\/$/, ''), hostname: hostname, local: local };
 }
 
-export function resolveProfile() {
+/**
+ * 프로필을 해석한다. VU_SCALE·DURATION_SCALE은 대상이 로컬일 때만 듣는다(원격에서는 무시하고 ignoredScale에 담는다).
+ * stages: k6에 넘길 단계, groups: stage 태그용 구간(단계가 둘 이상일 때만 태그를 붙인다), scaled: 배율을 적용했는지.
+ */
+export function resolveProfile(local, cfg) {
   const name = env('PROFILE');
   if (name === undefined || !PROFILES[name]) {
     throw new Error(
       '\n[loadtest] PROFILE이 없거나 알 수 없는 값입니다. ' + PROFILE_NAMES.join(' | ') + ' 중 하나를 주세요.\n',
     );
   }
-  return { name: name, stages: PROFILES[name] };
+  const asked = cfg.vuScale !== undefined || cfg.durationScale !== undefined;
+  const plan = local
+    ? planStages(PROFILES[name], cfg.vuScale, cfg.durationScale)
+    : planStages(PROFILES[name]);
+  return {
+    name: name,
+    stages: plan.k6Stages,
+    groups: plan.groups,
+    totalMs: plan.totalMs,
+    tagStages: plan.groups.length >= 2,
+    scaled: local && asked,
+    ignoredScale: !local && asked,
+  };
 }
 
 export function settings() {
@@ -90,6 +108,9 @@ export function settings() {
     writeEnabled: flag('WRITE_ENABLED'),
     // 자동 중단은 로컬 연습에서만 끌 수 있다(ABORT_ON_FAIL=0). 원격 대상에서는 이 값을 무시한다.
     abortOnFailOff: env('ABORT_ON_FAIL') === '0',
+    // 로컬 연습용 축소(VU_SCALE: 사용자 수 배율, DURATION_SCALE: 시간 배율). 양수만 받는다. 원격 대상에서는 resolveProfile이 무시한다.
+    vuScale: num('VU_SCALE', undefined),
+    durationScale: num('DURATION_SCALE', undefined),
     imagesEnabled: flag('IMAGES_ENABLED'),
     // 화면이 보내는 refresh의 Origin(운영 화면 origin). 없으면 Origin 없이 보내고 서버는 403으로 거절한다.
     frontOrigin: env('FRONT_ORIGIN'),

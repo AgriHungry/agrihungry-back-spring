@@ -45,6 +45,11 @@ export const NAMES = {
 
 export const KINDS = ['read', 'write', 'image', 'stream'];
 
+function stageFor(kind, stageOf) {
+  return stageOf && (kind === 'read' || kind === 'write') ? stageOf() : undefined;
+}
+
+
 function statusClass(status) {
   if (status >= 200 && status < 300) return '2xx';
   if (status >= 300 && status < 400) return '3xx';
@@ -57,7 +62,7 @@ function statusClass(status) {
  * spec: { method, path 또는 url, name, token?, json?, headers?, expect?, conflict?, timeout? }
  * kind는 NAMES에서 가져온다. setup·teardown용 요청은 name을 NAMES에 두지 않고 kind: 'setup'을 쓴다.
  */
-function build(base, spec) {
+function build(base, spec, stage) {
   const kind = spec.kind || NAMES[spec.name];
   if (kind === undefined) {
     throw new Error('알 수 없는 요청 이름: ' + spec.name);
@@ -77,6 +82,9 @@ function build(base, spec) {
     tags: { name: spec.name, kind: kind },
     responseCallback: http.expectedStatuses.apply(http, expect.concat(spec.conflict || [])),
   };
+  if (stage !== undefined && (kind === 'read' || kind === 'write')) {
+    params.tags.stage = stage;
+  }
   if (spec.timeout) {
     params.timeout = spec.timeout;
   }
@@ -86,7 +94,7 @@ function build(base, spec) {
   return [spec.method, spec.url || base + API + spec.path, body, params];
 }
 
-function record(spec, kind, res) {
+function record(spec, kind, res, stage) {
   const expect = spec.expect || [200];
   const conflict = spec.conflict || [];
   const isConflict = conflict.indexOf(res.status) >= 0;
@@ -96,6 +104,9 @@ function record(spec, kind, res) {
   const ok = expect.indexOf(res.status) >= 0 || isConflict || heldUntilTimeout;
   if (kind !== 'setup' && kind !== 'cleanup') {
     const tags = { kind: kind, name: spec.name, scope: kind === 'read' || kind === 'write' ? 'core' : 'aux' };
+    if (stage !== undefined && (kind === 'read' || kind === 'write')) {
+      tags.stage = stage;
+    }
     reqFailed.add(!ok, tags);
     respClass.add(1, { kind: kind, class: statusClass(res.status) });
     if (isConflict) {
@@ -105,21 +116,27 @@ function record(spec, kind, res) {
   return ok;
 }
 
-export function makeClient(baseUrl) {
+/**
+ * stageOf(): 지금 단계 이름(문자열) 또는 undefined를 돌려주는 함수. 주면 read·write 요청에 stage 태그를 붙인다.
+ * 요청을 보내기 직전에 한 번 부르고, 같은 값을 실패율 지표에도 쓴다(묶음은 보내기 전 한 번).
+ */
+export function makeClient(baseUrl, stageOf) {
   return {
     baseUrl: baseUrl,
     /** 요청 한 건. 응답 객체를 돌려준다(본문은 호출한 쪽이 필요한 만큼만 읽는다). */
     one(spec) {
       const kind = spec.kind || NAMES[spec.name];
-      const res = http.request.apply(http, build(baseUrl, spec));
-      record(spec, kind, res);
+      const stage = stageFor(kind, stageOf);
+      const res = http.request.apply(http, build(baseUrl, spec, stage));
+      record(spec, kind, res, stage);
       return res;
     },
     /** 화면 한 번에 나가는 요청 묶음(http.batch). */
     batch(specs) {
       const kinds = specs.map((s) => s.kind || NAMES[s.name]);
-      const responses = http.batch(specs.map((s) => build(baseUrl, s)));
-      responses.forEach((res, i) => record(specs[i], kinds[i], res));
+      const stage = stageOf ? stageOf() : undefined; // 묶음은 보내기 전 한 번 구한다. read·write가 아닌 요청에는 build·record가 붙이지 않는다.
+      const responses = http.batch(specs.map((s) => build(baseUrl, s, stage)));
+      responses.forEach((res, i) => record(specs[i], kinds[i], res, stage));
       return responses;
     },
   };

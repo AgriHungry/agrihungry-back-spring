@@ -51,10 +51,10 @@ export function discover(client) {
   const found = { combos: [], postIds: [], postPages: 1, memberIds: [] };
   const regions = get(client, 'GET /price-regions', '/price-regions');
   if (Array.isArray(regions)) {
-    regions.slice(0, 5).forEach((r) => {
+    regions.forEach((r) => {
       const items = get(client, 'GET /items', '/items?region=' + encodeURIComponent(r.regionCode));
       if (Array.isArray(items)) {
-        items.slice(0, 20).forEach((it) => found.combos.push({ region: r.regionCode, itemId: it.itemId }));
+        items.forEach((it) => found.combos.push({ region: r.regionCode, itemId: it.itemId }));
       }
     });
   }

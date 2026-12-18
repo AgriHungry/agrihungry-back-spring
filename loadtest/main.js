@@ -8,13 +8,17 @@ import { makeClient, NAMES, KINDS } from './lib/api.js';
 import { discover, loginAll, prepareWrites, cleanupSession, reportCleanup } from './lib/data.js';
 import { anonymousFlow, memberFlow, writerFlow } from './lib/flows.js';
 import { summarize } from './lib/summary.js';
+import { stageAt } from './lib/stages.js';
 
 // init 단계: 설정이 잘못되었거나 원격 잠금에 걸리면 여기서 멈춘다(요청 0건).
 const target = resolveTarget();
-const profile = resolveProfile();
 const cfg = settings();
+const profile = resolveProfile(target.local, cfg);
 const accounts = loadAccounts(cfg.accountsFile);
-const client = makeClient(target.baseUrl);
+// 단계가 둘 이상인 프로필(stress)만 read·write 요청에 stage 태그를 붙인다. 단계는 journey 시나리오 시작부터 흐른 시간으로 구한다.
+// (stage 태그는 시험 본 요청에만 붙는다. setup·teardown 요청은 kind가 setup이라 이 함수를 부르지 않는다.)
+const stageNow = () => stageAt(Date.now() - exec.scenario.startTime, profile.groups);
+const client = makeClient(target.baseUrl, profile.tagStages ? stageNow : undefined);
 
 const flowRuns = new Counter('flow_runs');
 const FLOWS = ['anonymous', 'member', 'writer'];
@@ -75,6 +79,16 @@ function thresholds() {
   FLOWS.forEach((f) => {
     t['flow_runs{flow:' + f + '}'] = ['count>=0'];
   });
+  if (profile.tagStages) {
+    // 단계별 요약용(합격선 아님). summary.js가 읽는 하위 지표를 단계마다 싣게 한다.
+    profile.groups.forEach((g) => {
+      ['read', 'write'].forEach((kind) => {
+        t['http_req_duration{kind:' + kind + ',stage:' + g.name + '}'] = ['p(95)>=0'];
+        t['http_reqs{kind:' + kind + ',stage:' + g.name + '}'] = ['count>=0'];
+      });
+      t['req_failed{scope:core,stage:' + g.name + '}'] = ['rate>=0'];
+    });
+  }
   return t;
 }
 
@@ -89,6 +103,12 @@ export const options = {
 };
 
 export function setup() {
+  if (profile.ignoredScale) {
+    console.warn('[loadtest] VU_SCALE·DURATION_SCALE은 대상이 로컬일 때만 쓴다. 원격 대상이라 무시하고 프로필 그대로 돌린다.');
+  }
+  if (profile.scaled) {
+    console.log('[loadtest] 로컬 연습용 축소: VU_SCALE=' + (cfg.vuScale || 1) + ' DURATION_SCALE=' + (cfg.durationScale || 1) + ' (단계 이름은 원래 사용자 수)');
+  }
   const data = discover(client);
   data.runId = Date.now().toString(36);
   data.sessions = [];
@@ -178,5 +198,5 @@ export function teardown(data) {
 }
 
 export function handleSummary(data) {
-  return summarize(data, { profile: profile.name, local: target.local, cfg: cfg, accounts: accounts.length });
+  return summarize(data, { profile: profile, local: target.local, cfg: cfg, accounts: accounts.length });
 }

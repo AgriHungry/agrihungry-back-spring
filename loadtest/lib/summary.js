@@ -1,6 +1,5 @@
 // handleSummary: 요약(JSON과 사람이 읽는 글)을 결과 폴더에 쓴다. 응답 본문·토큰·이메일은 요약에 들어갈 수 없다(지표 값만 쓴다).
 import { NAMES, KINDS } from './api.js';
-import { PROFILES } from './config.js';
 
 const CLASSES = ['2xx', '3xx', '4xx', '5xx', 'net'];
 const FLOWS = ['anonymous', 'member', 'writer'];
@@ -37,13 +36,17 @@ function stat(data, suffix) {
   };
 }
 
-function plannedSeconds(profile) {
-  let total = 0;
-  PROFILES[profile].forEach((s) => {
-    const m = /^(?:(\d+)m)?(?:(\d+)s)?$/.exec(s.duration);
-    total += (m && m[1] ? Number(m[1]) * 60 : 0) + (m && m[2] ? Number(m[2]) : 0);
-  });
-  return total;
+function stageStat(data, name) {
+  const read = stat(data, 'kind:read,stage:' + name);
+  const write = stat(data, 'kind:write,stage:' + name);
+  const f = values(data, 'req_failed{scope:core,stage:' + name + '}');
+  const total = read.count + write.count;
+  return {
+    stage: name,
+    read: { count: read.count, p50: read.p50, p95: read.p95, p99: read.p99 },
+    write: { count: write.count, p95: write.p95 },
+    failRatePct: total > 0 && f ? pct(f.rate) : null,
+  };
 }
 
 function verdict(data, key) {
@@ -54,7 +57,7 @@ function verdict(data, key) {
 
 export function summarize(data, info) {
   const durationSec = Math.round(data.state.testRunDurationMs / 1000);
-  const planned = plannedSeconds(info.profile);
+  const planned = Math.round(info.profile.totalMs / 1000);
   const kinds = {};
   KINDS.forEach((k) => {
     kinds[k] = stat(data, 'kind:' + k);
@@ -76,7 +79,8 @@ export function summarize(data, info) {
     .concat(verdict(data, 'http_req_duration{kind:write}'))
     .concat(verdict(data, 'req_failed{scope:core}'));
   const result = {
-    profile: info.profile,
+    profile: info.profile.name,
+    scaled: info.profile.scaled ? { vuScale: info.cfg.vuScale || 1, durationScale: info.cfg.durationScale || 1 } : undefined,
     target: info.local ? 'local' : 'remote',
     note: info.local ? '로컬 연습 결과다. 운영 성능 근거로 쓰지 않는다.' : undefined,
     finishedAt: new Date().toISOString(),
@@ -92,11 +96,14 @@ export function summarize(data, info) {
     writeConflicts: conflicts ? conflicts.count : 0,
     kinds: kinds,
     names: names,
+    // 단계가 둘 이상인 프로필(stress)만. 단계 이름은 목표 사용자 수(축소 실행이어도 원래 값). 결과 문서 5.4 표를 채운다.
+    stages: info.profile.tagStages ? info.profile.groups.map((g) => stageStat(data, g.name)) : undefined,
   };
 
   const lines = [];
-  lines.push('SCRUM-160 부하 시험 요약 (' + info.profile + ', ' + (info.local ? '로컬' : '원격') + ')');
+  lines.push('SCRUM-160 부하 시험 요약 (' + info.profile.name + ', ' + (info.local ? '로컬' : '원격') + ')');
   if (info.local) lines.push('※ 로컬 연습 결과다. 운영 성능 근거로 쓰지 않는다.');
+  if (info.profile.scaled) lines.push('※ 축소 실행: VU_SCALE=' + result.scaled.vuScale + ' DURATION_SCALE=' + result.scaled.durationScale + ' (단계 이름은 원래 사용자 수)');
   lines.push('실행 ' + durationSec + '초 (계획 ' + planned + '초)' + (result.endedEarly ? ' - 계획보다 일찍 끝났다(자동 중단 또는 수동 중단 가능성)' : ''));
   lines.push('흐름: 비로그인 ' + flows.anonymous + ' · 로그인 조회 ' + flows.member + ' · 쓰는 회원 ' + flows.writer + (conflicts ? ' · 쓰기 충돌(409/404) ' + conflicts.count : ''));
   lines.push('');
@@ -112,6 +119,16 @@ export function summarize(data, info) {
         '  ' + CLASSES.map((c) => s.classes[c]).join('/')].join(' '),
     );
   });
+  if (result.stages) {
+    lines.push('');
+    lines.push('단계별 (단계 = 목표 사용자 수. ms). read·write만. 올라가는 구간은 올라가는 쪽 단계에 넣었다.');
+    lines.push(['stage'.padEnd(6), 'rd count'.padStart(9), 'rd p50'.padStart(8), 'rd p95'.padStart(8), 'rd p99'.padStart(8), 'wr count'.padStart(9), 'wr p95'.padStart(8), 'fail%'.padStart(7)].join(' '));
+    result.stages.forEach((g) => {
+      lines.push(
+        [g.stage.padEnd(6), String(g.read.count).padStart(9), fmt(g.read.p50).padStart(8), fmt(g.read.p95).padStart(8), fmt(g.read.p99).padStart(8), String(g.write.count).padStart(9), fmt(g.write.p95).padStart(8), fmt(g.failRatePct).padStart(7)].join(' '),
+      );
+    });
+  }
   lines.push('');
   lines.push('요청 이름별 (ms). stream은 연결을 붙잡은 시간이라 응답 시간이 아니다.');
   lines.push(['name'.padEnd(40), 'kind'.padEnd(7), 'count'.padStart(7), 'req/s'.padStart(7), 'fail%'.padStart(7), 'p50'.padStart(8), 'p95'.padStart(8), 'p99'.padStart(8)].join(' '));
@@ -131,7 +148,7 @@ export function summarize(data, info) {
   const text = lines.join('\n') + '\n';
 
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '');
-  const base = info.cfg.resultsDir + '/' + info.profile + '-' + stamp;
+  const base = info.cfg.resultsDir + '/' + info.profile.name + '-' + stamp;
   const out = { stdout: text };
   out[base + '.json'] = JSON.stringify(result, null, 2);
   out[base + '.txt'] = text;
