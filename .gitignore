@@ -48,3 +48,8 @@ Thumbs.db
 ### Python ###
 __pycache__/
 *.pyc
+
+### 부하 시험(SCRUM-160): 계정 파일과 결과는 커밋하지 않는다 ###
+loadtest/accounts.local.json
+loadtest/accounts*.local.json
+loadtest/results/
