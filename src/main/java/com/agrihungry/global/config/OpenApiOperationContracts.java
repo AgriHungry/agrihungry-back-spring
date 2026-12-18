@@ -27,7 +27,7 @@ import org.springframework.http.HttpStatus;
 /**
  * SCRUM-81: 생성 문서가 200만 내던 8개 연산(A-4·A-5·A-6, P-1·P-2·P-4·P-5·P-6)의 성공 상태·오류(ProblemDetail)·인증 요구를 실제 런타임 동작에 맞춘다.
  *
- * <p>범위는 아래 8개 연산뿐이다. 다른 연산에는 오류·인증을 일괄로 붙이지 않는다(감사하지 않은 계약을 지어내지 않는다). 상태·코드 이름은 {@link ErrorCode}에서 가져온다. 대상 연산이나
+ * <p>이 클래스가 손으로 쓰는 것은 아래 8개 연산뿐이다. 나머지 연산은 마지막에 {@link OpenApiCommonContracts}(공통 규칙 + 선언형 표, SCRUM-81 2차)가 맞춘다. 상태·코드 이름은 {@link ErrorCode}에서 가져온다. 대상 연산이나
  * 참조할 스키마가 없으면 조용히 건너뛰지 않고 문서 생성을 실패시켜 경로 변경을 테스트에서 드러낸다.
  *
  * <p>런타임 동작은 바꾸지 않는다. 이 클래스는 문서만 고친다.
@@ -58,9 +58,11 @@ public class OpenApiOperationContracts implements OpenApiCustomizer {
     private static final String AUTH_STORE_503 = "인증 상태 저장소(Redis)를 확인할 수 없다.";
 
     private final String refreshCookieName;
+    private final OpenApiCommonContracts common;
 
-    public OpenApiOperationContracts(String refreshCookieName) {
+    public OpenApiOperationContracts(String refreshCookieName, OpenApiCommonContracts common) {
         this.refreshCookieName = refreshCookieName;
+        this.common = common;
     }
 
     @Override
@@ -88,6 +90,9 @@ public class OpenApiOperationContracts implements OpenApiCustomizer {
         create(openApi);
         update(openApi);
         delete(openApi);
+
+        // 나머지 연산은 공통 규칙 + 선언형 표로 맞춘다. 위 8개 연산은 표에 없어서 건드리지 않는다.
+        common.apply(openApi);
     }
 
     // ---- A-4·A-5·A-6 ----
@@ -272,7 +277,7 @@ public class OpenApiOperationContracts implements OpenApiCustomizer {
 
     // ---- 응답 조립 ----
 
-    private record Problem(ErrorCode code, String when) {}
+    record Problem(ErrorCode code, String when) {}
 
     private static Problem problem(ErrorCode code, String when) {
         return new Problem(code, when);
@@ -283,7 +288,7 @@ public class OpenApiOperationContracts implements OpenApiCustomizer {
     }
 
     /** 성공 응답 하나와 오류 응답(상태별로 묶음, 상태 오름차순)으로 응답 목록을 새로 만든다. 기존 200은 성공이 200일 때만 그대로 쓴다. */
-    private static ApiResponses responses(String path, String successStatus, ApiResponse success, Problem... problems) {
+    static ApiResponses responses(String path, String successStatus, ApiResponse success, Problem... problems) {
         ApiResponses responses = new ApiResponses();
         responses.addApiResponse(successStatus, success);
         Map<Integer, List<ErrorCode>> byStatus = new TreeMap<>();
@@ -293,13 +298,14 @@ public class OpenApiOperationContracts implements OpenApiCustomizer {
                     .add(p.code());
             reasons.put(p.code(), p.when());
         }
-        String instance = path.replace("{postId}", "1");
+        // 예시의 instance는 경로 변수를 1로 채운다(기존 8개 연산은 {postId}뿐이라 결과가 같다).
+        String instance = path.replaceAll("\\{[^}]+}", "1");
         byStatus.forEach((status, codes) ->
                 responses.addApiResponse(String.valueOf(status), problemResponse(status, codes, reasons, instance)));
         return responses;
     }
 
-    private static ApiResponse problemResponse(
+    static ApiResponse problemResponse(
             int status, List<ErrorCode> codes, Map<ErrorCode, String> reasons, String instance) {
         StringBuilder description = new StringBuilder(HttpStatus.valueOf(status).getReasonPhrase()).append(". code:");
         Schema<Object> codeSchema = typed("string");
@@ -376,7 +382,7 @@ public class OpenApiOperationContracts implements OpenApiCustomizer {
     }
 
     /** OpenAPI 3.0({@code type})과 3.1({@code types}) 직렬화 모두에서 type이 나오도록 둘 다 채운다. */
-    private static Schema<Object> typed(String type) {
+    static Schema<Object> typed(String type) {
         Schema<Object> schema = new Schema<>();
         schema.setType(type);
         schema.setTypes(new LinkedHashSet<>(List.of(type)));
@@ -391,7 +397,7 @@ public class OpenApiOperationContracts implements OpenApiCustomizer {
 
     // ---- 조회 ----
 
-    private static Operation operation(OpenAPI openApi, String path, PathItem.HttpMethod method) {
+    static Operation operation(OpenAPI openApi, String path, PathItem.HttpMethod method) {
         PathItem item = openApi.getPaths() == null ? null : openApi.getPaths().get(path);
         Operation op = item == null ? null : item.readOperationsMap().get(method);
         if (op == null) {
@@ -400,7 +406,7 @@ public class OpenApiOperationContracts implements OpenApiCustomizer {
         return op;
     }
 
-    private static ApiResponse existingSuccess(Operation op, String status) {
+    static ApiResponse existingSuccess(Operation op, String status) {
         ApiResponse success =
                 op.getResponses() == null ? null : op.getResponses().get(status);
         if (success == null) {
