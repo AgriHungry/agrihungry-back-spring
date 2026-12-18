@@ -3,36 +3,51 @@ package com.agrihungry.global.openapi;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
 import com.agrihungry.TestcontainersConfiguration;
+import com.agrihungry.auth.controller.OAuthCookieFactory;
 import com.agrihungry.auth.controller.RefreshCookieFactory;
+import com.agrihungry.global.config.OpenApiCommonContracts;
 import com.agrihungry.global.exception.ErrorCode;
 import com.jayway.jsonpath.DocumentContext;
 import com.jayway.jsonpath.JsonPath;
+import io.swagger.v3.oas.annotations.Hidden;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.CodeSource;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.bind.annotation.RequestMethod;
+import org.springframework.web.method.HandlerMethod;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
- * SCRUM-81: 생성된 OpenAPI 문서의 8개 연산(A-4·A-5·A-6, P-1·P-2·P-4·P-5·P-6) 계약 회귀 테스트.
+ * SCRUM-81: 생성된 OpenAPI 문서 계약 회귀 테스트. 손으로 맞춘 8개 연산(A-4·A-5·A-6, P-1·P-2·P-4·P-5·P-6)은 연산별로 정확히, 나머지 연산은
+ * {@link OpenApiCommonContracts}의 표와 공통 규칙대로 붙었는지(핸들러 전수·{@code @PreAuthorize} 대조 포함) 확인한다.
  *
  * <p>문서 단정(성공 상태·보안 요구·ProblemDetail 스키마·연산별 오류 코드)과, 실제 HTTP 오류 응답이 문서에 적힌 status·code·media type 안에 있는지의 교차 확인을 함께 한다.
  * 상태가 필요한 403·503 경로는 AuthIntegrationTest·PostApiIntegrationTest가 이미 검증하므로 여기서는 DB 삽입 없이 재현되는 경로만 쓴다.
@@ -136,6 +151,13 @@ class OpenApiErrorContractIntegrationTest {
 
     @Autowired
     private RefreshCookieFactory refreshCookies;
+
+    @Autowired
+    private OAuthCookieFactory oauthCookies;
+
+    @Autowired
+    @Qualifier("requestMappingHandlerMapping")
+    private RequestMappingHandlerMapping handlerMapping;
 
     // =====================================================================================
     // 문서 계약
@@ -260,17 +282,315 @@ class OpenApiErrorContractIntegrationTest {
     }
 
     @Test
-    @DisplayName("범위: 감사하지 않은 다른 연산에는 오류·보안 요구를 일괄로 붙이지 않는다")
-    void unrelatedOperationsUntouched() throws Exception {
+    @DisplayName("범위 경계: 공개 연산에는 보안 요구가 없고 선택 인증만 익명을 포함하며, 공통 405·406은 연산마다 붙이지 않고 재사용 응답으로만 둔다")
+    void scopeBoundaryAndCommonResponses() throws Exception {
         DocumentContext doc = apiDocs();
 
-        for (Op op : List.of(
-                new Op("get", "/api/v1/members/email-availability"),
-                new Op("post", "/api/v1/members"),
-                new Op("get", "/api/v1/posts/{postId}/comments"))) {
-            assertThat(responses(doc, op).keySet()).as(op.toString()).containsExactly("200");
+        // 공개 연산(가용성 조회·이메일 가입)은 보안 요구를 붙이지 않는다. 선택 인증(댓글 목록)만 익명 {}을 포함한다.
+        for (Op op : List.of(new Op("get", "/api/v1/members/email-availability"), new Op("post", "/api/v1/members"))) {
             assertThat(operation(doc, op)).as(op.toString()).doesNotContainKey("security");
         }
+        assertThat(security(doc, new Op("get", "/api/v1/posts/{postId}/comments")))
+                .containsExactly(Map.of(), Map.of("bearerAuth", List.of()));
+
+        // 405·406은 모든 연산 공통이라 연산 응답에 넣지 않는다.
+        Map<String, Object> paths = doc.read("$.paths", Map.class);
+        paths.forEach((path, item) -> map(item).forEach((method, op) -> {
+            if (op instanceof Map<?, ?> o && o.get("responses") instanceof Map<?, ?> responses) {
+                assertThat(responses.keySet().stream().map(String::valueOf).toList())
+                        .as(method + " " + path)
+                        .doesNotContain("405", "406");
+            }
+        }));
+        assertThat(commonCodes(doc, "MethodNotAllowed", 405)).containsExactly("METHOD_NOT_ALLOWED");
+        assertThat(commonCodes(doc, "NotAcceptable", 406)).containsExactly("NOT_ACCEPTABLE");
+        assertThat(doc.read("$.info.description", String.class))
+                .contains(
+                        "405 METHOD_NOT_ALLOWED",
+                        "406 NOT_ACCEPTABLE",
+                        "PRICE_API_UNAVAILABLE",
+                        "SUBSCRIPTION_UNAVAILABLE");
+    }
+
+    // =====================================================================================
+    // 나머지 연산: 공통 규칙 + 선언형 표 (OpenApiCommonContracts)
+    // =====================================================================================
+
+    @Test
+    @DisplayName("누락 방지: 문서에 나오는 모든 /api/** 핸들러(@Hidden 제외)는 기존 8개 또는 공통 표에 있고, 표의 필수 연산은 실제 핸들러다")
+    void everyHandlerHasContract() throws Exception {
+        DocumentContext doc = apiDocs();
+        Map<String, Object> paths = doc.read("$.paths", Map.class);
+
+        Set<String> contracted = new HashSet<>();
+        ERRORS.keySet().forEach(op -> contracted.add(key(op.method(), op.path())));
+        OpenApiCommonContracts.contracts()
+                .forEach(c -> contracted.add(key(c.method().name(), c.path())));
+        assertThat(contracted)
+                .as("기존 8개와 표는 겹치지 않는다")
+                .hasSize(ERRORS.size() + OpenApiCommonContracts.contracts().size());
+
+        List<Handler> handlers = apiHandlers();
+        assertThat(handlers).isNotEmpty();
+        Set<String> handlerKeys = new HashSet<>();
+        for (Handler h : handlers) {
+            handlerKeys.add(key(h.method(), h.path()));
+            assertThat(contracted).as("문서 계약 없는 핸들러 " + h).contains(key(h.method(), h.path()));
+            assertThat(paths).as("문서에 없는 핸들러 경로 " + h).containsKey(h.path());
+            assertThat(map(paths.get(h.path()))).as("문서에 없는 핸들러 " + h).containsKey(h.method());
+        }
+        for (OpenApiCommonContracts.Contract c : OpenApiCommonContracts.contracts()) {
+            if (!c.optionalPath()) {
+                assertThat(handlerKeys)
+                        .as("표의 연산 " + c.id())
+                        .contains(key(c.method().name(), c.path()));
+            }
+        }
+        // 테스트 전용 컨트롤러 제외 규칙이 운영 핸들러를 빼지 않았는지: 표 83 중 설정으로 꺼진 가격 5·구독 9를 뺀 69 + 기존 8 = 77 이상.
+        long requiredInTable = OpenApiCommonContracts.contracts().stream()
+                .filter(c -> !c.optionalPath())
+                .count();
+        assertThat(requiredInTable).isEqualTo(69);
+        assertThat(handlerKeys).as("운영 핸들러 수").hasSizeGreaterThanOrEqualTo((int) requiredInTable + ERRORS.size());
+        assertThat(handlerKeys)
+                .as("기존 8개 연산은 운영 핸들러다")
+                .containsAll(ERRORS.keySet().stream()
+                        .map(op -> key(op.method(), op.path()))
+                        .toList());
+    }
+
+    @Test
+    @DisplayName("보안 요구는 소스의 @PreAuthorize와 같다: 있으면 Bearer 필수(익명 없음, hasRole이면 403 포함), 없으면 Bearer를 필수로 요구하지 않는다")
+    void securityMatchesPreAuthorize() throws Exception {
+        DocumentContext doc = apiDocs();
+
+        List<Handler> handlers = apiHandlers();
+        // 테스트 전용 컨트롤러 제외 뒤에도 운영 핸들러(필수 표 69 + 기존 8)가 모두 대상이다.
+        assertThat(handlers.stream()
+                        .map(h -> key(h.method(), h.path()))
+                        .distinct()
+                        .count())
+                .as("운영 핸들러 수")
+                .isGreaterThanOrEqualTo(69 + ERRORS.size());
+        for (Handler h : handlers) {
+            Op op = new Op(h.method(), h.path());
+            Map<String, Object> operation = operation(doc, op);
+            PreAuthorize rule = preAuthorize(h.handler());
+            if (rule != null) {
+                List<Object> security = list(operation.get("security"));
+                assertThat(security).as(op + " 보안 요구").isNotEmpty();
+                security.forEach(requirement ->
+                        assertThat(map(requirement)).as(op + " 각 요구에 Bearer").containsKey("bearerAuth"));
+                if (rule.value().contains("hasRole")) {
+                    assertThat(documentedCodes(doc, op, 403))
+                            .as(op + " 관리자 403")
+                            .contains("AUTH_FORBIDDEN");
+                }
+                assertThat(documentedCodes(doc, op, 401))
+                        .as(op + " 401")
+                        .contains("AUTH_UNAUTHORIZED", "AUTH_TOKEN_EXPIRED");
+            } else if (operation.get("security") instanceof List<?> security) {
+                boolean anonymousAllowed = security.stream().anyMatch(r -> map(r).isEmpty());
+                boolean bearerRequired = security.stream().allMatch(r -> map(r).containsKey("bearerAuth"));
+                assertThat(anonymousAllowed || !bearerRequired)
+                        .as(op + " @PreAuthorize가 없는데 Bearer 필수로 적혀 있다")
+                        .isTrue();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName(
+            "표의 모든 연산: 성공 상태·Location·본문 유무, 보안 요구, 오류는 problem+json allOf[ProblemDetail]이고 code는 ErrorCode 상태와 같으며 500을 포함한다")
+    void tableOperationsStructure() throws Exception {
+        DocumentContext doc = apiDocs();
+        Map<String, Object> paths = doc.read("$.paths", Map.class);
+        Map<String, Object> schemas = doc.read("$.components.schemas", Map.class);
+
+        int checked = 0;
+        for (OpenApiCommonContracts.Contract c : OpenApiCommonContracts.contracts()) {
+            Op op = new Op(c.method().name().toLowerCase(Locale.ROOT), c.path());
+            if (!(paths.get(c.path()) instanceof Map<?, ?> item) || !item.containsKey(op.method())) {
+                assertThat(c.optionalPath()).as(c.id() + " 문서에 없음").isTrue();
+                continue;
+            }
+            checked++;
+            Map<String, Object> responses = responses(doc, op);
+            String success = String.valueOf(c.success());
+            List<String> expectedSuccess =
+                    c.alsoSuccess() == 0 ? List.of(success) : List.of(success, String.valueOf(c.alsoSuccess()));
+            assertThat(responses.keySet().stream().filter(s -> s.startsWith("2") || s.startsWith("3")))
+                    .as(c.id() + " 성공 상태")
+                    .containsExactlyElementsOf(expectedSuccess);
+            Map<String, Object> ok = map(responses.get(success));
+            if (c.location()) {
+                assertThat(map(ok.get("headers"))).as(c.id() + " Location").containsKey("Location");
+            } else if (ok.get("headers") instanceof Map<?, ?> headers) {
+                assertThat(headers.containsKey("Location"))
+                        .as(c.id() + " Location 없음")
+                        .isFalse();
+            }
+            if (c.success() == 204 || c.success() == 302) {
+                assertThat(ok).as(c.id() + " 본문 없음").doesNotContainKey("content");
+            }
+            if (c.success() == 201 || c.success() == 202) {
+                assertThat(map(ok.get("content"))).as(c.id() + " 본문").isNotEmpty();
+            }
+
+            for (String status : responses.keySet()) {
+                if (!(status.startsWith("4") || status.startsWith("5"))) {
+                    continue;
+                }
+                int code = Integer.parseInt(status);
+                Map<String, Object> media = problemMedia(doc, op, code);
+                assertThat(map(list(map(media.get("schema")).get("allOf")).get(0))
+                                .get("$ref"))
+                        .isEqualTo(SCHEMAS + "ProblemDetail");
+                Set<String> codes = documentedCodes(doc, op, code);
+                codes.forEach(
+                        name -> assertThat(ErrorCode.valueOf(name).getStatus().value())
+                                .as(c.id() + " " + name)
+                                .isEqualTo(code));
+                assertThat(map(media.get("examples")).keySet())
+                        .as(c.id() + " " + status + " 예시")
+                        .isEqualTo(codes);
+            }
+            assertThat(documentedCodes(doc, op, 500)).containsExactly("INTERNAL_ERROR");
+            if (c.retryAfter()) {
+                assertThat(doc.read(op.json() + ".responses['429'].headers", Map.class))
+                        .as(c.id() + " Retry-After")
+                        .containsKey("Retry-After");
+            }
+
+            Map<String, Object> operation = operation(doc, op);
+            switch (c.auth()) {
+                case PUBLIC -> {
+                    if (c.cookie() == null) {
+                        assertThat(operation).as(c.id()).doesNotContainKey("security");
+                    } else {
+                        assertThat(security(doc, op)).as(c.id()).containsExactly(Map.of(c.cookie(), List.of()));
+                    }
+                }
+                case OPTIONAL ->
+                    assertThat(security(doc, op)).as(c.id()).containsExactly(Map.of(), Map.of("bearerAuth", List.of()));
+                case BEARER, ADMIN -> {
+                    Map<String, Object> expected = new HashMap<>();
+                    expected.put("bearerAuth", List.of());
+                    if (c.cookie() != null) {
+                        expected.put(c.cookie(), List.of());
+                    }
+                    assertThat(security(doc, op)).as(c.id()).containsExactly(expected);
+                }
+            }
+            for (String ref : refs(operation)) {
+                assertThat(ref).as(c.id() + " $ref").startsWith(SCHEMAS);
+                assertThat(schemas).as(c.id() + " $ref").containsKey(ref.substring(SCHEMAS.length()));
+            }
+        }
+        // 테스트 프로필에서는 가격 조회 API(I-0~I-4)와 유료 구독 API(S-1~S-9)가 꺼져 있어 문서에 없다.
+        assertThat(checked).isEqualTo((int) OpenApiCommonContracts.contracts().stream()
+                .filter(c -> !c.optionalPath())
+                .count());
+
+        Map<String, Object> cookie = doc.read("$.components.securitySchemes.signupProofCookie", Map.class);
+        assertThat(cookie)
+                .containsEntry("type", "apiKey")
+                .containsEntry("in", "cookie")
+                .containsEntry("name", oauthCookies.signupProofName());
+        assertThat(doc.read("$.components.securitySchemes.reauthPendingCookie.name", String.class))
+                .isEqualTo(oauthCookies.reauthPendingName());
+    }
+
+    @Test
+    @DisplayName(
+            "대표 연산의 오류 상태·code 집합은 소스 근거와 정확히 같다(Bearer JSON·선택 인증·관리자 multipart·쿠키+Origin·302·입력 없는 Bearer·공개 요청 제한)")
+    void representativeErrorSets() throws Exception {
+        DocumentContext doc = apiDocs();
+
+        Map<Op, Map<Integer, Set<String>>> expected = Map.of(
+                new Op("post", "/api/v1/watch-groups"),
+                Map.of(
+                        400, Set.of("INVALID_INPUT"),
+                        401, Set.of("AUTH_UNAUTHORIZED", "AUTH_TOKEN_EXPIRED"),
+                        404, Set.of("REGION_NOT_FOUND", "ITEM_NOT_FOUND", "ITEM_NOT_AVAILABLE_IN_REGION"),
+                        409,
+                                Set.of(
+                                        "WATCH_GROUP_NAME_DUPLICATED",
+                                        "WATCH_GROUP_LIMIT_EXCEEDED",
+                                        "WATCH_ITEM_DUPLICATED"),
+                        415, Set.of("UNSUPPORTED_MEDIA_TYPE"),
+                        500, Set.of("INTERNAL_ERROR"),
+                        503, Set.of("AUTH_STATE_UNAVAILABLE", "PRICE_API_UNAVAILABLE")),
+                new Op("get", "/api/v1/posts/{postId}/comments"),
+                Map.of(
+                        400, Set.of("INVALID_INPUT"),
+                        401, Set.of("AUTH_UNAUTHORIZED", "AUTH_TOKEN_EXPIRED"),
+                        404, Set.of("POST_NOT_FOUND"),
+                        500, Set.of("INTERNAL_ERROR"),
+                        503, Set.of("AUTH_STATE_UNAVAILABLE")),
+                new Op("post", "/api/v1/challenges"),
+                Map.of(
+                        400, Set.of("INVALID_INPUT", "INVALID_IMAGE"),
+                        401, Set.of("AUTH_UNAUTHORIZED", "AUTH_TOKEN_EXPIRED"),
+                        403, Set.of("AUTH_FORBIDDEN"),
+                        413, Set.of("IMAGE_TOO_LARGE"),
+                        415, Set.of("UNSUPPORTED_MEDIA_TYPE"),
+                        429, Set.of("TOO_MANY_REQUESTS"),
+                        500, Set.of("INTERNAL_ERROR"),
+                        503, Set.of("AUTH_STATE_UNAVAILABLE", "IMAGE_STORAGE_UNAVAILABLE")),
+                new Op("post", "/api/v1/auth/oauth2/signup"),
+                Map.of(
+                        400,
+                        Set.of(
+                                "INVALID_INPUT",
+                                "SIGNUP_TOKEN_INVALID",
+                                "EMAIL_VERIFICATION_REQUIRED",
+                                "TERMS_REQUIRED",
+                                "TERMS_VERSION_MISMATCH"),
+                        403,
+                        Set.of("AUTH_FORBIDDEN"),
+                        409,
+                        Set.of("SOCIAL_EMAIL_CONFLICT", "NICKNAME_DUPLICATED"),
+                        415,
+                        Set.of("UNSUPPORTED_MEDIA_TYPE"),
+                        500,
+                        Set.of("INTERNAL_ERROR"),
+                        503,
+                        Set.of("OAUTH_UNAVAILABLE", "AUTH_STATE_UNAVAILABLE")),
+                new Op("get", "/api/v1/auth/oauth2/{provider}"),
+                Map.of(
+                        400, Set.of("UNSUPPORTED_PROVIDER"),
+                        429, Set.of("TOO_MANY_REQUESTS"),
+                        500, Set.of("INTERNAL_ERROR"),
+                        503, Set.of("OAUTH_UNAVAILABLE", "AUTH_STATE_UNAVAILABLE")),
+                new Op("post", "/api/v1/notifications/read-all"),
+                Map.of(
+                        401, Set.of("AUTH_UNAUTHORIZED", "AUTH_TOKEN_EXPIRED"),
+                        500, Set.of("INTERNAL_ERROR"),
+                        503, Set.of("AUTH_STATE_UNAVAILABLE")),
+                new Op("get", "/api/v1/members/email-availability"),
+                Map.of(
+                        400, Set.of("INVALID_INPUT"),
+                        429, Set.of("TOO_MANY_REQUESTS"),
+                        500, Set.of("INTERNAL_ERROR"),
+                        503, Set.of("AUTH_STATE_UNAVAILABLE")));
+
+        expected.forEach((op, statuses) -> {
+            assertThat(responses(doc, op).keySet().stream().filter(s -> s.startsWith("4") || s.startsWith("5")))
+                    .as(op + " 오류 상태")
+                    .containsExactlyInAnyOrderElementsOf(
+                            statuses.keySet().stream().map(String::valueOf).toList());
+            statuses.forEach((status, codes) -> assertThat(documentedCodes(doc, op, status))
+                    .as(op + " " + status)
+                    .isEqualTo(codes));
+        });
+        // 사진 처리 동시성 429는 Retry-After가 없고, 요청 제한 429는 있다.
+        assertThat(map(map(responses(doc, new Op("post", "/api/v1/challenges")).get("429"))))
+                .doesNotContainKey("headers");
+        assertThat(security(doc, new Op("post", "/api/v1/auth/oauth2/signup")))
+                .containsExactly(Map.of("signupProofCookie", List.of()));
+        assertThat(security(doc, new Op("post", "/api/v1/members/me/withdrawal-verifications")))
+                .containsExactly(Map.of("bearerAuth", List.of(), "reauthPendingCookie", List.of()));
     }
 
     // =====================================================================================
@@ -366,6 +686,86 @@ class OpenApiErrorContractIntegrationTest {
         assertThat(map(responses(doc, LOGOUT).get("204"))).doesNotContainKey("content");
     }
 
+    @Test
+    @DisplayName("표 연산의 실제 오류(Bearer 없는 401·Origin 403·제공자 400)와 공통 405·406이 문서에 적힌 status·code다")
+    void runtimeCommonErrorsMatchDocument() throws Exception {
+        DocumentContext doc = apiDocs();
+
+        assertDocumentedProblem(
+                doc,
+                new Op("get", "/api/v1/notifications"),
+                mockMvc.perform(get("/api/v1/notifications")).andReturn().getResponse(),
+                401,
+                "AUTH_UNAUTHORIZED");
+        assertDocumentedProblem(
+                doc,
+                new Op("get", "/api/v1/ai/usage"),
+                mockMvc.perform(get("/api/v1/ai/usage")).andReturn().getResponse(),
+                401,
+                "AUTH_UNAUTHORIZED");
+        // 클래스 수준 @PreAuthorize: 유효한 JSON 본문이면 본문 해석보다 인증 거부가 먼저 응답된다.
+        assertDocumentedProblem(
+                doc,
+                new Op("post", "/api/v1/watch-groups"),
+                mockMvc.perform(post("/api/v1/watch-groups")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"name\":\"openapi\"}"))
+                        .andReturn()
+                        .getResponse(),
+                401,
+                "AUTH_UNAUTHORIZED");
+        assertDocumentedProblem(
+                doc,
+                new Op("post", "/api/v1/posts/{postId}/likes"),
+                mockMvc.perform(post("/api/v1/posts/1/likes")).andReturn().getResponse(),
+                401,
+                "AUTH_UNAUTHORIZED");
+        // 쿠키·Origin 필터: 허용되지 않은 Origin은 가입 처리 전에 403이다.
+        assertDocumentedProblem(
+                doc,
+                new Op("post", "/api/v1/auth/oauth2/signup"),
+                mockMvc.perform(post("/api/v1/auth/oauth2/signup")
+                                .header(HttpHeaders.ORIGIN, "https://not-allowed.example")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{}"))
+                        .andReturn()
+                        .getResponse(),
+                403,
+                "AUTH_FORBIDDEN");
+        // 지원하지 않는 제공자는 302가 아니라 ProblemDetail 400이다(요청 제한·저장소 확인 전).
+        assertDocumentedProblem(
+                doc,
+                new Op("get", "/api/v1/auth/oauth2/{provider}"),
+                mockMvc.perform(get("/api/v1/auth/oauth2/not-a-provider"))
+                        .andReturn()
+                        .getResponse(),
+                400,
+                "UNSUPPORTED_PROVIDER");
+
+        // 공통 405: 경로는 있지만 메서드가 없다.
+        MockHttpServletResponse notAllowed =
+                mockMvc.perform(put("/api/v1/posts")).andReturn().getResponse();
+        assertThat(notAllowed.getStatus()).isEqualTo(405);
+        assertThat(MediaType.parseMediaType(notAllowed.getContentType())
+                        .isCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .as("405 Content-Type " + notAllowed.getContentType())
+                .isTrue();
+        assertThat(JsonPath.<String>read(notAllowed.getContentAsString(StandardCharsets.UTF_8), "$.code"))
+                .isIn(commonCodes(doc, "MethodNotAllowed", 405));
+
+        // 공통 406: SSE 경로에 JSON만 받는다고 보내면 핸들러 선택 단계에서 거부된다(인증 확인 전).
+        // 본문 모양은 Accept 조합에 따라 다를 수 있어 문서도 보수적으로 적었다. 본문이 있으면 code는 NOT_ACCEPTABLE이어야 한다.
+        MockHttpServletResponse notAcceptable = mockMvc.perform(
+                        get("/api/v1/notifications/stream").accept(MediaType.APPLICATION_JSON))
+                .andReturn()
+                .getResponse();
+        assertThat(notAcceptable.getStatus()).isEqualTo(406);
+        String body = notAcceptable.getContentAsString(StandardCharsets.UTF_8);
+        if (!body.isBlank()) {
+            assertThat(JsonPath.<String>read(body, "$.code")).isIn(commonCodes(doc, "NotAcceptable", 406));
+        }
+    }
+
     // =====================================================================================
     // 도우미
     // =====================================================================================
@@ -431,6 +831,71 @@ class OpenApiErrorContractIntegrationTest {
                 .forEach(media -> assertThat(map(map(media).get("schema")).get("$ref"))
                         .as(op + " 성공 스키마")
                         .isEqualTo(SCHEMAS + schema));
+    }
+
+    /** 문서에 나오는 핸들러(실제 등록된 MVC 매핑 중 /api/** 이고 @Hidden이 아닌 것). */
+    private record Handler(String method, String path, HandlerMethod handler) {
+        @Override
+        public String toString() {
+            return method.toUpperCase(Locale.ROOT) + " " + path + " (" + handler.getShortLogMessage() + ")";
+        }
+    }
+
+    private List<Handler> apiHandlers() {
+        List<Handler> handlers = new ArrayList<>();
+        handlerMapping.getHandlerMethods().forEach((info, handler) -> {
+            if (AnnotatedElementUtils.hasAnnotation(handler.getBeanType(), Hidden.class)
+                    || AnnotatedElementUtils.hasAnnotation(handler.getMethod(), Hidden.class)
+                    || isTestOnly(handler.getBeanType())) {
+                return;
+            }
+            Set<RequestMethod> methods = info.getMethodsCondition().getMethods();
+            for (String path : info.getPatternValues()) {
+                if (!path.startsWith("/api/")) {
+                    continue;
+                }
+                assertThat(methods)
+                        .as("메서드가 지정되지 않은 /api 매핑 " + handler.getShortLogMessage())
+                        .isNotEmpty();
+                for (RequestMethod method : methods) {
+                    handlers.add(new Handler(method.name().toLowerCase(Locale.ROOT), path, handler));
+                }
+            }
+        });
+        return handlers;
+    }
+
+    /** 테스트 컨텍스트에만 있는 테스트 전용 컨트롤러(src/test 산출물 test-classes에서 로드됨)는 운영 문서 대상이 아니다. 경로 접두어가 아니라 클래스 출처로 거른다. */
+    private static boolean isTestOnly(Class<?> type) {
+        CodeSource source = type.getProtectionDomain().getCodeSource();
+        return source != null
+                && source.getLocation() != null
+                && source.getLocation().toString().replace('\\', '/').contains("/test-classes/");
+    }
+
+    private static PreAuthorize preAuthorize(HandlerMethod handler) {
+        PreAuthorize onMethod = AnnotatedElementUtils.findMergedAnnotation(handler.getMethod(), PreAuthorize.class);
+        return onMethod != null
+                ? onMethod
+                : AnnotatedElementUtils.findMergedAnnotation(handler.getBeanType(), PreAuthorize.class);
+    }
+
+    private static String key(String method, String path) {
+        return method.toLowerCase(Locale.ROOT) + " " + path;
+    }
+
+    /** components.responses의 공통 오류 응답에 적힌 code. */
+    private static Set<String> commonCodes(DocumentContext doc, String name, int status) {
+        Map<String, Object> content = doc.read("$.components.responses." + name + ".content", Map.class);
+        assertThat(content.keySet()).as(name + " media").containsExactly(PROBLEM_JSON);
+        Map<String, Object> narrowed =
+                map(list(map(map(content.get(PROBLEM_JSON)).get("schema")).get("allOf"))
+                        .get(1));
+        Map<String, Object> props = map(narrowed.get("properties"));
+        assertThat(list(map(props.get("status")).get("enum"))).containsExactly(status);
+        return Set.copyOf(list(map(props.get("code")).get("enum")).stream()
+                .map(String::valueOf)
+                .toList());
     }
 
     private static Map<String, Object> operation(DocumentContext doc, Op op) {
