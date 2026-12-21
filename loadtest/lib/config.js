@@ -118,7 +118,7 @@ export function settings() {
     // 쓰는 회원 열 번에 한 번쯤 글 작성·관찰 항목 추가를 한다(CREATE_EVERY=10). 로컬 연습에서 자주 타려면 1.
     createEvery: Math.floor(num('CREATE_EVERY', 10)),
     streamHoldSec: num('STREAM_HOLD_SEC', 45),
-    ssePerAccount: Math.floor(num('SSE_PER_ACCOUNT', 4)),
+    ssePerAccount: Math.floor(num('SSE_PER_ACCOUNT', 2)),
     accountsFile: env('LOAD_ACCOUNTS_FILE'),
     resultsDir: env('RESULTS_DIR') || 'loadtest/results',
   };
