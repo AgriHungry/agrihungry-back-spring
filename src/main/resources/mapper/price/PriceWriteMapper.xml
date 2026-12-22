@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agrihungry.price.load.mapper.PriceWriteMapper">
+
+    <resultMap id="catalogRow" type="com.agrihungry.price.load.mapper.PriceWriteMapper$CatalogRow">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="active" column="active" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="marketRow" type="com.agrihungry.price.load.mapper.PriceWriteMapper$MarketRow">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="sourceName" column="source_market_name" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="actualRow" type="com.agrihungry.price.load.mapper.PriceWriteMapper$ActualRow">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="status" column="status" javaType="java.lang.String"/>
+            <arg name="price" column="price" javaType="java.math.BigDecimal"/>
+            <arg name="validCount" column="valid_market_count" javaType="_int"/>
+            <arg name="missingCount" column="missing_market_count" javaType="_int"/>
+            <arg name="calcRuleVersion" column="calc_rule_version" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="batchRow" type="com.agrihungry.price.load.mapper.PriceWriteMapper$BatchRow">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="status" column="status" javaType="java.lang.String"/>
+            <arg name="baseDate" column="base_date" javaType="java.time.LocalDate"/>
+            <arg name="modelVersion" column="model_version" javaType="java.lang.String"/>
+            <arg name="generatedAt" column="generated_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="resultRow" type="com.agrihungry.price.load.mapper.PriceWriteMapper$ResultRow">
+        <constructor>
+            <arg name="itemId" column="item_id" javaType="_long"/>
+            <arg name="regionId" column="region_id" javaType="_long"/>
+            <arg name="targetDate" column="target_date" javaType="java.time.LocalDate"/>
+            <arg name="interval" column="prediction_interval" javaType="java.lang.String"/>
+            <arg name="price" column="predicted_price" javaType="java.math.BigDecimal"/>
+            <arg name="lower" column="lower_bound" javaType="java.math.BigDecimal"/>
+            <arg name="upper" column="upper_bound" javaType="java.math.BigDecimal"/>
+        </constructor>
+    </resultMap>
+
+    <select id="findRegion" resultMap="catalogRow">
+        SELECT id, active FROM price_region WHERE source_region_code = #{regionCode}
+    </select>
+
+    <select id="selectItem" resultMap="catalogRow">
+        SELECT id, active FROM price_item WHERE category_code = #{category} AND product_code = #{product}
+        AND variety_code = #{variety} AND grade_code = #{grade} AND unit = #{unit}
+    </select>
+
+    <select id="findMarket" resultMap="marketRow">
+        SELECT id, source_market_name FROM price_source_market WHERE region_id = #{regionId} AND
+        <choose>
+            <when test="code != null">market_code = #{code}</when>
+            <otherwise>unknown_market_name = #{name}</otherwise>
+        </choose>
+    </select>
+
+    <insert id="insertMarketRow" useGeneratedKeys="true" keyProperty="market.id" keyColumn="id">
+        INSERT INTO price_source_market (region_id, market_code, market_code_status, source_market_name,
+        created_at, updated_at)
+        VALUES (#{market.regionId}, #{market.code,jdbcType=VARCHAR}, #{market.status}, #{market.name},
+        #{market.now}, #{market.now})
+    </insert>
+
+    <select id="lockActual" resultMap="actualRow">
+        SELECT id, status, price, valid_market_count, missing_market_count, calc_rule_version
+        FROM price_daily_actual
+        WHERE region_id = #{regionId} AND item_id = #{itemId} AND price_date = #{date} FOR UPDATE
+    </select>
+
+    <select id="selectLinkedMarketIds" resultType="java.lang.Long">
+        SELECT source_market_id FROM price_daily_actual_market WHERE daily_actual_id = #{actualId}
+    </select>
+
+    <insert id="insertActualRow" useGeneratedKeys="true" keyProperty="actual.id" keyColumn="id">
+        INSERT INTO price_daily_actual (region_id, item_id, price_date, status, price, valid_market_count,
+        missing_market_count, calc_rule_version, created_at, updated_at)
+        VALUES (#{actual.regionId}, #{actual.itemId}, #{actual.date}, #{actual.status},
+        #{actual.price,jdbcType=DECIMAL}, #{actual.validCount}, #{actual.missingCount}, #{actual.calcRuleVersion},
+        #{actual.now}, #{actual.now})
+    </insert>
+
+    <update id="updateFailedActual">
+        UPDATE price_daily_actual SET status = #{status}, price = #{price,jdbcType=DECIMAL},
+        valid_market_count = #{validCount}, missing_market_count = #{missingCount},
+        calc_rule_version = #{calcRuleVersion}, updated_at = #{now}
+        WHERE id = #{actualId} AND status = 'COLLECTION_FAILED'
+    </update>
+
+    <insert id="insertLink">
+        INSERT INTO price_daily_actual_market (daily_actual_id, source_market_id, region_id, created_at)
+        VALUES (#{actualId}, #{marketId}, #{regionId}, #{now})
+    </insert>
+
+    <select id="findBatch" resultMap="batchRow">
+        SELECT id, status, base_date, model_version, generated_at FROM price_prediction_batch
+        WHERE batch_key = #{batchKey}
+    </select>
+
+    <insert id="insertRunningBatchRow" useGeneratedKeys="true" keyProperty="batch.id" keyColumn="id">
+        INSERT INTO price_prediction_batch (batch_key, base_date, model_version, status, created_at, updated_at)
+        VALUES (#{batch.batchKey}, #{batch.baseDate}, #{batch.modelVersion}, 'RUNNING', #{batch.now}, #{batch.now})
+    </insert>
+
+    <update id="finishBatch">
+        UPDATE price_prediction_batch SET status = #{status}, generated_at = #{generatedAt,jdbcType=TIMESTAMP},
+        updated_at = #{now}
+        WHERE id = #{batchId} AND status = 'RUNNING'
+    </update>
+
+    <insert id="insertResultRow">
+        INSERT INTO price_prediction_result (batch_id, item_id, region_id, target_date, prediction_interval,
+        predicted_price, lower_bound, upper_bound, created_at)
+        VALUES (#{batchId}, #{itemId}, #{regionId}, #{targetDate}, #{interval}, #{price},
+        #{lower,jdbcType=DECIMAL}, #{upper,jdbcType=DECIMAL}, #{now})
+    </insert>
+
+    <select id="results" resultMap="resultRow">
+        SELECT item_id, region_id, target_date, prediction_interval, predicted_price, lower_bound, upper_bound
+        FROM price_prediction_result WHERE batch_id = #{batchId}
+    </select>
+</mapper>

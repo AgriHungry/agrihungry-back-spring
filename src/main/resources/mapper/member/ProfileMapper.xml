@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agrihungry.member.mapper.ProfileMapper">
+
+    <resultMap id="rawProfileRow" type="com.agrihungry.member.mapper.ProfileMapper$RawProfileRow">
+        <constructor>
+            <idArg name="memberId" column="id" javaType="_long"/>
+            <arg name="email" column="email" javaType="java.lang.String"/>
+            <arg name="nickname" column="nickname" javaType="java.lang.String"/>
+            <arg name="bio" column="bio" javaType="java.lang.String"/>
+            <arg name="profileImageUrl" column="profile_image_url" javaType="java.lang.String"/>
+            <arg name="profileImageKey" column="profile_image_key" javaType="java.lang.String"/>
+            <arg name="role" column="role" javaType="java.lang.String"/>
+            <arg name="status" column="status" javaType="java.lang.String"/>
+            <arg name="hasPassword" column="has_password" javaType="_boolean"/>
+            <arg name="createdAt" column="created_at" javaType="java.time.LocalDateTime"/>
+            <arg name="postCount" column="post_count" javaType="_long"/>
+            <arg name="receivedLikeCount" column="received_like_count" javaType="_long"/>
+            <arg name="followingCount" column="following_count" javaType="_long"/>
+            <arg name="followerCount" column="follower_count" javaType="_long"/>
+            <arg name="viewerFollows" column="viewer_follows" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="memberLock" type="com.agrihungry.member.mapper.ProfileMapper$MemberLock">
+        <constructor>
+            <arg name="status" column="status" javaType="java.lang.String"/>
+            <arg name="nickname" column="nickname" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="profileImageLock" type="com.agrihungry.member.mapper.ProfileMapper$ProfileImageLock">
+        <constructor>
+            <arg name="status" column="status" javaType="java.lang.String"/>
+            <arg name="imageKey" column="profile_image_key" javaType="java.lang.String"/>
+            <arg name="imageUrl" column="profile_image_url" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <select id="selectProfile" resultMap="rawProfileRow">
+        SELECT m.id, m.email, m.nickname, m.bio, m.profile_image_url, m.profile_image_key, m.role, m.status,
+        m.password_hash IS NOT NULL AS has_password, m.created_at,
+        (SELECT COUNT(*) FROM post p WHERE p.member_id = m.id AND p.deleted_at IS NULL) AS post_count,
+        (SELECT COUNT(*) FROM post p JOIN post_like l ON l.post_id = p.id
+        WHERE p.member_id = m.id AND p.deleted_at IS NULL) AS received_like_count,
+        (SELECT COUNT(*) FROM follow f JOIN member o ON o.id = f.following_id AND o.status = 'ACTIVE'
+        WHERE f.follower_id = m.id) AS following_count,
+        (SELECT COUNT(*) FROM follow f JOIN member o ON o.id = f.follower_id AND o.status = 'ACTIVE'
+        WHERE f.following_id = m.id) AS follower_count,
+        EXISTS (SELECT 1 FROM follow v WHERE v.follower_id = #{viewerId,jdbcType=BIGINT} AND v.following_id = m.id)
+        AS viewer_follows
+        FROM member m WHERE m.id = #{memberId}
+    </select>
+
+    <select id="linkedProviders" resultType="java.lang.String">
+        SELECT DISTINCT provider FROM social_account WHERE member_id = #{memberId} AND unlinked_at IS NULL
+        ORDER BY provider
+    </select>
+
+    <select id="selectActiveMember" resultType="java.lang.Integer">
+        SELECT 1 FROM member WHERE id = #{memberId} AND status = 'ACTIVE'
+    </select>
+
+    <select id="lockForUpdate" resultMap="memberLock">
+        SELECT status, nickname FROM member WHERE id = #{memberId} FOR UPDATE
+    </select>
+
+    <select id="selectOtherNicknameOwner" resultType="java.lang.Integer">
+        SELECT 1 FROM member WHERE active_nickname = #{nickname} AND id &lt;&gt; #{memberId}
+    </select>
+
+    <update id="updateNickname">
+        UPDATE member SET nickname = #{nickname}, updated_at = #{now} WHERE id = #{memberId} AND status = 'ACTIVE'
+    </update>
+
+    <update id="updateBio">
+        UPDATE member SET bio = #{bio,jdbcType=VARCHAR}, updated_at = #{now}
+        WHERE id = #{memberId} AND status = 'ACTIVE'
+    </update>
+
+    <select id="activeProfileImageKey" resultType="java.lang.String">
+        SELECT profile_image_key FROM member
+        WHERE id = #{memberId} AND status = 'ACTIVE' AND profile_image_key IS NOT NULL
+    </select>
+
+    <select id="lockProfileImage" resultMap="profileImageLock">
+        SELECT status, profile_image_key, profile_image_url FROM member WHERE id = #{memberId} FOR UPDATE
+    </select>
+
+    <update id="updateProfileImage">
+        UPDATE member SET profile_image_key = #{imageKey,jdbcType=VARCHAR},
+        profile_image_url = #{imageUrl,jdbcType=VARCHAR}, updated_at = #{now}
+        WHERE id = #{memberId} AND status = 'ACTIVE'
+    </update>
+
+    <update id="markWithdrawn">
+        UPDATE member SET status = 'WITHDRAWN', withdrawn_at = #{now}, updated_at = #{now}
+        WHERE id = #{memberId} AND status = 'ACTIVE'
+    </update>
+
+    <update id="unlinkSocialAccounts">
+        UPDATE social_account SET unlinked_at = #{now}, updated_at = #{now}
+        WHERE member_id = #{memberId} AND unlinked_at IS NULL
+    </update>
+
+    <select id="countPosts" resultType="_long">
+        SELECT COUNT(*) FROM post p WHERE p.member_id = #{memberId} AND p.deleted_at IS NULL
+    </select>
+
+    <select id="postIds" resultType="java.lang.Long">
+        SELECT p.id FROM post p WHERE p.member_id = #{memberId} AND p.deleted_at IS NULL
+        ORDER BY p.created_at DESC, p.id DESC LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countLikedPosts" resultType="_long">
+        SELECT COUNT(*) FROM post_like l JOIN post p ON p.id = l.post_id AND p.deleted_at IS NULL
+        WHERE l.member_id = #{memberId}
+    </select>
+
+    <select id="likedPostIds" resultType="java.lang.Long">
+        SELECT p.id FROM post_like l JOIN post p ON p.id = l.post_id AND p.deleted_at IS NULL
+        WHERE l.member_id = #{memberId} ORDER BY p.created_at DESC, p.id DESC LIMIT #{limit} OFFSET #{offset}
+    </select>
+</mapper>

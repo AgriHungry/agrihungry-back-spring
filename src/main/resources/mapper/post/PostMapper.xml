@@ -1,0 +1,226 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agrihungry.post.mapper.PostMapper">
+
+    <resultMap id="memberLock" type="com.agrihungry.post.mapper.PostMapper$MemberLock">
+        <constructor>
+            <arg name="role" column="role" javaType="java.lang.String"/>
+            <arg name="status" column="status" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="postRow" type="com.agrihungry.post.mapper.PostMapper$PostRow">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="memberId" column="member_id" javaType="_long"/>
+            <arg name="category" column="category" javaType="java.lang.String"/>
+            <arg name="itemId" column="item_id" javaType="java.lang.Long"/>
+            <arg name="title" column="title" javaType="java.lang.String"/>
+            <arg name="content" column="content" javaType="java.lang.String"/>
+            <arg name="createdAt" column="created_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <!-- PostImageMapper도 이 매핑과 열 목록을 쓴다. -->
+    <resultMap id="imageRow" type="com.agrihungry.post.mapper.PostMapper$ImageRow">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="postId" column="post_id" javaType="java.lang.Long"/>
+            <arg name="memberId" column="member_id" javaType="java.lang.Long"/>
+            <arg name="objectKey" column="object_key" javaType="java.lang.String"/>
+            <arg name="storage" column="storage" javaType="java.lang.String"/>
+            <arg name="contentType" column="content_type" javaType="java.lang.String"/>
+            <arg name="byteSize" column="byte_size" javaType="java.lang.Integer"/>
+            <arg name="position" column="position" javaType="java.lang.Integer"/>
+            <arg name="expiresAt" column="expires_at" javaType="java.time.LocalDateTime"/>
+            <arg name="createdAt" column="created_at" javaType="java.time.LocalDateTime"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="postLink" type="com.agrihungry.post.mapper.PostMapper$PostLink">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="title" column="title" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="rawSummaryRow" type="com.agrihungry.post.mapper.PostMapper$RawSummaryRow">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="category" column="category" javaType="java.lang.String"/>
+            <arg name="itemId" column="item_id" javaType="java.lang.Long"/>
+            <arg name="title" column="title" javaType="java.lang.String"/>
+            <arg name="content" column="content" javaType="java.lang.String"/>
+            <arg name="edited" column="edited" javaType="_boolean"/>
+            <arg name="createdAt" column="created_at" javaType="java.time.LocalDateTime"/>
+            <arg name="authorId" column="author_id" javaType="_long"/>
+            <arg name="authorStatus" column="author_status" javaType="java.lang.String"/>
+            <arg name="authorNickname" column="author_nickname" javaType="java.lang.String"/>
+            <arg name="authorImageUrl" column="author_image" javaType="java.lang.String"/>
+            <arg name="authorImageKey" column="author_image_key" javaType="java.lang.String"/>
+            <arg name="viewCount" column="view_count" javaType="_long"/>
+            <arg name="likeCount" column="like_count" javaType="_long"/>
+            <arg name="commentCount" column="comment_count" javaType="_long"/>
+            <arg name="thumbnailId" column="thumbnail_id" javaType="java.lang.Long"/>
+            <arg name="thumbnailStorage" column="thumbnail_storage" javaType="java.lang.String"/>
+            <arg name="thumbnailKey" column="thumbnail_key" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="rawDetailRow" type="com.agrihungry.post.mapper.PostMapper$RawDetailRow">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="category" column="category" javaType="java.lang.String"/>
+            <arg name="itemId" column="item_id" javaType="java.lang.Long"/>
+            <arg name="title" column="title" javaType="java.lang.String"/>
+            <arg name="content" column="content" javaType="java.lang.String"/>
+            <arg name="edited" column="edited" javaType="_boolean"/>
+            <arg name="createdAt" column="created_at" javaType="java.time.LocalDateTime"/>
+            <arg name="updatedAt" column="updated_at" javaType="java.time.LocalDateTime"/>
+            <arg name="authorId" column="author_id" javaType="_long"/>
+            <arg name="authorStatus" column="author_status" javaType="java.lang.String"/>
+            <arg name="authorNickname" column="author_nickname" javaType="java.lang.String"/>
+            <arg name="authorImageUrl" column="author_image" javaType="java.lang.String"/>
+            <arg name="authorImageKey" column="author_image_key" javaType="java.lang.String"/>
+            <arg name="viewCount" column="view_count" javaType="_long"/>
+            <arg name="likeCount" column="like_count" javaType="_long"/>
+            <arg name="commentCount" column="comment_count" javaType="_long"/>
+            <arg name="liked" column="liked" javaType="_boolean"/>
+            <arg name="following" column="following" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="imageColumns">id, post_id, member_id, object_key, storage, content_type, byte_size, position, expires_at, created_at</sql>
+
+    <!-- 목록 요약·상세가 같이 읽는 작성자 열과 개수 정의. -->
+    <sql id="authorAndCounts">
+        m.id AS author_id, m.status AS author_status, m.nickname AS author_nickname,
+        m.profile_image_url AS author_image, m.profile_image_key AS author_image_key,
+        (SELECT COUNT(*) FROM post_daily_view v WHERE v.post_id = p.id) AS view_count,
+        (SELECT COUNT(*) FROM post_like l WHERE l.post_id = p.id) AS like_count,
+        (SELECT COUNT(*) FROM comment c WHERE c.post_id = p.id AND c.deleted_at IS NULL) AS comment_count
+    </sql>
+
+    <sql id="filter">
+        p.deleted_at IS NULL
+        <if test="category != null">AND p.category = #{category}</if>
+        <if test="itemId != null">AND p.item_id = #{itemId}</if>
+        <if test="keywordPattern != null">
+            AND (p.title LIKE #{keywordPattern} ESCAPE '!' OR p.content LIKE #{keywordPattern} ESCAPE '!')
+        </if>
+    </sql>
+
+    <select id="lockMember" resultMap="memberLock">
+        SELECT role, status FROM member WHERE id = #{memberId} FOR SHARE
+    </select>
+
+    <select id="lockLivePost" resultMap="postRow">
+        SELECT id, member_id, category, item_id, title, content, created_at FROM post
+        WHERE id = #{postId} AND deleted_at IS NULL FOR UPDATE
+    </select>
+
+    <insert id="insertPostRow" useGeneratedKeys="true" keyProperty="post.id" keyColumn="id">
+        INSERT INTO post (member_id, category, item_id, title, content, created_at, updated_at)
+        VALUES (#{post.memberId}, #{post.category}, #{post.itemId,jdbcType=BIGINT}, #{post.title}, #{post.content},
+        #{post.now}, #{post.now})
+    </insert>
+
+    <update id="updatePost">
+        UPDATE post SET category = #{category}, item_id = #{itemId,jdbcType=BIGINT}, title = #{title},
+        content = #{content}, edited_at = #{editedAt}, updated_at = #{editedAt}
+        WHERE id = #{postId} AND deleted_at IS NULL
+    </update>
+
+    <update id="softDelete">
+        UPDATE post SET deleted_at = #{deletedAt}, updated_at = #{deletedAt}
+        WHERE id = #{postId} AND deleted_at IS NULL
+    </update>
+
+    <select id="lockImages" resultMap="imageRow">
+        SELECT <include refid="imageColumns"/> FROM post_image WHERE post_id = #{postId} ORDER BY position FOR UPDATE
+    </select>
+
+    <select id="selectImagesByIdForUpdate" resultMap="imageRow">
+        SELECT <include refid="imageColumns"/> FROM post_image
+        WHERE id IN <foreach collection="imageIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY id FOR UPDATE
+    </select>
+
+    <update id="attachImage">
+        UPDATE post_image SET post_id = #{postId}, position = #{position}, expires_at = NULL
+        WHERE id = #{imageId} AND post_id IS NULL
+    </update>
+
+    <delete id="deleteImagesById">
+        DELETE FROM post_image
+        WHERE id IN <foreach collection="imageIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </delete>
+
+    <insert id="insertImageRow">
+        INSERT INTO post_image (id, post_id, member_id, object_key, storage, content_type, byte_size, position,
+        expires_at, created_at)
+        VALUES (#{row.id}, #{postId}, #{row.memberId,jdbcType=BIGINT}, #{row.objectKey}, #{row.storage},
+        #{row.contentType,jdbcType=VARCHAR}, #{row.byteSize,jdbcType=INTEGER}, #{row.position,jdbcType=INTEGER},
+        NULL, #{row.createdAt})
+    </insert>
+
+    <select id="selectCount" resultType="_long">
+        SELECT COUNT(*) FROM post p WHERE <include refid="filter"/>
+    </select>
+
+    <!-- 정렬은 값으로 바인딩할 수 없어 고정 문자열 중 하나를 고른다. 모든 정렬은 created_at DESC, id DESC로 동률을 정한다.
+         otherwise를 두지 않아 새 PostSort에 분기가 빠지면 다른 정렬로 조용히 대신하지 않고 SQL 오류가 난다. -->
+    <select id="selectPageIds" resultType="_long">
+        SELECT p.id FROM post p WHERE <include refid="filter"/>
+        ORDER BY
+        <choose>
+            <when test="sort.name() == 'CREATED_AT'">p.created_at DESC, p.id DESC</when>
+            <when test="sort.name() == 'VIEW_COUNT'">
+                (SELECT COUNT(*) FROM post_daily_view v WHERE v.post_id = p.id) DESC, p.created_at DESC, p.id DESC
+            </when>
+            <when test="sort.name() == 'LIKE_COUNT'">
+                (SELECT COUNT(*) FROM post_like l WHERE l.post_id = p.id) DESC, p.created_at DESC, p.id DESC
+            </when>
+        </choose>
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="selectSummaries" resultMap="rawSummaryRow">
+        SELECT p.id, p.category, p.item_id, p.title, p.content, p.edited_at IS NOT NULL AS edited, p.created_at,
+        <include refid="authorAndCounts"/>,
+        t.id AS thumbnail_id, t.storage AS thumbnail_storage, t.object_key AS thumbnail_key
+        FROM post p JOIN member m ON m.id = p.member_id
+        LEFT JOIN post_image t ON t.post_id = p.id
+        AND t.position = (SELECT MIN(t2.position) FROM post_image t2 WHERE t2.post_id = p.id)
+        WHERE p.id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        AND p.deleted_at IS NULL
+    </select>
+
+    <select id="selectDetail" resultMap="rawDetailRow">
+        SELECT p.id, p.category, p.item_id, p.title, p.content, p.edited_at IS NOT NULL AS edited,
+        p.created_at, p.updated_at,
+        <include refid="authorAndCounts"/>,
+        EXISTS (SELECT 1 FROM post_like ml WHERE ml.post_id = p.id AND ml.member_id = #{viewerId,jdbcType=BIGINT})
+        AS liked,
+        EXISTS (SELECT 1 FROM follow f WHERE f.follower_id = #{viewerId,jdbcType=BIGINT}
+        AND f.following_id = p.member_id) AS following
+        FROM post p JOIN member m ON m.id = p.member_id
+        WHERE p.id = #{postId} AND p.deleted_at IS NULL
+    </select>
+
+    <select id="images" resultMap="imageRow">
+        SELECT <include refid="imageColumns"/> FROM post_image WHERE post_id = #{postId} ORDER BY position
+    </select>
+
+    <select id="previous" resultMap="postLink">
+        SELECT p.id, p.title FROM post p WHERE p.deleted_at IS NULL
+        AND (p.created_at &lt; #{createdAt} OR (p.created_at = #{createdAt} AND p.id &lt; #{id}))
+        ORDER BY p.created_at DESC, p.id DESC LIMIT 1
+    </select>
+
+    <select id="next" resultMap="postLink">
+        SELECT p.id, p.title FROM post p WHERE p.deleted_at IS NULL
+        AND (p.created_at > #{createdAt} OR (p.created_at = #{createdAt} AND p.id > #{id}))
+        ORDER BY p.created_at ASC, p.id ASC LIMIT 1
+    </select>
+</mapper>

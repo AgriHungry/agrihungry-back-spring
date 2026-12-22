@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agrihungry.member.mapper.SocialAccountMapper">
+
+    <insert id="insertRow" useGeneratedKeys="true" keyProperty="account.id" keyColumn="id">
+        INSERT INTO social_account (member_id, provider, subject, provider_email, unlinked_at, created_at, updated_at)
+        VALUES (#{account.member.id,jdbcType=BIGINT}, #{account.provider}, #{account.subject},
+        #{account.providerEmail,jdbcType=VARCHAR}, #{account.unlinkedAt,jdbcType=TIMESTAMP}, #{account.createdAt},
+        #{account.updatedAt})
+    </insert>
+</mapper>

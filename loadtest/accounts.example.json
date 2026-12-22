@@ -1,0 +1,4 @@
+[
+  { "email": "<load-account-1 email>", "password": "<load-account-1 password>" },
+  { "email": "<load-account-2 email>", "password": "<load-account-2 password>" }
+]

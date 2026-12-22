@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agrihungry.post.mapper.PostImageMapper">
+
+    <resultMap id="readableImage" type="com.agrihungry.post.mapper.PostImageMapper$ReadableImage">
+        <constructor>
+            <arg name="image" resultMap="com.agrihungry.post.mapper.PostMapper.imageRow"
+                 javaType="com.agrihungry.post.mapper.PostMapper$ImageRow"/>
+            <arg name="postLive" column="post_live" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="cleanupClaim" type="com.agrihungry.post.mapper.PostImageMapper$CleanupClaim">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="objectKey" column="object_key" javaType="java.lang.String"/>
+            <arg name="attempts" column="attempts" javaType="_int"/>
+        </constructor>
+    </resultMap>
+
+    <insert id="insertTemporaryRow" useGeneratedKeys="true" keyProperty="image.id" keyColumn="id">
+        INSERT INTO post_image (post_id, member_id, object_key, storage, content_type, byte_size, position,
+        expires_at, created_at)
+        VALUES (NULL, #{image.memberId}, #{image.objectKey}, 'PRIVATE', #{image.contentType}, #{image.byteSize}, NULL,
+        #{image.expiresAt}, #{image.now})
+    </insert>
+
+    <select id="lock" resultMap="com.agrihungry.post.mapper.PostMapper.imageRow">
+        SELECT <include refid="com.agrihungry.post.mapper.PostMapper.imageColumns"/> FROM post_image
+        WHERE id = #{imageId} FOR UPDATE
+    </select>
+
+    <select id="readable" resultMap="readableImage">
+        SELECT i.id, i.post_id, i.member_id, i.object_key, i.storage, i.content_type, i.byte_size,
+        i.position, i.expires_at, i.created_at,
+        (p.id IS NOT NULL AND p.deleted_at IS NULL) AS post_live
+        FROM post_image i LEFT JOIN post p ON p.id = i.post_id WHERE i.id = #{imageId}
+    </select>
+
+    <select id="lockExpiredTemporary" resultMap="com.agrihungry.post.mapper.PostMapper.imageRow">
+        SELECT <include refid="com.agrihungry.post.mapper.PostMapper.imageColumns"/> FROM post_image
+        WHERE post_id IS NULL AND expires_at &lt;= #{now}
+        ORDER BY expires_at, id LIMIT #{limit} FOR UPDATE SKIP LOCKED
+    </select>
+
+    <delete id="deleteImage">
+        DELETE FROM post_image WHERE id = #{imageId}
+    </delete>
+
+    <insert id="enqueueCleanup">
+        INSERT INTO post_image_cleanup (object_key, reason, attempts, next_attempt_at, created_at)
+        VALUES (#{objectKey}, #{reason}, 0, #{dueAt}, #{now}) AS n
+        ON DUPLICATE KEY UPDATE next_attempt_at = LEAST(post_image_cleanup.next_attempt_at, n.next_attempt_at)
+    </insert>
+
+    <delete id="consumeUploadReservation">
+        DELETE FROM post_image_cleanup WHERE object_key = #{objectKey} AND reason = 'UPLOAD_PENDING' AND attempts = 0
+    </delete>
+
+    <update id="makeUploadReservationDue">
+        UPDATE post_image_cleanup SET next_attempt_at = #{now}
+        WHERE object_key = #{objectKey} AND reason = 'UPLOAD_PENDING' AND attempts = 0
+    </update>
+
+    <select id="lockDueCleanup" resultMap="cleanupClaim">
+        SELECT id, object_key, attempts FROM post_image_cleanup WHERE next_attempt_at &lt;= #{now}
+        ORDER BY next_attempt_at, id LIMIT #{limit} FOR UPDATE SKIP LOCKED
+    </select>
+
+    <select id="selectReferenceForShare" resultType="java.lang.Integer">
+        SELECT 1 FROM post_image WHERE object_key = #{objectKey} LIMIT 1 FOR SHARE
+    </select>
+
+    <update id="claimCleanup">
+        UPDATE post_image_cleanup SET attempts = attempts + 1, next_attempt_at = #{leaseUntil} WHERE id = #{id}
+    </update>
+
+    <delete id="deleteCleanup">
+        DELETE FROM post_image_cleanup WHERE id = #{id}
+    </delete>
+
+    <update id="updateCleanupFailure">
+        UPDATE post_image_cleanup SET last_error = #{error}, next_attempt_at = #{nextAttemptAt} WHERE id = #{id}
+    </update>
+</mapper>

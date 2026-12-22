@@ -1,0 +1,209 @@
+{
+  "catalog": {
+    "catalog_id": "scrum39-provisional-sample-v1",
+    "file_name": "catalog.json",
+    "file_sha256": "fad458df14b85f10b9b623ed5d4d3383c90c0204a7d9ed47d4b6169f966934b5",
+    "sha256": "c4e0a6d0d42866f0e4d34ed38823b813986e888082400051e2bee40141633205"
+  },
+  "counts": {
+    "excluded_rows": {
+      "MARKET_OUTSIDE_REQUEST_RANGE": 0,
+      "OTHER": 0,
+      "SOURCE_AVERAGE": 1,
+      "SOURCE_NORMAL_YEAR": 1
+    },
+    "market_observations": 3,
+    "market_rows": 5,
+    "market_rows_by_disposition": {
+      "NULL_PRICE": 2,
+      "OBSERVATION": 3
+    },
+    "market_rows_by_market_code_status": {
+      "OFFICIAL_TABLE": 5
+    },
+    "market_rows_by_price_status": {
+      "DASH": 2,
+      "VALID": 3
+    },
+    "source_rows": 7,
+    "source_rows_by_row_type_and_disposition": {
+      "MARKET": {
+        "NULL_PRICE": 2,
+        "OBSERVATION": 3
+      },
+      "SOURCE_AVERAGE": {
+        "OBSERVATION": 1
+      },
+      "SOURCE_NORMAL_YEAR": {
+        "OBSERVATION": 1
+      }
+    }
+  },
+  "fixed_params": {
+    "p_convert_kg_yn": "N",
+    "p_returntype": "json"
+  },
+  "implementation": {
+    "modules_sha256": {
+      "kamis_catalog.py": "d446f60ba6e9696e0e23508d3e9603d362c58ff5e15034982c6558769bddb384",
+      "kamis_collector.py": "61842aa7d70b41680db4a03e8d18241ac3b6fc57fc5aa8e3d30cb6bdebf81376",
+      "kamis_freeze.py": "5c19e881649e6c318c29f0b66e4e8940a9c6a34a734d0adc47097687449c360c",
+      "kamis_probe.py": "6933e2fb097f3f407163a4129f67cefa4bdf9f10258ad9d7444f860c960969d3",
+      "kamis_quality.py": "607bb7c36abc367e59fae2f2fd866969dddd9f1b9729fa8903be2a9f9496ad75"
+    },
+    "normalize_schema": 2,
+    "package_version": "0.1.0",
+    "snapshot_schema": 1
+  },
+  "outputs_sha256": {
+    "market_observations.csv": "8a2e53cb7d05ae4b8be421ef0229751721442bca6fc10a212f2203c39df70c10",
+    "market_rows.csv": "c218c9cb96b37aaadf166b6957f2fc3d8ca4deed52bd351555b920a747e16ec1"
+  },
+  "provenance": {
+    "created_by_source": {
+      "dirty": null,
+      "revision": "unknown"
+    }
+  },
+  "purpose": "Experimental MARKET-only sample frozen from one completed KAMIS run. Not a final supported catalog, not a regional daily price, not model-ready features.",
+  "rules": {
+    "excluded": "SOURCE_AVERAGE (평균), SOURCE_NORMAL_YEAR (평년), OTHER and rows outside the request fragment (QUARANTINE_OUT_OF_REQUEST_RANGE) stay only in the upstream files",
+    "market_code": "official table mapping by region + market name only; otherwise empty market_code with market_code_status UNKNOWN (never inferred, never merged)",
+    "market_observations": "observations.csv rows with row_type == MARKET (identical duplicates already collapsed upstream with source_row_count)",
+    "market_rows": "rows.csv rows with row_type == MARKET and date_status == VALID (date inside the request fragment); every such row is kept with its disposition",
+    "not_done": "no gap filling, imputation, outlier removal, market merging, averaging, regional price, 평년 as observed history, train/test split or model fitting",
+    "null_prices": "null/empty/'-' prices stay in market_rows.csv with price_status and disposition NULL_PRICE and an empty price_krw; never 0, never in market_observations.csv"
+  },
+  "run": {
+    "collection_code": {
+      "dirty": null,
+      "revision": "unknown",
+      "version": "0.1.0"
+    },
+    "created_at": "2026-11-30T10:00:00+09:00",
+    "filters": {
+      "items": [
+        "onion"
+      ],
+      "regions": [
+        "3211",
+        "3311"
+      ]
+    },
+    "period": {
+      "end": "2026-11-06",
+      "start": "2026-11-02"
+    },
+    "plan": {
+      "fingerprint": "def55e51acfa1e9a9a2830cd3cfaaebce3d968e5a55ecba3ae4945ea5b4a6520",
+      "query_count": 2
+    },
+    "run_fingerprint": "41bd67fe1c9b38fd85d4056877aead33ecae29a0278dcea818c89add0ff5a6a9",
+    "run_id": "run",
+    "state_counts": {
+      "DEFERRED": 0,
+      "DONE_000": 1,
+      "DONE_001": 1,
+      "FAILED": 0,
+      "IN_PROGRESS": 0,
+      "PENDING": 0
+    }
+  },
+  "series": [
+    {
+      "category_code": "200",
+      "convert_kg_yn": "N",
+      "country_code": "3211",
+      "county_name": "춘천",
+      "first_valid_date": "2026-11-02",
+      "in_range_rows": 4,
+      "item_code": "245",
+      "item_key": "onion",
+      "kind_code": "00",
+      "last_valid_date": "2026-11-06",
+      "market_code": "0320001",
+      "market_code_status": "OFFICIAL_TABLE",
+      "market_name": "중앙",
+      "rank_code": "04",
+      "rows_by_disposition": {
+        "NULL_PRICE": 1,
+        "OBSERVATION": 3
+      },
+      "unit": "1kg",
+      "valid_observations": 3
+    },
+    {
+      "category_code": "200",
+      "convert_kg_yn": "N",
+      "country_code": "3211",
+      "county_name": "춘천",
+      "first_valid_date": null,
+      "in_range_rows": 1,
+      "item_code": "245",
+      "item_key": "onion",
+      "kind_code": "00",
+      "last_valid_date": null,
+      "market_code": "0321100",
+      "market_code_status": "OFFICIAL_TABLE",
+      "market_name": "춘천",
+      "rank_code": "04",
+      "rows_by_disposition": {
+        "NULL_PRICE": 1
+      },
+      "unit": "1kg",
+      "valid_observations": 0
+    }
+  ],
+  "snapshot_id": "snap_v1",
+  "snapshot_schema": 1,
+  "source": {
+    "action": "periodRetailProductList",
+    "currency": "KRW",
+    "endpoint": "https://www.kamis.or.kr/service/price/xml.do",
+    "name": "KAMIS",
+    "price_type": "RETAIL"
+  },
+  "upstream": {
+    "normalization_implementation": {
+      "modules_sha256": {
+        "kamis_catalog.py": "d446f60ba6e9696e0e23508d3e9603d362c58ff5e15034982c6558769bddb384",
+        "kamis_collector.py": "61842aa7d70b41680db4a03e8d18241ac3b6fc57fc5aa8e3d30cb6bdebf81376",
+        "kamis_probe.py": "6933e2fb097f3f407163a4129f67cefa4bdf9f10258ad9d7444f860c960969d3",
+        "kamis_quality.py": "607bb7c36abc367e59fae2f2fd866969dddd9f1b9729fa8903be2a9f9496ad75"
+      },
+      "normalize_schema": 2,
+      "package_version": "0.1.0",
+      "source": {
+        "dirty": null,
+        "revision": "unknown"
+      }
+    },
+    "processed_files_sha256": {
+      "observations.csv": "4e7eb4343d999801cca2a7db0c3d6e874622fbad889e2d55149d20df5ecaa691",
+      "quarantine.csv": "30db026af3019328b8edb5917da289c30f3054a6e1f89bf5a5b4bf7649f58b19",
+      "rows.csv": "901693b0fdc28f5eb3e78be0bdb32d7601f114af1745c73223b6ccedc47625bc",
+      "sample_metadata.json": "e204d40f569c80b2dfaf2db24249ebb47b32d56411c7335a387a9d077a8a3dcb"
+    },
+    "raw_artifacts": [
+      {
+        "artifact": "20261130T100000+0900_3211_200-245-00_rank04_20261102-20261106_kgN_2ddafc09bd97.response.sanitized.json",
+        "query_id": "2ddafc09bd976a8453f0715b3893403ed0de2b0dfbe1b75c4b78861aec004da6",
+        "row_count": 7,
+        "sha256": "e0c716712b0f03d825e138c91ab001e16a842c65bff7d2404989b08496ae3ab3",
+        "state": "DONE_000"
+      },
+      {
+        "artifact": "20261130T100001+0900_3311_200-245-00_rank04_20261102-20261106_kgN_055c47040cfd.response.sanitized.json",
+        "query_id": "055c47040cfd8595eab1ea218584ec81a7a39faf56a96fb1019e93839304b211",
+        "sha256": "eeb5cb06906ac3b645df27f4a9093fd0e3158cdb226d61448a1c5e618158f012",
+        "state": "DONE_001"
+      }
+    ],
+    "raw_artifacts_fingerprint": "9f01ade6ee4fc0d4681b40ed437a3c751ba420ef667c56904be483a34e77a4e6",
+    "run_dir_files_sha256": {
+      "catalog.json": "fad458df14b85f10b9b623ed5d4d3383c90c0204a7d9ed47d4b6169f966934b5",
+      "checkpoint.json": "553ab2660a0bcafc996d9cf9c7b36d5a1d381fc8bec132a3e8c00b19e12e82ca",
+      "run.json": "854f3c129f0c77dadad60f702573f9492f33dd346787640d0e277f24a0947b5a"
+    }
+  }
+}

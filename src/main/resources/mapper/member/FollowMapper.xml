@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agrihungry.member.mapper.FollowMapper">
+
+    <resultMap id="rawMemberRow" type="com.agrihungry.member.mapper.FollowMapper$RawMemberRow">
+        <constructor>
+            <idArg name="followId" column="follow_id" javaType="_long"/>
+            <arg name="followedAt" column="followed_at" javaType="java.time.LocalDateTime"/>
+            <arg name="memberId" column="member_id" javaType="_long"/>
+            <arg name="nickname" column="nickname" javaType="java.lang.String"/>
+            <arg name="bio" column="bio" javaType="java.lang.String"/>
+            <arg name="profileImageUrl" column="profile_image_url" javaType="java.lang.String"/>
+            <arg name="profileImageKey" column="profile_image_key" javaType="java.lang.String"/>
+            <arg name="viewerFollows" column="viewer_follows" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
+    <select id="selectActiveMember" resultType="java.lang.Integer">
+        SELECT 1 FROM member WHERE id = #{memberId} AND status = 'ACTIVE'
+    </select>
+
+    <select id="lockMemberStatus" resultType="java.lang.String">
+        SELECT status FROM member WHERE id = #{memberId} FOR SHARE
+    </select>
+
+    <insert id="insertRow" useGeneratedKeys="true" keyProperty="follow.id" keyColumn="id">
+        INSERT INTO follow (follower_id, following_id, created_at, updated_at)
+        VALUES (#{follow.followerId}, #{follow.followingId}, #{follow.now}, #{follow.now})
+    </insert>
+
+    <delete id="deleteAllByFollower">
+        DELETE FROM follow WHERE follower_id = #{memberId}
+    </delete>
+
+    <delete id="deleteAllByFollowing">
+        DELETE FROM follow WHERE following_id = #{memberId}
+    </delete>
+
+    <delete id="delete">
+        DELETE FROM follow WHERE follower_id = #{followerId} AND following_id = #{followingId}
+    </delete>
+
+    <select id="countActiveFollowers" resultType="_long">
+        SELECT COUNT(*) FROM follow f JOIN member m ON m.id = f.follower_id AND m.status = 'ACTIVE'
+        WHERE f.following_id = #{memberId}
+    </select>
+
+    <!-- 관계 인덱스를 역순으로 읽다가 LIMIT에서 멈추도록 follow를 먼저 읽게 고정한다(STRAIGHT_JOIN). 작은 표본에서 옵티마이저가
+         member 전체 스캔을 고르는 것을 막는다. 커서 조건은 (created_at, id) &lt; (커서)를 펼쳐 쓴 것이며 앞의 created_at &lt;= 조건이
+         인덱스 범위가 된다. -->
+    <select id="selectPage" resultMap="rawMemberRow">
+        SELECT f.id AS follow_id, f.created_at AS followed_at,
+        m.id AS member_id, m.nickname, m.bio, m.profile_image_url, m.profile_image_key,
+        EXISTS (SELECT 1 FROM follow v WHERE v.follower_id = #{viewerId,jdbcType=BIGINT} AND v.following_id = m.id)
+        AS viewer_follows
+        FROM follow f STRAIGHT_JOIN member m ON m.id =
+        <choose>
+            <when test="direction.name() == 'FOLLOWERS'">f.follower_id</when>
+            <when test="direction.name() == 'FOLLOWINGS'">f.following_id</when>
+        </choose>
+        AND m.status = 'ACTIVE'
+        WHERE
+        <choose>
+            <when test="direction.name() == 'FOLLOWERS'">f.following_id</when>
+            <when test="direction.name() == 'FOLLOWINGS'">f.follower_id</when>
+        </choose>
+        = #{ownerId}
+        <if test="afterCreatedAt != null">
+            AND f.created_at &lt;= #{afterCreatedAt}
+            AND (f.created_at &lt; #{afterCreatedAt} OR f.id &lt; #{afterId,jdbcType=BIGINT})
+        </if>
+        ORDER BY f.created_at DESC, f.id DESC LIMIT #{limit}
+    </select>
+</mapper>

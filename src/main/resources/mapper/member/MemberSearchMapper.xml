@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agrihungry.member.mapper.MemberSearchMapper">
+
+    <resultMap id="rawMemberMatch" type="com.agrihungry.member.mapper.MemberSearchMapper$RawMemberMatch">
+        <constructor>
+            <idArg name="memberId" column="id" javaType="_long"/>
+            <arg name="nickname" column="nickname" javaType="java.lang.String"/>
+            <arg name="profileImageUrl" column="profile_image_url" javaType="java.lang.String"/>
+            <arg name="profileImageKey" column="profile_image_key" javaType="java.lang.String"/>
+        </constructor>
+    </resultMap>
+
+    <select id="selectActiveByNicknamePattern" resultMap="rawMemberMatch">
+        SELECT id, nickname, profile_image_url, profile_image_key FROM member
+        WHERE active_nickname LIKE #{pattern} ESCAPE '!'
+        ORDER BY active_nickname ASC, id ASC LIMIT #{limit}
+    </select>
+</mapper>

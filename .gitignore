@@ -1,0 +1,55 @@
+HELP.md
+target/
+.mvn/wrapper/maven-wrapper.jar
+!**/src/main/**/target/
+!**/src/test/**/target/
+
+### STS ###
+.apt_generated
+.classpath
+.factorypath
+.project
+.settings
+.springBeans
+.sts4-cache
+
+### IntelliJ IDEA ###
+.idea
+*.iws
+*.iml
+*.ipr
+
+### NetBeans ###
+/nbproject/private/
+/nbbuild/
+/dist/
+/nbdist/
+/.nb-gradle/
+build/
+!**/src/main/**/build/
+!**/src/test/**/build/
+
+### VS Code ###
+.vscode/
+
+### Local config & secrets (41-6) ###
+.env
+.env.*
+!.env.example
+# 운영 환경 변수·시크릿 실제 파일(deploy/prod.env.example만 커밋한다)
+deploy/prod.env
+deploy/secrets/
+src/main/resources/application-local.yml
+
+### OS ###
+.DS_Store
+Thumbs.db
+
+### Python ###
+__pycache__/
+*.pyc
+
+### 부하 시험(SCRUM-160): 계정 파일과 결과는 커밋하지 않는다 ###
+loadtest/accounts.local.json
+loadtest/accounts*.local.json
+loadtest/results/

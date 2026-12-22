@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agrihungry.member.mapper.AdminRoleMapper">
+
+    <select id="selectCountActiveByEmails" resultType="_long">
+        SELECT COUNT(*) FROM member WHERE active_email IN
+        <foreach collection="emails" item="email" open="(" separator="," close=")">#{email}</foreach>
+    </select>
+
+    <update id="updatePromote">
+        UPDATE member SET role = 'ADMIN', updated_at = #{now}
+        WHERE role &lt;&gt; 'ADMIN' AND active_email IN
+        <foreach collection="emails" item="email" open="(" separator="," close=")">#{email}</foreach>
+    </update>
+
+    <update id="demoteAdminsNotIn">
+        UPDATE member SET role = 'USER', updated_at = #{now}
+        WHERE role = 'ADMIN'
+        AND (active_email IS NULL OR active_email NOT IN
+        <foreach collection="emails" item="email" open="(" separator="," close=")">#{email}</foreach>)
+    </update>
+</mapper>

@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.agrihungry.auth.mapper.SessionCleanupMapper">
+
+    <resultMap id="entry" type="com.agrihungry.auth.mapper.SessionCleanupMapper$Entry">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="memberId" column="member_id" javaType="_long"/>
+            <arg name="attempts" column="attempts" javaType="_int"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="entrySelect">
+        SELECT id, member_id, attempts FROM auth_session_cleanup
+    </sql>
+
+    <insert id="enqueue">
+        INSERT INTO auth_session_cleanup (member_id, attempts, next_attempt_at, created_at)
+        VALUES (#{memberId}, 0, #{now}, #{now}) AS n
+        ON DUPLICATE KEY UPDATE next_attempt_at = LEAST(auth_session_cleanup.next_attempt_at, n.next_attempt_at)
+    </insert>
+
+    <select id="lockDue" resultMap="entry">
+        <include refid="entrySelect"/>
+        WHERE member_id = #{memberId} AND next_attempt_at &lt;= #{now}
+        FOR UPDATE SKIP LOCKED
+    </select>
+
+    <select id="lockNextDue" resultMap="entry">
+        <include refid="entrySelect"/>
+        WHERE next_attempt_at &lt;= #{now}
+        ORDER BY next_attempt_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
+    </select>
+
+    <update id="claim">
+        UPDATE auth_session_cleanup SET attempts = attempts + 1, next_attempt_at = #{leaseUntil} WHERE id = #{id}
+    </update>
+
+    <update id="release">
+        UPDATE auth_session_cleanup SET attempts = 0, last_error = NULL, next_attempt_at = #{now} WHERE id = #{id}
+    </update>
+
+    <update id="updateFailure">
+        UPDATE auth_session_cleanup SET last_error = #{error}, next_attempt_at = #{nextAttemptAt} WHERE id = #{id}
+    </update>
+
+    <delete id="delete">
+        DELETE FROM auth_session_cleanup WHERE id = #{id}
+    </delete>
+
+    <select id="selectActiveMember" resultType="java.lang.Integer">
+        SELECT 1 FROM member WHERE id = #{memberId} AND status = 'ACTIVE'
+    </select>
+</mapper>

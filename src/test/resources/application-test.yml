@@ -1,0 +1,75 @@
+# 테스트 프로필. DB·Redis 접속 정보는 Testcontainers(@ServiceConnection)가 주입한다. 시크릿 없음. (41-6)
+spring:
+  datasource:
+    url: jdbc:mysql://placeholder:3306/test
+    username: test
+    password: test
+
+app:
+  cors:
+    allowed-origins: http://localhost:5173,https://app.example.test
+  signup-consent:
+    # 개발자 셸의 SIGNUP_DOCUMENT_VERSION* 값과 무관하게 기본 테스트는 승인 버전이 없는 상태다. 필요한 테스트만 값을 직접 준다.
+    document-version: ""
+    document-version-required: false
+  auth:
+    jwt:
+      # 테스트 전용 값(Base64 형식, 디코딩 45바이트). 운영 설정에는 존재하지 않는다.
+      secret: AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfGhIjKlMnOpQrStUvWx
+    cookie:
+      secure: false
+    # 세션 정리 재시도 스케줄러는 끄고 작업을 직접 호출한다.
+    session-cleanup:
+      enabled: false
+  ai:
+    # 개발자 셸의 AI_* 값과 무관하게 기본 테스트는 AI가 꺼져 있고 외부로 나가지 않는다. AI 테스트는 로컬 가짜 서버를 직접 지정한다.
+    enabled: false
+    provider:
+      base-url: http://127.0.0.1:1
+      api-key: ""
+    usage-log:
+      # 원문 정리 스케줄러는 끄고 작업을 직접 호출한다.
+      cleanup-enabled: false
+  oauth:
+    # 개발자 셸의 OAUTH_* 값과 무관하게 기본 테스트는 소셜 로그인이 꺼져 있다. OAuth 테스트는 로컬 가짜 제공자만 쓴다.
+    google:
+      enabled: false
+    naver:
+      enabled: false
+    signup-email:
+      enabled: false
+    withdrawal-reauth:
+      enabled: false
+    # 폐기 작업자 빈은 만들지 않는다. 작업자 테스트는 loopback 클라이언트로 직접 만들어 호출한다.
+    revocation:
+      worker:
+        enabled: false
+  subscription:
+    # 개발자 셸의 SUBSCRIPTION_*·TOSS_* 값과 무관하게 기본 테스트는 구독이 꺼져 있고 가짜 결제사다.
+    enabled: false
+    gateway: fake
+    toss:
+      secret-key: ""
+  password-reset:
+    mail:
+      # 개발자 셸의 PASSWORD_RESET_MAIL_* 값과 무관하게 테스트는 외부 메일을 보내지 않는다. SMTP 테스트는 직접 띄운 로컬 수신기만 쓴다.
+      enabled: false
+  image:
+    # 개발자 셸의 IMAGE_STORAGE·R2_* 값과 무관하게 테스트는 클라우드·디스크에 쓰지 않는다. 필요한 테스트는 가짜 저장소 빈을 쓴다.
+    storage: none
+  profile-image:
+    # 삭제 재시도 스케줄러는 끄고 작업을 직접 호출한다.
+    cleanup:
+      enabled: false
+  image-delivery:
+    # 개발자 셸의 IMAGE_DELIVERY_BASE_URL과 무관하게 기본 테스트는 앱 전달이 꺼져 있다. 필요한 테스트만 값을 직접 준다.
+    base-url: ""
+  post-image:
+    # 테스트는 클라우드·디스크에 쓰지 않는다. 게시글 이미지 테스트는 가짜 저장소 빈과 public-base-url을 직접 준다. 스케줄러는 끄고 작업을 직접 호출한다.
+    storage: none
+    maintenance:
+      enabled: false
+  notification:
+    retention:
+      # 보관 기간 정리 스케줄러는 끈다. 정리 테스트는 NotificationRetention을 직접 만들어 호출한다.
+      enabled: false

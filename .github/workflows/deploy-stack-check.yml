@@ -1,0 +1,54 @@
+# SCRUM-52: 배포 파일을 건드리는 PR에서만, 깨끗한 GitHub-hosted 러너에서 Dockerfile 빌드와 compose 스택(MySQL·Redis·앱)을 가짜 값으로 끝까지 점검한다.
+# 필수 체크(ci, source-branch-guard)가 아니다. paths 필터가 있어 ruleset의 필수 체크로 지정하면 해당 없는 PR이 영원히 대기한다.
+# 저장소·조직 Secrets는 쓰지 않는다. 모든 자격 증명은 스크립트가 실행마다 만드는 가짜 값이고, 볼륨은 이 실행 전용이다.
+# 단계 구현: scripts/ci/deploy-stack-check.sh
+name: deploy-stack-check
+
+on:
+  pull_request:
+    branches: [main, dev]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - deploy/**
+      - scripts/ci/deploy-stack-check.sh
+      - .github/workflows/deploy-stack-check.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-stack-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deploy-stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build image (Dockerfile)
+        run: bash scripts/ci/deploy-stack-check.sh build
+
+      - name: Prepare synthetic stack (generated credentials, secret file ownership)
+        run: bash scripts/ci/deploy-stack-check.sh prepare
+
+      - name: Start compose stack (MySQL init, Redis auth, Flyway, app)
+        run: bash scripts/ci/deploy-stack-check.sh start
+
+      - name: Verify stack
+        run: bash scripts/ci/deploy-stack-check.sh verify
+
+      - name: Diagnose (service state and masked log tail)
+        if: failure()
+        run: bash scripts/ci/deploy-stack-check.sh diagnose
+
+      # 이 실행의 compose 프로젝트(agrihungry-ci-<run id>-<attempt>)에만 한정한다.
+      - name: Cleanup (this compose project only)
+        if: always()
+        run: |
+          [ -f scripts/ci/deploy-stack-check.sh ] || exit 0
+          bash scripts/ci/deploy-stack-check.sh cleanup

@@ -1,0 +1,20 @@
+# 운영 프로필. 비밀이 아닌 설정만 둔다. 비밀 값은 EC2 env 파일(docker run --env-file)로 주입한다. (41-6)
+logging:
+  level:
+    root: INFO
+    com.agrihungry: INFO
+    # MyBatis는 DEBUG에서 SQL 파라미터 값을 남긴다. root·com.agrihungry를 올려도 딸려 켜지지 않게 고정한다(docs/db/mybatis.md 8장).
+    mybatis: INFO
+
+app:
+  auth:
+    cookie:
+      # 운영은 항상 Secure. 환경 변수로 끌 수 없다.
+      secure: true
+  image:
+    # 기본은 none(업로드 503). R2는 env 파일에 IMAGE_STORAGE=r2와 R2_*·COMMUNITY_IMAGE_BASE_URL을 명시했을 때만 켜진다.
+    # local은 local 프로필 전용이라 운영에서 선택하면 기동이 거부된다(ImageConfig).
+    storage: ${IMAGE_STORAGE:none}
+  post-image:
+    # 기본 none(게시글 이미지 꺼짐). POST_IMAGE_STORAGE=r2와 POST_IMAGE_R2_*·POST_IMAGE_PUBLIC_BASE_URL을 명시했을 때만 켜진다.
+    storage: ${POST_IMAGE_STORAGE:none}

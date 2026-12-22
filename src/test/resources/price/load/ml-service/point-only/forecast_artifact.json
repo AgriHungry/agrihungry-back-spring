@@ -1,0 +1,1191 @@
+{
+  "artifact_id": "agrihungry-service-forecast-v1",
+  "artifact_schema": 1,
+  "availability_lag_days": 1,
+  "base_date": "2026-11-07",
+  "code": {
+    "git_commit": null,
+    "package_version": "0.1.0"
+  },
+  "generated_at": "2026-11-07T09:30:00",
+  "horizons_days": [
+    1,
+    7,
+    14,
+    28
+  ],
+  "information_cutoff": "2026-11-06",
+  "input": {
+    "csv_sha256": "d630462560d9555ecb08a13a79df44ff052888d1d45779cd6bfae597f59663f1",
+    "first_price_date": "2026-11-04",
+    "last_price_date": "2026-11-06",
+    "rows_ignored_after_cutoff": 0,
+    "rows_total": 78,
+    "rows_used": 78,
+    "used_rows_sha256": "70512f3fb702fee2a739c1db166aede272a4a9b912ae8e83136599996f2f6e4a"
+  },
+  "interval": null,
+  "model": {
+    "name": "synthetic"
+  },
+  "model_version": "synthetic-model-v1",
+  "series": [
+    {
+      "age_days_at_cutoff": 0,
+      "category_code": "200",
+      "grade_code": "04",
+      "internal_no_result_reason": null,
+      "item_key": "onion",
+      "last_valid_observed_date": "2026-11-06",
+      "observations_used": 3,
+      "predictions": [
+        {
+          "horizon_days": 1,
+          "lower_bound": null,
+          "predicted_price": 2001.5,
+          "target_date": "2026-11-08",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 7,
+          "lower_bound": null,
+          "predicted_price": 2007.5,
+          "target_date": "2026-11-14",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 14,
+          "lower_bound": null,
+          "predicted_price": 2014.5,
+          "target_date": "2026-11-21",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 28,
+          "lower_bound": null,
+          "predicted_price": 2028.5,
+          "target_date": "2026-12-05",
+          "upper_bound": null
+        }
+      ],
+      "product_code": "245",
+      "source_region_code": "3111",
+      "unit": "1kg",
+      "variety_code": "00"
+    },
+    {
+      "age_days_at_cutoff": 0,
+      "category_code": "200",
+      "grade_code": "04",
+      "internal_no_result_reason": null,
+      "item_key": "onion",
+      "last_valid_observed_date": "2026-11-06",
+      "observations_used": 3,
+      "predictions": [
+        {
+          "horizon_days": 1,
+          "lower_bound": null,
+          "predicted_price": 2001.5,
+          "target_date": "2026-11-08",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 7,
+          "lower_bound": null,
+          "predicted_price": 2007.5,
+          "target_date": "2026-11-14",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 14,
+          "lower_bound": null,
+          "predicted_price": 2014.5,
+          "target_date": "2026-11-21",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 28,
+          "lower_bound": null,
+          "predicted_price": 2028.5,
+          "target_date": "2026-12-05",
+          "upper_bound": null
+        }
+      ],
+      "product_code": "245",
+      "source_region_code": "3112",
+      "unit": "1kg",
+      "variety_code": "00"
+    },
+    {
+      "age_days_at_cutoff": 0,
+      "category_code": "200",
+      "grade_code": "04",
+      "internal_no_result_reason": null,
+      "item_key": "onion",
+      "last_valid_observed_date": "2026-11-06",
+      "observations_used": 3,
+      "predictions": [
+        {
+          "horizon_days": 1,
+          "lower_bound": null,
+          "predicted_price": 2001.5,
+          "target_date": "2026-11-08",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 7,
+          "lower_bound": null,
+          "predicted_price": 2007.5,
+          "target_date": "2026-11-14",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 14,
+          "lower_bound": null,
+          "predicted_price": 2014.5,
+          "target_date": "2026-11-21",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 28,
+          "lower_bound": null,
+          "predicted_price": 2028.5,
+          "target_date": "2026-12-05",
+          "upper_bound": null
+        }
+      ],
+      "product_code": "245",
+      "source_region_code": "3138",
+      "unit": "1kg",
+      "variety_code": "00"
+    },
+    {
+      "age_days_at_cutoff": 0,
+      "category_code": "200",
+      "grade_code": "04",
+      "internal_no_result_reason": null,
+      "item_key": "onion",
+      "last_valid_observed_date": "2026-11-06",
+      "observations_used": 3,
+      "predictions": [
+        {
+          "horizon_days": 1,
+          "lower_bound": null,
+          "predicted_price": 2001.5,
+          "target_date": "2026-11-08",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 7,
+          "lower_bound": null,
+          "predicted_price": 2007.5,
+          "target_date": "2026-11-14",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 14,
+          "lower_bound": null,
+          "predicted_price": 2014.5,
+          "target_date": "2026-11-21",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 28,
+          "lower_bound": null,
+          "predicted_price": 2028.5,
+          "target_date": "2026-12-05",
+          "upper_bound": null
+        }
+      ],
+      "product_code": "245",
+      "source_region_code": "3145",
+      "unit": "1kg",
+      "variety_code": "00"
+    },
+    {
+      "age_days_at_cutoff": 0,
+      "category_code": "200",
+      "grade_code": "04",
+      "internal_no_result_reason": null,
+      "item_key": "onion",
+      "last_valid_observed_date": "2026-11-06",
+      "observations_used": 3,
+      "predictions": [
+        {
+          "horizon_days": 1,
+          "lower_bound": null,
+          "predicted_price": 2001.5,
+          "target_date": "2026-11-08",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 7,
+          "lower_bound": null,
+          "predicted_price": 2007.5,
+          "target_date": "2026-11-14",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 14,
+          "lower_bound": null,
+          "predicted_price": 2014.5,
+          "target_date": "2026-11-21",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 28,
+          "lower_bound": null,
+          "predicted_price": 2028.5,
+          "target_date": "2026-12-05",
+          "upper_bound": null
+        }
+      ],
+      "product_code": "245",
+      "source_region_code": "3211",
+      "unit": "1kg",
+      "variety_code": "00"
+    },
+    {
+      "age_days_at_cutoff": 0,
+      "category_code": "200",
+      "grade_code": "04",
+      "internal_no_result_reason": null,
+      "item_key": "onion",
+      "last_valid_observed_date": "2026-11-06",
+      "observations_used": 3,
+      "predictions": [
+        {
+          "horizon_days": 1,
+          "lower_bound": null,
+          "predicted_price": 2001.5,
+          "target_date": "2026-11-08",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 7,
+          "lower_bound": null,
+          "predicted_price": 2007.5,
+          "target_date": "2026-11-14",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 14,
+          "lower_bound": null,
+          "predicted_price": 2014.5,
+          "target_date": "2026-11-21",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 28,
+          "lower_bound": null,
+          "predicted_price": 2028.5,
+          "target_date": "2026-12-05",
+          "upper_bound": null
+        }
+      ],
+      "product_code": "245",
+      "source_region_code": "3214",
+      "unit": "1kg",
+      "variety_code": "00"
+    },
+    {
+      "age_days_at_cutoff": 0,
+      "category_code": "200",
+      "grade_code": "04",
+      "internal_no_result_reason": null,
+      "item_key": "onion",
+      "last_valid_observed_date": "2026-11-06",
+      "observations_used": 3,
+      "predictions": [
+        {
+          "horizon_days": 1,
+          "lower_bound": null,
+          "predicted_price": 2001.5,
+          "target_date": "2026-11-08",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 7,
+          "lower_bound": null,
+          "predicted_price": 2007.5,
+          "target_date": "2026-11-14",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 14,
+          "lower_bound": null,
+          "predicted_price": 2014.5,
+          "target_date": "2026-11-21",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 28,
+          "lower_bound": null,
+          "predicted_price": 2028.5,
+          "target_date": "2026-12-05",
+          "upper_bound": null
+        }
+      ],
+      "product_code": "245",
+      "source_region_code": "3311",
+      "unit": "1kg",
+      "variety_code": "00"
+    },
+    {
+      "age_days_at_cutoff": 0,
+      "category_code": "200",
+      "grade_code": "04",
+      "internal_no_result_reason": null,
+      "item_key": "onion",
+      "last_valid_observed_date": "2026-11-06",
+      "observations_used": 3,
+      "predictions": [
+        {
+          "horizon_days": 1,
+          "lower_bound": null,
+          "predicted_price": 2001.5,
+          "target_date": "2026-11-08",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 7,
+          "lower_bound": null,
+          "predicted_price": 2007.5,
+          "target_date": "2026-11-14",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 14,
+          "lower_bound": null,
+          "predicted_price": 2014.5,
+          "target_date": "2026-11-21",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 28,
+          "lower_bound": null,
+          "predicted_price": 2028.5,
+          "target_date": "2026-12-05",
+          "upper_bound": null
+        }
+      ],
+      "product_code": "245",
+      "source_region_code": "3411",
+      "unit": "1kg",
+      "variety_code": "00"
+    },
+    {
+      "age_days_at_cutoff": 0,
+      "category_code": "200",
+      "grade_code": "04",
+      "internal_no_result_reason": null,
+      "item_key": "onion",
+      "last_valid_observed_date": "2026-11-06",
+      "observations_used": 3,
+      "predictions": [
+        {
+          "horizon_days": 1,
+          "lower_bound": null,
+          "predicted_price": 2001.5,
+          "target_date": "2026-11-08",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 7,
+          "lower_bound": null,
+          "predicted_price": 2007.5,
+          "target_date": "2026-11-14",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 14,
+          "lower_bound": null,
+          "predicted_price": 2014.5,
+          "target_date": "2026-11-21",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 28,
+          "lower_bound": null,
+          "predicted_price": 2028.5,
+          "target_date": "2026-12-05",
+          "upper_bound": null
+        }
+      ],
+      "product_code": "245",
+      "source_region_code": "3511",
+      "unit": "1kg",
+      "variety_code": "00"
+    },
+    {
+      "age_days_at_cutoff": 0,
+      "category_code": "200",
+      "grade_code": "04",
+      "internal_no_result_reason": null,
+      "item_key": "onion",
+      "last_valid_observed_date": "2026-11-06",
+      "observations_used": 3,
+      "predictions": [
+        {
+          "horizon_days": 1,
+          "lower_bound": null,
+          "predicted_price": 2001.5,
+          "target_date": "2026-11-08",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 7,
+          "lower_bound": null,
+          "predicted_price": 2007.5,
+          "target_date": "2026-11-14",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 14,
+          "lower_bound": null,
+          "predicted_price": 2014.5,
+          "target_date": "2026-11-21",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 28,
+          "lower_bound": null,
+          "predicted_price": 2028.5,
+          "target_date": "2026-12-05",
+          "upper_bound": null
+        }
+      ],
+      "product_code": "245",
+      "source_region_code": "3613",
+      "unit": "1kg",
+      "variety_code": "00"
+    },
+    {
+      "age_days_at_cutoff": 0,
+      "category_code": "200",
+      "grade_code": "04",
+      "internal_no_result_reason": null,
+      "item_key": "onion",
+      "last_valid_observed_date": "2026-11-06",
+      "observations_used": 3,
+      "predictions": [
+        {
+          "horizon_days": 1,
+          "lower_bound": null,
+          "predicted_price": 2001.5,
+          "target_date": "2026-11-08",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 7,
+          "lower_bound": null,
+          "predicted_price": 2007.5,
+          "target_date": "2026-11-14",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 14,
+          "lower_bound": null,
+          "predicted_price": 2014.5,
+          "target_date": "2026-11-21",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 28,
+          "lower_bound": null,
+          "predicted_price": 2028.5,
+          "target_date": "2026-12-05",
+          "upper_bound": null
+        }
+      ],
+      "product_code": "245",
+      "source_region_code": "3711",
+      "unit": "1kg",
+      "variety_code": "00"
+    },
+    {
+      "age_days_at_cutoff": 0,
+      "category_code": "200",
+      "grade_code": "04",
+      "internal_no_result_reason": null,
+      "item_key": "onion",
+      "last_valid_observed_date": "2026-11-06",
+      "observations_used": 3,
+      "predictions": [
+        {
+          "horizon_days": 1,
+          "lower_bound": null,
+          "predicted_price": 2001.5,
+          "target_date": "2026-11-08",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 7,
+          "lower_bound": null,
+          "predicted_price": 2007.5,
+          "target_date": "2026-11-14",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 14,
+          "lower_bound": null,
+          "predicted_price": 2014.5,
+          "target_date": "2026-11-21",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 28,
+          "lower_bound": null,
+          "predicted_price": 2028.5,
+          "target_date": "2026-12-05",
+          "upper_bound": null
+        }
+      ],
+      "product_code": "245",
+      "source_region_code": "3714",
+      "unit": "1kg",
+      "variety_code": "00"
+    },
+    {
+      "age_days_at_cutoff": 0,
+      "category_code": "200",
+      "grade_code": "04",
+      "internal_no_result_reason": null,
+      "item_key": "onion",
+      "last_valid_observed_date": "2026-11-06",
+      "observations_used": 3,
+      "predictions": [
+        {
+          "horizon_days": 1,
+          "lower_bound": null,
+          "predicted_price": 2001.5,
+          "target_date": "2026-11-08",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 7,
+          "lower_bound": null,
+          "predicted_price": 2007.5,
+          "target_date": "2026-11-14",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 14,
+          "lower_bound": null,
+          "predicted_price": 2014.5,
+          "target_date": "2026-11-21",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 28,
+          "lower_bound": null,
+          "predicted_price": 2028.5,
+          "target_date": "2026-12-05",
+          "upper_bound": null
+        }
+      ],
+      "product_code": "245",
+      "source_region_code": "3814",
+      "unit": "1kg",
+      "variety_code": "00"
+    },
+    {
+      "age_days_at_cutoff": null,
+      "category_code": "200",
+      "grade_code": "04",
+      "internal_no_result_reason": "NO_OBSERVATION_BY_CUTOFF",
+      "item_key": "onion",
+      "last_valid_observed_date": null,
+      "observations_used": 0,
+      "predictions": [],
+      "product_code": "245",
+      "source_region_code": "3911",
+      "unit": "1kg",
+      "variety_code": "00"
+    },
+    {
+      "age_days_at_cutoff": 0,
+      "category_code": "400",
+      "grade_code": "04",
+      "internal_no_result_reason": null,
+      "item_key": "apple",
+      "last_valid_observed_date": "2026-11-06",
+      "observations_used": 3,
+      "predictions": [
+        {
+          "horizon_days": 1,
+          "lower_bound": null,
+          "predicted_price": 20001.5,
+          "target_date": "2026-11-08",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 7,
+          "lower_bound": null,
+          "predicted_price": 20007.5,
+          "target_date": "2026-11-14",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 14,
+          "lower_bound": null,
+          "predicted_price": 20014.5,
+          "target_date": "2026-11-21",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 28,
+          "lower_bound": null,
+          "predicted_price": 20028.5,
+          "target_date": "2026-12-05",
+          "upper_bound": null
+        }
+      ],
+      "product_code": "411",
+      "source_region_code": "3111",
+      "unit": "10개",
+      "variety_code": "05"
+    },
+    {
+      "age_days_at_cutoff": 0,
+      "category_code": "400",
+      "grade_code": "04",
+      "internal_no_result_reason": null,
+      "item_key": "apple",
+      "last_valid_observed_date": "2026-11-06",
+      "observations_used": 3,
+      "predictions": [
+        {
+          "horizon_days": 1,
+          "lower_bound": null,
+          "predicted_price": 20001.5,
+          "target_date": "2026-11-08",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 7,
+          "lower_bound": null,
+          "predicted_price": 20007.5,
+          "target_date": "2026-11-14",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 14,
+          "lower_bound": null,
+          "predicted_price": 20014.5,
+          "target_date": "2026-11-21",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 28,
+          "lower_bound": null,
+          "predicted_price": 20028.5,
+          "target_date": "2026-12-05",
+          "upper_bound": null
+        }
+      ],
+      "product_code": "411",
+      "source_region_code": "3112",
+      "unit": "10개",
+      "variety_code": "05"
+    },
+    {
+      "age_days_at_cutoff": 0,
+      "category_code": "400",
+      "grade_code": "04",
+      "internal_no_result_reason": null,
+      "item_key": "apple",
+      "last_valid_observed_date": "2026-11-06",
+      "observations_used": 3,
+      "predictions": [
+        {
+          "horizon_days": 1,
+          "lower_bound": null,
+          "predicted_price": 20001.5,
+          "target_date": "2026-11-08",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 7,
+          "lower_bound": null,
+          "predicted_price": 20007.5,
+          "target_date": "2026-11-14",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 14,
+          "lower_bound": null,
+          "predicted_price": 20014.5,
+          "target_date": "2026-11-21",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 28,
+          "lower_bound": null,
+          "predicted_price": 20028.5,
+          "target_date": "2026-12-05",
+          "upper_bound": null
+        }
+      ],
+      "product_code": "411",
+      "source_region_code": "3138",
+      "unit": "10개",
+      "variety_code": "05"
+    },
+    {
+      "age_days_at_cutoff": 0,
+      "category_code": "400",
+      "grade_code": "04",
+      "internal_no_result_reason": null,
+      "item_key": "apple",
+      "last_valid_observed_date": "2026-11-06",
+      "observations_used": 3,
+      "predictions": [
+        {
+          "horizon_days": 1,
+          "lower_bound": null,
+          "predicted_price": 20001.5,
+          "target_date": "2026-11-08",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 7,
+          "lower_bound": null,
+          "predicted_price": 20007.5,
+          "target_date": "2026-11-14",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 14,
+          "lower_bound": null,
+          "predicted_price": 20014.5,
+          "target_date": "2026-11-21",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 28,
+          "lower_bound": null,
+          "predicted_price": 20028.5,
+          "target_date": "2026-12-05",
+          "upper_bound": null
+        }
+      ],
+      "product_code": "411",
+      "source_region_code": "3145",
+      "unit": "10개",
+      "variety_code": "05"
+    },
+    {
+      "age_days_at_cutoff": 0,
+      "category_code": "400",
+      "grade_code": "04",
+      "internal_no_result_reason": null,
+      "item_key": "apple",
+      "last_valid_observed_date": "2026-11-06",
+      "observations_used": 3,
+      "predictions": [
+        {
+          "horizon_days": 1,
+          "lower_bound": null,
+          "predicted_price": 20001.5,
+          "target_date": "2026-11-08",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 7,
+          "lower_bound": null,
+          "predicted_price": 20007.5,
+          "target_date": "2026-11-14",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 14,
+          "lower_bound": null,
+          "predicted_price": 20014.5,
+          "target_date": "2026-11-21",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 28,
+          "lower_bound": null,
+          "predicted_price": 20028.5,
+          "target_date": "2026-12-05",
+          "upper_bound": null
+        }
+      ],
+      "product_code": "411",
+      "source_region_code": "3211",
+      "unit": "10개",
+      "variety_code": "05"
+    },
+    {
+      "age_days_at_cutoff": 0,
+      "category_code": "400",
+      "grade_code": "04",
+      "internal_no_result_reason": null,
+      "item_key": "apple",
+      "last_valid_observed_date": "2026-11-06",
+      "observations_used": 3,
+      "predictions": [
+        {
+          "horizon_days": 1,
+          "lower_bound": null,
+          "predicted_price": 20001.5,
+          "target_date": "2026-11-08",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 7,
+          "lower_bound": null,
+          "predicted_price": 20007.5,
+          "target_date": "2026-11-14",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 14,
+          "lower_bound": null,
+          "predicted_price": 20014.5,
+          "target_date": "2026-11-21",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 28,
+          "lower_bound": null,
+          "predicted_price": 20028.5,
+          "target_date": "2026-12-05",
+          "upper_bound": null
+        }
+      ],
+      "product_code": "411",
+      "source_region_code": "3214",
+      "unit": "10개",
+      "variety_code": "05"
+    },
+    {
+      "age_days_at_cutoff": 0,
+      "category_code": "400",
+      "grade_code": "04",
+      "internal_no_result_reason": null,
+      "item_key": "apple",
+      "last_valid_observed_date": "2026-11-06",
+      "observations_used": 3,
+      "predictions": [
+        {
+          "horizon_days": 1,
+          "lower_bound": null,
+          "predicted_price": 20001.5,
+          "target_date": "2026-11-08",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 7,
+          "lower_bound": null,
+          "predicted_price": 20007.5,
+          "target_date": "2026-11-14",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 14,
+          "lower_bound": null,
+          "predicted_price": 20014.5,
+          "target_date": "2026-11-21",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 28,
+          "lower_bound": null,
+          "predicted_price": 20028.5,
+          "target_date": "2026-12-05",
+          "upper_bound": null
+        }
+      ],
+      "product_code": "411",
+      "source_region_code": "3311",
+      "unit": "10개",
+      "variety_code": "05"
+    },
+    {
+      "age_days_at_cutoff": 0,
+      "category_code": "400",
+      "grade_code": "04",
+      "internal_no_result_reason": null,
+      "item_key": "apple",
+      "last_valid_observed_date": "2026-11-06",
+      "observations_used": 3,
+      "predictions": [
+        {
+          "horizon_days": 1,
+          "lower_bound": null,
+          "predicted_price": 20001.5,
+          "target_date": "2026-11-08",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 7,
+          "lower_bound": null,
+          "predicted_price": 20007.5,
+          "target_date": "2026-11-14",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 14,
+          "lower_bound": null,
+          "predicted_price": 20014.5,
+          "target_date": "2026-11-21",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 28,
+          "lower_bound": null,
+          "predicted_price": 20028.5,
+          "target_date": "2026-12-05",
+          "upper_bound": null
+        }
+      ],
+      "product_code": "411",
+      "source_region_code": "3411",
+      "unit": "10개",
+      "variety_code": "05"
+    },
+    {
+      "age_days_at_cutoff": 0,
+      "category_code": "400",
+      "grade_code": "04",
+      "internal_no_result_reason": null,
+      "item_key": "apple",
+      "last_valid_observed_date": "2026-11-06",
+      "observations_used": 3,
+      "predictions": [
+        {
+          "horizon_days": 1,
+          "lower_bound": null,
+          "predicted_price": 20001.5,
+          "target_date": "2026-11-08",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 7,
+          "lower_bound": null,
+          "predicted_price": 20007.5,
+          "target_date": "2026-11-14",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 14,
+          "lower_bound": null,
+          "predicted_price": 20014.5,
+          "target_date": "2026-11-21",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 28,
+          "lower_bound": null,
+          "predicted_price": 20028.5,
+          "target_date": "2026-12-05",
+          "upper_bound": null
+        }
+      ],
+      "product_code": "411",
+      "source_region_code": "3511",
+      "unit": "10개",
+      "variety_code": "05"
+    },
+    {
+      "age_days_at_cutoff": 0,
+      "category_code": "400",
+      "grade_code": "04",
+      "internal_no_result_reason": null,
+      "item_key": "apple",
+      "last_valid_observed_date": "2026-11-06",
+      "observations_used": 3,
+      "predictions": [
+        {
+          "horizon_days": 1,
+          "lower_bound": null,
+          "predicted_price": 20001.5,
+          "target_date": "2026-11-08",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 7,
+          "lower_bound": null,
+          "predicted_price": 20007.5,
+          "target_date": "2026-11-14",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 14,
+          "lower_bound": null,
+          "predicted_price": 20014.5,
+          "target_date": "2026-11-21",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 28,
+          "lower_bound": null,
+          "predicted_price": 20028.5,
+          "target_date": "2026-12-05",
+          "upper_bound": null
+        }
+      ],
+      "product_code": "411",
+      "source_region_code": "3613",
+      "unit": "10개",
+      "variety_code": "05"
+    },
+    {
+      "age_days_at_cutoff": 0,
+      "category_code": "400",
+      "grade_code": "04",
+      "internal_no_result_reason": null,
+      "item_key": "apple",
+      "last_valid_observed_date": "2026-11-06",
+      "observations_used": 3,
+      "predictions": [
+        {
+          "horizon_days": 1,
+          "lower_bound": null,
+          "predicted_price": 20001.5,
+          "target_date": "2026-11-08",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 7,
+          "lower_bound": null,
+          "predicted_price": 20007.5,
+          "target_date": "2026-11-14",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 14,
+          "lower_bound": null,
+          "predicted_price": 20014.5,
+          "target_date": "2026-11-21",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 28,
+          "lower_bound": null,
+          "predicted_price": 20028.5,
+          "target_date": "2026-12-05",
+          "upper_bound": null
+        }
+      ],
+      "product_code": "411",
+      "source_region_code": "3711",
+      "unit": "10개",
+      "variety_code": "05"
+    },
+    {
+      "age_days_at_cutoff": 0,
+      "category_code": "400",
+      "grade_code": "04",
+      "internal_no_result_reason": null,
+      "item_key": "apple",
+      "last_valid_observed_date": "2026-11-06",
+      "observations_used": 3,
+      "predictions": [
+        {
+          "horizon_days": 1,
+          "lower_bound": null,
+          "predicted_price": 20001.5,
+          "target_date": "2026-11-08",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 7,
+          "lower_bound": null,
+          "predicted_price": 20007.5,
+          "target_date": "2026-11-14",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 14,
+          "lower_bound": null,
+          "predicted_price": 20014.5,
+          "target_date": "2026-11-21",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 28,
+          "lower_bound": null,
+          "predicted_price": 20028.5,
+          "target_date": "2026-12-05",
+          "upper_bound": null
+        }
+      ],
+      "product_code": "411",
+      "source_region_code": "3714",
+      "unit": "10개",
+      "variety_code": "05"
+    },
+    {
+      "age_days_at_cutoff": 0,
+      "category_code": "400",
+      "grade_code": "04",
+      "internal_no_result_reason": null,
+      "item_key": "apple",
+      "last_valid_observed_date": "2026-11-06",
+      "observations_used": 3,
+      "predictions": [
+        {
+          "horizon_days": 1,
+          "lower_bound": null,
+          "predicted_price": 20001.5,
+          "target_date": "2026-11-08",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 7,
+          "lower_bound": null,
+          "predicted_price": 20007.5,
+          "target_date": "2026-11-14",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 14,
+          "lower_bound": null,
+          "predicted_price": 20014.5,
+          "target_date": "2026-11-21",
+          "upper_bound": null
+        },
+        {
+          "horizon_days": 28,
+          "lower_bound": null,
+          "predicted_price": 20028.5,
+          "target_date": "2026-12-05",
+          "upper_bound": null
+        }
+      ],
+      "product_code": "411",
+      "source_region_code": "3814",
+      "unit": "10개",
+      "variety_code": "05"
+    },
+    {
+      "age_days_at_cutoff": null,
+      "category_code": "400",
+      "grade_code": "04",
+      "internal_no_result_reason": "NO_OBSERVATION_BY_CUTOFF",
+      "item_key": "apple",
+      "last_valid_observed_date": null,
+      "observations_used": 0,
+      "predictions": [],
+      "product_code": "411",
+      "source_region_code": "3911",
+      "unit": "10개",
+      "variety_code": "05"
+    }
+  ],
+  "status": "SERVICE_REFERENCE",
+  "status_meaning": "reference forecast for service display; not an accuracy guarantee",
+  "summary": {
+    "no_result_reasons": {
+      "NO_OBSERVATION_BY_CUTOFF": 2
+    },
+    "prediction_points": 104,
+    "series": 28,
+    "series_with_predictions": 26,
+    "series_without_predictions": 2
+  }
+}

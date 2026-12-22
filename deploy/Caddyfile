@@ -1,0 +1,50 @@
+# SCRUM-76: 공개 HTTPS 종단. deploy/compose.https.yaml의 caddy 서비스가 읽는다. 절차: docs/deployment/SCRUM-76-ec2-https-deployment.md
+# 인증서는 Caddy가 발급·갱신한다(80/443 필요). 이 파일을 바꾼 뒤에는 `bash dc.sh up -d --force-recreate caddy`로 다시 만든다(admin API를 꺼서 reload가 없다).
+{
+	admin off
+	# 시험 발급(Let's Encrypt staging)으로 바꿀 때만 prod.env의 ACME_CA를 채운다. 비우면 compose가 운영 주소를 넣는다.
+	acme_ca {$ACME_CA:https://acme-v02.api.letsencrypt.org/directory}
+	servers {
+		# 443/udp를 게시하지 않으므로 HTTP/3를 광고하지 않는다.
+		protocols h1 h2
+	}
+	# 모든 로그(접근 로그와 upstream 실패 같은 오류 로그)에서 쿼리 문자열(가용성 조회의 이메일·닉네임)과 헤더(토큰·쿠키)를 지운다.
+	# 사이트에 따로 출력 설정을 두면 오류 로그가 이 필터를 거치지 않으므로 여기(default)에만 둔다.
+	log default {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp \?.* ?REDACTED
+				request>headers delete
+				resp_headers delete
+			}
+		}
+	}
+}
+
+{$API_SITE_ADDRESS:api.agrimate.site} {
+	# 접근 로그를 켠다(형식·가림은 위 전역 설정). request>client_ip로 실제 출발지를 확인한다.
+	log
+
+	# 공개 경로는 API와 헬스 하나뿐이다. Swagger UI·/v3/api-docs·다른 actuator 경로는 앱에서 permitAll이라 여기서 닫는다.
+	@public path /api/v1/* /actuator/health
+	handle @public {
+		# 앱의 multipart 요청 상한(20,100,000바이트)보다 조금 크게.
+		request_body {
+			max_size 21MB
+		}
+		reverse_proxy {$API_UPSTREAM:app:8080} {
+			# 신뢰 경계: 클라이언트가 보낸 X-Forwarded-For는 버리고 Caddy가 본 TCP 상대 주소 하나로 덮어쓴다.
+			# 앱은 이 컨테이너의 고정 주소(compose.https.yaml)에서 온 요청에서만 이 헤더를 읽는다.
+			# 앞에 CDN·로드밸런서를 두면 {remote_host}가 그 주소가 되므로 이 설정을 다시 설계해야 한다.
+			# (Caddy가 이 줄에 "Unnecessary header_up" 경고를 내지만, 전역 설정이 바뀌어도 덮어쓰기가 유지되도록 명시한다.)
+			header_up X-Forwarded-For {remote_host}
+			header_up -Forwarded
+			header_up -X-Real-IP
+		}
+	}
+	handle {
+		respond 404
+	}
+}

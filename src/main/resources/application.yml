@@ -1,0 +1,377 @@
+# 공통 설정. 시크릿 값은 넣지 않고 환경 변수(${...})로만 참조한다. (41-6)
+spring:
+  application:
+    name: agrihungry
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:local}
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+  flyway:
+    locations: classpath:db/migration
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      # SCRUM-23: 지정하지 않으면 명령 제한이 60초라 FE의 재발급 제한(8초)보다 늦게 503이 간다. 재발급은 명령을 최대 두 번(조회·회전) 기다리므로
+      # 그 합이 8초 안에 남게 둔다. 시간 초과는 명령이 실행되지 않았다는 뜻이 아니다(docs/db/member-auth.md W08 구현 계약).
+      timeout: 2s
+      connect-timeout: 2s
+  jackson:
+    time-zone: Asia/Seoul
+  servlet:
+    multipart:
+      # 컨테이너 단계 상한. 파일 한도는 app.image.max-bytes와 같게 두고, 요청 한도는 multipart 경계·헤더 여유만 더한다.
+      max-file-size: 20000000B
+      max-request-size: 20100000B
+
+# SCRUM-41. 값의 이유와 매퍼 관례는 docs/db/mybatis.md.
+mybatis:
+  mapper-locations: classpath:mapper/**/*.xml
+  configuration:
+    auto-mapping-behavior: none
+    map-underscore-to-camel-case: false
+    # 같은 트랜잭션의 반복 조회가 이전 결과를 재사용하지 않게 한다(JdbcTemplate 쓰기는 MyBatis 캐시를 비우지 않는다).
+    local-cache-scope: statement
+    cache-enabled: false
+    # SQL 로거 이름 = mybatis.<문장 id>. com.agrihungry의 DEBUG에 딸려 파라미터 값이 찍히지 않게 분리한다.
+    log-prefix: "mybatis."
+
+server:
+  port: ${SERVER_PORT:8080}
+
+springdoc:
+  paths-to-match: /api/**
+  swagger-ui:
+    path: /swagger-ui.html
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+app:
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
+  kamis:
+    api-key: ${KAMIS_API_KEY:}
+  community:
+    # 최종 이미지 공개 URL 접두어(http(s) 절대 URL). 비어 있으면 이미지 url은 null로 내려간다. 값을 임의로 정하지 않는다.
+    image-base-url: ${COMMUNITY_IMAGE_BASE_URL:}
+    # W26 카탈로그 확정 전 품목 설정(app.community.items[n].id/name). 운영 기본은 비어 있다.
+    # 품목 출처 app.community.item-source: config(기본, 위 items) | price-catalog(price_item, 가격 조회 I-1이 노출하는 품목만. 잠정).
+    # price-catalog는 app.price.read-api.enabled=true가 필요하고 items는 비워야 한다. 아니면 기동 실패. prod에서도 켤 수 있다(기존 post.item_id 대조가 먼저: docs/price/price-read-api.md 7장).
+    item-source: config
+  image:
+    # 이미지 한 장 최대 바이트(확정: 20 MB). [임시] 10^6/2^20 환산은 D11 미결이라 두 해석 모두를 넘지 않는 보수적 값 20,000,000을 둔다.
+    # D11 확정 시 이 값과 위 spring.servlet.multipart 한도를 함께 바꾼다. 초과는 413 IMAGE_TOO_LARGE.
+    max-bytes: 20000000
+    # none(기본): 업로드가 503 IMAGE_STORAGE_UNAVAILABLE로 실패하고 아무 곳에도 쓰지 않는다.
+    # local: 로컬 개발 전용 디렉터리 저장. local 프로필이 아니면 기동을 거부한다.
+    # r2: Cloudflare R2. 명시적으로 IMAGE_STORAGE=r2와 아래 R2_* 값을 모두 줘야 한다(하나라도 없으면 기동 거부).
+    # 업로드에는 공개 URL 접두어(app.community.image-base-url)도 필요하다. 비어 있으면 저장 전에 503이다.
+    storage: ${IMAGE_STORAGE:none}
+    r2:
+      account-id: ${R2_ACCOUNT_ID:}
+      bucket: ${R2_BUCKET:}
+      # 비밀 값. 환경 변수로만 주입하고 커밋·로그에 남기지 않는다.
+      access-key-id: ${R2_ACCESS_KEY_ID:}
+      secret-access-key: ${R2_SECRET_ACCESS_KEY:}
+      # 선택: 관할 구역 엔드포인트 등. 비우면 https://<account-id>.r2.cloudflarestorage.com
+      endpoint: ${R2_ENDPOINT:}
+      connect-timeout: 5s
+      socket-timeout: 30s
+      api-call-attempt-timeout: 60s
+      api-call-timeout: 120s
+  profile-image:
+    # 교체·해제된 프로필 이미지 객체의 삭제 재시도(SCRUM-36, API v2 M-3·M-4, D11). 커밋 직후의 즉시 삭제는 이 설정과 무관하다.
+    # 복원본·복제본 DB로 띄울 때는 끈다. 저장소가 none이면 실행돼도 아무것도 하지 않는다. 간격은 ISO-8601(PT1M).
+    cleanup:
+      enabled: ${PROFILE_IMAGE_CLEANUP_ENABLED:true}
+      interval: PT1M
+  admin:
+    # 관리자 이메일(쉼표 구분, SCRUM-112). 비어 있으면(기본) 아무것도 바꾸지 않는다. 값이 있으면 서비스 인스턴스가 기동할 때 한 번 활성 회원의 역할을 목록에 맞춘다
+    # (목록에 있으면 ADMIN, 목록에 없는 ADMIN은 USER). 미가입 이메일은 건너뛰고 건수만 WARN으로 남긴다. 가격 적재 전용 실행에서는 돌지 않는다.
+    # 운영 규칙: 이미 가입돼 있고 팀이 소유한 계정의 이메일만 넣는다(미가입 이메일은 그 이메일로 먼저 가입한 사람이 다음 기동 때 관리자가 된다. 가입 때 이메일 소유를 확인하지 않는다). 그 계정이 탈퇴하면 목록에서 먼저 뺀다.
+    emails: ${ADMIN_EMAILS:}
+  image-delivery:
+    # 비공개 버킷의 공개 이미지(활성 회원의 현재 프로필, 살아 있는 글의 첨부)를 앱 경로로 전달한다. 값 = API 서버 공개 origin(경로 없음). 비어 있으면 꺼짐.
+    # 켜면 app.community.image-base-url은 비워야 한다(함께 주면 기동 거부). 프로필과 게시글이 같은 R2 버킷이면 반드시 켠다.
+    # 전환 순서: docs/deployment/SCRUM-32-private-bucket-delivery.md
+    base-url: ${IMAGE_DELIVERY_BASE_URL:}
+  post-image:
+    # 게시글 이미지(P-3·P-9·P-4·P-5 첨부, D11). 기본 none = 꺼짐(P-3은 503, 새 첨부 불가). 명시적으로 켠다.
+    # local: local 프로필 전용 디렉터리(프로필 디렉터리와 달라야 함). r2: 비공개 버킷(공개 접근 끔). 프로필과 같은 버킷이면 app.image-delivery.base-url 필수.
+    storage: ${POST_IMAGE_STORAGE:none}
+    local-directory: ${POST_IMAGE_LOCAL_DIRECTORY:}
+    # 이미지 URL 접두어 = API 서버 공개 origin(경로 없음). 저장소를 켜면 필수. 요청 Host 헤더로 URL을 만들지 않는다.
+    public-base-url: ${POST_IMAGE_PUBLIC_BASE_URL:}
+    r2:
+      account-id: ${POST_IMAGE_R2_ACCOUNT_ID:}
+      bucket: ${POST_IMAGE_R2_BUCKET:}
+      # 비밀 값. 환경 변수로만 주입한다. 해당 비공개 버킷 Object Read & Write 전용 토큰을 권장한다.
+      access-key-id: ${POST_IMAGE_R2_ACCESS_KEY_ID:}
+      secret-access-key: ${POST_IMAGE_R2_SECRET_ACCESS_KEY:}
+      endpoint: ${POST_IMAGE_R2_ENDPOINT:}
+      connect-timeout: 5s
+      socket-timeout: 30s
+      api-call-attempt-timeout: 60s
+      api-call-timeout: 120s
+    maintenance:
+      # 만료(24h) 임시 업로드 정리 + 삭제 대기열 처리. 저장소가 none이면 실행돼도 아무것도 하지 않는다. 간격은 ISO-8601(PT1M).
+      enabled: ${POST_IMAGE_MAINTENANCE_ENABLED:true}
+      interval: PT1M
+      batch-size: 100
+  member:
+    withdrawal-purge:
+      # 탈퇴한 지 retention이 지난 회원의 개인정보를 하루 한 번 지운다(SCRUM-143). 되돌릴 수 없다. 기본 꺼짐 = 정리 빈이 없고 아무것도 바꾸지 않는다.
+      # 지우는 것/남기는 것과 켜는 순서: docs/db/member-withdrawal-purge.md
+      enabled: ${WITHDRAWAL_PURGE_ENABLED:false}
+      # 보관 기간(ISO-8601, 1일 이상). 실행 시각은 Asia/Seoul 기준 cron(초 분 시 일 월 요일). batch-size는 한 실행에서 처리할 회원 수의 상한.
+      retention: ${WITHDRAWAL_PURGE_RETENTION:P30D}
+      cron: ${WITHDRAWAL_PURGE_CRON:0 30 4 * * *}
+      batch-size: 500
+  notification:
+    retention:
+      # 알림 보관 기간 정리(SCRUM-49). 90일은 2026-12-04 요청자가 승인한 개발 기준이며 운영 보관 기간·적용은 D25와 함께 미확정이다.
+      # 기본 꺼짐 = 아무것도 지우지 않는다. true는 local·test 프로필에서만 허용하고 prod에서 켜면 기동을 거부한다(NotificationRetentionGate).
+      # 생성 시각이 (지금 - retention)보다 이른 알림을 batch-size씩 지우고 한 실행에 max-batches-per-run 묶음까지. 상세는 docs/db/notification.md §9.
+      enabled: false
+      retention: P90D
+      interval: PT1H
+      batch-size: 500
+      max-batches-per-run: 20
+  signup-consent:
+    # 승인·게시·시행이 확인된 가입 문서 묶음 버전(Notion D02). 기본은 비어 있다 = 승인 버전 없음: 버전을 보낸 가입은 400, 안 보낸 가입은 버전 NULL로 저장.
+    document-version: ${SIGNUP_DOCUMENT_VERSION:}
+    # true면 버전 없는 가입을 400으로 거부한다. FE가 버전을 보내는 것을 확인한 뒤에 켠다. 승인 버전 없이 켜면 기동 거부.
+    document-version-required: ${SIGNUP_DOCUMENT_VERSION_REQUIRED:false}
+  price:
+    read-api:
+      # 가격 조회 API(I-0~I-4). 기본 꺼짐(503 PRICE_API_UNAVAILABLE). true는 local·test 프로필, 또는 prod 프로필에서 availability.source=service-list
+      # + data-origin=kamis + availability.regions.* 없음 + prediction-interval 없음 또는 D1_D7_D14_D28 + 목록 approval_status=approved일 때만 허용한다(아니면 기동 실패).
+      # 저장소의 목록은 approved(2026-12-05 BE 승인)지만 어떤 설정 파일도 켜지 않는다. 켜도 계약 공백은 풀리지 않는다. docs/price/price-read-api.md 0장.
+      # availability.source: config(기본, 설정 주입 허용 목록, 개발·테스트용) | service-list(price/service-actual-list.json).
+      # 켜려면 data-origin(kamis|synthetic, 적재한 자료의 출처 선언 = 응답 source)도 함께 줘야 한다. 기본값은 두지 않는다.
+      # I-4 예측 조회는 prediction-interval(노출할 price_prediction_result.prediction_interval 라벨 하나)도 줘야 동작한다.
+      # 없으면 /price-predictions만 503 PRICE_API_UNAVAILABLE. prod에서는 D1_D7_D14_D28만 받는다(그 밖은 기동 실패). 기본값은 두지 않는다.
+      # docs/price/price-read-api.md 8장.
+      enabled: false
+    load:
+      # SCRUM-72 ML 배치 산출물의 적재(HTTP 경로 없음). 기본 꺼짐 = 적재 빈이 없다. 켜면 앱 기동 때 한 번 적재한다(게이트는 횟수를 세지 않는다. 반복은 운영 절차로 통제). 켜려면 data-origin(kamis|synthetic)과 report-dir가 필요하다.
+      # local·test는 검증용이다. prod는 data-origin=kamis + actuals.scope=service-list + predictions.*는 없거나 manifest(운영 참고용 산출물) 하나 + 목록 approved
+      # + production-approval(적재를 승인한 날짜나 식별자)을 모두 갖출 때만 허용한다(아니면 기동 실패).
+      # actuals.scope: all(기본, 표본 전체) | service-list. 설정·운영 절차는 docs/verification/SCRUM-72-be-batch-load.md.
+      enabled: false
+      # SCRUM-80 "적재만 하고 종료". true면 적재한 뒤 프로세스가 스스로 끝난다(성공 0, 그 밖은 0이 아닌 값). 이 실행은 HTTP 포트를 열지 않고 @Scheduled·SSE를 만들지 않으며
+      # Flyway는 검증만 한다(서비스 app이 스키마를 관리). enabled=true와 함께만 허용한다. 기본 false = 지금 동작 그대로. docs/verification/SCRUM-72-be-batch-load.md 9장.
+      exit-after-load: false
+  ai:
+    # 공통 AI 모듈(SCRUM-106, docs/ai/README.md). 전체·용도 스위치는 모두 기본 꺼짐(503 AI_UNAVAILABLE)이며 키가 비어 있어도 같다.
+    enabled: ${AI_ENABLED:false}
+    # 한 질문에서 도구 결과를 모델에 돌려주는 최대 횟수. 넘으면 중단한다.
+    max-tool-rounds: 3
+    # 질문 하나의 전체 시간 예산(모델 호출·재시도·도구 실행 합). 넘으면 AI_TIMEOUT이며 횟수를 돌려준다. 앞단(프록시·클라이언트)의 시간 제한보다 짧게 둔다.
+    max-conversation-time: 45s
+    provider:
+      # OpenAI Chat Completions 호환 주소(뒤에 /chat/completions를 붙인다). 비어 있으면 SSAFY GMS.
+      base-url: ${AI_BASE_URL:https://gms.ssafy.io/gmsapi/api.openai.com/v1}
+      # 비밀 값. 환경 변수로만 주입하고 커밋·로그에 남기지 않는다.
+      api-key: ${AI_API_KEY:}
+      connect-timeout: 3s
+      timeout: 20s
+      # 연결 실패·504가 아닌 5xx만 다시 보낸다(0 또는 1).
+      max-retries: 1
+    usage-log:
+      # ai_usage_log의 질문·답 원문만 지운다(토큰 수 등은 남김). 복원본·복제본 DB로 띄울 때는 끈다.
+      content-retention: P30D
+      cleanup-enabled: true
+      cleanup-interval: PT1H
+    # 용도별 설정. tools는 등록된 AiTool 이름만(없는 이름이면 기동 실패), prompt는 ai/prompts/<name>.v<version>.md.
+    # 시세 질문(AI-1)의 계약은 docs/ai/chat-api.md. daily-limit은 회원당 하루(Asia/Seoul) 질문 수.
+    profiles:
+      price-chat:
+        enabled: ${AI_PRICE_CHAT_ENABLED:false}
+        model: ${AI_CHAT_MODEL:gpt-4o-mini}
+        max-output-tokens: 800
+        daily-limit: 30
+        # 가격 도구(com.agrihungry.chat.tool). 가격 조회 API가 꺼져 있어도 등록되며 실행하면 오류 결과를 돌려준다.
+        tools: [get_latest_price, get_price_change, compare_regions]
+        prompt: { name: price-chat, version: 3 }
+      crop-coaching:
+        enabled: ${AI_CROP_COACHING_ENABLED:false}
+        model: ${AI_VISION_MODEL:gpt-4o-mini}
+        max-output-tokens: 1000
+        daily-limit: 10
+        tools: []
+        prompt: { name: crop-coaching, version: 3 }
+    # 사진 출하 준비 코칭(AI-2)의 사진 처리·확인 토큰. 계약은 docs/ai/crop-coaching-api.md. 사진은 저장하지 않는다.
+    crop-coaching:
+      # 올릴 수 있는 사진 한 장(10 MB, 같은 값 허용). 초과는 413 IMAGE_TOO_LARGE.
+      max-image-bytes: 10000000
+      # 디코드하기 전에 거절하는 픽셀 수(가로×세로).
+      max-image-pixels: 50000000
+      # 모델에 보내는 JPEG의 긴 변 상한(px).
+      max-edge: 768
+      # 제공처의 image_url.detail: low | high | auto. low가 입력 토큰이 적다.
+      image-detail: low
+      confirm-token-ttl: 10m
+      # 동시에 처리(디코드)하는 사진 수(인스턴스당). 자리가 없으면 기다리지 않고 503 AI_UNAVAILABLE(횟수 미차감).
+      max-concurrent-decodes: 2
+  subscription:
+    # 유료 구독(agrimate 플러스, SCRUM-129). docs/subscription/subscription-contract.md.
+    # 기본 꺼짐 = 모든 회원이 무료이고 AI 한도는 app.ai의 값 그대로이며 구독 API는 503 SUBSCRIPTION_UNAVAILABLE. 값은 true/false만. 테스트 키만 받으며 prod 프로필에서 켤 때는 gateway=toss만 허용한다.
+    enabled: ${SUBSCRIPTION_ENABLED:false}
+    # fake(기본, 로컬·테스트용 가짜 결제사) | toss(토스페이먼츠 테스트 환경)
+    gateway: ${SUBSCRIPTION_GATEWAY:fake}
+    plan:
+      code: plus-monthly
+      name: agrimate 플러스
+      # 월 요금(원, KRW)
+      amount: 990
+      # 유료 약관 버전. 구독 시작 요청의 값과 같아야 한다.
+      terms-version: plus-2026-12-11
+      refund-window: P7D
+      # 플러스의 용도별 하루 한도. app.ai의 무료 한도보다 작으면 기동 실패.
+      daily-limits:
+        price-chat: 100
+        crop-coaching: 30
+    toss:
+      base-url: https://api.tosspayments.com
+      # 비밀 값. 환경 변수로만 주입한다. test_로 시작하지 않으면 기동을 거부한다.
+      secret-key: ${TOSS_SECRET_KEY:}
+      connect-timeout: 3s
+      # 자동결제 승인은 최대 60초 걸린다. 발급·취소·삭제·조회는 짧게 둔다.
+      response-timeout: 65s
+      short-response-timeout: 15s
+    # 주기 처리(갱신 결제·만료·결과 맞추기·빌링키 삭제). 구독이 켜진 서비스 인스턴스에서만 돈다.
+    scheduler:
+      enabled: true
+      interval: PT1M
+      # 한 실행에서 종류별 최대 행 수
+      batch-size: 20
+      # 가져간 행을 다시 가져가지 않는 시간. 결제사 응답 제한의 합보다 길어야 한다.
+      lease: PT3M
+      # 결과를 모르는 행은 이만큼 지난 뒤에 맞추고, alert-after가 지나도 못 맞추면 ERROR
+      reconcile-after: PT5M
+      alert-after: P1D
+      max-delete-attempts: 5
+      # 한 실행의 시간 예산(넘으면 새 행을 가져가지 않는다), 한 실행의 승인 상한, 자동 환불 취소의 상한
+      run-budget: PT2M
+      max-approvals-per-run: 5
+      max-refund-attempts: 5
+    renewal:
+      # 첫 실패 시각 기준 재시도 시각(개수 = 재시도 횟수)과 혜택 유예
+      retry-delays: P1D,P3D
+      grace: P3D
+      # 회원 탓이 아닌 이유(가맹점 문제·모르는 코드·원인 모름)로 청구하지 못했을 때: 그 회차의 처음 window 동안은 delay, 그 뒤는 slow-delay 간격
+      provider-error-delay: PT1H
+      provider-error-window: P1D
+      provider-error-slow-delay: P1D
+      # 혜택이 끝난 뒤(ACTIVE는 기간 끝, PAST_DUE는 유예 끝) 이 시간 넘게 지나 갱신이 승인되면 새 기간을 승인 시각부터 한 달로 잡는다
+      late-start-after: PT1H
+    # 결제 실패 안내 메일(갱신 결제가 처음 거절됐을 때, 재시도까지 거절돼 끝났을 때). 발송은 app.password-reset.mail(SMTP)을 함께 쓴다.
+    # 그 메일이 꺼져 있으면 안내 행만 남고(SKIPPED·MAIL_OFF) 보내지 않는다.
+    notice:
+      # 메일에 넣을 구독 관리 화면 주소(예: https://<FE 도메인>/subscription/manage). 비우면 링크 없이 안내한다.
+      manage-url: ${SUBSCRIPTION_NOTICE_MANAGE_URL:}
+      # 전달되지 않은 것이 확실한 발송의 재시도 간격·상한, 이 시간이 지나면 보내지 않는다
+      retry-delay: PT10M
+      max-attempts: 5
+      max-age: P1D
+    # 빌링키 저장 암호화(AES-256-GCM). 켜면 필수이며 환경 변수로만 준다(이 파일에 두지 않는다):
+    # APP_SUBSCRIPTION_ENCRYPTION_KEYS_<version>(Base64 32바이트, JWT 키와 다름)과 APP_SUBSCRIPTION_ENCRYPTION_ACTIVEKEYVERSION.
+  oauth:
+    # 소셜 로그인 A-7·A-8(SCRUM-25). 기본 꺼짐(503 OAUTH_UNAVAILABLE). 제공자를 켜면 아래 두 주소와 그 제공자의 client-id·client-secret이 필요하다(없으면 기동 거부).
+    # fe-callback-url: 콜백 뒤 돌아갈 FE 화면의 절대 URL(?status=만 붙인다). callback-base-url: API 공개 origin(경로 없음).
+    # 절차·결정: docs/deployment/SCRUM-25-oauth-rollout.md
+    fe-callback-url: ${OAUTH_FE_CALLBACK_URL:}
+    callback-base-url: ${OAUTH_CALLBACK_BASE_URL:}
+    google:
+      enabled: ${OAUTH_GOOGLE_ENABLED:false}
+      client-id: ${OAUTH_GOOGLE_CLIENT_ID:}
+      # 비밀 값. 환경 변수로만 주입하고 커밋·로그에 남기지 않는다.
+      client-secret: ${OAUTH_GOOGLE_CLIENT_SECRET:}
+    naver:
+      enabled: ${OAUTH_NAVER_ENABLED:false}
+      client-id: ${OAUTH_NAVER_CLIENT_ID:}
+      client-secret: ${OAUTH_NAVER_CLIENT_SECRET:}
+    signup-email:
+      # A-13·A-14 소셜 가입 이메일 확인. 기본 꺼짐 = NEED_EMAIL_VERIFICATION은 가입 증명 없이 끝나고 A-13·A-14는 503 SIGNUP_EMAIL_UNAVAILABLE.
+      # 켜면 app.password-reset.mail(SMTP)도 켜져 있어야 한다(없으면 기동 거부). 코드·한도 값은 팀 확인 전 잠정(docs/deployment/SCRUM-25-oauth-rollout.md).
+      enabled: ${OAUTH_SIGNUP_EMAIL_ENABLED:false}
+    withdrawal-reauth:
+      # M-15~M-18 소셜 탈퇴 재인증과 M-6 reauthToken(SCRUM-27). 기본 꺼짐 = M-15·M-18은 503 REAUTH_UNAVAILABLE, M-6 reauthToken은 400 REAUTH_TOKEN_INVALID.
+      # 켠 제공자가 하나 이상 필요하고 활성 프로필은 local·test·prod 중에서만 정한다(없거나 그 밖이면 기동 거부). local·test만이면 작업자 없이 켤 수 있다.
+      # prod가 활성이면(local·test가 섞여도) 아래 revocation 작업자가 검증된 키로 실제 켜져 있고, fe-callback-url·callback-base-url·이 fe-callback-url이
+      # 모두 loopback이 아닌 https여야 한다(아니면 기동 거부, SCRUM-27 4단계). 기동 성공은 운영 검증이 아니다: docs/deployment/SCRUM-27-revocation-rollout.md
+      # fe-callback-url: M-16 뒤 돌아갈 FE 탈퇴 화면의 절대 URL(?status=만 붙인다, 로그인 콜백과 별도). 제공자 콘솔에는
+      # <callback-base-url>/api/v1/auth/oauth2/{google|naver}/reauth/callback을 따로 등록한다. 절차: docs/deployment/SCRUM-27-social-withdrawal.md
+      enabled: ${OAUTH_WITHDRAWAL_REAUTH_ENABLED:false}
+      fe-callback-url: ${OAUTH_WITHDRAWAL_REAUTH_FE_CALLBACK_URL:}
+    revocation:
+      # 제공자 연결 폐기 outbox 작업자(SCRUM-27 2단계)와 M-16 token 캡처·M-6 outbox 기록(3단계)의 단일 스위치. 기본 꺼짐 = 키를 읽지 않고 token을
+      # 보관하지 않으며 outbox에 행을 넣지 않고 제공자를 부르지 않는다. prod 탈퇴 재인증은 이 작업자의 실제 빈(검증된 암호화·스케줄러)이 있어야 켜진다(4단계).
+      # 켜면 키가 필요하다(없거나 틀리면 기동 거부): APP_OAUTH_REVOCATION_KEYS_<version>(Base64 32바이트, JWT 키와 다름, 생성 openssl rand -base64 32)과
+      # APP_OAUTH_REVOCATION_ACTIVEKEYVERSION. 비밀 값이므로 이 파일에 두지 않는다. 이전 버전 키는 그 버전으로 암호화하는 인스턴스가 없고 Redis 보관분(확인 기록·증명,
+      # 최대 15분)이 끝났으며 DB 암호문이 0일 때까지 둔다(작업자 상태에 따라 길어질 수 있음, 회전 절차는 SCRUM-27-revocation-rollout.md §2).
+      # 제공자 주소는 코드 고정값, 네이버 자격 증명은 위 naver를 쓴다.
+      # 절차: docs/deployment/SCRUM-27-revocation-rollout.md, SCRUM-27-revocation-worker.md, SCRUM-27-revocation-withdrawal.md
+      worker:
+        enabled: ${OAUTH_REVOCATION_WORKER_ENABLED:false}
+        interval: PT1M
+        max-batch: 20
+        lease: PT1M
+  auth:
+    jwt:
+      # 폴백 없음: 환경 변수가 없으면 기동하지 않는다. Base64, 디코딩 후 32바이트 이상.
+      secret: ${JWT_SECRET}
+      issuer: agrihungry
+      access-ttl: 30m
+    refresh:
+      ttl: 14d
+    cookie:
+      name: refresh_token
+      # 기본은 Secure. HTTP 로컬 개발만 아래 local 프로필에서 끈다.
+      secure: true
+    # 신뢰하는 리버스 프록시 IP/CIDR(쉼표 구분). 비어 있으면 X-Forwarded-For를 믿지 않는다.
+    trusted-proxies: ${AUTH_TRUSTED_PROXIES:}
+    # 탈퇴 회원의 Redis 세션 정리 재시도(SCRUM-27, API v2 탈퇴 처리). 커밋 직후의 즉시 시도는 이 설정과 무관하다. 인증 차단은 MySQL 회원 상태가 한다.
+    # 복원본·복제본 DB로 띄울 때는 끈다. 간격은 ISO-8601(PT1M).
+    session-cleanup:
+      enabled: ${SESSION_CLEANUP_ENABLED:true}
+      interval: PT1M
+  password-reset:
+    mail:
+      # SCRUM-26 재설정 코드 메일(SMTP). 기본 꺼짐 = A-10은 503 PASSWORD_RESET_UNAVAILABLE이고 코드를 만들지 않는다.
+      # 공급자·팀 관리 발신 주소는 미정이라 기본값을 두지 않는다. 켜면 host·username·password·from이 모두 필요하다(없으면 기동 거부).
+      # 평문 전송·무인증 발송은 지원하지 않는다. security: starttls(기본, 587, STARTTLS 필수) | ssl(465, 처음부터 TLS). 인증서·서버 이름을 확인한다.
+      enabled: ${PASSWORD_RESET_MAIL_ENABLED:false}
+      host: ${PASSWORD_RESET_MAIL_HOST:}
+      port: ${PASSWORD_RESET_MAIL_PORT:587}
+      security: ${PASSWORD_RESET_MAIL_SECURITY:starttls}
+      username: ${PASSWORD_RESET_MAIL_USERNAME:}
+      # 비밀 값. 환경 변수로만 주입하고 커밋·로그에 남기지 않는다.
+      password: ${PASSWORD_RESET_MAIL_PASSWORD:}
+      from: ${PASSWORD_RESET_MAIL_FROM:}
+      # 각 60초 이하. TCP 연결과 소켓 읽기·쓰기 한 번에 적용하며 발송 전체의 상한은 아니다. 발송 스레드 2개와 대기열 100건이 차면 그 뒤 발급은 미전달로 무효화.
+      connect-timeout: 5s
+      read-timeout: 10s
+      write-timeout: 10s
+
+---
+spring:
+  config:
+    activate:
+      on-profile: local
+app:
+  auth:
+    cookie:
+      secure: ${AUTH_COOKIE_SECURE:false}
+  image:
+    # 로컬에서 디렉터리에 저장해 보려면 IMAGE_STORAGE=local, 저장소 밖의 절대 경로 IMAGE_LOCAL_DIRECTORY,
+    # COMMUNITY_IMAGE_BASE_URL(응답 URL 접두어. local 저장소는 파일을 서빙하지 않는다)을 함께 준다.
+    local-directory: ${IMAGE_LOCAL_DIRECTORY:}
