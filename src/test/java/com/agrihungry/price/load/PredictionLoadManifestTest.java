@@ -107,9 +107,11 @@ class PredictionLoadManifestTest {
         try (Stream<Path> files = Files.list(dir.resolve("reports"))) {
             assertThat(files.filter(f -> f.toString().endsWith(".result.json")))
                     .singleElement()
-                    .satisfies(f -> assertThat(Files.readString(f, StandardCharsets.UTF_8))
-                            .contains("\"REJECTED\"", code, ForecastBatchManifest.ARTIFACT_ID)
-                            .doesNotContain("2201"));
+                    .satisfies(f -> {
+                        String report = Files.readString(f, StandardCharsets.UTF_8);
+                        assertThat(report).contains("\"REJECTED\"", code, ForecastBatchManifest.ARTIFACT_ID);
+                        PriceLoadReportAssertions.assertNoPriceValues(report, "2201");
+                    });
         }
     }
 
