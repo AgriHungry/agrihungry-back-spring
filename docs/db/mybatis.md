@@ -269,6 +269,9 @@ nullable 파라미터에는 `jdbcType`을 적는다(`#{itemId,jdbcType=BIGINT}`,
 `deploy/prod.env.example`)에는 `rewriteBatchedStatements`가 없어 옮기기 전 `batchUpdate`도 서버에는 행마다 INSERT가 갔다. `<foreach>` 다중 VALUES나 batch
 executor로 바꾸면 문장 모양이나 영향 행 수·예외가 달라진다. 원자성은 호출자의 `@Transactional`이 준다.
 
+예외는 `NotificationMapper.insertAll`이다(SCRUM-175). 팔로워 수만큼 왕복하던 것을 줄이려고 500행씩 `<foreach>` 다중 VALUES 한 문장(`insertRows`)으로 넣는다.
+넣는 순서는 입력 순서다. 유일 키 위반은 그대로 `DuplicateKeyException`이며 `INSERT IGNORE`·`ON DUPLICATE KEY`를 쓰지 않는다.
+
 ### 11.5 잠금·원자적 갱신
 
 `FOR SHARE`·`FOR UPDATE`·`SKIP LOCKED`, `attempts = attempts + 1`, `LEAST(…)` upsert는 문장 그대로 옮긴다. 서비스의 트랜잭션 경계와 잠금 순서는 바꾸지 않는다.
@@ -323,9 +326,9 @@ executor로 바꾸면 문장 모양이나 영향 행 수·예외가 달라진다
 ### 11.11 컬렉션 삽입·예외 타입 비교·프록시 대역 (4단계: 알림)
 
 - 행마다 다른 값이 **getter가 아닌 메서드**에서 나오면(`NotificationType.sourceType()`) XML에서 필드 리플렉션에 기대지 말고 `default` 메서드가 `@Param`
-  낱개 값으로 넘긴다(`NotificationMapper.insertAll` → `insertRow`).
-- 11.4의 한 행 한 문장 삽입은 중간 행이 실패하면 **뒤 행을 보내지 않는다.** JDBC 배치는 드라이버 설정에 따라 남은 행을 계속 보낼 수 있다. 원자성이 필요한
-  호출은 트랜잭션 안이어야 한다(알림 작성기는 `MANDATORY`).
+  값으로 담아 넘긴다(`NotificationMapper.insertAll` → `InsertRow` → `insertRows`).
+- 알림의 여러 행 INSERT(11.4)는 한 행이 실패하면 **그 문장의 행이 하나도 들어가지 않는다.** 500행을 넘어 나뉜 앞 문장은 남으므로 원자성이 필요한 호출은
+  트랜잭션 안이어야 한다(알림 작성기는 `MANDATORY`).
 - 호출자가 잡지 않는 제약 위반(알림의 외래 키·CHECK)도 타입이 같은지는, 옮기기 전과 같은 SQL의 `NamedParameterJdbcTemplate.batchUpdate`와 매퍼를 한 테스트에서
   같은 위반으로 실행해 비교한다(`NotificationMapperIntegrationTest.sameExceptionTypesAsJdbcBatch`).
 - 스프링 컨텍스트의 spy 없이 일부 호출만 실패시키는 대역은 `mock(매퍼.class, delegatesTo(실제 빈))`으로 만들고, stub 안에서는 실제 빈을 직접 부른다

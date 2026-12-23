@@ -60,7 +60,7 @@
 
 ## 4. 잠금·동시성
 
-- 수신자 조회(`activeFollowerIds`, `activePostAuthorId`)는 **잠금 없는 스냅샷 읽기** 후 배치 INSERT다. `INSERT … SELECT`는 REPEATABLE READ에서 follow·member 행에 공유 잠금을 걸어, `docs/db/follow.md` §7.4 탈퇴 순서(자기 회원 행 배타 잠금 → follow 삭제)와 교착할 수 있어 쓰지 않았다.
+- 수신자 조회(`activeFollowerIds`, `activePostAuthorId`)는 **잠금 없는 스냅샷 읽기** 후 여러 행 INSERT다(`NotificationMapper.insertAll`, 입력 순서대로 500행씩 한 문장). `INSERT … SELECT`는 REPEATABLE READ에서 follow·member 행에 공유 잠금을 걸어, `docs/db/follow.md` §7.4 탈퇴 순서(자기 회원 행 배타 잠금 → follow 삭제)와 교착할 수 있어 쓰지 않았다.
 - 결과: 탈퇴 트랜잭션이 커밋되기 직전에 읽힌 팔로워는 탈퇴 직후 FOLLOWING_POST 한 건을 받을 수 있다(로그인 불가라 노출되지 않음). 탈퇴 시 알림 정리 여부는 이 문서를 쓸 때 W13·D15/D25에서 정할 일이었고, 이후 탈퇴 트랜잭션은 알림을 지우지 않으며 탈퇴 30일 뒤 개인정보 정리가 그 회원이 받은 알림(`recipient_id`)을 삭제한다([member-withdrawal-purge.md](member-withdrawal-purge.md)). 테스트 `withdrawalDuringPostFanOut_noDeadlock`(교착 없음, 둘 다 커밋).
 - 동시 중복 팔로우: 관계 유일 키로 하나만 성공 → 알림 하나. 같은 수신자·원천 동시 INSERT: 두 번째가 첫 트랜잭션을 기다린 뒤 `DuplicateKeyException`. 단건·전체 읽음 동시 요청: 모두 성공하고 `read_at`은 처음 값 유지.
 - 읽음 처리(N-3/N-4)는 회원 행을 잠그지 않는다. 탈퇴와 겹쳐도 읽음 플래그만 바뀌므로 "중요한 쓰기"로 보지 않았다.
