@@ -129,6 +129,7 @@ public interface PostMapper {
         private final String title;
         private final String content;
         private final LocalDateTime now;
+        private final String idempotencyKey;
 
         @Setter
         private Long id;
@@ -145,7 +146,19 @@ public interface PostMapper {
     /** @return 생성된 게시글 ID */
     default long insertPost(
             long memberId, String category, Long itemId, String title, String content, LocalDateTime now) {
-        NewPost post = new NewPost(memberId, category, itemId, title, content, now);
+        return insertPost(memberId, category, itemId, title, content, now, null);
+    }
+
+    /** @return 생성된 게시글 ID. 같은 회원의 같은 키가 이미 있으면 {@link org.springframework.dao.DuplicateKeyException}이다. */
+    default long insertPost(
+            long memberId,
+            String category,
+            Long itemId,
+            String title,
+            String content,
+            LocalDateTime now,
+            String idempotencyKey) {
+        NewPost post = new NewPost(memberId, category, itemId, title, content, now, idempotencyKey);
         insertPostRow(post);
         if (post.getId() == null) {
             throw new IllegalStateException("post id was not generated");
@@ -155,6 +168,9 @@ public interface PostMapper {
 
     /** {@link #insertPost} 전용. 직접 부르지 않는다. */
     void insertPostRow(@Param("post") NewPost post);
+
+    /** 이 회원이 이 키로 만든 게시글 ID(삭제된 글 포함). 없으면 {@code null}. */
+    Long selectPostIdByIdempotencyKey(@Param("memberId") long memberId, @Param("key") String key);
 
     void updatePost(
             @Param("postId") long postId,

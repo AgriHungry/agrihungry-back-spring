@@ -18,6 +18,14 @@
         </constructor>
     </resultMap>
 
+    <resultMap id="keyedComment" type="com.agrihungry.comment.mapper.CommentMapper$KeyedComment">
+        <constructor>
+            <idArg name="id" column="id" javaType="_long"/>
+            <arg name="postId" column="post_id" javaType="_long"/>
+            <arg name="deleted" column="deleted" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
     <resultMap id="rawCommentRow" type="com.agrihungry.comment.mapper.CommentMapper$RawCommentRow">
         <constructor>
             <idArg name="id" column="id" javaType="_long"/>
@@ -63,9 +71,15 @@
     </select>
 
     <insert id="insertCommentRow" useGeneratedKeys="true" keyProperty="comment.id" keyColumn="id">
-        INSERT INTO comment (post_id, member_id, content, created_at, updated_at)
-        VALUES (#{comment.postId}, #{comment.memberId}, #{comment.content}, #{comment.now}, #{comment.now})
+        INSERT INTO comment (post_id, member_id, content, created_at, updated_at, idempotency_key)
+        VALUES (#{comment.postId}, #{comment.memberId}, #{comment.content}, #{comment.now}, #{comment.now},
+        #{comment.idempotencyKey,jdbcType=VARCHAR})
     </insert>
+
+    <select id="selectByIdempotencyKey" resultMap="keyedComment">
+        SELECT id, post_id, deleted_at IS NOT NULL AS deleted FROM comment
+        WHERE member_id = #{memberId} AND idempotency_key = #{key}
+    </select>
 
     <insert id="insertMention">
         INSERT INTO comment_mention (comment_id, mentioned_member_id, created_at)

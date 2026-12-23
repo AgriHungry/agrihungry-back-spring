@@ -120,10 +120,14 @@
     </select>
 
     <insert id="insertPostRow" useGeneratedKeys="true" keyProperty="post.id" keyColumn="id">
-        INSERT INTO post (member_id, category, item_id, title, content, created_at, updated_at)
+        INSERT INTO post (member_id, category, item_id, title, content, created_at, updated_at, idempotency_key)
         VALUES (#{post.memberId}, #{post.category}, #{post.itemId,jdbcType=BIGINT}, #{post.title}, #{post.content},
-        #{post.now}, #{post.now})
+        #{post.now}, #{post.now}, #{post.idempotencyKey,jdbcType=VARCHAR})
     </insert>
+
+    <select id="selectPostIdByIdempotencyKey" resultType="java.lang.Long">
+        SELECT id FROM post WHERE member_id = #{memberId} AND idempotency_key = #{key}
+    </select>
 
     <update id="updatePost">
         UPDATE post SET category = #{category}, item_id = #{itemId,jdbcType=BIGINT}, title = #{title},

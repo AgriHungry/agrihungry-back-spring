@@ -3,6 +3,7 @@ package com.agrihungry.comment.service;
 import com.agrihungry.comment.dto.CommentResponse;
 import com.agrihungry.comment.dto.CommentResponse.Mention;
 import com.agrihungry.comment.mapper.CommentMapper;
+import com.agrihungry.comment.mapper.CommentMapper.KeyedComment;
 import com.agrihungry.comment.mapper.CommentMapper.LiveComment;
 import com.agrihungry.comment.mapper.CommentMapper.MemberLock;
 import com.agrihungry.comment.mapper.CommentMapper.MentionRow;
@@ -11,6 +12,8 @@ import com.agrihungry.comment.repository.CommentReader.CommentRow;
 import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
+import com.agrihungry.global.exception.InvalidRequestException;
+import com.agrihungry.global.idempotency.IdempotencyKeys;
 import com.agrihungry.global.response.PageParams;
 import com.agrihungry.global.response.PageResponse;
 import com.agrihungry.member.domain.MemberRole;
@@ -24,6 +27,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
@@ -73,19 +77,46 @@ public class CommentService {
     /** R-2. 잠금 순서: 작성 회원 → 게시글 → 언급 회원. */
     @Transactional
     public CommentResponse create(long memberId, long postId, String content, List<Long> mentionMemberIds) {
+        return create(memberId, postId, content, mentionMemberIds, null);
+    }
+
+    /**
+     * 키가 있고 이 회원이 그 키로 이미 만든 댓글이 있으면 아무것도 쓰지 않고 그 댓글의 현재 상태를 돌려준다(본문은 비교하지 않음). 그 댓글이 다른 게시글 것이면 400
+     * {@code INVALID_INPUT}, 삭제됐으면 404 {@code COMMENT_NOT_FOUND}다. 조회는 언급 대상 검사보다 먼저다(첫 요청 뒤 언급 대상이 탈퇴해도 첫 결과를 돌려준다).
+     */
+    @Transactional
+    public CommentResponse create(
+            long memberId, long postId, String content, List<Long> mentionMemberIds, String idempotencyKey) {
         Viewer actor = activeActor(memberId);
         if (!comments.lockLivePost(postId)) {
             throw new BusinessException(ErrorCode.POST_NOT_FOUND);
+        }
+        if (idempotencyKey != null) {
+            Optional<KeyedComment> existing = comments.selectByIdempotencyKey(memberId, idempotencyKey);
+            if (existing.isPresent()) {
+                return replay(existing.get(), postId, actor);
+            }
         }
         if (!mentionMemberIds.isEmpty()
                 && new HashSet<>(comments.lockActiveMembers(mentionMemberIds)).size() != mentionMemberIds.size()) {
             throw new BusinessException(ErrorCode.MEMBER_NOT_FOUND);
         }
         LocalDateTime now = now();
-        long commentId = comments.insertComment(postId, memberId, content, now);
+        long commentId = comments.insertComment(postId, memberId, content, now, idempotencyKey);
         comments.insertMentions(commentId, mentionMemberIds, now);
         notifications.commentCreated(memberId, postId, commentId, mentionMemberIds, now);
         CommentRow row = reader.find(commentId).orElseThrow();
+        return toResponses(List.of(row), actor).get(0);
+    }
+
+    private CommentResponse replay(KeyedComment existing, long postId, Viewer actor) {
+        if (existing.postId() != postId) {
+            throw new InvalidRequestException(IdempotencyKeys.HEADER, "다른 게시글의 댓글에 이미 사용한 키입니다.");
+        }
+        if (existing.deleted()) {
+            throw new BusinessException(ErrorCode.COMMENT_NOT_FOUND);
+        }
+        CommentRow row = reader.find(existing.id()).orElseThrow();
         return toResponses(List.of(row), actor).get(0);
     }
 

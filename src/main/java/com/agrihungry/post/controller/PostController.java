@@ -3,9 +3,11 @@ package com.agrihungry.post.controller;
 import com.agrihungry.auth.security.AuthenticatedMember;
 import com.agrihungry.global.exception.FieldErrorDetail;
 import com.agrihungry.global.exception.InvalidRequestException;
+import com.agrihungry.global.idempotency.IdempotencyKeys;
 import com.agrihungry.global.response.PageParams;
 import com.agrihungry.global.response.PageResponse;
 import com.agrihungry.post.domain.PostCategory;
+import com.agrihungry.post.domain.PostCreateCommand;
 import com.agrihungry.post.domain.PostFilter;
 import com.agrihungry.post.domain.PostSort;
 import com.agrihungry.post.domain.Viewer;
@@ -33,6 +35,7 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -121,8 +124,13 @@ public class PostController {
     @PostMapping
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<PostDetail> create(
-            @AuthenticationPrincipal AuthenticatedMember member, @RequestBody Map<String, Object> body) {
-        PostDetail created = commands.create(member.memberId(), PostRequestParser.create(body));
+            @AuthenticationPrincipal AuthenticatedMember member,
+            @RequestBody Map<String, Object> body,
+            @RequestHeader(name = IdempotencyKeys.HEADER, required = false) String idempotencyKey) {
+        PostCreateCommand command = PostRequestParser.create(body);
+        String key = IdempotencyKeys.parse(idempotencyKey);
+        PostDetail created =
+                IdempotencyKeys.retryOnDuplicate(key, () -> commands.create(member.memberId(), command, key));
         return noStore(ResponseEntity.created(URI.create("/api/v1/posts/" + created.postId())))
                 .body(created);
     }
