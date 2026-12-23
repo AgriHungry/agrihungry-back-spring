@@ -171,10 +171,21 @@ public class PriceQueryService {
     /** 품목을 제공하는 활성 지역들의 최신 관측(상태 무관). 제공하는 지역이 없으면 {@code regions}가 비어 있다. 모두 한 시점에서 읽는다. */
     public RegionComparison latestByRegion(long itemId) {
         ItemRow item = activeItem(itemId);
-        List<RegionLatest> regions = catalog.activeRegions().stream()
+        List<RegionRow> offering = catalog.activeRegions().stream()
                 .filter(region -> availability.isAvailable(region, item))
-                .map(region -> new RegionLatest(
-                        new PriceRegion(region.regionCode(), region.name()), latestDaily(region, item)))
+                .toList();
+        // 지역마다 조회하지 않고 한 번에 읽는다. 행이 없는 지역은 latest가 null이다.
+        Map<Long, DailyPrice> latest =
+                actuals
+                        .latestByRegions(
+                                item.id(), offering.stream().map(RegionRow::id).toList())
+                        .stream()
+                        .collect(Collectors.toMap(
+                                PriceActualMapper.RegionActualRow::regionId,
+                                row -> new DailyPrice(row.date(), PriceDisplay.price(row.price()), row.status())));
+        List<RegionLatest> regions = offering.stream()
+                .map(region ->
+                        new RegionLatest(new PriceRegion(region.regionCode(), region.name()), latest.get(region.id())))
                 .toList();
         return new RegionComparison(gate.dataOrigin().source(), PriceResponses.PRICE_TYPE, regions);
     }
