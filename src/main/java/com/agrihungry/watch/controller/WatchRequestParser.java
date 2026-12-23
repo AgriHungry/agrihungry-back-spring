@@ -26,7 +26,7 @@ import java.util.Map;
  *   <li>{@code itemId}: JSON 정수, 양수({@code 101.0}·문자열은 거부).
  *   <li>{@code shipDate}: {@code YYYY-MM-DD} 문자열, 오늘(KST) ~ 오늘 + {@value WatchLimits#SHIP_DATE_MAX_DAYS_AHEAD}일.
  *   <li>{@code label}: 선택, 문자열 또는 {@code null}. 앞뒤 공백 제거 후 0~{@value WatchLimits#LABEL_MAX} 코드포인트, 빈 값은 {@code null}.
- *   <li>짝 없는 서로게이트는 utf8mb4로 저장할 수 없어 거부한다.
+ *   <li>글자를 받는 칸({@code name}·{@code regionCode}·{@code label})의 NUL과 짝 없는 서로게이트(utf8mb4로 저장할 수 없다)는 거부한다.
  * </ul>
  */
 final class WatchRequestParser {
@@ -103,7 +103,7 @@ final class WatchRequestParser {
         Object rawRegion = body.get("regionCode");
         if (!(rawRegion instanceof String region) || region.isBlank()) {
             errors.add(new FieldErrorDetail(prefix + "regionCode", "regionCode는 필수 문자열입니다."));
-        } else if (hasLoneSurrogate(region)) {
+        } else if (hasForbiddenCharacter(region)) {
             errors.add(new FieldErrorDetail(prefix + "regionCode", "regionCode에 허용되지 않는 문자가 있습니다."));
         } else {
             regionCode = region;
@@ -128,7 +128,7 @@ final class WatchRequestParser {
             errors.add(new FieldErrorDetail("name", "name은 앞뒤 공백을 빼고 1~" + WatchLimits.NAME_MAX + "자여야 합니다."));
             return null;
         }
-        if (hasLoneSurrogate(name)) {
+        if (hasForbiddenCharacter(name)) {
             errors.add(new FieldErrorDetail("name", "name에 허용되지 않는 문자가 있습니다."));
             return null;
         }
@@ -185,15 +185,16 @@ final class WatchRequestParser {
             errors.add(new FieldErrorDetail(field, "label은 앞뒤 공백을 빼고 " + WatchLimits.LABEL_MAX + "자 이하여야 합니다."));
             return null;
         }
-        if (hasLoneSurrogate(label)) {
+        if (hasForbiddenCharacter(label)) {
             errors.add(new FieldErrorDetail(field, "label에 허용되지 않는 문자가 있습니다."));
             return null;
         }
         return label.isEmpty() ? null : label;
     }
 
-    private static boolean hasLoneSurrogate(String value) {
-        return value.codePoints().anyMatch(cp -> cp >= Character.MIN_SURROGATE && cp <= Character.MAX_SURROGATE);
+    private static boolean hasForbiddenCharacter(String value) {
+        return value.codePoints()
+                .anyMatch(cp -> cp == 0 || (cp >= Character.MIN_SURROGATE && cp <= Character.MAX_SURROGATE));
     }
 
     @SuppressWarnings("unchecked")
