@@ -197,11 +197,11 @@ class SubscriptionServiceTest {
     }
 
     /**
-     * 저장 트랜잭션(두 번째 커밋)의 커밋만 실패시킨다.
+     * 저장 트랜잭션(카드 변경·구독 시작 모두 두 번째 커밋)의 커밋만 실패시킨다.
      *
      * @param onFailure 실패하는 순간 저장소에 일어난 일(롤백 흉내)
      */
-    private TransactionSystemException failCardChangeCommit(Runnable onFailure) {
+    private TransactionSystemException failSecondCommit(Runnable onFailure) {
         PlatformTransactionManager manager = mock(PlatformTransactionManager.class);
         TransactionSystemException failure = new TransactionSystemException("commit response lost");
         doNothing()
@@ -221,7 +221,7 @@ class SubscriptionServiceTest {
     void cardChangeCommittedKeepsNewKey(CapturedOutput output) {
         fx.subscribe();
         long before = fx.mapper.onlySubscription().billingMethodId;
-        TransactionSystemException failure = failCardChangeCommit(() -> {});
+        TransactionSystemException failure = failSecondCommit(() -> {});
 
         assertThatThrownBy(() -> fx.service.changeCard(MEMBER, "fake-ok")).isSameAs(failure);
 
@@ -234,7 +234,7 @@ class SubscriptionServiceTest {
     @DisplayName("카드 변경: 커밋 뒤 주기 처리가 이미 그 키를 지웠어도 저장된 것으로 본다")
     void cardChangeCommittedAndAlreadyDeleted() {
         fx.subscribe();
-        TransactionSystemException failure = failCardChangeCommit(() -> {
+        TransactionSystemException failure = failSecondCommit(() -> {
             var method = fx.mapper.methods.get(fx.mapper.onlySubscription().billingMethodId);
             method.cipher = null;
             method.deletedAt = method.deleteRequestedAt = fx.mapper.onlyPayment().approvedAt;
@@ -251,7 +251,7 @@ class SubscriptionServiceTest {
         fx.subscribe();
         var methods = Set.copyOf(fx.mapper.methods.keySet());
         TransactionSystemException failure =
-                failCardChangeCommit(() -> fx.mapper.methods.keySet().retainAll(methods));
+                failSecondCommit(() -> fx.mapper.methods.keySet().retainAll(methods));
 
         assertThatThrownBy(() -> fx.service.changeCard(MEMBER, "fake-ok")).isSameAs(failure);
 
@@ -266,7 +266,7 @@ class SubscriptionServiceTest {
         fx.subscribe();
         var methods = Set.copyOf(fx.mapper.methods.keySet());
         TransactionSystemException failure =
-                failCardChangeCommit(() -> fx.mapper.methods.keySet().retainAll(methods));
+                failSecondCommit(() -> fx.mapper.methods.keySet().retainAll(methods));
         fx.gateway.deleteResult = new GatewayResult.Unknown<>("HTTP_500");
 
         assertThatThrownBy(() -> fx.service.changeCard(MEMBER, "fake-ok")).isSameAs(failure);
@@ -284,7 +284,7 @@ class SubscriptionServiceTest {
     @DisplayName("카드 변경: 커밋 결과를 확인하지 못하면 새 빌링키를 두고 수동 확인 ERROR를 남긴다")
     void cardChangeCommitUnconfirmedKeepsNewKey(CapturedOutput output) {
         fx.subscribe();
-        TransactionSystemException failure = failCardChangeCommit(() -> {});
+        TransactionSystemException failure = failSecondCommit(() -> {});
         Optional<MemberLock> active = Optional.of(new MemberLock("ACTIVE", "n"));
         when(fx.members.lockForUpdate(MEMBER))
                 .thenReturn(active)
@@ -312,6 +312,145 @@ class SubscriptionServiceTest {
         assertThat(fx.mapper.methods.get(after).deleteRequestedAt).isNull();
         assertThat(fx.mapper.methods.get(before).deleteRequestedAt).isNotNull();
         assertThat(fx.gateway.deletedKeys).isEmpty();
+    }
+
+    // ---------------------------------------------------------------- 시작 실패 뒤처리
+
+    /** 저장 본문(두 번째 잠금)에서 실패시킨다. 첫 번째 잠금은 자리 잡기, 세 번째부터는 뒤처리다. */
+    private QueryTimeoutException failStartBody() {
+        QueryTimeoutException failure = new QueryTimeoutException("body");
+        Optional<MemberLock> active = Optional.of(new MemberLock("ACTIVE", "n"));
+        when(fx.members.lockForUpdate(MEMBER))
+                .thenReturn(active)
+                .thenThrow(failure)
+                .thenReturn(active);
+        return failure;
+    }
+
+    /** 저장 트랜잭션이 쓴 것을 지운다(롤백 흉내). 자리 잡기에서 만든 빈 결제 수단 행은 남는다. */
+    private void rollBackStartStore() {
+        fx.mapper.methods.values().forEach(m -> m.cipher = m.issuerCode = m.last4 = null);
+        fx.mapper.payments.clear();
+        fx.mapper.onlySubscription().billingMethodId = null;
+    }
+
+    /** 새 키를 담은 행이 하나뿐이고 삭제 표시가 있으며, 주기 처리가 그 키를 지운다. */
+    private void assertDeletionScheduledOnce(String newKey) {
+        assertThat(fx.mapper.methods.values())
+                .filteredOn(m -> m.cipher != null)
+                .singleElement()
+                .satisfies(m -> {
+                    assertThat(m.deleteRequestedAt).isNotNull();
+                    assertThat(fx.cipher.decrypt(MEMBER, m.cipher)).isEqualTo(newKey);
+                });
+        assertThat(fx.mapper.onlySubscription().status).isEqualTo("FAILED");
+
+        fx.gateway.deleteResult = null;
+        fx.cycle.runOnce();
+
+        assertThat(fx.gateway.deletedKeys).containsExactly(newKey, newKey);
+        assertThat(fx.mapper.methods.values()).extracting(m -> m.cipher).containsOnlyNulls();
+    }
+
+    private static void assertDeletionLogged(CapturedOutput output, String logged, String newKey) {
+        assertThat(output)
+                .containsPattern("ERROR .*new billing key not deleted\\. memberId=" + MEMBER + " result=" + logged)
+                .doesNotContain("deletion not scheduled")
+                .doesNotContain(newKey)
+                .doesNotContain("v1:");
+    }
+
+    @ParameterizedTest
+    @MethodSource("failedDeletions")
+    @DisplayName("시작: 저장 본문에서 실패하고 삭제도 실패하면 ERROR를 남기고 삭제 표시 행을 만들며 원래 예외를 던진다")
+    void startBodyFailureDeletionIsRetried(GatewayResult<Void> result, String logged, CapturedOutput output) {
+        QueryTimeoutException failure = failStartBody();
+        fx.gateway.deleteResult = result;
+
+        assertThatThrownBy(fx::subscribe).isSameAs(failure);
+
+        String newKey = fx.gateway.deletedKeys.getFirst();
+        assertDeletionLogged(output, logged, newKey);
+        assertDeletionScheduledOnce(newKey);
+    }
+
+    @ParameterizedTest
+    @MethodSource("failedDeletions")
+    @DisplayName("시작: 커밋이 실패했지만 저장돼 있으면 삭제 실패 때 그 행에만 표시한다(행을 더 만들지 않는다)")
+    void startCommittedDeletionIsRetried(GatewayResult<Void> result, String logged, CapturedOutput output) {
+        TransactionSystemException failure = failSecondCommit(() -> {});
+        fx.gateway.deleteResult = result;
+
+        assertThatThrownBy(fx::subscribe).isSameAs(failure);
+
+        String newKey = fx.gateway.deletedKeys.getFirst();
+        assertDeletionLogged(output, logged, newKey);
+        assertThat(fx.mapper.methods).hasSize(1);
+        assertDeletionScheduledOnce(newKey);
+    }
+
+    @ParameterizedTest
+    @MethodSource("failedDeletions")
+    @DisplayName("시작: 커밋이 실패해 롤백됐으면 삭제 실패 때 삭제 표시 행을 만든다")
+    void startRolledBackDeletionIsRetried(GatewayResult<Void> result, String logged, CapturedOutput output) {
+        TransactionSystemException failure = failSecondCommit(this::rollBackStartStore);
+        fx.gateway.deleteResult = result;
+
+        assertThatThrownBy(fx::subscribe).isSameAs(failure);
+
+        String newKey = fx.gateway.deletedKeys.getFirst();
+        assertDeletionLogged(output, logged, newKey);
+        assertThat(fx.mapper.methods).hasSize(2);
+        assertDeletionScheduledOnce(newKey);
+    }
+
+    @Test
+    @DisplayName("시작: 삭제도 재시도 예약도 실패하면 수동 삭제 ERROR를 남기고 구독은 FAILED로 끝내며 원래 예외를 던진다")
+    void startDeletionCannotBeScheduled(CapturedOutput output) {
+        QueryTimeoutException failure = new QueryTimeoutException("body");
+        Optional<MemberLock> active = Optional.of(new MemberLock("ACTIVE", "n"));
+        when(fx.members.lockForUpdate(MEMBER))
+                .thenReturn(active)
+                .thenThrow(failure)
+                .thenThrow(new QueryTimeoutException("schedule"))
+                .thenReturn(active);
+        fx.gateway.deleteResult = new GatewayResult.Unknown<>("HTTP_500");
+
+        assertThatThrownBy(fx::subscribe).isSameAs(failure);
+
+        assertThat(output)
+                .containsPattern("ERROR .*deletion not scheduled.*memberId=" + MEMBER)
+                .doesNotContain(fx.gateway.deletedKeys.getFirst());
+        assertThat(fx.mapper.onlySubscription().status).isEqualTo("FAILED");
+    }
+
+    @Test
+    @DisplayName("시작: 저장 본문에서 실패해도 삭제가 성공하면 재시도를 예약하지 않는다")
+    void startBodyFailureDeleted(CapturedOutput output) {
+        QueryTimeoutException failure = failStartBody();
+
+        assertThatThrownBy(fx::subscribe).isSameAs(failure);
+
+        assertThat(fx.gateway.deletedKeys).hasSize(1);
+        assertThat(fx.mapper.methods.values())
+                .singleElement()
+                .satisfies(m -> assertThat(m.cipher).isNull());
+        assertThat(fx.mapper.onlySubscription().status).isEqualTo("FAILED");
+        assertThat(output).doesNotContain("new billing key not deleted");
+    }
+
+    @Test
+    @DisplayName("시작: 커밋이 실패해 롤백됐고 삭제가 성공하면 행을 만들지 않는다")
+    void startRolledBackDeleted(CapturedOutput output) {
+        TransactionSystemException failure = failSecondCommit(this::rollBackStartStore);
+
+        assertThatThrownBy(fx::subscribe).isSameAs(failure);
+
+        assertThat(fx.gateway.deletedKeys).hasSize(1);
+        assertThat(fx.mapper.methods.values())
+                .singleElement()
+                .satisfies(m -> assertThat(m.cipher).isNull());
+        assertThat(output).doesNotContain("new billing key not deleted");
     }
 
     @Test

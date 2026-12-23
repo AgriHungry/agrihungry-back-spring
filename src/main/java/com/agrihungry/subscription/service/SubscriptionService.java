@@ -133,10 +133,11 @@ public class SubscriptionService {
         };
 
         Optional<Charge> charge;
+        AtomicReference<StoredKey> written = new AtomicReference<>();
         try {
-            charge = tx.execute(status -> prepareCharge(memberId, intent, issued));
+            charge = tx.execute(status -> prepareCharge(memberId, intent, issued, written));
         } catch (RuntimeException e) {
-            compensate(memberId, intent, issued);
+            compensate(memberId, intent, issued, written.get());
             throw e;
         }
         if (charge.isEmpty()) {
@@ -163,9 +164,13 @@ public class SubscriptionService {
         return new Intent(id, customerKey);
     }
 
-    /** 빌링키를 발급받고 저장하지 못했다. 발급된 키를 지워 보고 시작을 끝낸다. 이것도 실패하면 주기 처리가 멈춘 PENDING을 정리한다. */
-    private void compensate(long memberId, Intent intent, IssuedBillingKey issued) {
-        gateway.deleteBillingKey(issued.billingKey());
+    /**
+     * 빌링키를 발급받고 저장 트랜잭션이 실패했다. 발급된 키를 지워 보고 시작을 끝낸다. 시작을 끝내지 못하면 주기 처리가 멈춘 PENDING을 정리한다.
+     *
+     * @param written 실패한 트랜잭션이 키를 쓴 결제 수단. 커밋 단계의 실패면 저장돼 있을 수 있다. 쓰기 전에 실패했으면 {@code null}
+     */
+    private void compensate(long memberId, Intent intent, IssuedBillingKey issued, StoredKey written) {
+        deleteNewKey(memberId, intent.customerKey(), issued, written);
         try {
             tx.executeWithoutResult(status -> {
                 members.lockForUpdate(memberId);
@@ -190,18 +195,17 @@ public class SubscriptionService {
     }
 
     /** 빌링키를 저장하고 결제 의도를 남긴다. 그 사이 탈퇴했으면 빌링키에 삭제 표시만 하고 빈 값이다. */
-    private Optional<Charge> prepareCharge(long memberId, Intent intent, IssuedBillingKey issued) {
+    private Optional<Charge> prepareCharge(
+            long memberId, Intent intent, IssuedBillingKey issued, AtomicReference<StoredKey> written) {
         boolean active =
                 members.lockForUpdate(memberId).filter(MemberLock::active).isPresent();
         LocalDateTime now = SubscriptionTimes.now(clock);
         BillingMethodRow latest = billingMethod(memberId, now);
         long methodId = latest.unused() ? latest.id() : mapper.insertBillingMethod(memberId, intent.customerKey(), now);
+        String cipherText = cipher.encrypt(memberId, issued.billingKey());
         mapper.storeBillingKey(
-                methodId,
-                cipher.encrypt(memberId, issued.billingKey()),
-                truncate(issued.cardIssuerCode(), 10),
-                truncate(issued.cardLast4(), 4),
-                now);
+                methodId, cipherText, truncate(issued.cardIssuerCode(), 10), truncate(issued.cardLast4(), 4), now);
+        written.set(new StoredKey(methodId, cipherText));
         boolean stillPending = mapper.lockById(intent.subscriptionId())
                 .filter(row -> row.state() == SubscriptionStatus.PENDING)
                 .isPresent();
@@ -397,11 +401,18 @@ public class SubscriptionService {
         return new StoredKey(methodId, cipherText);
     }
 
-    /**
-     * 저장되지 않은 새 빌링키를 결제사에서 지운다. 지우지 못하면 삭제 필요 표시를 한 결제 수단 행을 남겨 주기 처리가 다시 지운다. 그 행도 남기지 못하면 사람이 지워야 한다.
-     * {@link PaymentGateway}는 던지지 않고 결과로 답한다.
-     */
+    /** 저장되지 않은 새 빌링키를 결제사에서 지운다({@link #deleteNewKey(long, String, IssuedBillingKey, StoredKey)}). */
     private void deleteNewKey(long memberId, String customerKey, IssuedBillingKey issued) {
+        deleteNewKey(memberId, customerKey, issued, null);
+    }
+
+    /**
+     * 쓰지 않을 새 빌링키를 결제사에서 지운다. 지우지 못하면 삭제 필요 표시를 한 결제 수단 행을 남겨 주기 처리가 다시 지운다. 그 키가 이미 저장돼 있으면 그 행에 표시하고, 아니면 행을
+     * 새로 만든다. 표시를 남기지 못하면 사람이 지워야 한다. {@link PaymentGateway}는 던지지 않고 결과로 답한다.
+     *
+     * @param written 이 키를 썼지만 커밋됐는지 모르는 결제 수단. 저장되지 않은 것이 확실하면 {@code null}
+     */
+    private void deleteNewKey(long memberId, String customerKey, IssuedBillingKey issued, StoredKey written) {
         String failure = switch (gateway.deleteBillingKey(issued.billingKey())) {
             case GatewayResult.Success<Void> success -> null;
             case GatewayResult.Declined<Void> declined -> "DECLINED:" + declined.code();
@@ -415,8 +426,12 @@ public class SubscriptionService {
             tx.executeWithoutResult(status -> {
                 members.lockForUpdate(memberId);
                 LocalDateTime now = SubscriptionTimes.now(clock);
-                mapper.requestDeletion(
-                        insertNewKey(memberId, customerKey, issued, now).methodId(), now);
+                StoredKey key = Optional.ofNullable(written)
+                        .filter(candidate -> mapper.findBillingMethod(candidate.methodId())
+                                .filter(row -> candidate.isIn(memberId, row))
+                                .isPresent())
+                        .orElseGet(() -> insertNewKey(memberId, customerKey, issued, now));
+                mapper.requestDeletion(key.methodId(), now);
             });
         } catch (RuntimeException e) {
             // 예외 메시지에는 저장하려던 값이 섞일 수 있어 종류만 남긴다.
