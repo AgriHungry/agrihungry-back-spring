@@ -36,7 +36,7 @@
 | REST API 명세 | [REST API 명세](../api/rest-api.md) | 2026-12-23 BE `1937a69`의 컨트롤러 코드에서 정리했고 (메서드, 경로) 91개를 대조 |
 | 외부 API 및 생성형 AI 활용 내용 | [외부 API·AI 활용](external-api-and-ai-usage.md) | 12월 17~18일 운영 QA와 일일 수집기 구현 반영. 두 팀원의 활용 방식을 2.6절에 적었다 |
 | 최종 README | [루트 README](../../README.md) | 시연 화면, 기술 선택, 기여, QA·부하 시험, 실행 방법, 팀 회고 수록 |
-| 발표 자료 | — | 작성됨(슬라이드 22장). 저장소에는 올리지 않았다 |
+| 발표 자료 | [agrimate-presentation.pptx](../presentation/agrimate-presentation.pptx) | 있음(슬라이드 22장, 시연 영상 포함. 발표자 노트는 뺐다) |
 | 활용 데이터셋 | [dataset.md](https://github.com/AgriHungry/agrihungry-ml/blob/main/docs/dataset.md) | 가격 원값은 저장소에 두지 않고 출처·범위·열 정의·재수집 방법을 문서로 둔다 |
 
 ## 검증 기록과 계획 문서
