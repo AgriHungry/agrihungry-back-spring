@@ -31,6 +31,16 @@
         </constructor>
     </resultMap>
 
+    <resultMap id="regionActualRow" type="com.agrihungry.price.mapper.PriceActualMapper$RegionActualRow">
+        <constructor>
+            <arg name="regionId" column="region_id" javaType="_long"/>
+            <arg name="date" column="price_date" javaType="java.time.LocalDate"/>
+            <arg name="status" column="status" javaType="com.agrihungry.price.domain.PriceStatus"
+                 typeHandler="com.agrihungry.price.mapper.PriceStatusTypeHandler"/>
+            <arg name="price" column="price" javaType="java.math.BigDecimal"/>
+        </constructor>
+    </resultMap>
+
     <sql id="columns">item_id, price_date, status, price</sql>
 
     <sql id="itemIdList">
@@ -74,6 +84,16 @@
         SELECT <include refid="columns"/> FROM price_daily_actual
         WHERE region_id = #{regionId} AND item_id = #{itemId}
         ORDER BY price_date DESC LIMIT 1
+    </select>
+
+    <!-- 지역마다 latest와 같은 행 하나를 유일 키 끝에서 읽는다. ORDER BY와 FORCE INDEX의 이유는 selectLatestDate와 같다. -->
+    <select id="selectLatestByRegions" resultMap="regionActualRow">
+        SELECT r.region_id, a.price_date, a.status, a.price
+        FROM (VALUES <foreach collection="regionIds" item="id" separator=",">ROW(#{id})</foreach>) AS r (region_id)
+        JOIN LATERAL (SELECT x.price_date, x.status, x.price FROM price_daily_actual x
+            FORCE INDEX FOR JOIN (uk_price_daily_actual_region_id_item_id_price_date)
+            WHERE x.region_id = r.region_id AND x.item_id = #{itemId}
+            ORDER BY x.region_id DESC, x.item_id DESC, x.price_date DESC LIMIT 1) a ON TRUE
     </select>
 
     <select id="previousTraded" resultMap="tradedPoint">

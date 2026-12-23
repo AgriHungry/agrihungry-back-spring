@@ -32,6 +32,13 @@
 
 `LatestPriceQueryEquivalenceTest`가 바꾸기 전 SQL을 남겨 두고 같은 합성 데이터에서 기준일, 날짜별 행과 직전 거래가, 날짜별 지켜보기 최신 거래가를 비교한다. 읽은 행이 이력 길이를 따라 늘지 않는지도 본다.
 
+## 지역 비교의 지역별 조회 (후속)
+
+채팅 도구의 지역 비교(`latestByRegion`)가 지역마다 `latest`를 부르던 것(지역 14곳이면 14번)을 `selectLatestByRegions` 한 번으로 바꿨다. 아래 "남은 것"의 둘째 항목이다. 방식은 위와 같다(지역 목록 `VALUES` + `LATERAL`, 유일 키 전체 `ORDER BY`, `FORCE INDEX FOR JOIN`). 제공 여부 필터·지역 순서·표시 규칙은 서비스에 그대로 있다.
+
+- 로컬 Windows PC에 따로 띄운 임시 MySQL 8.4, 합성 실측 336,000행(지역 14 × 품목 12 × 1,000일)에서 지역 15곳(1곳은 행 없음)을 읽었다. 키 탐색 15회이고 결과가 지역마다 조회한 것과 같았다. 테이블 통계를 지운 뒤에도 같았다. 응답 시간은 재지 않았다.
+- `LatestPriceQueryEquivalenceTest`가 지역마다의 조회와 결과를 비교하고 읽는 행의 상한을 본다. `PriceQueryServiceTest`가 조회가 한 번인지 본다.
+
 ## 남은 것
 
 - 지켜보기의 예측 배치 선택(`selectLatestBatches`)은 계열의 예측 이력을 모두 읽는다. 이번 범위에 넣지 않았고 재지 않았다.

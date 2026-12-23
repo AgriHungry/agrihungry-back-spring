@@ -32,6 +32,21 @@ public interface PriceActualMapper {
             LocalDate previousDate,
             BigDecimal previousPrice) {}
 
+    /** 지역 하나의 최신 행(상태 무관). */
+    record RegionActualRow(long regionId, LocalDate date, PriceStatus status, BigDecimal price) {}
+
+    /** 한 품목의 지역별 최신 행({@link #latest}와 같은 규칙)을 한 번에 읽는다. 행이 없는 지역은 결과에 없고 순서는 정해지지 않는다. 지역이 없으면 조회하지 않는다. */
+    default List<RegionActualRow> latestByRegions(long itemId, Collection<Long> regionIds) {
+        if (regionIds.isEmpty()) {
+            return List.of();
+        }
+        return selectLatestByRegions(itemId, regionIds);
+    }
+
+    /** {@link #latestByRegions} 전용. {@code regionIds}가 비면 SQL이 깨지므로 직접 부르지 않는다. */
+    List<RegionActualRow> selectLatestByRegions(
+            @Param("itemId") long itemId, @Param("regionIds") Collection<Long> regionIds);
+
     /** 지역에서 주어진 품목들의 행이 있는 가장 최근 날짜(상태 무관). 품목이 없거나 행이 없으면 빈 값. */
     default Optional<LocalDate> latestDate(long regionId, Collection<Long> itemIds) {
         if (itemIds.isEmpty()) {

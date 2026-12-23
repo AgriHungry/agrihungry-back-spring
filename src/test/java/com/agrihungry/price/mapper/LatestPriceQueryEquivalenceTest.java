@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.price.domain.PriceStatus;
 import com.agrihungry.price.mapper.PriceActualMapper.ComparedRow;
+import com.agrihungry.price.mapper.PriceActualMapper.RegionActualRow;
 import com.agrihungry.watch.mapper.WatchPriceMapper;
 import com.agrihungry.watch.mapper.WatchPriceMapper.LatestRow;
 import com.agrihungry.watch.mapper.WatchPriceMapper.SeriesKey;
@@ -149,6 +150,31 @@ class LatestPriceQueryEquivalenceTest {
     }
 
     @Test
+    @DisplayName("지역 비교: 지역별 최신 행이 바꾸기 전 지역마다의 latest 조회와 같다(상태 무관, 행 없는 지역은 없음)")
+    void latestByRegions() {
+        // 14: 행이 하나도 없는 지역, 99: 없는 지역. 제공 여부 필터는 서비스가 하므로 여기서는 요청한 지역만 읽는지 본다.
+        List<Long> requested = List.of(13L, 11L, 14L, 99L, 12L);
+        for (long item : ITEMS) {
+            for (List<Long> regions : List.of(requested, List.of(12L), List.of(14L), List.of(11L, 13L))) {
+                assertThat(actuals.latestByRegions(item, regions))
+                        .as("item=%s regions=%s", item, regions)
+                        .containsExactlyInAnyOrderElementsOf(oldLatestByRegions(item, regions));
+            }
+        }
+        assertThat(actuals.latestByRegions(1, requested)).isEmpty();
+        assertThat(actuals.latestByRegions(5, requested))
+                .hasSize(3)
+                .allSatisfy(row -> assertThat(row.status()).isEqualTo(PriceStatus.MISSING));
+        assertThat(actuals.latestByRegions(6, List.of())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("읽는 행: 지역 비교의 한 조회는 이력 길이를 따라 늘지 않는다")
+    void latestByRegionsReadsDoNotScaleWithHistory() {
+        assertThat(rowsRead(() -> actuals.latestByRegions(6, REGIONS))).isLessThan(30);
+    }
+
+    @Test
     @DisplayName("읽는 행: 최신가 조회는 계열의 이력 길이를 따라 늘지 않는다")
     void readsDoNotScaleWithHistory() {
         List<SeriesKey> series = List.of(new SeriesKey(11, 6), new SeriesKey(11, 7), new SeriesKey(11, 8));
@@ -216,6 +242,25 @@ class LatestPriceQueryEquivalenceTest {
                 },
                 region,
                 date);
+    }
+
+    /** 바꾸기 전: 지역마다 PriceActualMapper.latest를 한 번씩. */
+    private List<RegionActualRow> oldLatestByRegions(long item, List<Long> regions) {
+        return regions.stream()
+                .flatMap(region -> jdbc
+                        .query(
+                                "SELECT item_id, price_date, status, price FROM price_daily_actual"
+                                        + " WHERE region_id = ? AND item_id = ?"
+                                        + " ORDER BY price_date DESC LIMIT 1",
+                                (rs, i) -> new RegionActualRow(
+                                        region,
+                                        rs.getObject("price_date", LocalDate.class),
+                                        PriceStatus.valueOf(rs.getString("status")),
+                                        rs.getBigDecimal("price")),
+                                region,
+                                item)
+                        .stream())
+                .toList();
     }
 
     private List<LatestRow> oldLatestTraded(List<SeriesKey> series, LocalDate today) {
