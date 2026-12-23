@@ -1,5 +1,7 @@
 # SCRUM-85 첫 dev→main 릴리스 사전 점검 (2026-12-03)
 
+> 후속 결과 (2026-12-23 기준): 첫 dev→main 릴리스는 2026-12-22 PR [#134](https://github.com/AgriHungry/agrihungry-back-spring/pull/134)로 병합됐다(`main` `d60bf19`, head `ae4fe33`에서 필수 체크 `ci`·`source-branch-guard` 성공). `labeler`는 이제 workflow 목록에 등록돼 있으나 실행 기록은 아직 없고, §3의 라벨 준비와 실동작 확인은 하지 않았다. 아래 `main` `17b49aa`·`dev` `5b01e28` 값은 2026-12-03 점검 시점이다.
+
 ## 결론
 
 - `origin/dev` `5b01e28`는 `origin/main` `17b49aa`(초기 상태)에 **충돌 없이 합쳐진다.** 최초 릴리스 PR을 만들 수 있는 병합 상태다.

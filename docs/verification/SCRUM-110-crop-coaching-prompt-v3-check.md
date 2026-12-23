@@ -1,5 +1,7 @@
 # SCRUM-110 실제 GMS 확인: 사진 코칭 프롬프트 v3 + gpt-4o
 
+> 후속 결과 (2026-12-23 기준): 2026-12-09 운영에서 모델 `gpt-4o`, 프롬프트 `crop-coaching.v3`로 사진 코칭을 켜고 양파 근접 사진 코칭, 여러 작물이 섞인 사진의 후보 확인 뒤 코칭, 같은 확인 토큰 재사용 400을 확인했다. 설정 기본 모델은 `gpt-4o-mini` 그대로이며 `gpt-4o-mini`로 v3를 확인하지 않은 점도 같다. [근거](../ai/crop-coaching-api.md)
+
 - 일시: 2026-12-09, 로컬 PC에서 `GmsLiveCropPhotoCompareTest` 실행. 기본 주소(SSAFY GMS).
 - 모델: 요청 `gpt-4o`(환경 변수 `AI_VISION_MODEL`) → **응답 `gpt-4o-2024-08-06`**. 설정 기본값은 `gpt-4o-mini` 그대로다. `gpt-4o-mini`로는 v3를 돌리지 않았다([v2 기록](SCRUM-110-crop-coaching-prompt-v2-check.md)과 비교).
 - 조건: [v2 비교](SCRUM-110-crop-coaching-prompt-v2-check.md)와 같은 사진 처리·`detail: low`·strict JSON 스키마·`CropAnswers` 검증·최대 출력 1,000토큰·재시도 끔, 같은 사진 7장.

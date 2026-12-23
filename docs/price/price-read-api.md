@@ -1,10 +1,6 @@
 # 가격 조회 API (SCRUM-41 / W27 실측 I-0~I-3, SCRUM-46 / W32 예측 I-4)
 
-> **상태: 검토용 부분 구현.** 이 문서는 Jira 완료·구현 전체의 교차 승인을 뜻하지 않는다. SCRUM-65(BE·ML 데이터 계약 하위 작업)는 Jira `완료`, 상위 SCRUM-40과
-> SCRUM-41은 `해야 할 일`이었다(2026-12-02 확인 시점, 이후 다시 확인하지 않음). 2026-12-05 SCRUM-41 작업에서 **1단계 카탈로그 초기 데이터, 버전 관리 제공 목록과 그
-> 구현, `prod` 프로필의 명시적 켜기 조건**을 더했다. **제공 목록은 2026-12-05 BE 담당(고경민)이 승인했다(`approval_status=approved`).** `collectedAt` 근거 저장은 **미완료**이며 저장소의 어떤
-> 설정도 API를 켜지 않는다. 2026-12-07 기준 운영에는 KAMIS 실측이 적재돼 있고 조회 API가 켜져 있다(마스터 확인, `docs/verification/SCRUM-94-real-sample-load-evidence.md` 10장). 가격 스키마(`V202612011700__create_price.sql`)의 이름·세부와 3.1장의 선택에는 BE 제안이 남아 있다. 이 문서는 구현이 따른 근거, 근거가 없어 고른
-> **임시 선택(BE 제안)**, 그리고 **막힌 동작**을 나눠 적는다. I-4 예측 조회는 SCRUM-46에서 추가했고 **8장**에 따로 적는다(1~7장은 I-0~I-3 기준이며, 꺼짐 동작은 I-4도 같다).
+운영은 KAMIS 실측 조회(I-0~I-3)와 참고용 가격 예측(I-4)을 제공한다. 승인 목록 `service-actual-v3`은 14지역·12품목 가운데 성남 바나나와 춘천 시금치를 제외한 166조합이다. 저장소의 기본 설정은 꺼짐이다. 실측 응답의 `collectedAt` 근거 저장과 실측 정정 경로는 후속 과제로 남아 있다.
 
 - 근거(2026-12-02 읽음): Notion 35 API 명세 v2 §0·§5·§7, 가격 데이터·아키텍처 팀 검토 DB(D17·D18·D19·D33 관련 행, 모두 `결정완료(변경 가능)`), Jira SCRUM-41,
   `docs/db/price.md`(SCRUM-65), ML `docs/price-contract-reconciliation.md`(agrihungry-ml PR #14, merge `ad03d6f`), 이전 준비 문서(`cumulus308/scrum41-price-readiness` `72b0024`).
@@ -30,7 +26,7 @@ I-0~I-4는 **기본으로 꺼져 있다**. 켜는 곳은 두 가지뿐이다: `l
 - 저장소의 설정(`application.yml`·`application-prod.yml`·`application-local.example.yml`)은 켜지 않고 `data-origin`·`prediction-interval`·`availability.source`도 지정하지 않으며, 이를 `PriceReadApiGateTest`가 확인한다.
 - **켜도 계약은 풀리지 않는다.** 켜진 상태의 응답은 1~3장의 임시 선택(P1~P12)과 막힌 동작(B1~B5)을 그대로 가진다. 카탈로그 초기 데이터(6.4, `docs/db/price.md` §3.3)는 지역·품목 행만 넣으며 가격 행은 넣지 않는다.
 
-### 0.1 운영 활성화에 남은 것 (2026-12-05 작성, 4·7번은 2026-12-07 갱신)
+### 0.1 카탈로그 승인·운영 반영·남은 항목
 
 | # | 항목 | 상태 |
 | --- | --- | --- |
@@ -41,15 +37,15 @@ I-0~I-4는 **기본으로 꺼져 있다**. 켜는 곳은 두 가지뿐이다: `l
 | 5 | `collectedAt` 근거의 저장(B1), 3.1장 선택(P1~P12)의 팀 확인 | **미완료** |
 | 6 | KAMIS 이용·재배포·출처 표시 조건 확인(SCRUM-77 문서, ML 인계 8장) | **미확인** |
 | 7 | 운영 설정(env 파일) 반영, 배포 전 카탈로그 충돌 점검(`docs/db/price.md` §3.3), 활성화 대상 커밋의 CI 통과, 실제 적재 자료로의 리허설(B5), FE의 `ITEM_NOT_AVAILABLE_IN_REGION` 처리 확인 | 운영 설정 반영은 됨(조회 API 운영 활성, 2026-12-07 마스터 확인). 실제 표본의 격리 적재·대조는 실행(SCRUM-94 문서). **카탈로그 충돌 점검·CI·FE 처리 확인은 이 갱신에서 확인하지 않음** |
-| 8 | 게시글 태그(P-1·P-4)의 `price_item` 이전(B2) | **코드는 `prod`에서도 켤 수 있다(SCRUM-82). 운영 설정 반영은 미완료.** 운영 DB는 2026-12-07 대조 결과 바꿀 기존 글이 없다. 기존 글이 있는 다른 DB는 ID 대조가 먼저다(7장) |
+| 8 | 게시글 태그(P-1·P-4)의 `price_item` 이전(B2) | `prod`에서도 전환할 수 있다(SCRUM-82). 12월 17일 QA에서 품목별 게시글 필터를 확인했다. 운영 설정값과 태그 저장은 이 점검의 확인 범위 밖이다. 운영 DB는 2026-12-07 대조 결과 바꿀 기존 글이 없다. 기존 글이 있는 다른 DB는 ID 대조가 먼저다(7장) |
 
 ### 0.2 결정과 이 저장소의 상태
 
 | 주제 | 결정 | 이 저장소의 상태 |
 | --- | --- | --- |
-| itemId | D17 `BE·ML 공통 숫자형 itemId와 카탈로그`: BE `price_item`이 ID 원본, 원천 코드 조합은 유일 키 `(category_code, product_code, variety_code, grade_code, unit)`에 대조(2026-12-05 전달) | 품목 101·102와 105~114(SCRUM-124)를 마이그레이션이 넣는다. 게시글은 설정으로 고를 때만 같은 ID를 쓴다(7장, `local`·`test`만) |
-| 제공 조합 목록 | `SCRUM-40·41 · 지역별 품목 제공과 I-1 조회`: 승인된 지역–품목 조합을 BE가 버전 관리하는 초기 데이터로 관리하고 ML이 같은 목록을 읽는다 | `src/main/resources/price/service-actual-list.json`과 읽는 구현(6.4). 목록은 **2026-12-05 BE 승인** |
-| 실제 매핑·목록 선정 | ML 권고(2026-12-05): 1단계 양파·사과 후지 × 5지역 | 1단계 값만 반영. 2단계(배추·무)는 범위 밖이며 ID 103·104를 예약만 한다 |
+| itemId | D17 `BE·ML 공통 숫자형 itemId와 카탈로그`: BE `price_item`이 ID 원본, 원천 코드 조합은 유일 키 `(category_code, product_code, variety_code, grade_code, unit)`에 대조(2026-12-05 전달) | 품목 101·102와 105~114(SCRUM-124)를 마이그레이션이 넣는다. 게시글은 설정으로 고를 때만 같은 ID를 쓴다(7장, 운영에서도 명시적으로 전환 가능) |
+| 제공 조합 목록 | `SCRUM-40·41 · 지역별 품목 제공과 I-1 조회`: 승인된 지역–품목 조합을 BE가 버전 관리하는 초기 데이터로 관리하고 ML이 같은 목록을 읽는다 | `src/main/resources/price/service-actual-list.json`과 읽는 구현(6.4). v3 목록은 **2026-12-11 BE 승인** |
+| 실제 매핑·목록 선정 | ML 권고(2026-12-05): 1단계 양파·사과 후지 × 5지역 | v3에서 14지역·12품목으로 확장. 2단계(배추·무)는 범위 밖이며 ID 103·104를 예약만 한다 |
 | 수집 manifest | ML이 발급한다(2026-12-03 전달) | 수집 실행 기록·`collectedAt` 근거를 BE가 읽을 저장은 **미완료**(B1) |
 | 실측 정정 | 근거 검토 이영후(SCRUM-71), 승인 고경민(SCRUM-45)(2026-12-03 전달) | 정정 경로 구현 **없음**(`docs/db/price.md` §5.5) |
 | 운영 활성화 | — | 켜기 조건 구현. 2026-12-07 운영 활성(`service-list`·`kamis`, 마스터 확인, SCRUM-94 문서 10장). 저장소의 설정 파일은 켜지 않는다 |
@@ -315,7 +311,7 @@ ID를 101부터 잡은 이유: 일회용 검증 DB가 쓰던 1~4와 구분한다
 
 `GET /api/v1/price-predictions?itemId=&region=&from=&to=` → 200 `PredictionSeries`. 공개(게스트 허용).
 
-운영에서는 **정확도를 보증하지 않는 참고값**을 10~90% 범위와 함께 낸다(2026-12-09·12-11 결정). 켜는 설정·적재·되돌리기: `../verification/SCRUM-122-service-forecast-load.md`.
+운영 일일 배치는 오전 10시(KST)에 실측 수집·적재를 시작하고, 이어서 가격 전용 모델 `lgbm-price-v1`의 예측을 적재한다. 기준일 +1·7·14·28일 값과 10·90 분위수를 제공하며, 전 조합에 결과가 있으면 최대 664점이다. 12월 22일 공개 API에서 춘천 양파의 기준일과 예측 4점을 확인했다. 구간은 보정되지 않았고 7일 신선도와 배치 선택은 8.2절을 따른다. [예측 적재·복구](../verification/SCRUM-122-service-forecast-load.md) · [ML 산출물 계약](https://github.com/AgriHungry/agrihungry-ml/blob/702912b/docs/service-forecast-contract.md)
 
 - 근거: Notion API v2의 I-4 사본(작업 지시로 전달받음. 이 작업에서 Notion·Jira를 직접 읽지 않음. 사본의 "가안"은 여기서도 가안이다), `docs/db/price.md` §6(W5·W6·W7),
   `V202612011700__create_price.sql`, `docs/verification/SCRUM-72-be-batch-load.md`. 새 마이그레이션은 없다.

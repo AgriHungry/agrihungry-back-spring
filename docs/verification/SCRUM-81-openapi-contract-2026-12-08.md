@@ -1,5 +1,7 @@
 # SCRUM-81 OpenAPI 오류 계약 보강 (2026-12-08)
 
+> 후속 결과 (2026-12-23 기준): §4의 "남은 일"(8개 밖의 연산, 가격 조회 API, 405·406)은 12/18 PR #132에서 이어서 처리했다. 8개 밖의 연산은 표 기반 공통 계약을 적용했고 405·406은 공통 응답 컴포넌트와 `info.description`으로 표현했다. 이 문서의 8개 연산 계약은 그대로 유지한다. [근거](SCRUM-81-openapi-remaining-2026-12-14.md), [PR #132](https://github.com/AgriHungry/agrihungry-back-spring/pull/132)
+
 - 기준: 브랜치 `fix/SCRUM-81-openapi-contract`, 출발점 `origin/dev` `4051c9efdf90c77cdab4f8c23dd581a87750bd6c`(PR #107 병합). 작업 시작·기준선 캡처 2026-12-08, 최종 검증 2026-12-09(KST).
 - 실행 주체: 작성 세션(Claude)은 Maven·Python 실행 권한이 없어 빌드·테스트·형식 검사를 **실행하지 않았다(NOT RUN)**(git 상태 확인만 했다). 아래 실행 결과는 모두 Codex가 독립 실행한 것이다.
 - 대상: [`SCRUM-81-pre-qa-regression-2026-12-08.md`](SCRUM-81-pre-qa-regression-2026-12-08.md) §2 공백 4(OpenAPI의 엔드포인트별 오류 상태·code) 중 **8개 연산만**.

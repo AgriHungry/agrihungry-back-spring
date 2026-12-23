@@ -6,6 +6,8 @@
 - 근거(읽기 전용 조회, 2026-12-02): Jira SCRUM-37 완료 기준, Notion 35 API 명세 v2 §0·§2, 15 설계 착수 전 결정 사항(D14·D32), 15-1 설계 결정 검토표, `docs/db/follow.md`.
 - 범위 밖: Docker 실행, 기존 DB·서버, Jira/Notion 쓰기, push·PR.
 
+> 후속 결과 (2026-12-23 기준): §7.3·§7.5의 "M-6은 dev에 없다", "실제 탈퇴 연동은 미검증", Jira SCRUM-27 "해야 할 일"은 2026-12-04 기록이다. 이후 `MemberWithdrawalService`(M-6, PR #53, 2026-12-04 병합)가 자기 회원 행 `FOR UPDATE` 뒤 양방향 팔로우를 지우고 전체 트랜잭션을 `DeadlockRetryTransaction`으로 재시도하며, 맞팔로우 동시 탈퇴는 실제 서비스를 부르는 `MemberWithdrawalIntegrationTest.mutualWithdrawalRetriesWholeTransaction`이 다룬다. SCRUM-27은 2026-12-10에 Jira 완료됐다. 운영 QA(2026-12-17~18)에서는 팔로우·언팔로우와 목록(6-27), 탈퇴 뒤 상대의 팔로워·팔로잉 수와 목록 정리(10-7)가 확인됐다([Notion 51 통합 QA 점검표](https://app.notion.com/p/439790e5641881cd9883d81161428668)). 이 테스트의 CI 결과는 이 문서에서 확인하지 않았다.
+
 ## 1. 완료 기준 대조
 
 | Jira 완료 기준 | 구현 | 근거 | 판정 |

@@ -1,5 +1,7 @@
 # SCRUM-79 격리 복원 점검
 
+> 후속 결과 (2026-12-23 기준): 이 점검(`restore-check`)은 이후 PR CI에서 실행됐다. 첫 실행은 2026-12-03 01:22(KST)에 성공했고([run 46924855239](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/46924855239)), 2026-12-22 dev→main PR #134의 head `ae4fe33`에서도 성공했다([run 50942014240](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/50942014240)). 스크립트와 시드는 이후 마이그레이션에 맞춰 갱신됐고(`b164cc4`, `e38343c`), 아래 "19개 테이블"은 작성 시점 값이며 현재 애플리케이션 테이블은 34개다. 이 점검은 합성 데이터의 격리 복원이며 운영 EC2 실데이터 복원 훈련은 아직 남은 과제다([README 15장](../../README.md#15-회고-및-개선-방향)).
+
 - 기준: `bd69524`, 브랜치 `ci/SCRUM-79-isolated-recovery`, 작성 2026-12-03
 - 근거: [BE 운영·복구 검토](SCRUM-79-be-operations-recovery.md) §8·§9, [배포 준비 가이드](../deployment/SCRUM-52-deployment-preparation.md) §6·§11. 두 문서와 PR #28의 파일은 바꾸지 않았다. 저장소에 `AGENTS.md`는 없다.
 - **상태: 작성과 로컬 정적 검사까지다. GitHub Actions에서 아직 한 번도 실행하지 않았으므로 복원이 성공한다는 증거는 없다.**

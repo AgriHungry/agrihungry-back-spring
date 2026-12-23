@@ -1,9 +1,11 @@
 # 알림 저장·조회·읽음 (W35, SCRUM-49)
 
+> 후속 결과 (2026-12-23 기준): FE 수신·재연결을 포함한 SSE 연동(SCRUM-51)은 2026-12-16에 완료됐다. 운영에서 연결 직후 신호·15초 heartbeat(12-04)·재연결(12-05)과 다른 계정의 댓글이 새로고침 없이 반영되는 것을 확인했고, 12-16 운영 브라우저에서 토큰 만료(스트림이 열린 지 약 1,800초에 끊긴 뒤 재발급·재연결), 비밀번호 변경, 탈퇴 때의 연결 종료를 확인했다. 페이지를 반복해 옮길 때 스트림이 429를 받는 현상은 알려진 한계로 받아들였다([SCRUM-51](https://rhrudals312.atlassian.net/browse/SCRUM-51)). 12-17 운영 통합 QA에서는 새 팔로워·새 글·댓글·언급 알림의 발생과 이동, 읽음·모두 읽음, 알림 화면의 실시간 반영을 확인했다(QA 6-11~6-16·6-20~6-22, [Notion 통합 QA 점검표](https://app.notion.com/p/439790e5641881cd9883d81161428668)). 12-21 부하 시험은 SSE 연결 유지·수락만 보고 이벤트 수신은 확인하지 못했으며, 끊긴 연결이 다음 heartbeat 쓰기에서야 정리되는 문제는 SCRUM-163으로 남아 있다([부하 시험](../verification/SCRUM-160-load-test.md)). 알림 90일 정리(§9)는 `prod`에서 켤 수 없어 운영에는 적용되지 않았다. 아래 본문의 ‘초안’·‘남아 있다’·미검증 표현은 작성 시점의 상태다.
+
 > **상태**: N-1~N-4와 이벤트 저장의 BE 구현 초안. **실서비스 완료가 아니다.** 15 D15는 "세부 조건 미정"이다. 그중 **2026-12-04 요청자가 승인한 작업 기준 세 가지**(삭제된 글·댓글 알림은 남기고 글 삭제는 `target:null`·댓글만 삭제는 글 target+`commentDeleted`(2026-12-17 변경), N-4는 서버 처리 시작 시각까지, 보관 90일은 **개발 기준**)를 반영했다(§1·§6·§9). 그 밖의 D15 항목(댓글·언급 병합, N-3 반복, 탈퇴 actor 등)은 팀 승인 전 **가안**이며, 90일의 운영 적용·운영 보관 기간은 D25와 함께 별도 확인이다. 실제 완료 선행 W04(SCRUM-18)·W16(SCRUM-30)·W20(SCRUM-34)·W23(SCRUM-37)은 Jira상 완료다(2026-12-04 조회, 인수 기록 `docs/verification/SCRUM-49-notification-acceptance.md`). N-5 SSE의 BE 신호·연결 수명 주기는 SCRUM-73에서 구현한 초안이다(§8, 값은 되돌릴 수 있는 가안). FE 수신·재연결(SCRUM-51)과 배포 환경 검증은 남아 있다.
 
 - 근거: 35 API 명세 v2 §0(커서·오류·권한)·§6(N-1~N-5, 이벤트 표), 15 D15/D16, 16 서비스·설계 정책(알림), 42 WBS W35
-- 코드: `notification/` 패키지, `V202612011500__create_notification.sql`, 원천 쓰기 연결은 `FollowService#follow`·`PostCommandService#create`·`CommentService#create`
+- 코드: `notification/` 패키지, `V202612011500__create_notification.sql`, 원천 쓰기 연결은 `FollowService#follow`·`PostCommandService#create`·`CommentService#create`(후속: 댓글 수정 R-4에서 새로 추가된 언급의 MENTION은 `CommentService#update`, [community.md](community.md) §6)
 
 ## 1. API
 
@@ -43,6 +45,7 @@
 | COMMENT | R-2 댓글·언급 INSERT 직후 | 게시글 작성자(활성, 본인 댓글 제외) | `COMMENT` / `comment.id` |
 | MENTION | 〃 | 언급된 활성 회원(본인 제외) | `COMMENT` / `comment.id` |
 
+- 후속(R-4, SCRUM-87): 댓글 수정에서 새로 추가된 언급 회원에게만 같은 트랜잭션에서 MENTION을 저장한다(`NotificationWriter.commentEdited`, 규칙은 [community.md](community.md) §6 ‘R-4 알림’).
 - 자기 자신에게는 만들지 않는다(서비스 + `ck_notification_not_self`).
 - **같은 수신자 중복**: `uk_notification_source_recipient (source_type, source_id, recipient_id)`. 댓글과 언급은 원천이 같은 댓글이므로 게시글 작성자를 언급하면 **MENTION 한 건**만 저장한다(API v2·D15 가안). 언급 ID 중복은 R-2 파서가 이미 제거한다.
 - 유일 키 위반은 조용히 무시하지 않고(`INSERT IGNORE` 미사용) 원천 쓰기까지 롤백한다. 정상 흐름에서는 원천 행이 새로 생기므로 위반이 발생하지 않는다.
@@ -58,7 +61,7 @@
 ## 4. 잠금·동시성
 
 - 수신자 조회(`activeFollowerIds`, `activePostAuthorId`)는 **잠금 없는 스냅샷 읽기** 후 배치 INSERT다. `INSERT … SELECT`는 REPEATABLE READ에서 follow·member 행에 공유 잠금을 걸어, `docs/db/follow.md` §7.4 탈퇴 순서(자기 회원 행 배타 잠금 → follow 삭제)와 교착할 수 있어 쓰지 않았다.
-- 결과: 탈퇴 트랜잭션이 커밋되기 직전에 읽힌 팔로워는 탈퇴 직후 FOLLOWING_POST 한 건을 받을 수 있다(로그인 불가라 노출되지 않음). 탈퇴 시 알림 정리 여부는 W13·D15/D25에서 정한다. 테스트 `withdrawalDuringPostFanOut_noDeadlock`(교착 없음, 둘 다 커밋).
+- 결과: 탈퇴 트랜잭션이 커밋되기 직전에 읽힌 팔로워는 탈퇴 직후 FOLLOWING_POST 한 건을 받을 수 있다(로그인 불가라 노출되지 않음). 탈퇴 시 알림 정리 여부는 이 문서를 쓸 때 W13·D15/D25에서 정할 일이었고, 이후 탈퇴 트랜잭션은 알림을 지우지 않으며 탈퇴 30일 뒤 개인정보 정리가 그 회원이 받은 알림(`recipient_id`)을 삭제한다([member-withdrawal-purge.md](member-withdrawal-purge.md)). 테스트 `withdrawalDuringPostFanOut_noDeadlock`(교착 없음, 둘 다 커밋).
 - 동시 중복 팔로우: 관계 유일 키로 하나만 성공 → 알림 하나. 같은 수신자·원천 동시 INSERT: 두 번째가 첫 트랜잭션을 기다린 뒤 `DuplicateKeyException`. 단건·전체 읽음 동시 요청: 모두 성공하고 `read_at`은 처음 값 유지.
 - 읽음 처리(N-3/N-4)는 회원 행을 잠그지 않는다. 탈퇴와 겹쳐도 읽음 플래그만 바뀌므로 "중요한 쓰기"로 보지 않았다.
 
@@ -73,7 +76,7 @@
 | 보관 기간 | **개발 기준 90일(2026-12-04 요청자 결정)**. 정리 작업은 기본 꺼짐이고 local·test 프로필에서만 켤 수 있다(§9). 운영은 정리 작업 없음(무기한) | 운영 보관 기간·운영 적용은 D25와 함께 별도 확인 |
 | 삭제된 게시글·댓글 대상 | **결정 반영(2026-12-04 요청자, 2026-12-17 변경)**: 목록·미읽음 수에 유지, 글이 삭제되면 `target:null`, 댓글만 삭제되면 글 target+`commentDeleted:true`(§1) | — |
 | 탈퇴 actor | actor를 탈퇴 회원 공개 표시(`memberId:null, nickname:"탈퇴한 회원"`)로 가리고, FOLLOW `target.memberId`도 null | D15·D25 숨김/삭제 여부 |
-| 탈퇴 수신자 | 알림 행 유지(로그인 불가) | W13 탈퇴 트랜잭션·D25 |
+| 탈퇴 수신자 | 알림 행 유지(로그인 불가). 후속: 탈퇴 30일 뒤 개인정보 정리가 수신 알림을 삭제한다(SCRUM-143, 운영은 2026-12-15 활성화, 첫 대상은 2027-01-05 이후) | — |
 | 언팔로우 후 재팔로우 | 관계 행이 새로 생기므로 FOLLOW 새 알림(반복 시 반복 알림) | 스팸 억제 필요 여부 |
 | 댓글 삭제·게시글 삭제 | 이미 만든 알림을 지우지 않음(결정과 일치, 응답 target만 바뀜: 글 삭제 null, 댓글만 삭제 `commentDeleted:true`) | — |
 | N-3 반복 | 200, 첫 읽음 시각 유지 | D15 확인 |
@@ -158,7 +161,7 @@
 
 - **운영 적용 미검증·미결정**: 운영 보관 기간(D25), 운영 데이터량에서 첫 실행의 소요 시간·잠금, 백업·로그의 보관은 확인하지 않았다. 운영에서 켜려면 D25 결정 후 게이트·문서를 바꾸는 별도 변경이 필요하다.
 - 정리(PK 잠금)와 N-4(수신자·미읽음 인덱스 → PK)가 같은 사용자의 90일 넘은 미읽음 행을 동시에 건드리면 InnoDB 교착이 날 수 있다. 정리 쪽이 지면 다음 실행에서 다시 하고, N-4 쪽이 지면 그 요청은 500이다(N-4는 멱등이라 재시도하면 된다). 개발 환경에서만 켜지므로 받아들였다.
-- 탈퇴 수신자의 알림도 같은 기준(생성 시각)으로만 지운다. 탈퇴 시 즉시 삭제 여부는 W13·D25 범위다.
+- 이 정리 작업은 탈퇴 수신자의 알림도 같은 기준(생성 시각)으로만 지운다. 탈퇴 시 즉시 삭제하지 않으며, 탈퇴 30일 뒤 개인정보 정리가 별도로 그 회원의 수신 알림을 지운다([member-withdrawal-purge.md](member-withdrawal-purge.md)).
 
 ## 10. N-4 기준 시각 세부
 

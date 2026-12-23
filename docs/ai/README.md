@@ -15,7 +15,8 @@ BE의 기능들이 SSAFY GMS(OpenAI Chat Completions 중계)를 함께 쓰는 �
 | `AiConversationRunner` | `ai.conversation` | **회원 요청의 입구.** 하루 한도 → 프롬프트 → 호출·도구 반복 → 사용량 기록 |
 | `AiTool`·`AiToolRegistry`·`AiToolContext` | `ai.tool` | 도구 등록과 용도별 허용 |
 | `AiPromptLoader` | `ai.prompt` | `resources/ai/prompts/<이름>.v<버전>.md`를 읽어 캐시 |
-| `AiQuota` | `ai.quota` | 회원당 하루 한도(Redis)와 남은 횟수 |
+| `AiQuota` | `ai.quota` | 회원당 하루 한도(Redis)와 남은 횟수. 한도 값은 `AiDailyLimits`에서 읽는다 |
+| `AiDailyLimits` | `ai.quota` | 회원·용도별 하루 한도를 정하는 지점. AI 모듈은 등급을 모르며, 구독의 `SubscriptionBenefits`가 구현한다([구독 계약](../subscription/subscription-contract.md)) |
 | `AiUsageRecorder`·`AiUsageContentCleanup`·`AiUsageLogMapper` | `ai.usage`, `ai.mapper` | `ai_usage_log` 기록과 원문 정리 |
 | `AiProperties`·`AiConfig` | `ai.config` | `app.ai.*` |
 
@@ -106,9 +107,9 @@ result.toolExecutions();  // 실행한 도구와 결과: 화면의 근거 표시
 | `app.ai.usage-log.content-retention` | — | `P30D` | 원문 보관 기간 |
 | `app.ai.usage-log.cleanup-enabled` / `cleanup-interval` | — | `true` / `PT1H` | 원문 정리. 복원본·복제본 DB에서는 끈다 |
 | `app.ai.profiles.<용도>.enabled` | `AI_PRICE_CHAT_ENABLED`, `AI_CROP_COACHING_ENABLED` | `false` | 용도 스위치 |
-| `app.ai.profiles.<용도>.model` | `AI_CHAT_MODEL`, `AI_VISION_MODEL` | `gpt-4o-mini` | 빈 값이면 기동 실패 |
+| `app.ai.profiles.<용도>.model` | `AI_CHAT_MODEL`, `AI_VISION_MODEL` | `gpt-4o-mini` | 빈 값이면 기동 실패. 운영은 `crop-coaching`만 `AI_VISION_MODEL=gpt-4o`로 바꿨다([확인](../verification/SCRUM-110-crop-coaching-prompt-v3-check.md)) |
 | `app.ai.profiles.<용도>.max-output-tokens` | — | 800(`crop-coaching` 1000) | 요청의 `max_completion_tokens` |
-| `app.ai.profiles.<용도>.daily-limit` | — | `price-chat` 30, `crop-coaching` 10 | 1 이상 |
+| `app.ai.profiles.<용도>.daily-limit` | — | `price-chat` 30, `crop-coaching` 10 | **무료** 회원의 하루 한도. 1 이상. 플러스 한도는 `app.subscription.plan.daily-limits`(`price-chat` 100, `crop-coaching` 30)이며 무료 한도보다 작으면 기동 실패([§6](#6-하루-한도)) |
 | `app.ai.profiles.<용도>.tools` / `prompt` | — | `price-chat`: 가격 도구 3개 / `price-chat.v3`, `crop-coaching`: 도구 없음 / `crop-coaching.v3` | [챗봇 API](chat-api.md) |
 | `app.ai.crop-coaching.*` | — | 10MB, 50,000,000픽셀, 768px, `low`, 10분, 동시 처리 2 | 사진 처리와 확인 토큰. [사진 코칭 API](crop-coaching-api.md) |
 
@@ -146,6 +147,10 @@ result.toolExecutions();  // 실행한 도구와 결과: 화면의 근거 표시
 ## 6. 하루 한도
 
 - Redis 키 `ai:quota:<용도>:<Asia/Seoul 날짜>:<memberId>`. 용도·회원별로 따로 세고 KST 자정에 새로 센다.
+- **한도는 회원마다 다를 수 있다.** 값은 `AiDailyLimits`가 정한다. 무료는 설정의 `daily-limit`(질문 30, 사진 10)이고, 구독이 켜져 있고 플러스 혜택 기간인 회원은 질문 100, 사진 30이다. 구독이 꺼져 있으면(기본) 모든 회원이 무료 한도이며 DB를 읽지 않는다.
+  하루 중간에 구독해도 이미 쓴 횟수는 그대로 이어서 센다. 2026-12-17 운영 QA에서 무료 30번째까지 정상·31번째부터 429, 구독 뒤 한도 30→100·10→30, 환불 뒤 30·10 복귀를 확인했다([QA 8-8·8-15·8-18](https://app.notion.com/p/439790e5641881cd9883d81161428668)).
+- **무료 한도를 넘는 호출(질문 31번째부터, 사진 11번째부터)은 유료분 사용으로 센다.** 실행 전에 구독 쪽이 "진행 중" 표시를 남길 수 있을 때만 통과한다. 표시를 남기지 못하면(혜택이 없거나 환불이 먼저 시작됨) 방금 쓴 횟수를 돌려놓고 429 `AI_QUOTA_EXCEEDED`다.
+  그 호출이 일시 장애로 횟수를 돌려받으면 유료분 사용으로 기록하지 않는다. 환불과의 관계는 [구독 계약 3장](../subscription/subscription-contract.md#3-환불-규칙)에 있다.
 - **질문 하나가 1회**다(도구 반복으로 모델을 여러 번 불러도 1회). 꺼짐·키 없음은 세지 않는다.
 - **일시 장애만 1회 돌려준다.** 받아들인 질문이 응답 시간 초과(제공처 504·질문당 시간 예산 초과 포함), 연결 실패, 제공처 5xx, 제공처 429로 끝난 경우다.
   재시도했으면 마지막 시도의 결과로 정한다(500 뒤 400이면 돌려주지 않는다). 도구 반복 중 뒤의 호출이 이렇게 실패해도 돌려준다.
@@ -169,8 +174,9 @@ result.toolExecutions();  // 실행한 도구와 결과: 화면의 근거 표시
 - 질문은 마지막 `User` 메시지의 글이다. 이전 대화·프롬프트·도구 인자와 결과는 저장하지 않는다. 원문은 16,000자에서 자른다.
 - **사진은 어떤 형태로도 저장하지 않는다**(열이 없다).
 - 원문(`question`·`answer`)은 30일이 지나면 정리 작업이 NULL로 바꾼다(1시간 간격이라 최대 그만큼 늦다). 행과 토큰 수는 남는다.
-- 회원 탈퇴(soft delete)는 이 테이블을 바꾸지 않는다. 다른 회원 데이터 테이블처럼 `member` FK를 두며, 탈퇴 회원의 원문도 30일 정리로 지워진다.
-  탈퇴 시점에 바로 지워야 하면 별도 결정과 탈퇴 트랜잭션 변경이 필요하다.
+- 회원 탈퇴(soft delete)는 이 테이블을 바꾸지 않는다. 다른 회원 데이터 테이블처럼 `member` FK를 두며, 탈퇴 회원의 원문도 위의 30일 정리로 지워진다.
+  그 밖에 탈퇴한 지 30일이 지난 회원은 탈퇴 회원 개인정보 정리 작업(SCRUM-143, 운영은 2026-12-15에 켬)이 그 회원의 `question`·`answer`를 NULL로 바꾼다(행·토큰 수·상태는 남기고, 위의 원문 정리가 꺼져 있어도 지운다).
+  탈퇴 시점에 바로 지워야 하면 별도 결정과 탈퇴 트랜잭션 변경이 필요하다. 규칙: [탈퇴 회원 개인정보 정리](../db/member-withdrawal-purge.md).
 - 기록 저장이 실패해도 답은 돌려주고 경고만 남긴다.
 
 ## 8. 테스트

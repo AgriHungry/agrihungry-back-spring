@@ -1,9 +1,9 @@
-# 커뮤니티 스키마 초안 (W15, SCRUM-29)
+# 커뮤니티 스키마 (W15·W18)
 
-> **초안**: W01이 아직 열려 있어 확정본이 아니다. 스키마·ERD·스키마 회귀 테스트만 다루며 컨트롤러·서비스·저장 코드·임시 저장·R2는 범위 밖이다.
+게시글·댓글·반응과 이미지 수명 주기를 다룬다. 임시 업로드부터 첨부·삭제 대기까지의 동작은 [게시글 이미지](post-image.md), 전체 제약은 [통합 ERD](erd.md)에 있다.
 
 - 근거: 35 API 명세 v2 P-1~P-9, R-1~R-3, W15 완료 기준, 41-6 DB 규칙
-- 스키마: `src/main/resources/db/migration/V202612010910__create_community.sql`
+- 스키마는 [커뮤니티 생성](../../src/main/resources/db/migration/V202612010910__create_community.sql)과 [이미지 수명 주기 추가](../../src/main/resources/db/migration/V202612021000__post_image_lifecycle.sql)를 따른다.
 - 검증: `src/test/java/com/agrihungry/community/domain/CommunitySchemaTest.java` (Testcontainers MySQL 8.4 + Flyway, W06 `MemberSchemaTest` 형식)
 
 ## 1. ERD
@@ -15,7 +15,9 @@ erDiagram
     member ||--o{ comment_mention : "mentioned"
     member ||--o{ post_like : "likes"
     member |o--o{ post_daily_view : "views"
-    post ||--o{ post_image : "has final"
+    post |o--o{ post_image : "첨부"
+    member |o--o{ post_image : "업로드"
+    post_image |o..o| post_image_cleanup : "객체 키로 정리"
     post ||--o{ comment : "has"
     post ||--o{ post_like : "has"
     post ||--o{ post_daily_view : "has"
@@ -34,9 +36,23 @@ erDiagram
     }
     post_image {
         BIGINT id PK
-        BIGINT post_id FK
-        VARCHAR(512) object_key "UK, utf8mb4_bin"
-        TINYINT position "1..5, UK(post_id, position)"
+        BIGINT post_id FK "NULL · 임시 업로드면 NULL"
+        BIGINT member_id FK "NULL · 업로더"
+        VARCHAR(512) object_key UK "utf8mb4_bin"
+        VARCHAR(20) storage "DEFAULT LEGACY_PUBLIC, PRIVATE"
+        VARCHAR(20) content_type "NULL"
+        INT byte_size "NULL"
+        TINYINT position "NULL · 1..5"
+        DATETIME(6) expires_at "NULL · 임시 업로드 만료"
+        DATETIME(6) created_at
+    }
+    post_image_cleanup {
+        BIGINT id PK
+        VARCHAR(512) object_key UK "utf8mb4_bin"
+        VARCHAR(20) reason "UPLOAD_PENDING, CANCELLED, DETACHED, EXPIRED"
+        INT attempts
+        DATETIME(6) next_attempt_at
+        VARCHAR(255) last_error "NULL"
         DATETIME(6) created_at
     }
     comment {
@@ -95,8 +111,8 @@ erDiagram
 | 품목 (W26) | `post.item_id`는 FK 없는 논리 참조다. 품목 카탈로그 계약이 정해지면 FK 또는 검증 방식을 별도 마이그레이션으로 추가한다. 카테고리와 `item_id`의 조합 규칙(예: PEST·CROP만 품목 허용)도 미정이라 DB에서 강제하지 않는다 | W26 |
 | 이미지 업로드 (W18, D11) | 임시 핸들→최종 첨부 전환 시 `post_image` 행이 생성된다. 임시 저장소·메타데이터·용량·MIME·정리는 이 스키마 밖. `object_key` 길이 512는 R2 키 규칙 확정 시 조정한다. MySQL UNIQUE는 지연 검사가 불가능하므로 기존 이미지 순서를 한 문장으로 맞바꾸는 방식은 W17이 삭제·재배치 등으로 처리해야 한다 | W17, W18 |
 | 조회수 집계 (D10) | 어떤 조회를 집계 대상으로 삼는지(작성자 본인, 삭제 게시글 등)는 미확정이다. 로그인 전환(같은 사람이 비회원으로 본 뒤 로그인)은 스키마가 막지 않아 같은 날 회원 행과 비회원 행이 모두 생길 수 있고, 중복 제거 여부는 정책 결정이다. 해시 방식·키(솔트/페퍼)·정규화 규칙은 서비스가 정하며 이 스키마는 32바이트 길이만 전제한다 | D10 |
-| 조회 기록 보관 | 일별 행의 보관 기간·파기 방식이 미정이다. 파기 작업을 위해 `idx_post_daily_view_view_date`만 둔다 | D10, D25 |
-| 회원 데이터 보관 (D25) | 탈퇴 회원의 게시글·댓글·좋아요·조회 기록을 언제 어떻게 익명화·파기할지 미정이다. 그 전까지 물리 삭제는 FK로 막혀 있으며, 파기 정책이 정해지면 자식부터 명시적으로 지우거나 익명화 컬럼을 추가하는 마이그레이션이 필요하다 | D25 |
+| 조회 기록 보관 | 일별 행의 보관 기간·파기 방식이 미정이다. 파기 작업을 위해 `idx_post_daily_view_view_date`만 둔다. 후속: 탈퇴 회원의 행은 탈퇴 30일 뒤 `member_id`를 NULL로 바꾸고 `guest_hash`를 무작위 값으로 바꿔 회원과 연결을 끊는다(SCRUM-143, [member-withdrawal-purge.md](member-withdrawal-purge.md)). 일별 행 자체의 보관 기간은 여전히 정하지 않았다 | D10, D25 |
+| 회원 데이터 보관 (D25) | 탈퇴 회원의 게시글·댓글·좋아요·조회 기록을 언제 어떻게 익명화·파기할지 미정이다. 그 전까지 물리 삭제는 FK로 막혀 있으며, 파기 정책이 정해지면 자식부터 명시적으로 지우거나 익명화 컬럼을 추가하는 마이그레이션이 필요하다. 후속(SCRUM-143, [member-withdrawal-purge.md](member-withdrawal-purge.md)): 좋아요는 탈퇴 트랜잭션이 지우고, 조회 기록은 탈퇴 30일 뒤 회원 연결을 끊는다. 게시글·댓글은 지우지 않고 남기며 `member` 행은 삭제 없이 익명화한다(그래서 FK는 그대로 유지된다) | D25 |
 | API 노출 (W16~) | 삭제된 게시글의 404 처리(목록·상세 제외), 삭제된 댓글의 null 작성자·내용, P-5 수정 시 `edited_at` 갱신, LF 정규화, 멘션 ID 검증은 API·서비스 계층이 처리한다 | W16 이후 |
 
 ## 4. 검증 메모
@@ -231,6 +247,6 @@ SCRUM-33(W19) 중 SCRUM-63 범위다. W15 `post_like`·`post_daily_view`를 그�
 | D10 작성자 본인 조회 | 다른 조회와 똑같이 센다 |
 | 비회원으로 본 뒤 같은 날 로그인 | 비회원 행과 회원 행이 각각 남을 수 있다(병합·중복 제거 없음) |
 | 쿠키 자정 만료 | 쿠키는 발급 후 24시간. 하루 판정은 DB의 KST `view_date`가 하므로 쿠키 수명과 무관하지만, 하루 중간에 쿠키가 만료되면(전날 발급분) 같은 날 새 식별자로 한 번 더 셀 수 있다 |
-| 조회 기록 보관·파기 | 정하지 않음(D10·D25). `idx_post_daily_view_view_date`만 있다 |
+| 조회 기록 보관·파기 | 일별 행의 보관 기간은 정하지 않음(D10·D25). `idx_post_daily_view_view_date`만 있다. 탈퇴 회원 행의 회원 연결 해제는 SCRUM-143에서 구현했다([member-withdrawal-purge.md](member-withdrawal-purge.md)) |
 | 해시 페퍼(HMAC) | 쓰지 않는다. 값이 122비트 무작위라 해시에서 원본을 추측할 수 없다고 보았다. 팀이 키를 요구하면 해시 함수만 바꾸면 된다(기존 행과는 호환되지 않음) |
 | 봇·크롤러 제외 | 하지 않는다 |

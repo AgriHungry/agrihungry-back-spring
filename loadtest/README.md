@@ -8,7 +8,7 @@
 | 쓰기(`write`) 응답 시간 | p95 1초 미만 |
 | 오류율 | 1% 미만(조회와 쓰기를 합쳐서) |
 
-명세에는 성능 수치가 없다(`docs/design/requirements.md` NFR-성능-02 "목표 수치 없음"). 위 값은 이 시험을 위해 정한 것이다. 시험 설계와 운영 결과는 [docs/verification/SCRUM-160-load-test.md](../docs/verification/SCRUM-160-load-test.md)에 있다.
+명세에는 성능 수치가 없다(`docs/design/requirements.md` NFR-성능-02 "명세에 목표 수치는 없다"). 위 값은 이 시험을 위해 정한 것이다. 시험 설계와 운영 결과는 [docs/verification/SCRUM-160-load-test.md](../docs/verification/SCRUM-160-load-test.md)에 있다.
 
 **운영 서버에는 이 저장소의 작업자가 요청을 보내지 않는다.** 운영 실행은 담당자가 따로 하며, 2026-12-21 운영 결과는 위 결과 문서에 있다. 아래 안전장치가 원격 실행을 기본으로 막는다.
 
@@ -61,7 +61,7 @@
 k6 inspect -e BASE_URL=http://localhost:8080 -e PROFILE=baseline loadtest/main.js
 ```
 
-로컬(앱과 MySQL·Redis를 README "빠른 시작"대로 띄운 뒤):
+로컬(앱과 MySQL·Redis를 [README](../README.md#13-실행-방법)의 Backend 절차대로 띄운 뒤):
 
 ```powershell
 k6 run -e BASE_URL=http://localhost:8080 -e PROFILE=smoke loadtest/main.js
@@ -90,6 +90,7 @@ k6 run -e BASE_URL=<대상 origin> -e ALLOW_REMOTE=1 -e PROFILE=baseline `
 | 로그인 회원 조회 | 30% | 처음 열기(`GET /members/me`, `GET /notifications/unread-count`, `GET /subscription/plan`) → 홈 → 출하 지켜보기 목록·상세 → 알림 → 게시판 → 글 상세 → 프로필 |
 | 쓰는 회원 | 10% | 글 상세 → 좋아요 누르고 취소 → 댓글 작성. 열 번에 한 번쯤 글 작성, 관찰 항목 추가 뒤 삭제 |
 
+- 요청 묶음은 2026-12-21 운영 시험 시점의 화면을 따른다. FE는 2026-12-22에 게시판 한 쪽을 20개에서 10개로 바꿨다(FE [PR #177](https://github.com/AgriHungry/agrihungry-front/pull/177), SCRUM-170). 시나리오의 `GET /posts?size=20`은 그대로이며 이 변경을 반영하지 않았다.
 - 지역·품목·글 번호는 `setup()`에서 API(`/price-regions`, `/items`, `/posts`)로 읽어 온다. 코드에 운영 값은 없다. 지역은 `GET /price-regions`가 준 것을 **모두** 쓰고, 지역마다 `GET /items?region=`를 한 번 불러 그 품목을 **모두** 조합에 넣는다(운영은 14개 지역·166개 조합). 가격 조회는 이 조합에서 무작위로 고른다. 읽을 글은 첫 50건에서 고르고 `[LOAD]` 글은 뺀다.
 - 요청 이름 태그(`name`)는 주소에 번호가 들어가도 하나다(예: `GET /posts/<id>`). `kind` 태그는 `read` · `write` · `image` · `stream`이다.
 - 단계가 둘 이상인 프로필(지금은 `stress`)은 `read`·`write` 요청에 `stage` 태그(그 단계의 목표 사용자 수)도 붙는다. "단계"는 목표 사용자 수가 같은 연속 구간이고, 그 수로 올라가는 구간은 올라가는 쪽 단계에, 0으로 내려가는 구간은 직전 단계에 넣는다(`stress`는 `100`·`150`·`200`·`300`·`400`). 단계는 시나리오 시작부터 흐른 시간으로 정한다(`lib/stages.js`의 `stageAt`). 경계 시각은 다음 단계이고, 끝 이후(남은 요청을 기다리는 동안)는 마지막 단계다.
@@ -187,7 +188,7 @@ k6 run -e BASE_URL=<대상 origin> -e ALLOW_REMOTE=1 -e PROFILE=baseline `
 
 k6는 클라이언트에서 본 값만 준다. 한계가 어디서 오는지는 서버 쪽에서 같은 시간대에 본다.
 
-- 컨테이너 CPU·메모리: `docker stats`(앱 컨테이너와 MySQL). 앱 메모리는 한도(768MB)와의 거리, MySQL은 1GB 한도와 스왑 없음에 주의한다.
+- 컨테이너 CPU·메모리: `docker stats`(앱 컨테이너와 MySQL). 앱 메모리는 한도와의 거리, MySQL은 1GB 한도와 스왑 없음에 주의한다. 앱 한도는 2026-12-21 운영 시험 중 768MiB에서 1GiB로 올렸고 JVM 최대 힙 비율은 75%에서 60%로 낮췄다([결과 문서](../docs/verification/SCRUM-160-load-test.md) 2장·5.5).
 - MySQL 연결 수와 실행 중 질의: `SHOW GLOBAL STATUS LIKE 'Threads_connected'`, `SHOW GLOBAL STATUS LIKE 'Max_used_connections'`, `SHOW FULL PROCESSLIST`. 앱의 커넥션 풀(HikariCP) 대기는 앱 로그와 `/actuator/health`로 본다.
 - 앱 로그의 오류·`WARN`(요청 제한 429, SSE 연결 상한, 교착 재시도).
 - Redis 응답(인증 상태 저장소): 장애 시 인증이 필요한 요청이 503으로 떨어진다(`docs/verification/SCRUM-23-redis-outage.md`).

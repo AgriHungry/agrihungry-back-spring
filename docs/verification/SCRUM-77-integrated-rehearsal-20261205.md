@@ -1,5 +1,7 @@
 # SCRUM-77 BE 통합 리허설 보충 기록 (2026-12-05, W39-A 이영후 BE 범위)
 
+> 후속 결과 (2026-12-23 기준): 이 문서의 1~6장(운영 I-0~I-4 503, 운영 가입·로그인·게시글 CRUD와 실제 소매가 통합 시연 NOT PERFORMED, 운영에 M-6 없음)은 2026-12-05 15시대 시점이고 7장은 같은 날 22시대 시점이다. 이후 I-4 예측이 SCRUM-122로 운영에서 제공되고(모델 `lgbm-price-v1`, 14지역×12품목 중 166조합), 12월 17~18일 운영 통합 QA에서 가입(문서 v3 동의)·로그인·세션, 게시글·댓글, 가격 화면, 비밀번호 재설정 메일, 비밀번호·소셜 탈퇴가 브라우저·API로 확인됐다. KAMIS 이용 조건은 여전히 미확정이다([README 15장](../../README.md#알려진-한계-및-후속-과제)). [가격 조회 API](../price/price-read-api.md) · [SCRUM-122](SCRUM-122-service-forecast-load.md) · [운영 QA](https://app.notion.com/p/439790e5641881cd9883d81161428668)
+
 [로컬 데모 리허설](SCRUM-77-be-demo-rehearsal.md)과 [최근 소매 표본 격리 검증](SCRUM-77-recent-retail-sample.md)의 보충이다.
 
 - 소스: BE `origin/dev` `a082714`, 브랜치 `docs/SCRUM-77-integrated-rehearsal`. 변경은 이 문서 하나다.

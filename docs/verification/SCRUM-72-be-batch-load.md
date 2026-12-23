@@ -1,5 +1,7 @@
 # SCRUM-72 BE: ML 배치 산출물의 적재 경로(검증용 + 운영 실측 적재)
 
+> 후속 결과 (2026-12-23 기준): 현재 운영 절차는 9장의 일회성 컨테이너 방식(`deploy/compose.price-load-once.yaml`)이다. 9장의 명령·환경 변수·종료 코드는 `deploy/`와 `PriceLoadGate`·`PriceLoadRunOnce` 코드와 같다. 운영 일일 배치(매일 10:00 KST)는 이 방식으로 실측을 적재한 뒤 같은 이미지의 일회성 컨테이너로 예측을 적재한다([예측 적재](SCRUM-122-service-forecast-load.md) 1.3, [가격 조회 API](../price/price-read-api.md)). 아래 4.4의 "I-4 없음"과 9.5 끝의 "예약 실행·예측 적재는 범위 밖"은 작성 시점의 기록이고, 8장 방식은 계속 권장하지 않는다.
+
 - 확인일: 2026-12-04
 - 범위: ML 오프라인 배치 산출물(실측 고정 표본, 예측 산출물)을 BE 가격 스키마에 쓰는 **검증용** 경로(`com.agrihungry.price.load`)와 그 테스트.
 - 서비스 적재(지속 수집)가 아니다. 2026-12-04 시점에는 운영 DB 적재, 실제 ML 산출물·KAMIS 자료로의 적재 실행, 운영 설정 반영을 하지 않았다(이후는 아래 2026-12-07 항목).
@@ -102,7 +104,7 @@ ML이 `OFFLINE_PROVISIONAL_NOT_FOR_SERVICE`로 표시하며 `model_version`·`ge
 
 ### 4.4 조회 노출
 
-BE에는 예측 조회 API(I-4)가 없다. 부분 결과 비노출은 트랜잭션 경계와 `price.md` §6.3(W7)의 `status='SUCCEEDED'` 선택 쿼리로 확인했다. I-4를 만들 때 같은 조건이 필요하다. 실측은 기존 I-0~I-3이 읽으며, 품목은 조회 API의 허용 목록에 별도로 있어야 보인다(적재기는 허용 목록·카탈로그를 바꾸지 않는다).
+BE에는 예측 조회 API(I-4)가 없다(후속: I-4는 이후 SCRUM-46에서 추가돼 현재 운영에서 제공한다. [가격 조회 API](../price/price-read-api.md)). 부분 결과 비노출은 트랜잭션 경계와 `price.md` §6.3(W7)의 `status='SUCCEEDED'` 선택 쿼리로 확인했다. I-4를 만들 때 같은 조건이 필요하다. 실측은 기존 I-0~I-3이 읽으며, 품목은 조회 API의 허용 목록에 별도로 있어야 보인다(적재기는 허용 목록·카탈로그를 바꾸지 않는다).
 
 ## 5. 실행 방법
 
@@ -368,7 +370,7 @@ DB 오류는 테스트가 임시 CHECK 제약을 걸어 일으켰다. `spotless:
 
 `compose.price-load-once.yaml`의 서비스 `price-load`가 컨테이너에 넣는 값(`prod`·DB·Redis·JWT 등 평소 값은 `prod.env` 그대로). 8.2와 같고 `APP_PRICE_LOAD_EXITAFTERLOAD`(파일에 고정, `true`)만 더해진다. `PRICE_LOAD_CALC_RULE_VERSION`·`PRICE_LOAD_PRODUCTION_APPROVAL`·`PRICE_LOAD_SNAPSHOT_HOST_DIR`·`PRICE_LOAD_REPORT_HOST_DIR`은 셸에서 export 하며 하나라도 비면 compose가 거부한다. `prod.env`에는 `APP_PRICE_LOAD_`로 시작하는 키를 두지 않는다. 표본 폴더는 읽기 전용, 기록 폴더는 uid 10001이 쓸 수 있어야 한다(8.3-1과 같다).
 
-컨테이너 설정: `restart: "no"`, 포트 공개 없음, default 네트워크(MySQL·Redis), `mem_limit` 기본 `640m`(`PRICE_LOAD_MEM_LIMIT`로 바꾸되 서버 여유(2026-12-06 실측 약 2.1GB, `app` 768MiB 한도·사용 약 415MiB)를 고려해 1g를 넘기지 않는다). 힙은 한도의 75%(이미지 기본 `JAVA_OPTS`)다. `profiles`가 있어 `up`·`up -d`에 딸려 뜨지 않고 `run`으로만 뜬다.
+컨테이너 설정: `restart: "no"`, 포트 공개 없음, default 네트워크(MySQL·Redis), `mem_limit` 기본 `640m`(`PRICE_LOAD_MEM_LIMIT`로 바꾸되 서버 여유(2026-12-06 실측 약 2.1GB, `app` 768MiB 한도·사용 약 415MiB. app 한도는 2026-12-21에 1GiB로 올렸다. [SCRUM-160](SCRUM-160-load-test.md))를 고려해 1g를 넘기지 않는다). 힙은 한도의 75%(이미지 기본 `JAVA_OPTS`)다. `prod.env`에 `JAVA_OPTS`를 지정하면 `env_file`로 이 컨테이너에도 전달된다([`deploy/prod.env.example`](../../deploy/prod.env.example)). `profiles`가 있어 `up`·`up -d`에 딸려 뜨지 않고 `run`으로만 뜬다.
 
 ### 9.4 순서
 

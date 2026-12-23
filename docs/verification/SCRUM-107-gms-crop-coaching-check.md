@@ -1,5 +1,7 @@
 # SCRUM-107 실제 GMS 확인: 사진 + JSON 스키마, `detail` low·high
 
+> 후속 결과 (2026-12-23 기준): 이 기록은 프롬프트 `crop-coaching.v1`과 `gpt-4o-mini` 기준이다. 이후 [v1·v2 비교](SCRUM-110-crop-coaching-prompt-v2-check.md)와 [v3 + `gpt-4o` 확인](SCRUM-110-crop-coaching-prompt-v3-check.md)에서 실제 작물 사진으로 후보·확인 단계·체크리스트 답을 소규모로 확인했고(정확도는 보장하지 못한다), 현재 기본 프롬프트는 `crop-coaching.v3`이며 운영(2026-12-09 확인)의 사진 코칭 모델은 `gpt-4o`다. `detail` 기본값 `low`는 그대로다. [근거](../ai/crop-coaching-api.md)
+
 - 일시: 2026-12-08, 로컬 PC에서 `GmsLiveCropCoachingTest` 1회 실행. **GMS 호출은 이 2번뿐이다**(재시도 끔).
 - 대상: 기본 주소(SSAFY GMS), 요청 모델 `gpt-4o-mini`, 응답 모델 `gpt-4o-mini-2024-07-18`.
 - 입력: 코드로 그린 512×512 JPEG(흰 바탕의 갈색 둥근 도형과 초록 막대, 양파 모양), 서비스의 프롬프트 `crop-coaching.v1`, 사진 단계의 strict JSON 스키마, 최대 출력 1,000토큰. 두 호출은 `detail`만 다르다.
