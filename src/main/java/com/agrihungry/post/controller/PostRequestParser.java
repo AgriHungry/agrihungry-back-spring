@@ -1,5 +1,9 @@
 package com.agrihungry.post.controller;
 
+import static com.agrihungry.global.validation.TextRules.hasForbiddenCharacter;
+import static com.agrihungry.global.validation.TextRules.isBlank;
+import static com.agrihungry.global.validation.TextRules.normalizeNewlines;
+
 import com.agrihungry.global.exception.FieldErrorDetail;
 import com.agrihungry.global.exception.InvalidRequestException;
 import com.agrihungry.post.domain.PostCategory;
@@ -74,10 +78,6 @@ final class PostRequestParser {
         return normalized.isEmpty() ? null : normalized;
     }
 
-    static String normalizeNewlines(String value) {
-        return value.replace("\r\n", "\n").replace('\r', '\n');
-    }
-
     private static PostCategory category(Map<String, Object> body, boolean required, List<FieldErrorDetail> errors) {
         if (!body.containsKey("category")) {
             if (required) {
@@ -109,12 +109,11 @@ final class PostRequestParser {
             return null;
         }
         String value = normalizeNewlines(raw);
-        if (value.codePoints().allMatch(cp -> Character.isWhitespace(cp) || Character.isSpaceChar(cp))) {
+        if (isBlank(value)) {
             errors.add(new FieldErrorDetail(field, field + "은(는) 비어 있을 수 없습니다."));
             return null;
         }
-        if (value.codePoints()
-                .anyMatch(cp -> cp == 0 || (cp >= Character.MIN_SURROGATE && cp <= Character.MAX_SURROGATE))) {
+        if (hasForbiddenCharacter(value)) {
             errors.add(new FieldErrorDetail(field, field + "에 허용되지 않는 문자가 있습니다."));
             return null;
         }

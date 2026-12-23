@@ -1,5 +1,7 @@
 package com.agrihungry.watch.controller;
 
+import static com.agrihungry.global.validation.TextRules.hasForbiddenCharacter;
+
 import com.agrihungry.global.exception.FieldErrorDetail;
 import com.agrihungry.global.exception.InvalidRequestException;
 import com.agrihungry.watch.domain.WatchCommands.GroupCreate;
@@ -190,11 +192,6 @@ final class WatchRequestParser {
             return null;
         }
         return label.isEmpty() ? null : label;
-    }
-
-    private static boolean hasForbiddenCharacter(String value) {
-        return value.codePoints()
-                .anyMatch(cp -> cp == 0 || (cp >= Character.MIN_SURROGATE && cp <= Character.MAX_SURROGATE));
     }
 
     @SuppressWarnings("unchecked")
