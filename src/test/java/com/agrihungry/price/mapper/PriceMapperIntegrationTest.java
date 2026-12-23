@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.price.domain.PriceStatus;
 import com.agrihungry.price.mapper.PriceActualMapper.ActualRow;
+import com.agrihungry.price.mapper.PriceActualMapper.ComparedRow;
 import com.agrihungry.price.mapper.PriceActualMapper.TradedPoint;
 import com.agrihungry.price.mapper.PriceCatalogMapper.ItemRow;
 import com.agrihungry.price.mapper.PriceCatalogMapper.ItemSourceRow;
@@ -127,8 +128,8 @@ class PriceMapperIntegrationTest {
     void noResult() {
         assertThat(actuals.latestDate(REGION, List.of())).isEmpty();
         assertThat(actuals.latestDate(REGION, List.of(CABBAGE))).isEmpty();
-        assertThat(actuals.rowsOn(REGION, DAY, List.of())).isEmpty();
-        assertThat(actuals.rowsOn(REGION, DAY, List.of(CABBAGE))).isEmpty();
+        assertThat(actuals.rowsWithPreviousOn(REGION, DAY, List.of())).isEmpty();
+        assertThat(actuals.rowsWithPreviousOn(REGION, DAY, List.of(CABBAGE))).isEmpty();
         assertThat(actuals.series(REGION, CABBAGE, DAY, DAY)).isEmpty();
         assertThat(actuals.latest(REGION, CABBAGE)).isEmpty();
         assertThat(actuals.previousTraded(REGION, CABBAGE, DAY)).isEmpty();
@@ -167,10 +168,12 @@ class PriceMapperIntegrationTest {
         actual(REGION, CABBAGE, DAY, "TRADED", "1234.5");
         actual(REGION, CABBAGE, DAY.minusDays(1), "COLLECTION_FAILED", null);
 
-        assertThat(actuals.rowsOn(REGION, DAY, List.of(ONION, CABBAGE)))
+        actual(REGION, ONION, DAY.minusDays(1), "TRADED", "900");
+        assertThat(actuals.rowsWithPreviousOn(REGION, DAY, List.of(ONION, CABBAGE)))
                 .containsExactly(
-                        new ActualRow(CABBAGE, DAY, PriceStatus.TRADED, new BigDecimal("1234.5000")),
-                        new ActualRow(ONION, DAY, PriceStatus.MISSING, null));
+                        // 직전 행이 COLLECTION_FAILED뿐이면 직전 거래가가 없다. 현재 행이 MISSING이면 직전 거래가가 있어도 읽지 않는다.
+                        new ComparedRow(CABBAGE, DAY, PriceStatus.TRADED, new BigDecimal("1234.5000"), null, null),
+                        new ComparedRow(ONION, DAY, PriceStatus.MISSING, null, null, null));
         assertThat(actuals.latest(REGION, ONION)).contains(new ActualRow(ONION, DAY, PriceStatus.MISSING, null));
         assertThat(actuals.series(REGION, CABBAGE, DAY.minusDays(1), DAY.minusDays(1)))
                 .containsExactly(new ActualRow(CABBAGE, DAY.minusDays(1), PriceStatus.COLLECTION_FAILED, null));

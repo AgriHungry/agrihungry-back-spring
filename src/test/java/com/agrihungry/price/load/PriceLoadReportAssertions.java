@@ -34,8 +34,15 @@ public final class PriceLoadReportAssertions {
             "details");
 
     /** {@code declared}: ActualLoadService·PredictionLoadService가 넣는 실행 선언값. */
-    private static final Set<String> DECLARED =
-            Set.of("calcRuleVersion", "scope", "listVersion", "batchKey", "modelVersion", "generatedAt", "intervals");
+    private static final Set<String> DECLARED = Set.of(
+            "calcRuleVersion",
+            "scope",
+            "listVersion",
+            "batchKey",
+            "modelVersion",
+            "generatedAt",
+            "intervals",
+            "artifactId");
 
     /** {@code details}: 건수·해시·상태. */
     private static final Set<String> DETAILS = Set.of(
@@ -57,6 +64,11 @@ public final class PriceLoadReportAssertions {
             "outcome",
             "results",
             "batchId",
+            "batchKey",
+            "modelVersion",
+            "generatedAt",
+            "predictionInterval",
+            "evaluationId",
             "batchStatus");
 
     /** 실행마다 달라지는 값이라 숫자가 우연히 겹칠 수 있는 최상위 필드. */

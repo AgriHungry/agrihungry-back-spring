@@ -236,6 +236,7 @@ BE를 이 변경 앞의 이미지로 되돌려도 `price_item` 10행은 남는�
 | `collection_ref` | VARCHAR(128) as_cs | Y | 근거 수집 실행·시도 식별자. 발급 주체·형식은 미결(#5·#20). `COLLECTION_FAILED`는 필수, 다른 상태는 선택 |
 
 - 유일 키: `(region_id, item_id, price_date)`. I-3 기간 조회와 D33 "직전 유효 거래가" 조회가 이 키의 범위 스캔이다.
+- I-2(최신가)와 지켜보기 최신 실측은 품목·계열마다 이 키를 뒤에서부터 읽는 `LATERAL` 조인이다(SCRUM-175). I-2는 지역·품목·기준일·행(직전 유효 거래가 포함)의 4쿼리로 품목 수와 무관하다. `LATERAL` 안에서는 `ORDER BY`에 키의 세 열을 모두 적고 `FORCE INDEX FOR JOIN`으로 이 키를 지정한다(빠지면 계열 이력이나 인덱스 전체를 읽는다). 측정: [SCRUM-175 최신 거래가 조회](../verification/SCRUM-175-latest-price-query.md).
 - 시장 단위 `-`와 지역 대표값 `MISSING`은 다르다. 그날 일부 시장만 `-`면 나머지 유효 시장의 중앙값으로 `TRADED`이고 `-` 수만 기록한다.
 
 ### 5.2 결측 · 없음 · 수집 실패 (CHECK `ck_price_daily_actual_status`)
