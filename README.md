@@ -501,6 +501,7 @@ uv build --wheel
 | 운영 배포·복구 | [배포 준비](docs/deployment/SCRUM-52-deployment-preparation.md) · [HTTPS 배포](docs/deployment/SCRUM-76-ec2-https-deployment.md) · [검증 기록](docs/verification) |
 | 데이터 수집·모델 실험 | [ML docs](https://github.com/AgriHungry/agrihungry-ml/tree/main/docs) |
 | 활용 데이터셋 | [dataset.md](https://github.com/AgriHungry/agrihungry-ml/blob/main/docs/dataset.md) |
+| 발표 자료 | [agrimate-presentation.pptx](docs/presentation/agrimate-presentation.pptx) (GitHub에서는 미리보기가 되지 않아 내려받아 PowerPoint로 본다) |
 | 발표용 기술 다이어그램 | [Notion 52 발표용 기술 다이어그램](https://app.notion.com/p/43e790e5641881d4b762e6e7d9340b99) |
 
 **DB Schema.sql**은 27개 Flyway SQL 마이그레이션을 기반으로 34개 애플리케이션 테이블과 14지역·12품목의 카탈로그 초기 데이터를 포함한다. 변경 시 `bash scripts/docs/build-schema-sql.sh`로 다시 생성할 수 있다. 통합 ERD의 규모는 마이그레이션 27개 기준 테이블 34개, 컬럼 321개, 외래 키 44개다(2026년 12월 23일 빈 MySQL 8.4 대조. 마지막 마이그레이션의 열 2개는 DDL에서 더해 계산했다). 이후 스키마가 바뀌면 마이그레이션 파일을 기준으로 한다.
