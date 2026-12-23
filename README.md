@@ -495,13 +495,15 @@ uv build --wheel
 | DB Schema.sql 및 마이그레이션 원본 | [schema.sql](docs/db/schema.sql) · [Flyway migration](src/main/resources/db/migration) |
 | WBS · Gantt Chart | [wbs.md](docs/design/wbs.md) · [gantt.md](docs/design/gantt.md) |
 | 외부 API 및 생성형 AI 활용 | [external-api-and-ai-usage.md](docs/design/external-api-and-ai-usage.md) |
-| 도메인 API | [가격](docs/price/price-read-api.md) · [출하 지켜보기](docs/watch/watch-group-api.md) · [AI 시세](docs/ai/chat-api.md) · [AI 사진 코칭](docs/ai/crop-coaching-api.md) · [구독](docs/subscription/subscription-contract.md) |
+| 통합 REST API 명세 | [rest-api.md](docs/api/rest-api.md) |
+| 도메인별 상세 API | [가격](docs/price/price-read-api.md) · [출하 지켜보기](docs/watch/watch-group-api.md) · [AI 시세](docs/ai/chat-api.md) · [AI 사진 코칭](docs/ai/crop-coaching-api.md) · [구독](docs/subscription/subscription-contract.md) |
 | MyBatis·DB 설계 | [DB 문서](docs/db) · [MyBatis 관례](docs/db/mybatis.md) |
 | 운영 배포·복구 | [배포 준비](docs/deployment/SCRUM-52-deployment-preparation.md) · [HTTPS 배포](docs/deployment/SCRUM-76-ec2-https-deployment.md) · [검증 기록](docs/verification) |
 | 데이터 수집·모델 실험 | [ML docs](https://github.com/AgriHungry/agrihungry-ml/tree/main/docs) |
+| 활용 데이터셋 | [dataset.md](https://github.com/AgriHungry/agrihungry-ml/blob/main/docs/dataset.md) |
 | 발표용 기술 다이어그램 | [Notion 52 발표용 기술 다이어그램](https://app.notion.com/p/43e790e5641881d4b762e6e7d9340b99) |
 
-**DB Schema.sql**은 24개 Flyway SQL 마이그레이션을 기반으로 34개 애플리케이션 테이블과 14지역·12품목의 카탈로그 초기 데이터를 포함한다. 변경 시 `bash scripts/docs/build-schema-sql.sh`로 다시 생성할 수 있다. 통합 ERD는 2026년 12월 22일 마이그레이션 24개를 빈 MySQL 8.4에 적용한 결과(테이블 34개, 컬럼 320개, 외래 키 44개)와 대조했다. 이후 스키마가 바뀌면 마이그레이션 파일을 기준으로 한다.
+**DB Schema.sql**은 27개 Flyway SQL 마이그레이션을 기반으로 34개 애플리케이션 테이블과 14지역·12품목의 카탈로그 초기 데이터를 포함한다. 변경 시 `bash scripts/docs/build-schema-sql.sh`로 다시 생성할 수 있다. 통합 ERD의 규모는 마이그레이션 27개 기준 테이블 34개, 컬럼 321개, 외래 키 44개다(2026년 12월 23일 빈 MySQL 8.4 대조. 마지막 마이그레이션의 열 2개는 DDL에서 더해 계산했다). 이후 스키마가 바뀌면 마이그레이션 파일을 기준으로 한다.
 
 과제의 회원·팔로우·챌린지·게시판·댓글 요구사항을 구현했고, 식단 관련 F1301~F1305는 출하 지켜보기로 대응했다. F1305(분석)의 충족 범위는 확인이 필요하다. AI 운동 코칭(F1317)은 작물 사진 출하 준비 코칭으로 대응했으며 F1316의 출하 관찰 AI 분석 기능은 구현하지 않았다. 이 서비스 도메인의 생성형 AI 기능으로 시세 질문 도우미를 제공한다. 상세 대응은 [요구사항 정의서 6장](docs/design/requirements.md#6-과제-명세-대응표)에 있다.
 
@@ -517,7 +519,7 @@ uv build --wheel
 
 | 영역 | 남은 과제 |
 | --- | --- |
-| 가격 예측·데이터 | 1년 장기 예측의 수용 기준은 충족하지 못했고, 단기 예측의 서비스 정확도 수용 기준과 실제 사용자 효용은 추가 평가가 필요하다. 새 독립 검증 기간의 자료 축적, 품목별 예측구간 평가를 계속한다. KAMIS 이용·재배포 조건 확인과 활용 데이터셋 제출 여부 결정이 남아 있다. |
+| 가격 예측·데이터 | 1년 장기 예측의 수용 기준은 충족하지 못했고, 단기 예측의 서비스 정확도 수용 기준과 실제 사용자 효용은 추가 평가가 필요하다. 새 독립 검증 기간의 자료 축적, 품목별 예측구간 평가를 계속한다. 활용 데이터셋은 출처·범위·재수집 방법을 문서로 제출하고 가격 원값은 저장소에 두지 않는다. KAMIS 이용·재배포 조건 확인이 남아 있다. |
 | 운영 성능 | 300명 이상 및 급증 시 응답 시간이 기준을 초과했다. CPU 병목 분석, Caddy 메모리 여유, SSE 끊긴 연결 정리 지연을 후속 이슈(SCRUM-162~164)로 관리한다. |
 | 인증·개인정보 | 탈퇴 30일 경과 개인정보 정리 작업은 12월 15일 활성화했으나 실제 삭제 대상 발생 후의 처리 결과는 아직 확인하지 못했다. 알림 90일 만료 정리, 로그·백업 순환 보관 및 복원 후 재적용 절차의 운영 검증이 남아 있다. |
 | AI·구독 | 자유 형식 AI 답변에는 오류 가능성이 있고, 실기기 및 다양한 시세·코칭 사례 점검이 더 필요하다. 운영에서의 실제 갱신 결제·재시도·만료와 안내 메일 발송을 추가 확인해야 한다. |
