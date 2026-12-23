@@ -6,7 +6,7 @@
 
 cron 한 줄([`crontab.example`](crontab.example))이 UTC 01:00(KST 10:00)에 아래 순서로 실행한다. 실측 배치가 실패해도 예측 배치는 실행한다(있는 이력까지만 쓴다).
 
-1. `daily-price-batch.sh`(실측): KAMIS 수집(ML 이미지) → DB 백업 → 적재(BE 일회성 컨테이너) → 보존 기간이 지난 파일 정리. 적재된 마지막 날짜 다음 날부터 어제까지 받는다. 31일을 넘는 공백이나 가격 데이터가 없는 DB(초기 적재)는 처리하지 않고 실패한다.
+1. `daily-price-batch.sh`(실측): KAMIS 수집(ML 이미지) → DB 백업(직후에 최근 7개만 남긴다. 깨진 백업 파일은 지운다. 적재가 실패해도 쌓이지 않는다) → 적재(BE 일회성 컨테이너) → 보존 기간이 지난 파일 정리. 적재된 마지막 날짜 다음 날부터 어제까지 받는다. 31일을 넘는 공백이나 가격 데이터가 없는 DB(초기 적재)는 처리하지 않고 실패한다.
 2. `daily-forecast-batch.sh`(예측): 운영 DB에서 소매 이력 내보내기 → ML `service-forecast` → BE 예측 적재 → 정리.
 
 실패하면 실행 로그에 남기고 메일을 보낸다. 서비스 중인 app·mysql·redis 컨테이너는 다시 만들지 않는다.
@@ -45,7 +45,8 @@ cd "$HOME/agrihungry-batch"
 FORECAST_OUT_NAME=<이름> ./daily-forecast-batch.sh --no-mail --no-load
 ```
 
-- `--no-mail`: 실패해도 메일을 보내지 않는다. 실측 배치는 첫 번째 인자만 본다.
+- `--no-mail`: 실패해도 메일을 보내지 않는다.
+- 두 스크립트 모두 모르는 인자는 `unknown argument`로 거부하고 종료 코드 2로 끝낸다(실행 로그·메일 없음).
 - `--no-load`: 예측 배치만. 산출물을 만들고 적재하지 않는다. `FORECAST_OUT_NAME`(산출물 폴더 이름, 기본 `yyyymmdd`)과 반드시 함께 쓴다.
 - `BATCH_START=YYYY-MM-DD`: 실측 배치의 시작일을 바꾸는 점검용 환경 변수. 이미 있는 날짜의 값이 같으면 바뀌지 않고, 다르면 입력 전체가 거부된다.
 

@@ -113,8 +113,29 @@ public class SubscriptionFixture {
 
     /** 설정 가격을 바꿔 다시 띄운 주기 처리(안내 메일 포함). 저장된 행과 결제사는 그대로다. */
     public SubscriptionCycle cycleWithAmount(int amount) {
+        SubscriptionProperties changed = withAmount(amount);
+        SubscriptionNotices changedNotices = new SubscriptionNotices(changed, mapper, mail, tx, clock);
+        return new SubscriptionCycle(changed, mapper, members, cipher, gateway, ledger, changedNotices, tx, clock);
+    }
+
+    /** 설정 가격을 바꿔 다시 띄운 요청 처리. 저장된 행과 결제사는 그대로다. */
+    public SubscriptionService serviceWithAmount(int amount) {
+        return new SubscriptionService(
+                withAmount(amount),
+                ai,
+                mapper,
+                members,
+                cipher,
+                gateway,
+                ledger,
+                new AuthRateLimiter(redis, clock),
+                tx,
+                clock);
+    }
+
+    private SubscriptionProperties withAmount(int amount) {
         SubscriptionProperties.Plan plan = properties.plan();
-        SubscriptionProperties changed = new SubscriptionProperties(
+        return new SubscriptionProperties(
                 properties.enabled(),
                 properties.gateway(),
                 new SubscriptionProperties.Plan(
@@ -124,8 +145,6 @@ public class SubscriptionFixture {
                 properties.scheduler(),
                 properties.renewal(),
                 properties.notice());
-        SubscriptionNotices changedNotices = new SubscriptionNotices(changed, mapper, mail, tx, clock);
-        return new SubscriptionCycle(changed, mapper, members, cipher, gateway, ledger, changedNotices, tx, clock);
     }
 
     /** 성공하는 카드로 구독을 시작한다. */

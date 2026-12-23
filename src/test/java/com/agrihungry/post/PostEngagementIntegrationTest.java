@@ -44,8 +44,11 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataAccessException;
@@ -71,6 +74,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
 @SpringBootTest
+@ExtendWith(OutputCaptureExtension.class)
 class PostEngagementIntegrationTest {
 
     private static final String PASSWORD = "correct-horse-1";
@@ -508,7 +512,7 @@ class PostEngagementIntegrationTest {
 
     @Test
     @DisplayName("동시 조회: 여러 조회자가 같은 글을 겹쳐 봐도 모두 기록되고 누적 조회수는 기록 수와 같다")
-    void view_concurrentDistinctViewersCountMatchesRows() throws Exception {
+    void view_concurrentDistinctViewersCountMatchesRows(CapturedOutput output) throws Exception {
         long id = insertPost(author, "제목", base);
         List<String> guests = new ArrayList<>();
         for (int i = 0; i < 16; i++) {
@@ -541,6 +545,8 @@ class PostEngagementIntegrationTest {
         } finally {
             pool.shutdownNow();
         }
+        // 뒤 라운드가 앞에서 빠진 기록을 채울 수 있으므로, 잠금 충돌로 건너뛴 시도가 하나도 없었는지도 본다.
+        assertThat(output).doesNotContain("post view was not recorded");
         assertThat(count("post_daily_view")).isEqualTo(19);
         assertThat(viewCountColumn(id)).isEqualTo(19);
     }

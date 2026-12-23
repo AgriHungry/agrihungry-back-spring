@@ -38,7 +38,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -133,10 +133,11 @@ public class SubscriptionService {
         };
 
         Optional<Charge> charge;
+        AtomicReference<StoredKey> written = new AtomicReference<>();
         try {
-            charge = tx.execute(status -> prepareCharge(memberId, intent, issued));
+            charge = tx.execute(status -> prepareCharge(memberId, intent, issued, written));
         } catch (RuntimeException e) {
-            compensate(memberId, intent, issued);
+            compensate(memberId, intent, issued, written.get());
             throw e;
         }
         if (charge.isEmpty()) {
@@ -163,9 +164,13 @@ public class SubscriptionService {
         return new Intent(id, customerKey);
     }
 
-    /** 빌링키를 발급받고 저장하지 못했다. 발급된 키를 지워 보고 시작을 끝낸다. 이것도 실패하면 주기 처리가 멈춘 PENDING을 정리한다. */
-    private void compensate(long memberId, Intent intent, IssuedBillingKey issued) {
-        gateway.deleteBillingKey(issued.billingKey());
+    /**
+     * 빌링키를 발급받고 저장 트랜잭션이 실패했다. 발급된 키를 지워 보고 시작을 끝낸다. 시작을 끝내지 못하면 주기 처리가 멈춘 PENDING을 정리한다.
+     *
+     * @param written 실패한 트랜잭션이 키를 쓴 결제 수단. 커밋 단계의 실패면 저장돼 있을 수 있다. 쓰기 전에 실패했으면 {@code null}
+     */
+    private void compensate(long memberId, Intent intent, IssuedBillingKey issued, StoredKey written) {
+        deleteNewKey(memberId, intent.customerKey(), issued, written);
         try {
             tx.executeWithoutResult(status -> {
                 members.lockForUpdate(memberId);
@@ -190,18 +195,17 @@ public class SubscriptionService {
     }
 
     /** 빌링키를 저장하고 결제 의도를 남긴다. 그 사이 탈퇴했으면 빌링키에 삭제 표시만 하고 빈 값이다. */
-    private Optional<Charge> prepareCharge(long memberId, Intent intent, IssuedBillingKey issued) {
+    private Optional<Charge> prepareCharge(
+            long memberId, Intent intent, IssuedBillingKey issued, AtomicReference<StoredKey> written) {
         boolean active =
                 members.lockForUpdate(memberId).filter(MemberLock::active).isPresent();
         LocalDateTime now = SubscriptionTimes.now(clock);
         BillingMethodRow latest = billingMethod(memberId, now);
         long methodId = latest.unused() ? latest.id() : mapper.insertBillingMethod(memberId, intent.customerKey(), now);
+        String cipherText = cipher.encrypt(memberId, issued.billingKey());
         mapper.storeBillingKey(
-                methodId,
-                cipher.encrypt(memberId, issued.billingKey()),
-                truncate(issued.cardIssuerCode(), 10),
-                truncate(issued.cardLast4(), 4),
-                now);
+                methodId, cipherText, truncate(issued.cardIssuerCode(), 10), truncate(issued.cardLast4(), 4), now);
+        written.set(new StoredKey(methodId, cipherText));
         boolean stillPending = mapper.lockById(intent.subscriptionId())
                 .filter(row -> row.state() == SubscriptionStatus.PENDING)
                 .isPresent();
@@ -304,58 +308,138 @@ public class SubscriptionService {
     }
 
     /**
-     * {@link #replaceCard}를 커밋한다. 본문이 끝나기 전의 실패면 저장하지 못한 새 빌링키를 결제사에서 지운다. 본문이 끝난 뒤(커밋 단계)의 실패는 커밋됐는지 알 수 없다: 지우면
-     * 저장된 결제 수단의 키가 없어질 수 있어 남긴다. 어느 쪽이든 원래 예외를 그대로 던진다.
+     * {@link #replaceCard}를 커밋한다. 본문이 끝나기 전의 실패면 저장하지 못한 새 빌링키를 결제사에서 지운다. 본문이 끝난 뒤(커밋 단계)의 실패는 커밋됐는지 알 수 없어 다시 읽고
+     * 정한다({@link #settleUnknownCommit}). 어느 쪽이든 원래 예외를 그대로 던진다.
      */
     private boolean commitReplacement(long memberId, String customerKey, IssuedBillingKey issued) {
-        AtomicBoolean bodyCompleted = new AtomicBoolean();
+        AtomicReference<Replacement> completed = new AtomicReference<>();
         try {
             return tx.execute(status -> {
-                boolean replaced = replaceCard(memberId, customerKey, issued);
-                bodyCompleted.set(true);
-                return replaced;
+                completed.set(replaceCard(memberId, customerKey, issued));
+                return completed.get().replaced();
             });
         } catch (RuntimeException | Error e) {
-            if (bodyCompleted.get()) {
-                log.warn("card change commit outcome unknown; keeping new billing key. memberId={}", memberId);
+            if (completed.get() == null) {
+                deleteNewKey(memberId, customerKey, issued);
             } else {
-                try {
-                    gateway.deleteBillingKey(issued.billingKey());
-                } catch (RuntimeException deleteFailure) {
-                    e.addSuppressed(deleteFailure);
-                    // 예외 메시지에는 결제사 값이 섞일 수 있어 종류만 남긴다.
-                    log.warn(
-                            "new billing key not deleted after rollback. memberId={} cause={}",
-                            memberId,
-                            deleteFailure.getClass().getSimpleName());
-                }
+                settleUnknownCommit(
+                        memberId, customerKey, issued, completed.get().key());
             }
             throw e;
         }
     }
 
-    /** 그 사이 구독이 끝났으면 새 빌링키에 삭제 필요 표시만 하고 {@code false}. */
-    private boolean replaceCard(long memberId, String customerKey, IssuedBillingKey issued) {
+    /**
+     * 커밋 결과를 모를 때 새 트랜잭션에서 다시 읽는다. 저장돼 있으면 키를 둔다. 저장되지 않았으면(롤백) 결제사에서 지운다. 확인하지 못하면 저장된 결제 수단의 키를 없앨 수 있어 남기고
+     * 사람이 확인하게 한다. 던지지 않는다.
+     */
+    private void settleUnknownCommit(long memberId, String customerKey, IssuedBillingKey issued, StoredKey written) {
+        boolean committed;
+        try {
+            committed = tx.execute(status -> {
+                // 앞선 트랜잭션은 회원 행을 잠근 채다. 잠금을 얻은 뒤에 읽어야 그 커밋·롤백이 끝난 상태를 본다.
+                members.lockForUpdate(memberId);
+                return mapper.findBillingMethod(written.methodId())
+                        .filter(row -> written.isIn(memberId, row))
+                        .isPresent();
+            });
+        } catch (RuntimeException e) {
+            log.error(
+                    "card change commit outcome unconfirmed; new billing key kept. 수동 확인 필요(check manually). memberId={} cause={}",
+                    memberId,
+                    e.getClass().getSimpleName());
+            return;
+        }
+        if (committed) {
+            log.warn("card change committed despite commit error; new billing key kept. memberId={}", memberId);
+        } else {
+            log.warn("card change not committed; deleting new billing key. memberId={}", memberId);
+            deleteNewKey(memberId, customerKey, issued);
+        }
+    }
+
+    /** 저장한 결제 수단 행과 그 암호문. 암호문은 암호화할 때마다 달라 이번에 쓴 값인지 가릴 수 있다. */
+    private record StoredKey(long methodId, String cipherText) {
+
+        /** 그 뒤 주기 처리가 키를 지웠으면 암호문이 없고 삭제 시각이 있다. */
+        boolean isIn(long memberId, BillingMethodRow row) {
+            return row.memberId() == memberId && (row.deletedAt() != null || cipherText.equals(row.billingKeyCipher()));
+        }
+
+        @Override
+        public String toString() {
+            return "StoredKey[methodId=" + methodId + "]";
+        }
+    }
+
+    private record Replacement(boolean replaced, StoredKey key) {}
+
+    /** 그 사이 구독이 끝났으면 새 빌링키에 삭제 필요 표시만 하고 {@code replaced=false}. */
+    private Replacement replaceCard(long memberId, String customerKey, IssuedBillingKey issued) {
         boolean active =
                 members.lockForUpdate(memberId).filter(MemberLock::active).isPresent();
         Optional<SubscriptionRow> live = mapper.findLive(memberId)
                 .flatMap(row -> mapper.lockById(row.id()))
                 .filter(row -> active && cardChangeable(row));
         LocalDateTime now = SubscriptionTimes.now(clock);
-        long methodId = mapper.insertBillingMethod(memberId, customerKey, now);
-        mapper.storeBillingKey(
-                methodId,
-                cipher.encrypt(memberId, issued.billingKey()),
-                truncate(issued.cardIssuerCode(), 10),
-                truncate(issued.cardLast4(), 4),
-                now);
+        StoredKey key = insertNewKey(memberId, customerKey, issued, now);
         if (live.isEmpty()) {
-            mapper.requestDeletion(methodId, now);
-            return false;
+            mapper.requestDeletion(key.methodId(), now);
+            return new Replacement(false, key);
         }
-        mapper.attachBillingMethod(live.get().id(), methodId, now);
+        mapper.attachBillingMethod(live.get().id(), key.methodId(), now);
         mapper.requestDeletion(live.get().billingMethodId(), now);
-        return true;
+        return new Replacement(true, key);
+    }
+
+    /** 새 빌링키를 담은 결제 수단 행을 만든다. 회원 행을 잠근 트랜잭션에서 부른다. */
+    private StoredKey insertNewKey(long memberId, String customerKey, IssuedBillingKey issued, LocalDateTime now) {
+        long methodId = mapper.insertBillingMethod(memberId, customerKey, now);
+        String cipherText = cipher.encrypt(memberId, issued.billingKey());
+        mapper.storeBillingKey(
+                methodId, cipherText, truncate(issued.cardIssuerCode(), 10), truncate(issued.cardLast4(), 4), now);
+        return new StoredKey(methodId, cipherText);
+    }
+
+    /** 저장되지 않은 새 빌링키를 결제사에서 지운다({@link #deleteNewKey(long, String, IssuedBillingKey, StoredKey)}). */
+    private void deleteNewKey(long memberId, String customerKey, IssuedBillingKey issued) {
+        deleteNewKey(memberId, customerKey, issued, null);
+    }
+
+    /**
+     * 쓰지 않을 새 빌링키를 결제사에서 지운다. 지우지 못하면 삭제 필요 표시를 한 결제 수단 행을 남겨 주기 처리가 다시 지운다. 그 키가 이미 저장돼 있으면 그 행에 표시하고, 아니면 행을
+     * 새로 만든다. 표시를 남기지 못하면 사람이 지워야 한다. {@link PaymentGateway}는 던지지 않고 결과로 답한다.
+     *
+     * @param written 이 키를 썼지만 커밋됐는지 모르는 결제 수단. 저장되지 않은 것이 확실하면 {@code null}
+     */
+    private void deleteNewKey(long memberId, String customerKey, IssuedBillingKey issued, StoredKey written) {
+        String failure = switch (gateway.deleteBillingKey(issued.billingKey())) {
+            case GatewayResult.Success<Void> success -> null;
+            case GatewayResult.Declined<Void> declined -> "DECLINED:" + declined.code();
+            case GatewayResult.Unknown<Void> unknown -> "UNKNOWN:" + unknown.reason();
+        };
+        if (failure == null) {
+            return;
+        }
+        log.error("new billing key not deleted. memberId={} result={}", memberId, failure);
+        try {
+            tx.executeWithoutResult(status -> {
+                members.lockForUpdate(memberId);
+                LocalDateTime now = SubscriptionTimes.now(clock);
+                StoredKey key = Optional.ofNullable(written)
+                        .filter(candidate -> mapper.findBillingMethod(candidate.methodId())
+                                .filter(row -> candidate.isIn(memberId, row))
+                                .isPresent())
+                        .orElseGet(() -> insertNewKey(memberId, customerKey, issued, now));
+                mapper.requestDeletion(key.methodId(), now);
+            });
+        } catch (RuntimeException e) {
+            // 예외 메시지에는 저장하려던 값이 섞일 수 있어 종류만 남긴다.
+            log.error(
+                    "new billing key deletion not scheduled; 수동 삭제 필요(delete manually). memberId={} cause={}",
+                    memberId,
+                    e.getClass().getSimpleName());
+        }
     }
 
     /** 회원의 모든 구독의 결제를 최신순으로. */
@@ -479,6 +563,7 @@ public class SubscriptionService {
                     null,
                     null,
                     null,
+                    null,
                     new Refund(false, null, RefundPolicy.Reason.NO_PAYMENT.name()));
         }
         SubscriptionRow row = found.get();
@@ -502,6 +587,9 @@ public class SubscriptionService {
                 SubscriptionTimes.format(row.currentPeriodEnd()),
                 SubscriptionTimes.format(row.benefitUntil()),
                 SubscriptionTimes.format(row.nextBillingAt()),
+                row.nextBillingAt() == null
+                        ? null
+                        : mapper.renewalAmount(row.id(), properties.plan().amount()),
                 card,
                 new Refund(
                         eligibility.available(),

@@ -307,7 +307,8 @@ class SubscriptionIntegrationTest {
 
         send(BASE + "/cancel")
                 .andExpect(jsonPath("$.cancelScheduled").value(true))
-                .andExpect(jsonPath("$.nextBillingAt").isEmpty());
+                .andExpect(jsonPath("$.nextBillingAt").isEmpty())
+                .andExpect(jsonPath("$.nextBillingAmount").isEmpty());
         send(BASE + "/cancel").andExpect(status().isOk());
         send(BASE + "/resume").andExpect(jsonPath("$.cancelScheduled").value(false));
         assertThat(jdbc.queryForObject("SELECT next_billing_at = current_period_end FROM subscription", Boolean.class))
