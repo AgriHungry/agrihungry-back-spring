@@ -23,7 +23,12 @@ APPROVAL=OWNER-APPROVED-DAILY-2026-12-06
 CALC_RULE=REGION_MEDIAN_V1
 MAX_DAYS=31                        # 한 번에 채우는 최대 일수(공백이 이보다 길면 실패로 알린다)
 SEND_MAIL=1
-[ "${1:-}" = "--no-mail" ] && SEND_MAIL=0
+for a in "$@"; do
+  case "$a" in
+    --no-mail) SEND_MAIL=0 ;;
+    *) echo "unknown argument" >&2; exit 2 ;;
+  esac
+done
 
 # shellcheck disable=SC1091
 . "$BATCH/batch.conf"
@@ -127,8 +132,13 @@ sudo test -f "$snapshot/manifest.json" -a -f "$snapshot/market_rows.csv" || fail
 stage=backup
 mkdir -p "$HOME_DIR/agrihungry-backups/daily-price"
 dump="$HOME_DIR/agrihungry-backups/daily-price/before-$(date +%Y%m%dT%H%M%S).sql.gz"
-docker exec agrihungry-mysql-1 sh -c 'MYSQL_PWD="$(cat /run/secrets/mysql_root_password)" exec mysqldump -uroot --single-transaction --no-tablespaces --default-character-set=utf8mb4 agrihungry' | gzip >"$dump" || fail "db backup failed"
-gzip -t "$dump" && gunzip -c "$dump" | tail -n 1 | grep -q '^-- Dump completed' || fail "db backup not verified"
+backup_error=""
+docker exec agrihungry-mysql-1 sh -c 'MYSQL_PWD="$(cat /run/secrets/mysql_root_password)" exec mysqldump -uroot --single-transaction --no-tablespaces --default-character-set=utf8mb4 agrihungry' | gzip >"$dump" || backup_error="db backup failed"
+[ -n "$backup_error" ] || { gzip -t "$dump" && gunzip -c "$dump" | tail -n 1 | grep -q '^-- Dump completed'; } || backup_error="db backup not verified"
+# 보존: 일일 백업 7개. 적재가 계속 실패해도 쌓이지 않게 덤프 직후에 정리한다. 깨진 덤프는 먼저 지워 정상 덤프를 밀어내지 않게 한다.
+[ -z "$backup_error" ] || rm -f "$dump"
+ls -t "$HOME_DIR"/agrihungry-backups/daily-price/before-*.sql.gz 2>/dev/null | tail -n +8 | xargs -r rm -f || true
+[ -z "$backup_error" ] || fail "$backup_error"
 
 stage=load
 before="$(sudo sh -c "ls $REPORTS/*.result.json 2>/dev/null | wc -l")"
@@ -143,9 +153,8 @@ fi
 [ "${outcome%% *}" = SUCCEEDED ] || fail "load result not SUCCEEDED"
 
 stage=cleanup
-# 보존: 수집 run 30일, 일일 백업 7개, 출력 로그 1MB 초과 시 끝 2000줄.
+# 보존: 수집 run 30일, 출력 로그 1MB 초과 시 끝 2000줄.
 sudo find "$OUT/runs" "$OUT/processed" "$OUT/reports" "$OUT/frozen" -mindepth 1 -maxdepth 1 -type d -mtime +30 -exec rm -rf {} + 2>/dev/null || true
-ls -t "$HOME_DIR"/agrihungry-backups/daily-price/before-*.sql.gz 2>/dev/null | tail -n +8 | xargs -r rm -f || true
 for f in "$BATCH/logs/collect-stderr.log" "$BATCH/logs/load-output.log"; do
   [ -f "$f" ] && [ "$(stat -c %s "$f")" -gt 1048576 ] && { tail -n 2000 "$f" >"$f.tmp" && mv "$f.tmp" "$f"; } || true
 done
