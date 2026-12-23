@@ -495,7 +495,8 @@ uv build --wheel
 | DB Schema.sql 및 마이그레이션 원본 | [schema.sql](docs/db/schema.sql) · [Flyway migration](src/main/resources/db/migration) |
 | WBS · Gantt Chart | [wbs.md](docs/design/wbs.md) · [gantt.md](docs/design/gantt.md) |
 | 외부 API 및 생성형 AI 활용 | [external-api-and-ai-usage.md](docs/design/external-api-and-ai-usage.md) |
-| 도메인 API | [가격](docs/price/price-read-api.md) · [출하 지켜보기](docs/watch/watch-group-api.md) · [AI 시세](docs/ai/chat-api.md) · [AI 사진 코칭](docs/ai/crop-coaching-api.md) · [구독](docs/subscription/subscription-contract.md) |
+| 통합 REST API 명세 | [rest-api.md](docs/api/rest-api.md) |
+| 도메인별 상세 API | [가격](docs/price/price-read-api.md) · [출하 지켜보기](docs/watch/watch-group-api.md) · [AI 시세](docs/ai/chat-api.md) · [AI 사진 코칭](docs/ai/crop-coaching-api.md) · [구독](docs/subscription/subscription-contract.md) |
 | MyBatis·DB 설계 | [DB 문서](docs/db) · [MyBatis 관례](docs/db/mybatis.md) |
 | 운영 배포·복구 | [배포 준비](docs/deployment/SCRUM-52-deployment-preparation.md) · [HTTPS 배포](docs/deployment/SCRUM-76-ec2-https-deployment.md) · [검증 기록](docs/verification) |
 | 데이터 수집·모델 실험 | [ML docs](https://github.com/AgriHungry/agrihungry-ml/tree/main/docs) |

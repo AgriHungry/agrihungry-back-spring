@@ -33,6 +33,7 @@
 | 과제 제출 항목 | 자료 | 상태와 확인 기준 |
 | --- | --- | --- |
 | DB Schema.sql | [schema.sql](../db/schema.sql) — 테이블 생성 스크립트와 초기 데이터(INSERT는 가격 카탈로그 지역 14행·품목 12행뿐). 챌린지·출하 관찰·구독 테이블과 탈퇴 정리용 `member.purged_at`(`V202612151000`)까지 포함(`docs/db/schema.sql`의 파일 이름 주석 기준) | 작성됨. 마이그레이션을 바꾸면 `bash scripts/docs/build-schema-sql.sh`로 다시 만든다 |
+| REST API 명세 | [REST API 명세](../api/rest-api.md) | 2026-12-23 BE `1937a69`의 컨트롤러 코드에서 정리했고 (메서드, 경로) 91개를 대조 |
 | 외부 API 및 생성형 AI 활용 내용 | [외부 API·AI 활용](external-api-and-ai-usage.md) | 12월 17~18일 운영 QA와 일일 수집기 구현 반영. 이영후의 개인 활용 방식은 작성 예정 |
 | 최종 README | [루트 README](../../README.md) | 시연 화면, 기술 선택, 기여, QA·부하 시험, 실행 방법, 팀 회고 수록 |
 | 발표 자료 | — | 작성 전 |
