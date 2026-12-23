@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.when;
 
+import com.agrihungry.global.config.ClockConfig;
 import com.agrihungry.global.exception.BusinessException;
 import com.agrihungry.global.exception.ErrorCode;
 import com.agrihungry.member.mapper.ProfileMapper.MemberLock;
@@ -162,6 +163,39 @@ class SubscriptionCycleTest {
         fx.cycleWithAmount(1_990).runOnce();
 
         assertThat(payment(1).amount).isEqualTo(1_990);
+    }
+
+    @Test
+    @DisplayName("갱신 금액은 승인된 회차가 여럿이면 가장 마지막 회차의 금액이다")
+    void latestPaidAmountIsOfHighestSequence() {
+        long subscription = subscriptionWithThreePaidAmounts();
+
+        assertThat(fx.mapper.findLatestPaidAmount(subscription)).contains(1_200);
+    }
+
+    @Test
+    @DisplayName("갱신 금액은 마지막 회차를 환불했으면 그 앞 승인 회차의 금액이다")
+    void latestPaidAmountSkipsRefundedSequence() {
+        long subscription = subscriptionWithThreePaidAmounts();
+        fx.mapper.payments.values().stream().filter(p -> p.sequenceNo == 3).forEach(p -> p.status = "REFUNDED");
+
+        assertThat(fx.mapper.findLatestPaidAmount(subscription)).contains(770);
+    }
+
+    /** 1회차 990, 2회차 770, 3회차 1,200. 삽입 순서에 기대지 않도록 3회차를 2회차보다 먼저 넣는다. */
+    private long subscriptionWithThreePaidAmounts() {
+        subscribe("fake-ok");
+        long subscription = fx.mapper.onlySubscription().id;
+        paid(subscription, 3, 1_200);
+        paid(subscription, 2, 770);
+        return subscription;
+    }
+
+    private void paid(long subscription, int sequenceNo, int amount) {
+        String orderNo = "sub-paid-" + sequenceNo;
+        LocalDateTime now = LocalDateTime.ofInstant(fx.clock.instant(), ClockConfig.KST);
+        fx.mapper.insertPayment(subscription, sequenceNo, 1, orderNo, amount, now);
+        assertThat(fx.mapper.succeed(orderNo, "key-" + sequenceNo, now, now)).isEqualTo(1);
     }
 
     // ---------------------------------------------------------------- 늦은 승인

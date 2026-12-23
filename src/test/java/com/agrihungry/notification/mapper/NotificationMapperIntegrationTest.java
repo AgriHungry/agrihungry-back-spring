@@ -192,6 +192,23 @@ class NotificationMapperIntegrationTest {
     }
 
     @Test
+    @DisplayName("정확히 500건은 빈 문장 없이 한 문장으로 입력 순서대로 모두 들어간다")
+    void insertAllExactlyOneChunk() {
+        NotificationMapper counting = mock(NotificationMapper.class, delegatesTo(notifications));
+        doCallRealMethod().when(counting).insertAll(any(), any());
+
+        counting.insertAll(follows(500), AT);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<InsertRow>> statements = ArgumentCaptor.forClass(List.class);
+        verify(counting, times(1)).insertRows(statements.capture(), eq(AT));
+        assertThat(statements.getValue()).hasSize(500);
+        assertThat(jdbc.queryForList("SELECT source_id FROM notification ORDER BY id", Long.class))
+                .containsExactlyElementsOf(
+                        LongStream.rangeClosed(1, 500).boxed().toList());
+    }
+
+    @Test
     @DisplayName("501건은 500건·1건 두 문장으로 나뉘어 입력 순서대로 모두 들어간다")
     void insertAllInChunks() {
         NotificationMapper counting = mock(NotificationMapper.class, delegatesTo(notifications));
