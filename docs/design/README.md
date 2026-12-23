@@ -23,7 +23,7 @@
 | --- | --- | --- | --- |
 | 요구사항 정의서 | [requirements.md](requirements.md) | 2026-12-23 | 과제 명세, 35 API 명세 v2, 16 서비스·설계 정책, 기획 문서, 컨트롤러 |
 | Use-Case Diagram | [use-case.md](use-case.md) | 2026-12-23 | 35 API 명세 v2, 컨트롤러, FE 라우터 |
-| ER Diagram | [통합 ERD](../db/erd.md) | 2026-12-23 | Flyway 24개를 MySQL 8.4.13에 적용해 테이블 34개·컬럼 320개·FK 44개를 대조 |
+| ER Diagram | [통합 ERD](../db/erd.md) | 2026-12-23 | Flyway 27개 기준 테이블 34개·컬럼 321개·FK 44개. MySQL 8.4.13에 적용해 대조했고, 마지막 마이그레이션(`V202612232000`)의 열 2개는 DDL에서 더해 계산 |
 | WBS | [wbs.md](wbs.md) | 2026-12-16 (W 작업·에픽·추가 작업의 상태는 2026-12-16 Jira 조회, 계획 시간·단계는 계획값) | 42 MVP WBS(계획), Jira 상태, 커밋 이력 |
 | Gantt Chart | [gantt.md](gantt.md) | 2026-12-16 (일정은 2026-11-29 계획, 챌린지·AI·12-10 이후 추가 작업은 계획 밖 작업으로 따로 표시) | 42-1 타임라인 v2.1, Jira 상태 |
 | 화면 설계서 | [screen-design.md](screen-design.md) | 2026-12-23 | FE v5.1 구현·라우터, v2 시안, 챌린지 시안(CH-M*), Figma 서비스 와이어프레임 v2 |
@@ -32,11 +32,12 @@
 
 | 과제 제출 항목 | 자료 | 상태와 확인 기준 |
 | --- | --- | --- |
-| DB Schema.sql | [schema.sql](../db/schema.sql) — 테이블 생성 스크립트와 초기 데이터(INSERT는 가격 카탈로그 지역 14행·품목 12행뿐). 챌린지·출하 관찰·구독 테이블과 탈퇴 정리용 `member.purged_at`(`V202612151000`)까지 포함(`docs/db/schema.sql`의 파일 이름 주석 기준) | 작성됨. 마이그레이션을 바꾸면 `bash scripts/docs/build-schema-sql.sh`로 다시 만든다 |
+| DB Schema.sql | [schema.sql](../db/schema.sql) — 테이블 생성 스크립트와 초기 데이터(INSERT는 가격 카탈로그 지역 14행·품목 12행뿐). 마이그레이션 27개(`V202612232000`까지), 테이블 34개·컬럼 321개·FK 44개. 챌린지·출하 관찰·구독 테이블을 포함한다(`docs/db/schema.sql`의 파일 이름 주석과 [통합 ERD](../db/erd.md) 규모 표 기준) | 작성됨. 마이그레이션을 바꾸면 `bash scripts/docs/build-schema-sql.sh`로 다시 만든다 |
+| REST API 명세 | [REST API 명세](../api/rest-api.md) | 2026-12-23 BE `1937a69`의 컨트롤러 코드에서 정리했고 (메서드, 경로) 91개를 대조 |
 | 외부 API 및 생성형 AI 활용 내용 | [외부 API·AI 활용](external-api-and-ai-usage.md) | 12월 17~18일 운영 QA와 일일 수집기 구현 반영. 이영후의 개인 활용 방식은 작성 예정 |
 | 최종 README | [루트 README](../../README.md) | 시연 화면, 기술 선택, 기여, QA·부하 시험, 실행 방법, 팀 회고 수록 |
 | 발표 자료 | — | 작성 전 |
-| 활용 데이터셋 | — | 작성 전(저장소에 올릴지 결정 대기) |
+| 활용 데이터셋 | [dataset.md](https://github.com/AgriHungry/agrihungry-ml/blob/main/docs/dataset.md) | 가격 원값은 저장소에 두지 않고 출처·범위·열 정의·재수집 방법을 문서로 둔다 |
 
 ## 검증 기록과 계획 문서
 
