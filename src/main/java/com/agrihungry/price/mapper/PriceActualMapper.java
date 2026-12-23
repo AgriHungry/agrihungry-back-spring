@@ -23,6 +23,15 @@ public interface PriceActualMapper {
 
     record TradedPoint(LocalDate date, BigDecimal price) {}
 
+    /** 한 행과 D33 직전 유효 거래가. 현재 행이 {@code TRADED}가 아니거나 그런 행이 없으면 {@code previous*}는 {@code null}. */
+    record ComparedRow(
+            long itemId,
+            LocalDate date,
+            PriceStatus status,
+            BigDecimal price,
+            LocalDate previousDate,
+            BigDecimal previousPrice) {}
+
     /** 지역에서 주어진 품목들의 행이 있는 가장 최근 날짜(상태 무관). 품목이 없거나 행이 없으면 빈 값. */
     default Optional<LocalDate> latestDate(long regionId, Collection<Long> itemIds) {
         if (itemIds.isEmpty()) {
@@ -34,16 +43,16 @@ public interface PriceActualMapper {
     /** {@link #latestDate} 전용. {@code itemIds}가 비면 SQL이 깨지므로 직접 부르지 않는다. */
     Optional<LocalDate> selectLatestDate(@Param("regionId") long regionId, @Param("itemIds") Collection<Long> itemIds);
 
-    /** 지역·날짜의 행(주어진 품목만). itemId 오름차순. */
-    default List<ActualRow> rowsOn(long regionId, LocalDate date, Collection<Long> itemIds) {
+    /** 지역·날짜의 행(주어진 품목만)과 각 행의 직전 유효 거래가. itemId 오름차순. */
+    default List<ComparedRow> rowsWithPreviousOn(long regionId, LocalDate date, Collection<Long> itemIds) {
         if (itemIds.isEmpty()) {
             return List.of();
         }
-        return selectRowsOn(regionId, date, itemIds);
+        return selectRowsWithPreviousOn(regionId, date, itemIds);
     }
 
-    /** {@link #rowsOn} 전용. {@code itemIds}가 비면 SQL이 깨지므로 직접 부르지 않는다. */
-    List<ActualRow> selectRowsOn(
+    /** {@link #rowsWithPreviousOn} 전용. {@code itemIds}가 비면 SQL이 깨지므로 직접 부르지 않는다. */
+    List<ComparedRow> selectRowsWithPreviousOn(
             @Param("regionId") long regionId,
             @Param("date") LocalDate date,
             @Param("itemIds") Collection<Long> itemIds);
