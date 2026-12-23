@@ -21,6 +21,7 @@ import com.agrihungry.subscription.service.SubscriptionWithdrawal;
 import com.agrihungry.subscription.support.SubscriptionFixture;
 import java.time.Duration;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -194,18 +195,107 @@ class SubscriptionServiceTest {
                 .doesNotContain(fx.gateway.deletedKeys.getFirst());
     }
 
-    @Test
-    @DisplayName("카드 변경: 커밋 단계의 실패는 결과를 모르므로 새 빌링키를 지우지 않는다")
-    void cardChangeCommitFailureKeepsNewKey() {
-        fx.subscribe();
+    /**
+     * 저장 트랜잭션(두 번째 커밋)의 커밋만 실패시킨다.
+     *
+     * @param onFailure 실패하는 순간 저장소에 일어난 일(롤백 흉내)
+     */
+    private TransactionSystemException failCardChangeCommit(Runnable onFailure) {
         PlatformTransactionManager manager = mock(PlatformTransactionManager.class);
         TransactionSystemException failure = new TransactionSystemException("commit response lost");
-        doNothing().doThrow(failure).when(manager).commit(any());
+        doNothing()
+                .doAnswer(call -> {
+                    onFailure.run();
+                    throw failure;
+                })
+                .doNothing()
+                .when(manager)
+                .commit(any());
         fx.tx.setTransactionManager(manager);
+        return failure;
+    }
+
+    @Test
+    @DisplayName("카드 변경: 커밋 결과를 모르지만 다시 읽어 저장돼 있으면 새 빌링키를 둔다")
+    void cardChangeCommittedKeepsNewKey(CapturedOutput output) {
+        fx.subscribe();
+        long before = fx.mapper.onlySubscription().billingMethodId;
+        TransactionSystemException failure = failCardChangeCommit(() -> {});
 
         assertThatThrownBy(() -> fx.service.changeCard(MEMBER, "fake-ok")).isSameAs(failure);
 
         assertThat(fx.gateway.deletedKeys).isEmpty();
+        assertThat(fx.mapper.onlySubscription().billingMethodId).isNotEqualTo(before);
+        assertThat(output).contains("new billing key kept. memberId=" + MEMBER);
+    }
+
+    @Test
+    @DisplayName("카드 변경: 커밋 뒤 주기 처리가 이미 그 키를 지웠어도 저장된 것으로 본다")
+    void cardChangeCommittedAndAlreadyDeleted() {
+        fx.subscribe();
+        TransactionSystemException failure = failCardChangeCommit(() -> {
+            var method = fx.mapper.methods.get(fx.mapper.onlySubscription().billingMethodId);
+            method.cipher = null;
+            method.deletedAt = method.deleteRequestedAt = fx.mapper.onlyPayment().approvedAt;
+        });
+
+        assertThatThrownBy(() -> fx.service.changeCard(MEMBER, "fake-ok")).isSameAs(failure);
+
+        assertThat(fx.gateway.deletedKeys).isEmpty();
+    }
+
+    @Test
+    @DisplayName("카드 변경: 커밋 결과를 모르고 다시 읽어 저장돼 있지 않으면 새 빌링키를 지운다")
+    void cardChangeRolledBackDeletesNewKey(CapturedOutput output) {
+        fx.subscribe();
+        var methods = Set.copyOf(fx.mapper.methods.keySet());
+        TransactionSystemException failure =
+                failCardChangeCommit(() -> fx.mapper.methods.keySet().retainAll(methods));
+
+        assertThatThrownBy(() -> fx.service.changeCard(MEMBER, "fake-ok")).isSameAs(failure);
+
+        assertThat(fx.gateway.deletedKeys).hasSize(1);
+        assertThat(fx.mapper.methods.keySet()).isEqualTo(methods);
+        assertThat(output).contains("card change not committed").doesNotContain(fx.gateway.deletedKeys.getFirst());
+    }
+
+    @Test
+    @DisplayName("카드 변경: 롤백이 확인됐는데 삭제 결과를 모르면 삭제 표시 행을 만든다")
+    void cardChangeRolledBackAndDeletionUnknown() {
+        fx.subscribe();
+        var methods = Set.copyOf(fx.mapper.methods.keySet());
+        TransactionSystemException failure =
+                failCardChangeCommit(() -> fx.mapper.methods.keySet().retainAll(methods));
+        fx.gateway.deleteResult = new GatewayResult.Unknown<>("HTTP_500");
+
+        assertThatThrownBy(() -> fx.service.changeCard(MEMBER, "fake-ok")).isSameAs(failure);
+
+        assertThat(fx.mapper.methods.values())
+                .filteredOn(m -> !methods.contains(m.id))
+                .singleElement()
+                .satisfies(m -> {
+                    assertThat(m.deleteRequestedAt).isNotNull();
+                    assertThat(fx.cipher.decrypt(MEMBER, m.cipher)).isEqualTo(fx.gateway.deletedKeys.getFirst());
+                });
+    }
+
+    @Test
+    @DisplayName("카드 변경: 커밋 결과를 확인하지 못하면 새 빌링키를 두고 수동 확인 ERROR를 남긴다")
+    void cardChangeCommitUnconfirmedKeepsNewKey(CapturedOutput output) {
+        fx.subscribe();
+        TransactionSystemException failure = failCardChangeCommit(() -> {});
+        Optional<MemberLock> active = Optional.of(new MemberLock("ACTIVE", "n"));
+        when(fx.members.lockForUpdate(MEMBER))
+                .thenReturn(active)
+                .thenReturn(active)
+                .thenThrow(new QueryTimeoutException("still locked"));
+
+        assertThatThrownBy(() -> fx.service.changeCard(MEMBER, "fake-ok")).isSameAs(failure);
+
+        assertThat(fx.gateway.deletedKeys).isEmpty();
+        assertThat(output)
+                .containsPattern("ERROR .*commit outcome unconfirmed.*memberId=" + MEMBER)
+                .doesNotContain("fake_billing");
     }
 
     @Test
