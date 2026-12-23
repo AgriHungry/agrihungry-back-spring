@@ -32,7 +32,7 @@
 
 ## 4. 임시 한계 (완료 선행 미완료)
 
-- W19(SCRUM-33, 좋아요·조회 집계): P-7·P-8과 일별 조회 기준선은 SCRUM-63에서 구현됐다(`community.md` §7). 프로필 테스트는 여전히 좋아요 행을 직접 넣는다. 자기 글 좋아요는 현재 허용하며(가안이었고 2026-12-17 운영 QA 6-10에서 이대로 두기로 했다) `receivedLikeCount`는 그 관계 행을 그대로 센다. `viewCount`는 P-1과 같은 `post_daily_view` 행 수다.
+- W19(SCRUM-33, 좋아요·조회 집계): P-7·P-8과 일별 조회 기준선은 SCRUM-63에서 구현됐다(`community.md` §7). 프로필 테스트는 여전히 좋아요 행을 직접 넣는다. 자기 글 좋아요는 현재 허용하며(가안이었고 2026-12-17 운영 QA 6-10에서 이대로 두기로 했다) `receivedLikeCount`는 그 관계 행을 그대로 센다. `viewCount`는 P-1과 같은 `post.view_count`다.
 - W13/M-6 탈퇴 서비스: 이 문서를 쓸 때는 미구현이었고, 이후 `MemberWithdrawalService`가 구현됐다(SCRUM-27). 탈퇴 트랜잭션이 그 회원이 누른 좋아요와 양방향 팔로우 관계를 hard delete하므로([member-auth.md](member-auth.md) ‘탈퇴 DB 트랜잭션’, [follow.md](follow.md) §7.4), 탈퇴 회원이 남긴 좋아요는 `receivedLikeCount`와 P-1 `likeCount`에서 함께 빠진다. 팔로우 통계는 그와 별개로 비활성 상대를 쿼리에서 제외한다. 탈퇴와의 경합은 회원 행 잠금(M-2 `FOR UPDATE`)으로 직렬화하며, 테스트는 `docs/db/follow.md`의 잠금 규칙을 따르는 독립 트랜잭션으로 재현했다.
 - W23(SCRUM-37): M-10~M-13이 구현돼 팔로우 통계가 그 기준과 같다([follow.md](follow.md) §7).
 - 프로필 이미지 URL은 저장값(`profile_image_url`)을 그대로 내린다(비공개 버킷 앱 전달이면 §6 규칙). M-3·M-4는 아래 §6.

@@ -468,6 +468,7 @@ class WithdrawnMemberPurgeIntegrationTest extends WithdrawnMemberPurgeContextBas
                 base.toLocalDate(),
                 id,
                 base);
+        jdbc.update("UPDATE post SET view_count = view_count + 1 WHERE id IN (?, ?)", own, bobPost);
         jdbc.update(
                 "INSERT INTO ai_usage_log (member_id, profile, model, input_tokens, output_tokens, status,"
                         + " duration_ms, question, answer, created_at)"
@@ -690,7 +691,7 @@ class WithdrawnMemberPurgeIntegrationTest extends WithdrawnMemberPurgeContextBas
     }
 
     private long viewCount(long postId) {
-        return count("SELECT COUNT(*) FROM post_daily_view WHERE post_id = ?", postId);
+        return count("SELECT view_count FROM post WHERE id = ?", postId);
     }
 
     private long count(String sql, Object... args) {

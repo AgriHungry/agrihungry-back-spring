@@ -1093,6 +1093,7 @@ class PostApiIntegrationTest {
         row.put("updated_at", createdAt);
         return new SimpleJdbcInsert(jdbc)
                 .withTableName("post")
+                .usingColumns(row.keySet().toArray(String[]::new))
                 .usingGeneratedKeyColumns("id")
                 .executeAndReturnKey(row)
                 .longValue();
@@ -1139,6 +1140,7 @@ class PostApiIntegrationTest {
                 LocalDate.from(base),
                 guest,
                 base);
+        jdbc.update("UPDATE post SET view_count = view_count + 1 WHERE id = ?", postId);
     }
 
     private void follow(long follower, long following) {

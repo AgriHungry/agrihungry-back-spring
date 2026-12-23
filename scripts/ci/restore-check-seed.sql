@@ -15,8 +15,8 @@ VALUES (101, 1, 1, 0, '2026-01-01 09:00:00.000000', '2026-01-01 09:00:00.000000'
 INSERT INTO social_account (id, member_id, provider, subject, provider_email, unlinked_at, created_at, updated_at)
 VALUES (151, 101, 'GOOGLE', 'SyntheticSubject-AbC', NULL, NULL, '2026-01-01 09:00:00.000000', '2026-01-01 09:00:00.000000');
 
-INSERT INTO post (id, member_id, category, item_id, title, content, edited_at, deleted_at, created_at, updated_at)
-VALUES (201, 101, 'FREE', NULL, '복원 점검 게시글 🥬', 'It''s "quoted" \\ backslash\n둘째 줄', NULL, NULL, '2026-01-02 03:04:05.123456', '2026-01-02 03:04:05.123456');
+INSERT INTO post (id, member_id, category, item_id, title, content, edited_at, deleted_at, created_at, updated_at, view_count)
+VALUES (201, 101, 'FREE', NULL, '복원 점검 게시글 🥬', 'It''s "quoted" \\ backslash\n둘째 줄', NULL, NULL, '2026-01-02 03:04:05.123456', '2026-01-02 03:04:05.123456', 2);
 
 -- 302는 이미 만료된 임시 업로드다(복원본에서 정리 작업자를 꺼야 하는 형태).
 INSERT INTO post_image (id, post_id, member_id, object_key, storage, content_type, byte_size, position, expires_at, created_at)

@@ -3,7 +3,7 @@
 게시글·댓글·반응과 이미지 수명 주기를 다룬다. 임시 업로드부터 첨부·삭제 대기까지의 동작은 [게시글 이미지](post-image.md), 전체 제약은 [통합 ERD](erd.md)에 있다.
 
 - 근거: 35 API 명세 v2 P-1~P-9, R-1~R-3, W15 완료 기준, 41-6 DB 규칙
-- 스키마는 [커뮤니티 생성](../../src/main/resources/db/migration/V202612010910__create_community.sql)과 [이미지 수명 주기 추가](../../src/main/resources/db/migration/V202612021000__post_image_lifecycle.sql)를 따른다.
+- 스키마는 [커뮤니티 생성](../../src/main/resources/db/migration/V202612010910__create_community.sql)과 [이미지 수명 주기 추가](../../src/main/resources/db/migration/V202612021000__post_image_lifecycle.sql), [누적 조회수 추가](../../src/main/resources/db/migration/V202612231800__add_post_view_count.sql)를 따른다.
 - 검증: `src/test/java/com/agrihungry/community/domain/CommunitySchemaTest.java` (Testcontainers MySQL 8.4 + Flyway, W06 `MemberSchemaTest` 형식)
 
 ## 1. ERD
@@ -33,6 +33,7 @@ erDiagram
         DATETIME(6) deleted_at "NULL = 노출"
         DATETIME(6) created_at
         DATETIME(6) updated_at
+        BIGINT view_count "누적 조회수"
     }
     post_image {
         BIGINT id PK
@@ -95,7 +96,8 @@ erDiagram
 | 카테고리 | `category`는 `utf8mb4_0900_as_cs` 콜레이션과 CHECK로 정확히 대문자 `FREE`·`PEST`·`CROP`만 허용한다(`free`, `Pest` 거부) |
 | 수정 상태 | `edited_at IS NOT NULL`이 수정됨의 유일한 기준. P-5 PATCH로 수정 가능한 값(제목·내용·카테고리·품목·첨부) 중 하나라도 바뀌면 서비스가 `edited_at`을 채운다. 첨부 변경은 `post_image` 행이 바뀌므로 서비스가 같은 트랜잭션에서 `post.edited_at`을 갱신한다. `updated_at`은 삭제 등 모든 행 변경에 갱신되는 별개 값이라 수정 여부에 쓰지 않는다 |
 | soft delete | `deleted_at`을 채우고 원본 행·내용은 보존한다. API는 삭제된 게시글을 404로 숨기며(작성자·내용을 null로 내리지 않음), 작성자·내용이 null로 내려가는 것은 삭제된 댓글뿐이다. 댓글 수는 `deleted_at IS NULL`만 센다. `deleted_at`·`edited_at`은 `created_at`보다 앞설 수 없다 |
-| 개수 | 좋아요·댓글·조회수는 비정규화 컬럼 없이 관계 행을 `COUNT`한다. 댓글 수는 `idx_comment_post_id_deleted_at`, 좋아요 수는 `uk_post_like_post_member`, 조회수는 `uk_post_daily_view_member`·`uk_post_daily_view_guest`가 커버한다 |
+| 개수 | 좋아요·댓글 수는 비정규화 컬럼 없이 관계 행을 `COUNT`한다. 댓글 수는 `idx_comment_post_id_deleted_at`, 좋아요 수는 `uk_post_like_post_member`가 커버한다 |
+| 조회수 | `post.view_count`(누적, 0 이상, SCRUM-175). `post_daily_view`에 행이 새로 들어간 트랜잭션에서만 1 올린다. 추가 시점의 행 수로 채웠다. 조회 기록을 지워도 조회수가 줄지 않는다, 보관 기간은 미결 |
 | 목록 인덱스 | 정렬은 `created_at DESC, id DESC`(`Cursor`와 동일). 전체 `(created_at, id)`, 카테고리 `(category, created_at, id)`, 품목 `(item_id, created_at, id)`, 작성자 `(member_id, created_at, id)`. 키워드 부분 문자열 검색용 인덱스는 만들지 않는다(일반 B-tree로 `LIKE '%q%'`를 돕지 못하며 검색 방식은 별도 결정) |
 | 이미지 | `position` 1~5 CHECK, `(post_id, position)` 유일, `object_key`는 대소문자 구분 유일. W18(V202612021000)부터 임시 업로드도 같은 행(같은 `id`)이며 `post_id`·`position`이 NULL이다. 상태·저장소 구분·삭제 대기열은 `post-image.md` |
 | 멘션 | `comment_mention (comment_id, mentioned_member_id)` 유일. API가 받은 멘션 ID를 저장할 뿐 알림 발송은 하지 않는다. 자기 멘션·탈퇴 회원 멘션 허용 여부는 API 정책 |
@@ -133,11 +135,11 @@ erDiagram
 | --- | --- |
 | 필터 | `category`(정확히 `FREE`·`PEST`·`CROP`), `itemId`(양수), `keyword`. 모두 선택이며 함께 주면 AND. 잘못된 값은 400 `INVALID_INPUT` |
 | 검색어 | 줄바꿈을 LF로 정규화하고 앞뒤 공백을 제거한 뒤 비면 필터 없음(길이 상한은 두지 않는다). 제목·본문 부분 문자열이며 `%`·`_`와 이스케이프 문자(`!`, `LIKE … ESCAPE '!'`)는 문자 그대로 비교한다. 콜레이션이 `utf8mb4_0900_ai_ci`라 대소문자·악센트는 구분하지 않는다 |
-| 정렬 | `sort`는 `createdAt,desc`(기본)·`viewCount,desc`·`likeCount,desc`만 허용하고 그 밖은 400. 모든 정렬의 동률은 `created_at DESC, id DESC`. 개수 정렬은 필터에 걸린 행만 상관 서브쿼리로 센다(전체 집계 테이블을 만들지 않지만 후보가 많으면 느릴 수 있다. 비정규화는 W15가 배제) |
+| 정렬 | `sort`는 `createdAt,desc`(기본)·`viewCount,desc`·`likeCount,desc`만 허용하고 그 밖은 400. 모든 정렬의 동률은 `created_at DESC, id DESC`. 조회순은 `post.view_count`를 읽고, 좋아요순은 필터에 걸린 행만 상관 서브쿼리로 센다(전체 집계 테이블을 만들지 않지만 후보가 많으면 느릴 수 있다) |
 | 페이지 | `PageParams`/`PageResponse`(page 1부터, size 기본 20·최대 100). 범위를 벗어난 페이지는 200·빈 `content`·실제 `totalElements`. 건수·ID 페이지·요약 3회 쿼리로 N+1이 없다 |
 | 노출 | `deleted_at IS NULL`만. 삭제된 글은 어떤 필드로도 나오지 않는다 |
 | 요약 | `postId, category, item{itemId,name}|null, title, excerpt, thumbnailUrl, author{memberId,nickname,profileImageUrl,withdrawn}, viewCount, likeCount, commentCount, edited, createdAt` |
-| 요약 계산 | `excerpt`는 본문(최대 5000자) 전체를 앞에서 훑어 유니코드 공백의 연속을 한 칸으로 줄이고 앞뒤 공백을 버린 뒤 100 코드포인트에서 멈춘다(말줄임표 없음, 앞쪽 공백이 길어도 영향 없음). 개수는 `post_daily_view`·`post_like`·삭제되지 않은 `comment` 행 수, `thumbnailUrl`은 `position`이 가장 작은 `post_image`, `edited`는 `edited_at IS NOT NULL`, 시각은 `+09:00` |
+| 요약 계산 | `excerpt`는 본문(최대 5000자) 전체를 앞에서 훑어 유니코드 공백의 연속을 한 칸으로 줄이고 앞뒤 공백을 버린 뒤 100 코드포인트에서 멈춘다(말줄임표 없음, 앞쪽 공백이 길어도 영향 없음). 조회수는 `post.view_count`, 좋아요·댓글 수는 `post_like`·삭제되지 않은 `comment` 행 수, `thumbnailUrl`은 `position`이 가장 작은 `post_image`, `edited`는 `edited_at IS NOT NULL`, 시각은 `+09:00` |
 | 인증 | Authorization 헤더를 읽지 않는다. 잘못된·만료된 토큰이 있어도 비회원으로 200 |
 
 ### 5.2 P-2 상세 `GET /api/v1/posts/{postId}` (선택 인증)
@@ -189,7 +191,7 @@ erDiagram
 | 후속 작업 | W16 적용 범위 | 후속 구현 범위 |
 | --- | --- | --- |
 | W18 (이미지 업로드, D11, 비공개 버킷 전달은 `../deployment/SCRUM-32-private-bucket-delivery.md`) | 최종 `post_image` 행을 읽어 `imageId`·공개 URL(`app.community.image-base-url`/`COMMUNITY_IMAGE_BASE_URL` + 인코딩한 `object_key`)로 내린다. 접두어는 호스트가 있는 공개 http(s) URL이어야 하며 userinfo·query·fragment는 기동 시 거부한다. 접두어가 비어 있거나 객체 키에 `.`·`..` 경로 조각(브라우저가 정규화)이 있으면 `url`·`thumbnailUrl`은 null이고 저장소 위치를 추측하지 않는다. 이 규칙은 `LEGACY_PUBLIC` 행에 그대로 유지된다 | **구현됨(SCRUM-32)**: 임시 업로드(P-3)·취소(P-9)·P-4/P-5 새 첨부·비공개 버킷·읽기 경로·만료·삭제 대기열. `PRIVATE` 행 URL은 API 경로다. 계약은 `post-image.md` |
-| W19 (조회수, D10) | `viewCount`를 `post_daily_view` 행 수로 읽기만 한다 | `post_daily_view` 쓰기, 비회원 쿠키 발급·해시, 집계 대상 정책, 상세 조회 시 기록 (기준선은 §7.2에서 구현, 정책은 미결) |
+| W19 (조회수, D10) | `viewCount`를 읽기만 한다(당시에는 `post_daily_view` 행 수, 현재는 `post.view_count`) | `post_daily_view` 쓰기, 비회원 쿠키 발급·해시, 집계 대상 정책, 상세 조회 시 기록 (기준선은 §7.2에서 구현, 정책은 미결) |
 
 ## 6. W20 댓글·언급 API (SCRUM-34, R-4는 SCRUM-87)
 
@@ -215,7 +217,7 @@ erDiagram
 
 ## 7. W19 좋아요·일별 조회 기준선 (SCRUM-63)
 
-SCRUM-33(W19) 중 SCRUM-63 범위다. W15 `post_like`·`post_daily_view`를 그대로 쓰며 마이그레이션을 추가하지 않는다. 인증은 W08 `@PreAuthorize("isAuthenticated()")`를 재사용한다. 코드: `post.controller.PostLikeController`, `post.service.PostLikeService`, `post.mapper.PostLikeMapper`, `post.view.*`. 중복 동작·KST 날짜 경계·동시성의 독립 교차 검증(SCRUM-64)은 담당자 몫이며 이 절과 이 브랜치의 테스트는 그 검증 완료를 뜻하지 않는다.
+SCRUM-33(W19) 중 SCRUM-63 범위다. W15 `post_like`·`post_daily_view`를 그대로 쓰며 SCRUM-63은 마이그레이션을 추가하지 않았다(누적 조회수 컬럼은 SCRUM-175에서 추가). 인증은 W08 `@PreAuthorize("isAuthenticated()")`를 재사용한다. 코드: `post.controller.PostLikeController`, `post.service.PostLikeService`, `post.mapper.PostLikeMapper`, `post.view.*`. 중복 동작·KST 날짜 경계·동시성의 독립 교차 검증(SCRUM-64)은 담당자 몫이며 이 절과 이 브랜치의 테스트는 그 검증 완료를 뜻하지 않는다.
 
 ### 7.1 P-7 좋아요 `POST /api/v1/posts/{postId}/likes` · P-8 취소 `DELETE /api/v1/posts/{postId}/likes` (인증)
 
@@ -238,7 +240,8 @@ SCRUM-33(W19) 중 SCRUM-63 범위다. W15 `post_like`·`post_daily_view`를 그�
 | 비회원 | 쿠키 `guest_view_id`(서버가 만든 UUID v4, `HttpOnly; SameSite=Lax; Path=/api/v1/posts; Max-Age=86400`, Secure는 `app.auth.cookie.secure`). 소문자로 정규화한 값의 SHA-256 32바이트만 `guest_hash`에 저장하고 원본 쿠키·IP는 저장하지 않는다. 같은 해시·같은 KST 날짜에 한 행(`uk_post_daily_view_guest`). 형식이 틀린 값은 무시하고 새로 발급하며, 쿠키는 상세가 200일 때만 내려간다 |
 | 회원+쿠키 | 로그인 요청은 비회원 쿠키를 읽지도 발급하지도 않고 회원 행만 남긴다 |
 | 미기록 | 없거나 삭제된 글(404), 거부된 토큰(401·503) |
-| 쓰기 방식 | 트랜잭션 없이 `INSERT … SELECT … FROM post WHERE deleted_at IS NULL ON DUPLICATE KEY UPDATE` 한 문장. 같은 키 동시 기록은 한 행이며, 잠금 충돌(교착 등)로 실패하면 조회 기록만 건너뛰고 상세는 200이다 |
+| 쓰기 방식 | 한 트랜잭션에서 게시글 `FOR UPDATE`(삭제 안 된 행) → `INSERT`(중복 키면 아무것도 바꾸지 않음) → `post.view_count` 1 증가. 게시글을 먼저 배타 잠금해 같은 글의 동시 조회를 직렬화한다(FK 공유 잠금을 올리다 교착하지 않게). `post.updated_at`은 바꾸지 않는다. 같은 키 동시 기록은 한 행·1 증가이며, 잠금 충돌(교착·대기 초과)로 실패하면 조회 기록만 건너뛰고 상세는 200이다 |
+| 배포 순서 | 마이그레이션 뒤에 이 컬럼을 올리지 않는 이전 앱이 조회를 기록하면(교체 중 병행 실행, 앱 롤백) 그만큼 조회수가 모자란다. 기록을 지운 적이 없을 때만 마이그레이션의 `UPDATE`를 다시 실행해 맞춘다 |
 
 ### 7.3 미결 (정하지 않음)
 
@@ -247,6 +250,6 @@ SCRUM-33(W19) 중 SCRUM-63 범위다. W15 `post_like`·`post_daily_view`를 그�
 | D10 작성자 본인 조회 | 다른 조회와 똑같이 센다 |
 | 비회원으로 본 뒤 같은 날 로그인 | 비회원 행과 회원 행이 각각 남을 수 있다(병합·중복 제거 없음) |
 | 쿠키 자정 만료 | 쿠키는 발급 후 24시간. 하루 판정은 DB의 KST `view_date`가 하므로 쿠키 수명과 무관하지만, 하루 중간에 쿠키가 만료되면(전날 발급분) 같은 날 새 식별자로 한 번 더 셀 수 있다 |
-| 조회 기록 보관·파기 | 일별 행의 보관 기간은 정하지 않음(D10·D25). `idx_post_daily_view_view_date`만 있다. 탈퇴 회원 행의 회원 연결 해제는 SCRUM-143에서 구현했다([member-withdrawal-purge.md](member-withdrawal-purge.md)) |
+| 조회 기록 보관·파기 | 조회 기록을 지워도 조회수가 줄지 않는다, 보관 기간은 미결(D10·D25). 지우는 작업은 없고 `idx_post_daily_view_view_date`만 있다. 오늘(KST) 행을 지우면 같은 조회자가 다시 세어지므로 지난 날짜만 대상이 될 수 있다. 탈퇴 회원 행의 회원 연결 해제는 SCRUM-143에서 구현했다([member-withdrawal-purge.md](member-withdrawal-purge.md)) |
 | 해시 페퍼(HMAC) | 쓰지 않는다. 값이 122비트 무작위라 해시에서 원본을 추측할 수 없다고 보았다. 팀이 키를 요구하면 해시 함수만 바꾸면 된다(기존 행과는 호환되지 않음) |
 | 봇·크롤러 제외 | 하지 않는다 |
