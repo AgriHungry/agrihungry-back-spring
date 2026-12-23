@@ -1,6 +1,7 @@
 package com.agrihungry.post;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -47,6 +48,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
@@ -471,9 +473,89 @@ class PostEngagementIntegrationTest {
                 .isEqualTo(1);
     }
 
+    @Test
+    @DisplayName("누적 조회수: 새 조회 행이 생길 때만 1 오르고, 글의 updated_at은 그대로이며, 기록을 지워도 줄지 않는다")
+    void viewCount_incrementsOnlyForNewViewRow() {
+        long id = insertPost(author, "제목", base);
+        String guestId = UUID.randomUUID().toString();
+        Object updatedAt = updatedAt(id);
+
+        viewService.recordMemberView(id, other);
+        viewService.recordMemberView(id, other);
+        assertThat(viewCountColumn(id)).isEqualTo(1);
+        viewService.recordGuestView(id, guestId);
+        viewService.recordGuestView(id, guestId);
+        assertThat(viewCountColumn(id)).isEqualTo(2);
+        advancePastKstMidnight();
+        viewService.recordMemberView(id, other);
+        assertThat(viewCountColumn(id)).isEqualTo(3).isEqualTo(count("post_daily_view"));
+        assertThat(updatedAt(id)).isEqualTo(updatedAt);
+
+        jdbc.update("DELETE FROM post_daily_view");
+        assertThat(viewCountColumn(id)).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("누적 조회수: 증가가 실패하면 조회 행도 남지 않는다(같은 트랜잭션)")
+    void viewCount_failedIncrementRollsBackViewRow() {
+        long id = insertPost(author, "제목", base);
+        jdbc.update("UPDATE post SET view_count = ? WHERE id = ?", Long.MAX_VALUE, id);
+
+        assertThatThrownBy(() -> viewService.recordMemberView(id, other)).isInstanceOf(DataAccessException.class);
+
+        assertThat(count("post_daily_view")).isZero();
+    }
+
+    @Test
+    @DisplayName("동시 조회: 여러 조회자가 같은 글을 겹쳐 봐도 모두 기록되고 누적 조회수는 기록 수와 같다")
+    void view_concurrentDistinctViewersCountMatchesRows() throws Exception {
+        long id = insertPost(author, "제목", base);
+        List<String> guests = new ArrayList<>();
+        for (int i = 0; i < 16; i++) {
+            guests.add(UUID.randomUUID().toString());
+        }
+        ExecutorService pool = Executors.newFixedThreadPool(8);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            List<Future<?>> results = new ArrayList<>();
+            for (int round = 0; round < 3; round++) {
+                for (String guest : guests) {
+                    results.add(pool.submit(() -> {
+                        start.await();
+                        viewService.recordGuestView(id, guest);
+                        return null;
+                    }));
+                }
+                for (long member : List.of(author, other, third)) {
+                    results.add(pool.submit(() -> {
+                        start.await();
+                        viewService.recordMemberView(id, member);
+                        return null;
+                    }));
+                }
+            }
+            start.countDown();
+            for (Future<?> result : results) {
+                result.get();
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(count("post_daily_view")).isEqualTo(19);
+        assertThat(viewCountColumn(id)).isEqualTo(19);
+    }
+
     // =====================================================================================
     // 도우미
     // =====================================================================================
+
+    private long viewCountColumn(long postId) {
+        return jdbc.queryForObject("SELECT view_count FROM post WHERE id = ?", Long.class, postId);
+    }
+
+    private Object updatedAt(long postId) {
+        return jdbc.queryForObject("SELECT updated_at FROM post WHERE id = ?", LocalDateTime.class, postId);
+    }
 
     private void advancePastKstMidnight() {
         ZonedDateTime now = ZonedDateTime.now(clock).withZoneSameInstant(ClockConfig.KST);
@@ -542,6 +624,7 @@ class PostEngagementIntegrationTest {
         row.put("updated_at", createdAt);
         return new SimpleJdbcInsert(jdbc)
                 .withTableName("post")
+                .usingColumns(row.keySet().toArray(String[]::new))
                 .usingGeneratedKeyColumns("id")
                 .executeAndReturnKey(row)
                 .longValue();

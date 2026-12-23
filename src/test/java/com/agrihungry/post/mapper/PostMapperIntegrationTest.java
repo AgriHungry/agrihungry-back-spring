@@ -241,6 +241,10 @@ class PostMapperIntegrationTest {
         assertThat(posts.pageIds(ALL, PostSort.VIEW_COUNT, 10, 0)).containsExactly(tieLow, old, tieHigh);
         jdbc.update("DELETE FROM post_like");
         jdbc.update("DELETE FROM post_daily_view");
+        assertThat(posts.pageIds(ALL, PostSort.VIEW_COUNT, 10, 0))
+                .as("조회 기록을 지워도 누적 조회수와 조회순은 그대로다")
+                .containsExactly(tieLow, old, tieHigh);
+        jdbc.update("UPDATE post SET view_count = 0");
         for (PostSort sort : PostSort.values()) {
             assertThat(posts.pageIds(ALL, sort, 10, 0)).as(sort.name()).containsExactly(tieHigh, tieLow, old);
             assertThat(posts.pageIds(ALL, sort, 1, 1)).as(sort.name()).containsExactly(tieLow);
@@ -491,6 +495,7 @@ class PostMapperIntegrationTest {
         views.recordOncePerDay(UNKNOWN, day, reader, null, AT);
 
         assertThat(viewRows()).isEqualTo(3);
+        assertThat(viewCountColumn(post)).isEqualTo(3);
         assertThat(jdbc.queryForObject("SELECT guest_hash FROM post_daily_view WHERE member_id IS NULL", byte[].class))
                 .isEqualTo(guest);
         assertThat(jdbc.queryForObject(
@@ -506,6 +511,7 @@ class PostMapperIntegrationTest {
         posts.softDelete(post, AT.plusDays(1));
         views.recordOncePerDay(post, day.plusDays(2), reader, null, AT);
         assertThat(viewRows()).isEqualTo(3);
+        assertThat(viewCountColumn(post)).isEqualTo(3);
     }
 
     @Test
@@ -541,6 +547,10 @@ class PostMapperIntegrationTest {
         } finally {
             clean();
         }
+    }
+
+    private long viewCountColumn(long postId) {
+        return jdbc.queryForObject("SELECT view_count FROM post WHERE id = ?", Long.class, postId);
     }
 
     private long viewRows() {

@@ -1277,6 +1277,7 @@ class CommentApiIntegrationTest {
         row.put("updated_at", createdAt);
         return new SimpleJdbcInsert(jdbc)
                 .withTableName("post")
+                .usingColumns(row.keySet().toArray(String[]::new))
                 .usingGeneratedKeyColumns("id")
                 .executeAndReturnKey(row)
                 .longValue();

@@ -6,9 +6,9 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 
 | 항목 | 값 |
 | --- | --- |
-| 기준 | BE [`023df75`](https://github.com/AgriHungry/agrihungry-back-spring/tree/023df75)에 `V202612231000`을 더한 [Flyway 마이그레이션](../../src/main/resources/db/migration) 25개. 마지막 버전은 `V202612231000`이다 |
+| 기준 | BE [`3c58ed2`](https://github.com/AgriHungry/agrihungry-back-spring/tree/3c58ed2)에 `V202612231800`을 더한 [Flyway 마이그레이션](../../src/main/resources/db/migration) 26개. 마지막 버전은 `V202612231800`이다 |
 | 검증 | 2026-12-23 빈 MySQL 8.4.13에 버전 순서로 적용한 뒤 `information_schema`와 시드 행 수를 조회했다(§9) |
-| 규모 | 테이블 **34**개, 컬럼 318개, FK **44**개, PK 외 UNIQUE 33개, 비유일 인덱스 59개, CHECK 64개, 생성 컬럼 6개. 카탈로그 초기 데이터는 지역 14행·품목 12행이다 |
+| 규모 | 테이블 **34**개, 컬럼 319개, FK **44**개, PK 외 UNIQUE 33개, 비유일 인덱스 59개, CHECK 65개, 생성 컬럼 6개. 카탈로그 초기 데이터는 지역 14행·품목 12행이다 |
 
 설계 이유와 서비스 규칙은 도메인 문서에 있다: [회원·인증](member-auth.md) · [커뮤니티](community.md) · [게시글 이미지](post-image.md) · [팔로우](follow.md) · [프로필 통계](profile.md) · [알림](notification.md) · [가격](price.md) · [생성형 AI](../ai/README.md) · [유료 구독](subscription.md).
 
@@ -50,6 +50,7 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | 202612141000 | [create_subscription_notice](../../src/main/resources/db/migration/V202612141000__create_subscription_notice.sql) | `subscription_notice` 생성(`subscription` FK, `UNIQUE (subscription_id, sequence_no, kind)`). SCRUM-129 |
 | 202612151000 | [add_member_purged_at](../../src/main/resources/db/migration/V202612151000__add_member_purged_at.sql) | `member.purged_at`과 `idx_member_status_purged_at_withdrawn_at` 추가. 데이터는 바꾸지 않는다. 규칙: [탈퇴 회원 개인정보 정리](member-withdrawal-purge.md). SCRUM-143 |
 | 202612231000 | [drop_price_source_market_observed_dates](../../src/main/resources/db/migration/V202612231000__drop_price_source_market_observed_dates.sql) | `price_source_market`의 `first_observed_date`·`last_observed_date`와 `ck_price_source_market_observed` 삭제. 두 컬럼에 값이 있으면 실패한다. 절차: [SCRUM-175](../deployment/SCRUM-175-drop-observed-dates.md). SCRUM-175 |
+| 202612231800 | [add_post_view_count](../../src/main/resources/db/migration/V202612231800__add_post_view_count.sql) | `post.view_count`(누적 조회수)와 `ck_post_view_count` 추가, 기존 `post_daily_view` 행 수로 채움. 조회 기록을 지워도 조회수가 줄지 않는다, 보관 기간은 미결. 규칙: [community.md](community.md) §7.2. SCRUM-175 |
 
 ## 3. 테이블 목록
 
@@ -60,7 +61,7 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | 1 | 회원 | `member` | 202611301000 (202612011800, 202612151000) | 읽기·쓰기. 탈퇴(M-6)는 `WITHDRAWN`·`withdrawn_at`과 프로필 이미지 해제를 쓴다([member-auth.md](member-auth.md) ‘탈퇴 DB 트랜잭션’). 보관 기간 뒤 개인정보 정리(기본 꺼짐, 운영은 2026-12-15 활성화)는 [member-withdrawal-purge.md](member-withdrawal-purge.md) |
 | 2 | 인증 | `social_account` | 202611301010 | 읽기·쓰기. 소셜 최초 가입이 행을 만들고(W11, HTTP 경로는 기본 꺼짐), 탈퇴가 `unlinked_at`을 채운다. M-1 `socialProviders` 읽기. 소셜 탈퇴 재인증(M-15~M-18, 기본 꺼짐)과 폐기 기록·작업자(기본 꺼짐)가 활성 연결을 읽는다 |
 | 3 | 회원 | `member_signup_consent` | 202612010900 (202612031000) | 가입(A-3) 쓰기 |
-| 4 | 커뮤니티 | `post` | 202612010910 | 읽기·쓰기 |
+| 4 | 커뮤니티 | `post` | 202612010910 (202612231800) | 읽기·쓰기 |
 | 5 | 커뮤니티 | `post_image` | 202612010910 (202612021000) | 읽기·쓰기 |
 | 6 | 커뮤니티 | `post_image_cleanup` | 202612021000 | 읽기·쓰기(삭제 작업자) |
 | 7 | 커뮤니티 | `comment` | 202612010910 | 읽기·쓰기 |
@@ -331,6 +332,7 @@ erDiagram
         DATETIME(6) deleted_at "NULL · soft delete"
         DATETIME(6) created_at
         DATETIME(6) updated_at
+        BIGINT view_count "기본 0 · 누적 조회수"
     }
     post_image {
         BIGINT id PK
@@ -699,7 +701,7 @@ UNIQUE는 값의 중복을 막는 제약이고, 비유일 인덱스는 조회용
 | `subscription_consent` | (id) | — | `idx_subscription_consent_member_id` (member_id, id) |
 | `subscription_notice` | (id) | `uk_subscription_notice_subscription_sequence_kind` (subscription_id, sequence_no, kind) | `idx_subscription_notice_status_next_attempt_at` (status, next_attempt_at) |
 
-### 6.3 CHECK (64)
+### 6.3 CHECK (65)
 
 | 테이블 | CHECK | 의미 |
 | --- | --- | --- |
@@ -711,6 +713,7 @@ UNIQUE는 값의 중복을 막는 제약이고, 비유일 인덱스는 조회용
 | `post` | `ck_post_category` | 대문자 FREE·PEST·CROP |
 | `post` | `ck_post_deleted_at` | `deleted_at` ≥ `created_at` |
 | `post` | `ck_post_edited_at` | `edited_at` ≥ `created_at` |
+| `post` | `ck_post_view_count` | `view_count` ≥ 0 |
 | `post_image` | `ck_post_image_position` | `position` 1~5 |
 | `post_image` | `ck_post_image_private` | PRIVATE는 업로더·형식(JPEG·PNG·WebP)·크기 > 0 필수 |
 | `post_image` | `ck_post_image_state` | 첨부(글·순서 있음, 만료 없음) 또는 임시(글·순서 없음, 만료 있음, PRIVATE) |
@@ -779,7 +782,7 @@ UNIQUE는 값의 중복을 막는 제약이고, 비유일 인덱스는 조회용
 | `ai_usage_log.content_created_at` | `question`·`answer` 중 하나라도 있으면 `created_at`, 둘 다 NULL이면 NULL (STORED) | 원문 정리 후보 조회 |
 | `subscription.live_member_id` | 상태가 PENDING·ACTIVE·PAST_DUE·REFUNDING이면 `member_id` (STORED) | 회원당 진행 중인 구독 하나 |
 
-DB `DEFAULT`는 `member.auth_version = 0`, `post_image.storage = 'LEGACY_PUBLIC'` 외에 구독 테이블의 `delete_attempts`, `cancel_scheduled`, `billing_anchor_sequence`, `retry_count`, `refund_attempts`, `subscription_notice.attempts`에 0이 있다. 시각 컬럼은 DEFAULT 없이 쓰는 쪽이 KST 값을 채운다(두 정리 대기열의 `attempts`·`next_attempt_at`, `provider_revocation_outbox`의 `status`·`attempts`·`next_attempt_at`도 DEFAULT 없음). `price_region`·`price_item`의 `AUTO_INCREMENT`는 시드 마이그레이션이 1000으로 올린다(컬럼 DEFAULT가 아닌 테이블 속성, ID를 명시한 INSERT는 막지 않음. [price.md](price.md) §3.3).
+DB `DEFAULT`는 `member.auth_version = 0`, `post.view_count = 0`, `post_image.storage = 'LEGACY_PUBLIC'` 외에 구독 테이블의 `delete_attempts`, `cancel_scheduled`, `billing_anchor_sequence`, `retry_count`, `refund_attempts`, `subscription_notice.attempts`에 0이 있다. 시각 컬럼은 DEFAULT 없이 쓰는 쪽이 KST 값을 채운다(두 정리 대기열의 `attempts`·`next_attempt_at`, `provider_revocation_outbox`의 `status`·`attempts`·`next_attempt_at`도 DEFAULT 없음). `price_region`·`price_item`의 `AUTO_INCREMENT`는 시드 마이그레이션이 1000으로 올린다(컬럼 DEFAULT가 아닌 테이블 속성, ID를 명시한 INSERT는 막지 않음. [price.md](price.md) §3.3).
 
 ## 7. 논리적 연관 (FK 아님)
 
@@ -798,7 +801,8 @@ DB `DEFAULT`는 `member.auth_version = 0`, `post_image.storage = 'LEGACY_PUBLIC'
 | `price_daily_actual.valid_market_count` = 그 실측의 `price_daily_actual_market` 행 수 | 복합 FK(지역 일치)만 | 적재기(ML) 책임 |
 | 실측 ↔ 예측 비교 | 둘 다 `region_id`·`item_id` FK. 서로를 참조하는 FK는 없음 | 조회 쿼리에서 결합 |
 | 최신 정상 예측 | `price_prediction_batch.status`와 선택용 인덱스 | `SUCCEEDED`만 노출하는 것은 조회 규칙([price.md](price.md) §6.3) |
-| 게시글·좋아요·댓글·조회·팔로우 수, D33 증감 | 저장 컬럼 없음 | 조회 시 계산 |
+| 게시글·좋아요·댓글·팔로우 수, D33 증감 | 저장 컬럼 없음 | 조회 시 계산 |
+| 게시글 조회수 | `post.view_count`(누적) | 조회 기록이 새로 생길 때 앱이 1 증가. 기록 행 수와의 일치는 DB 제약이 아니다 |
 | `member.auth_version` ↔ Redis 세션의 `authVersion` | `member` 컬럼 | 인증 필터가 비교(§8) |
 | `member.profile_image_key`, `post_image.object_key`, 두 이미지 정리 대기열의 `object_key` ↔ 저장소 객체 | 객체 키 문자열 | 객체 존재는 DB가 보장하지 않음 |
 
@@ -856,7 +860,7 @@ Q "SELECT
 )
 ```
 
-2026-12-23 재현 결과는 위 조회 순서대로 `34 / 318 / 44 / 33 / 59 / 64 / 6`이다. 트리거·뷰·루틴은 `0 / 0 / 0`, 초기 지역·품목 행은 `14 / 12`다.
+2026-12-23 재현 결과는 위 조회 순서대로 `34 / 319 / 44 / 33 / 59 / 65 / 6`이다. 트리거·뷰·루틴은 `0 / 0 / 0`, 초기 지역·품목 행은 `14 / 12`다.
 
 Flyway를 통한 적용과 제약 동작은 저장소의 스키마 테스트(`*SchemaTest`, 시드는 `ServiceCatalogMigrationTest`, Testcontainers MySQL 8.4)가 다루며 CI에서 실행된다. 두 정리 대기열에는 전용 `*SchemaTest`가 없고, 그 테이블을 쓰는 통합 테스트(예: `WithdrawnSessionCleanupIntegrationTest`)가 Flyway로 만든 스키마 위에서 돈다. `provider_revocation_outbox`의 CHECK·유일성은 `ProviderRevocationOutboxMapperIntegrationTest`가 다룬다([SCRUM-27 outbox·작업자](../deployment/SCRUM-27-revocation-worker.md) §3). 2026-12-08 갱신에서는 이 테스트들을 실행하지 않았다. 2026-12-06에는 로컬 JDK 25와 Testcontainers MySQL·Redis로 `MemberSchemaTest`, `FollowSchemaTest`, `CommunitySchemaTest`, `PriceSchemaTest`, `ServiceCatalogMigrationTest`, `WithdrawnSessionCleanupIntegrationTest`를 실행해 67개 테스트가 실패·스킵 0으로 통과했다. 추가로 `CommonContractWebMvcTest`, `ProfileAcceptanceCrossCheckIntegrationTest`, `PriceApiIntegrationTest`를 `verify`로 실행해 44개 테스트와 Spotless 검사가 통과했다.
 

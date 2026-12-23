@@ -30,7 +30,7 @@
 | `provider_revocation_outbox` | 그 회원의 행 삭제(상태 무관) | 제공자 식별값과 남아 있을 수 있는 token 암호문. 작업자가 처리 중이던 행은 보내기 전 소유 확인에서 건너뛰거나 결과 기록이 0행이 된다 |
 | `notification`(`recipient_id`) | 삭제 | 그 계정에 귀속된 알림 |
 | `watch_group`, `watch_item` | 삭제 | 본인만 보는 데이터 |
-| `post_daily_view` | 행은 남기고 `member_id`를 NULL, `guest_hash`를 행마다 새 32바이트 난수로 | 조회수는 행 수라 지우면 줄어든다. 난수는 회원 값에서 계산하지 않는다 |
+| `post_daily_view` | 행은 남기고 `member_id`를 NULL, `guest_hash`를 행마다 새 32바이트 난수로 | 행은 조회 기록으로 남긴다(조회수는 `post.view_count`에 따로 있다). 난수는 회원 값에서 계산하지 않는다 |
 | `ai_usage_log` | `question`, `answer`를 NULL | 원문. 행·토큰 수·상태는 남긴다(30일 원문 정리가 꺼져 있어도 지운다) |
 | `billing_method` | `card_issuer_code`, `card_last4`를 NULL | 카드를 가리키는 표시 값 |
 
