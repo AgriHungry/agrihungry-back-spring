@@ -1,9 +1,9 @@
-# 커뮤니티 스키마 초안 (W15, SCRUM-29)
+# 커뮤니티 스키마 (W15·W18)
 
-> **초안**: W01이 아직 열려 있어 확정본이 아니다. 스키마·ERD·스키마 회귀 테스트만 다루며 컨트롤러·서비스·저장 코드·임시 저장·R2는 범위 밖이다.
+게시글·댓글·반응과 이미지 수명 주기를 다룬다. 임시 업로드부터 첨부·삭제 대기까지의 동작은 [게시글 이미지](post-image.md), 전체 제약은 [통합 ERD](erd.md)에 있다.
 
 - 근거: 35 API 명세 v2 P-1~P-9, R-1~R-3, W15 완료 기준, 41-6 DB 규칙
-- 스키마: `src/main/resources/db/migration/V202612010910__create_community.sql`
+- 스키마는 [커뮤니티 생성](../../src/main/resources/db/migration/V202612010910__create_community.sql)과 [이미지 수명 주기 추가](../../src/main/resources/db/migration/V202612021000__post_image_lifecycle.sql)를 따른다.
 - 검증: `src/test/java/com/agrihungry/community/domain/CommunitySchemaTest.java` (Testcontainers MySQL 8.4 + Flyway, W06 `MemberSchemaTest` 형식)
 
 ## 1. ERD
@@ -15,7 +15,9 @@ erDiagram
     member ||--o{ comment_mention : "mentioned"
     member ||--o{ post_like : "likes"
     member |o--o{ post_daily_view : "views"
-    post ||--o{ post_image : "has final"
+    post |o--o{ post_image : "첨부"
+    member |o--o{ post_image : "업로드"
+    post_image |o..o| post_image_cleanup : "객체 키로 정리"
     post ||--o{ comment : "has"
     post ||--o{ post_like : "has"
     post ||--o{ post_daily_view : "has"
@@ -34,9 +36,23 @@ erDiagram
     }
     post_image {
         BIGINT id PK
-        BIGINT post_id FK
-        VARCHAR(512) object_key "UK, utf8mb4_bin"
-        TINYINT position "1..5, UK(post_id, position)"
+        BIGINT post_id FK "NULL · 임시 업로드면 NULL"
+        BIGINT member_id FK "NULL · 업로더"
+        VARCHAR(512) object_key UK "utf8mb4_bin"
+        VARCHAR(20) storage "DEFAULT LEGACY_PUBLIC, PRIVATE"
+        VARCHAR(20) content_type "NULL"
+        INT byte_size "NULL"
+        TINYINT position "NULL · 1..5"
+        DATETIME(6) expires_at "NULL · 임시 업로드 만료"
+        DATETIME(6) created_at
+    }
+    post_image_cleanup {
+        BIGINT id PK
+        VARCHAR(512) object_key UK "utf8mb4_bin"
+        VARCHAR(20) reason "UPLOAD_PENDING, CANCELLED, DETACHED, EXPIRED"
+        INT attempts
+        DATETIME(6) next_attempt_at
+        VARCHAR(255) last_error "NULL"
         DATETIME(6) created_at
     }
     comment {

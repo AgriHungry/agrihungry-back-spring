@@ -3,7 +3,7 @@
 - 근거: 35 API 명세 v2 §1·§2(A-1~A-14, M-5, M-6, M-15~M-18)와 말미 ‘인증 계약 결정과 후속 확인 (2026-12-02)’(D03·D07·D08)와 15 설계 착수 전 결정 사항의 D03·D07·D08 행(SCRUM-26에서 2026-12-02T12:23Z(UTC)에 두 페이지 모두 재조회), 16 서비스·설계 정책(회원·인증, ERD·DB), 41-5 인증, 41-6 DB 규칙, API·인증 설계 논의(2026-11-24) 결정란
 - 스키마: `src/main/resources/db/migration/V202611301000__create_member.sql`, `V202611301010__create_social_account.sql`
 - 검증: `src/test/java/com/agrihungry/member/domain/MemberSchemaTest.java` (Testcontainers MySQL 8.4 + Flyway)
-- 승인된 인증 계약(비밀번호 규칙·이메일 인증 코드·비밀번호 변경·전체 로그아웃, SCRUM-26): **§3**. §3의 비밀번호 변경(M-5)은 **구현되었다**(§3.4.1, 응답 형태와 시도 제한은 개발용 잠정 기본값). 비밀번호 재설정(A-10~A-12)은 **서버 흐름이 구현되었으나 운영 메일 어댑터가 없어 A-10이 503으로 닫혀 있다**(§3.11. 그 앞 절의 재설정 ‘미구현’ 서술은 §3.11이 대신한다). 소셜 가입 이메일 확인(A-13·A-14)은 **구현되었으나 기본 꺼짐**이며 값은 잠정이다(§1 ‘소셜 로그인 분기와 최초 가입’). 전체 로그아웃은 **구현되지 않았다**. M-15~M-18(소셜 탈퇴 재인증)은 **local·test 전용으로 구현되었고 기본 꺼짐**이다(SCRUM-27, `docs/deployment/SCRUM-27-social-withdrawal.md`). 구현 여부는 §3.1의 ‘현재 코드’ 열로 구분하고, §3 안에서 ‘승인’·‘추론’·‘제안’·‘현재 코드’를 구분해 표시한다(승인되지 않은 세부 의미·이름·상태 코드는 확립된 계약이 아니다).
+- 비밀번호 변경·재설정, 소셜 로그인·탈퇴 재인증을 제공한다. 12월 17일 운영 QA에서 비밀번호 재설정 메일 수신(QA 2-4)과 Google 계정 탈퇴·재가입(SCRUM-154)을 확인했다. 설정 기본값과 운영 제공 조건은 §3.11 및 [소셜 탈퇴 배포 절차](../deployment/SCRUM-27-social-withdrawal.md)에 있다. [Notion 통합 QA 점검표](https://app.notion.com/p/439790e5641881cd9883d81161428668)
 
 ## 1. MySQL ERD
 
@@ -18,10 +18,12 @@ erDiagram
         VARCHAR(12) nickname "NOT NULL"
         VARCHAR(255) bio "NULL"
         VARCHAR(512) profile_image_url "NULL"
+        VARCHAR(512) profile_image_key "NULL"
         VARCHAR(20) role "USER | ADMIN"
         VARCHAR(20) status "ACTIVE | WITHDRAWN"
         INT auth_version "DEFAULT 0"
         DATETIME(6) withdrawn_at "NULL"
+        DATETIME(6) purged_at "NULL · 개인정보 정리 시각"
         VARCHAR(255) active_email "GENERATED, UK"
         VARCHAR(12) active_nickname "GENERATED, UK"
         DATETIME(6) created_at
@@ -757,9 +759,9 @@ Allowlist 방식이다. 세션이 Redis에 없으면 인증을 거부한다. 서
 
 ### 3.11 비밀번호 재설정 구현 (A-10~A-12, SCRUM-26)
 
-> **차단 항목: 운영에서 아직 사용할 수 없다.** 메일 공급자·팀 관리 발신 주소·검증 수신함·설정 주입 담당이 정해지지 않았다. 기본값(`app.password-reset.mail.enabled=false`)의 `UnconfiguredPasswordResetMailer`는 A-10을 이메일과 무관하게 503 `PASSWORD_RESET_UNAVAILABLE`로 닫고, 요청 제한·코드를 포함해 어떤 상태도 만들지 않는다. 로그로 코드를 내보내는 대체 수단은 없다. 설정을 주입하면 켤 수 있는 SMTP 어댑터는 준비되어 있다(§3.11.1). 실제 공급자·지정 수신함에서 A-10~A-12를 확인하기 전에는 차단이 풀린 것이 아니다. 외부 메일은 보낸 적이 없다.
+설정 기본값에서는 A-10이 503 `PASSWORD_RESET_UNAVAILABLE`를 반환한다. 운영에서는 SMTP 어댑터를 사용하며, 12월 17일 QA에서 등록한 주소로 코드가 도착했고 미가입 주소에는 같은 화면 안내를 표시했다(QA 2-4·2-5).
 
-#### 3.11.1 SMTP 어댑터 (`SmtpPasswordResetMailer`, 준비 단계)
+#### 3.11.1 SMTP 어댑터 (`SmtpPasswordResetMailer`)
 
 - **선택**: `PasswordResetMailConfig`가 `app.password-reset.mail.enabled=true`일 때만 만든다. 켜면 `host`·`username`·`password`·`from`(표시 이름 없는 주소 하나)이 모두 필요하고, 하나라도 없거나 잘못되면 키 이름만 담은 오류로 기동을 거부한다(값은 메시지에 넣지 않는다). 생성 시 SMTP에 접속하지 않으며 actuator health에 메일 검사를 넣지 않는다(`spring-boot-starter-mail` 대신 `angus-mail`만 의존). 환경 변수: `.env.example`의 `PASSWORD_RESET_MAIL_*`.
 - **보안**: `security=starttls`(기본, 587)는 STARTTLS를 **필수**로 하여 서버가 지원하지 않으면 인증·발송 전에 끊는다. `ssl`(465)은 처음부터 TLS다. 평문·무인증 모드는 없다. 서버가 TLS 연결에서 AUTH를 광고하지 않거나 쓸 수 있는 방식이 없거나 인증이 성공(235)하지 않으면 MAIL 전에 끊고 미전달로 끝낸다. 두 모드 모두 JVM 기본 신뢰 저장소로 인증서를 검증하고 서버 이름을 확인하며(`mail.smtp.ssl.checkserveridentity`), TLS 1.2·1.3만 쓴다. Jakarta Mail 디버그 출력(인증 정보가 찍힌다)은 끈다.

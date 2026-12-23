@@ -4,7 +4,7 @@
 | --- | --- |
 | Jira | 스토리 SCRUM-117 · BE SCRUM-118 · FE SCRUM-119 (에픽 SCRUM-12) |
 | 계약 | [`docs/watch/shipment-watch-contract.md`](shipment-watch-contract.md) **v1.1(2026-12-10)**. 이 문서는 그 요약과 BE 구현 선택이다. 어긋나면 계약이 맞다 |
-| 상태 | **구현 중**(2026-12-10, 브랜치 `feat/SCRUM-118-shipment-watch-api`, 아직 `dev`에 병합되지 않았다). 운영 반영 전이다 |
+| 상태 | BE·FE 구현 및 운영 제공. 그룹·항목 CRUD와 출하일 예측 표시를 12월 17~18일 운영에서 점검했다. [Notion 통합 QA 점검표](https://app.notion.com/p/439790e5641881cd9883d81161428668) |
 | 과제 대응 | 식단 CRUD(F1301~F1304)를 이 도메인으로 대응한다(2026-12-10 사용자 확인). F1305(분석)의 범위는 **확인 필요**: 등록 대비 시세 변화율·그룹 상태 요약만으로 충족했다고 보지 않는다. 대응표와 결정은 [6장](#6-과제-대응과-기획-결정) |
 | 마이그레이션 | [`V202612101000__create_watch_group.sql`](../../src/main/resources/db/migration/V202612101000__create_watch_group.sql) (`watch_group`, `watch_item`) |
 | 코드 | `com.agrihungry.watch` (컨트롤러 `WatchGroupController`, 서비스 `WatchGroupCommandService`·`WatchGroupQueryService`·`WatchPriceReader`·`WatchCatalog`, 매퍼 `WatchGroupMapper`·`WatchPriceMapper`) |
@@ -63,9 +63,11 @@
 
 | 서버 설정 | WG-1~8 | `actual` | `prediction` |
 | --- | --- | --- | --- |
-| 기본(가격 조회 꺼짐, 운영 현재) | CRUD 동작, 항목 추가만 503 | `UNAVAILABLE`, 목록 `summary: null` | `DISABLED` |
+| 저장소 기본값(가격 조회 꺼짐) | CRUD 동작, 항목 추가만 503 | `UNAVAILABLE`, 목록 `summary: null` | `DISABLED` |
 | `APP_PRICE_READAPI_ENABLED=true` (+ `local`/`test`, `DATAORIGIN`, 제공 목록) | 모두 동작 | 6종 계산 | `DISABLED` |
-| 위 + `APP_PRICE_READAPI_PREDICTIONINTERVAL=<라벨>` (`local`·`test`만) | 모두 동작 | 6종 계산 | 4종 계산 |
+| 위 + `APP_PRICE_READAPI_PREDICTIONINTERVAL=<라벨>` (로컬 예시) | 모두 동작 | 6종 계산 | 4종 계산 |
+
+운영에서는 승인된 서비스 목록과 KAMIS 실측을 사용하며 예측 간격은 `D1_D7_D14_D28`이다. 출하일에 값이 없는 경우의 화면 표시는 [계약 7장](shipment-watch-contract.md#7-예측-prediction)에 있다.
 
 local에서 FE와 붙여 볼 때(예):
 
@@ -95,21 +97,21 @@ VALUES (101, 101, '2026-12-09', 'TRADED', 2100.0000, 1, 0, 'LOCAL_TEST', NULL, N
 | `watch/WatchGroupPriceOffIntegrationTest` | 필요 | 가격 조회 꺼짐(기본): 그룹 CRUD, 항목 추가 503(그룹 미생성), `UNAVAILABLE`·`summary: null`·`DISABLED`·`offered: null`(키 있음, 상세·WG-7 응답), 출하일 수정·제거 |
 | `watch/domain/ActualComparisonTest` | 불필요 | 상태 판정·반올림·변화율·0 기준 |
 | `watch/controller/WatchRequestParserTest` | 불필요 | 본문 검증 |
-| `watch/service/WatchPriceReaderTest` | 불필요 | 켜짐·간격 미지정 `DISABLED`(운영과 같은 조건), 예측 조회 실패 격리 |
+| `watch/service/WatchPriceReaderTest` | 불필요 | 켜짐·간격 미지정 `DISABLED`(간격 미설정 환경), 예측 조회 실패 격리 |
 | `watch/service/WatchGroupCommandServiceTest` | 불필요 | 유일 키 위반 → 409 코드 |
 
 ## 6. 과제 대응과 기획 결정
 
-SCRUM-117 기획 문서(2026-12-10, 저장소 밖 개인 작업 폴더)의 3장 대응표와 4장 결정 표를 그대로 옮겼다. 나머지 장은 옮기지 않았다.
+SCRUM-117 기획 문서(2026-12-10, 저장소 밖 개인 작업 폴더)의 3·4장을 바탕으로 대응 관계를 정리했다. 구현 상태는 12월 운영 QA 기준이다.
 
 ### 6.1 과제 F1301~F1305 대응표
 
 | 번호 | 명세 | 이 서비스 대응 | 상태 |
 | --- | --- | --- | --- |
-| F1301 | 식단 작성 | 관찰 그룹 생성(WG-2), 작물 항목 추가(WG-6) | 구현 예정(SCRUM-118/119) |
-| F1302 | 식단 조회 | 그룹 목록(WG-1), 그룹 상세(WG-3) | 구현 예정 |
-| F1303 | 식단 수정 | 그룹 이름(WG-4), 출하일·메모(WG-7), 항목 추가·제거 | 구현 예정 |
-| F1304 | 식단 삭제 | 그룹 삭제(WG-5), 항목 제거(WG-8) | 구현 예정 |
+| F1301 | 식단 작성 | 관찰 그룹 생성(WG-2), 작물 항목 추가(WG-6) | 구현·운영 제공 |
+| F1302 | 식단 조회 | 그룹 목록(WG-1), 그룹 상세(WG-3) | 구현·운영 제공 |
+| F1303 | 식단 수정 | 그룹 이름(WG-4), 출하일·메모(WG-7), 항목 추가·제거 | 구현·운영 제공 |
+| F1304 | 식단 삭제 | 그룹 삭제(WG-5), 항목 제거(WG-8) | 구현·운영 제공 |
 | F1305 | 식단 분석 | 등록 대비 시세 변화율·그룹 상태 요약은 **별도 분석 지표**이며, 이것만으로 F1305를 충족했다고 보지 않는다 | **확인 필요**: 분석 범위(예: 출하일까지 남은 기간 대비 추세, 지역 간 비교, 예측 대비 비교) 팀 결정 필요 |
 
 식단 → 출하 관찰 대응은 사용자 확인(2026-12-10)으로 승인됐다. 예시 기능의 도메인 치환이다.

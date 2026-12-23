@@ -4,6 +4,8 @@
 - 출처: Notion 「42 AgriHungry MVP WBS」(2026-11-27 Jira 등록, 마지막 수정 2026-12-01), 「42-1 2인 개발 타임라인 v2.1」, Jira 상태(2026-12-16 조회), 세 저장소(BE·FE·ML)의 커밋 이력
 - 일정은 [Gantt Chart](gantt.md)를 본다.
 
+12월 16일 이후에는 17~18일 통합 QA, 21일 운영 부하 시험, 22일 FE 화면 수정(SCRUM-170~174)이 이어졌다. 아래 표의 계획 시간과 Jira 상태는 16일 당시 값이다. [Notion 통합 QA 점검표](https://app.notion.com/p/439790e5641881cd9883d81161428668) · [부하 시험 결과](../verification/SCRUM-160-load-test.md) · [FE 변경 내역](https://github.com/AgriHungry/agrihungry-front/compare/92cb941...3dbea28)
+
 ## 계획과 실제가 다른 곳
 
 - 시간은 **계획 추정값**이다. 팀원별 실제 투입 시간 기록은 없다.

@@ -4,7 +4,7 @@
 | --- | --- |
 | 문서 위치 | **저장소 사본, FE·BE 공통 계약의 기준**(`docs/watch/shipment-watch-contract.md`). 계약을 바꿀 때는 이 파일을 고친다 |
 | Jira | 스토리 SCRUM-117 · BE SCRUM-118 · FE SCRUM-119 (상위 에픽 SCRUM-12) |
-| 상태 | **v1.1 (2026-12-10)**. BE 구현(SCRUM-118, 미병합)에서 정한 빈칸을 반영. 바뀌면 이 문서와 변경 이력을 먼저 고친다 |
+| 상태 | **v1.1 (2026-12-10)**. BE 구현(SCRUM-118)에서 정한 응답 규칙을 반영했다. 바뀌면 이 문서와 변경 이력을 먼저 고친다 |
 | 기준 | 가격 API [`docs/price/price-read-api.md`](../price/price-read-api.md) (I-0~I-4), 가격 스키마 [`V202612011700__create_price.sql`](../../src/main/resources/db/migration/V202612011700__create_price.sql) |
 | 과제 대응 | F1301~F1305(식단 CRUD 예시)를 이 도메인으로 대응 (2026-12-10 사용자 확인). 대응표는 [`docs/watch/watch-group-api.md` 6.1절](watch-group-api.md#61-과제-f1301f1305-대응표) |
 
@@ -172,7 +172,7 @@
 
 - 출하일 가격을 다른 날짜에서 계산(보간·외삽)하지 않는다.
 - 배치 선택 규칙은 I-4와 같다([`docs/db/price.md`](../db/price.md) §6.3). 기준일이 7일보다 오래된 배치는 쓰지 않는다(I-4 표시 기한과 같음). 화면은 실측과 구분해 "예측가 (기준일 …)"로 표시한다.
-- ML 개발 중이므로 이번 배포에서 운영 화면은 `DISABLED`만 보인다. 이것이 CRUD 배포의 선행 조건은 아니다.
+- 운영은 I-4 간격 `D1_D7_D14_D28`을 사용한다. 출하일이 오늘 이후(오늘 포함)이고 서버 상태가 `NO_DATA`·`OUT_OF_RANGE`이면 FE는 I-4에서 같은 지역·품목의 가까운 예측일을 찾아 날짜와 가격을 참고값으로 표시한다. 거리가 같으면 앞 날짜, 마지막 예측일을 넘으면 마지막 값, 첫 예측일보다 앞이면 기존 안내를 사용한다. WG 응답의 상태와 출하일 가격은 바뀌지 않는다. [FE 선택 규칙](https://github.com/AgriHungry/agrihungry-front/blob/3dbea28/src/features/watch/watchNearest.js)
 
 ## 8. 오류
 
