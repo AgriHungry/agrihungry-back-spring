@@ -56,7 +56,7 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 
 | # | 영역 | 테이블 | 생성(변경) | BE 사용 |
 | --- | --- | --- | --- | --- |
-| 1 | 회원 | `member` | 202611301000 (202612011800, 202612151000) | 읽기·쓰기. 탈퇴(M-6)는 `WITHDRAWN`·`withdrawn_at`과 프로필 이미지 해제를 쓴다([member-auth.md](member-auth.md) ‘탈퇴 DB 트랜잭션’). 보관 기간 뒤 개인정보 정리(기본 꺼짐)는 [member-withdrawal-purge.md](member-withdrawal-purge.md) |
+| 1 | 회원 | `member` | 202611301000 (202612011800, 202612151000) | 읽기·쓰기. 탈퇴(M-6)는 `WITHDRAWN`·`withdrawn_at`과 프로필 이미지 해제를 쓴다([member-auth.md](member-auth.md) ‘탈퇴 DB 트랜잭션’). 보관 기간 뒤 개인정보 정리(기본 꺼짐, 운영은 2026-12-15 활성화)는 [member-withdrawal-purge.md](member-withdrawal-purge.md) |
 | 2 | 인증 | `social_account` | 202611301010 | 읽기·쓰기. 소셜 최초 가입이 행을 만들고(W11, HTTP 경로는 기본 꺼짐), 탈퇴가 `unlinked_at`을 채운다. M-1 `socialProviders` 읽기. 소셜 탈퇴 재인증(M-15~M-18, 기본 꺼짐)과 폐기 기록·작업자(기본 꺼짐)가 활성 연결을 읽는다 |
 | 3 | 회원 | `member_signup_consent` | 202612010900 (202612031000) | 가입(A-3) 쓰기 |
 | 4 | 커뮤니티 | `post` | 202612010910 | 읽기·쓰기 |

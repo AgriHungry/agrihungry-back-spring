@@ -1,5 +1,7 @@
 # SCRUM-79 이전 앱 버전 격리 재배포 점검
 
+> 후속 결과 (2026-12-23 기준): 아래 "GitHub Actions에서 아직 실행하지 않았다"는 2026-12-08 작성 시점의 기록이며 그대로 둔다. §12의 merge-base 기준(`60da646`)은 이후 PR CI에서 실행돼 성공했다(예: [run 48050548232](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/48050548232) 2026-12-08, [run 48705212340](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/48705212340) 2026-12-11, [run 50722905571](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/50722905571) 2026-12-21). 마이그레이션을 바꾼 PR(예: SCRUM-129 PR의 [run 49302864046](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/49302864046))과 초기 상태 `main`을 base로 한 2026-12-22 dev→main PR #134([run 50942014451](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/50942014451))에서는 build 단계 가드로 실패한다(필수 체크 아님). 이 점검은 합성 환경의 앱 이미지 교체이며, 2026-12-11 운영 배포에서는 점검 조건 오판으로 자동 복원이 실제로 동작했다([Notion 52](https://app.notion.com/p/43e790e5641881d4b762e6e7d9340b99)). §5의 "EC2(보류 상태)"는 작성 시점 기록이며 현재 운영 EC2는 가동 중이다.
+
 - 기준: 원격 `dev` `8f76b21`(PR #31), 브랜치 `ci/SCRUM-79-isolated-app-rollback`, 작성 2026-12-03
 - 근거: [격리 복원 점검](SCRUM-79-isolated-restore.md) §4의 검증안. 그 문서, `restore-check`의 스크립트, 기존 두 워크플로는 바꾸지 않았다. `deploy-stack-check.sh`는 헬스 조회를 `fetch_health()` 함수로 뺀 것만 바꿨다(기본 주소·`curl` 인자는 같다).
 - 2026-12-03 독립 검토 반영: 앱이 붙던 게시용 브리지(IP masquerade 끔)와 공용 IP에 접속해 보던 확인을 없애고, §4의 구성으로 바꿨다.

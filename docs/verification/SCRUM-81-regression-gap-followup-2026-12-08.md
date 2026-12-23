@@ -1,5 +1,7 @@
 # SCRUM-81 BE 회귀 공백 보강 후속 (2026-12-08)
 
+> 후속 결과 (2026-12-23 기준): §3의 공백 4(OpenAPI)는 12/08 8개 연산 보강에 이어 12/18 PR #132로 나머지 `/api/**` 연산까지 보강해 더는 열려 있지 않다. [근거](SCRUM-81-openapi-remaining-2026-12-14.md), [PR #132](https://github.com/AgriHungry/agrihungry-back-spring/pull/132)
+
 - 기준: 브랜치 `test/SCRUM-81-auth-regression-gaps`, 출발점 `origin/dev` `1caab754005cfd104121f83f08a1810ac83eb978`(PR #106 병합). 작성일 2026-12-08.
 - 대상: [`SCRUM-81-pre-qa-regression-2026-12-08.md`](SCRUM-81-pre-qa-regression-2026-12-08.md) §2의 공백 1·2·3. 공백 4(OpenAPI)는 이번 범위가 아니다.
 - 성격: **테스트만** 추가·보강했다. 제품 코드, API 계약, 설정, 기존 기록의 결과는 바꾸지 않았다.

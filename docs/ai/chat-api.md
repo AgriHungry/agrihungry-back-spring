@@ -84,7 +84,7 @@ nullable 필드는 생략하지 않는다. 가격과 무관한 질문처럼 도�
 | --- | --- | --- |
 | `INVALID_INPUT` | 400 | 1.1의 규칙 위반, 읽을 수 없는 본문 |
 | `AUTH_*` | 401·503 | 기존 인증 규칙 |
-| `AI_QUOTA_EXCEEDED` | 429 | 하루 한도(기본 30, Asia/Seoul 날짜) 초과 |
+| `AI_QUOTA_EXCEEDED` | 429 | 하루 한도(무료 30, 플러스 100, Asia/Seoul 날짜) 초과. 무료 한도를 넘는 호출을 유료분으로 시작하지 못한 경우도 같다([공통 모듈 §6](README.md#6-하루-한도)) |
 | `AI_UNAVAILABLE` | 503 | 꺼짐·키 없음, 제공처 장애, 도구 반복 초과, 한도 저장소 장애 |
 | `AI_TIMEOUT` | 504 | 응답 시간 초과, 질문당 시간 예산 초과 |
 
@@ -99,7 +99,7 @@ nullable 필드는 생략하지 않는다. 가격과 무관한 질문처럼 도�
 }}
 ```
 
-- 설정한 용도 전부를 담는다. `remaining`은 로그인한 회원의 오늘 남은 횟수다.
+- 설정한 용도 전부를 담는다. `remaining`은 로그인한 회원의 오늘 남은 횟수다. `dailyLimit`은 **회원 등급을 따른다**(무료 `price-chat` 30·`crop-coaching` 10, 플러스 100·30. 예시는 무료 회원). 구독이 끝나 한도가 줄었는데 이미 무료 한도를 넘게 쓴 날의 `remaining`은 0이다([구독 계약 1장](../subscription/subscription-contract.md#1-요금제와-혜택)).
 - `available`은 전체 스위치·용도 스위치·키가 모두 있을 때 `true`다. 제공처가 지금 응답하는지는 확인하지 않는다.
 - 한도 저장소(Redis)를 읽지 못하면 503 `AI_UNAVAILABLE`이다(인증도 Redis를 쓰므로 Redis 전체 장애면 인증의 503이 먼저다).
 - `crop-coaching`의 `remaining`은 남은 사진 수다. [AI-2](crop-coaching-api.md)의 확인 단계는 횟수를 쓰지 않으며 0이어도 이미 받은 토큰으로 할 수 있다.

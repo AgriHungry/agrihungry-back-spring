@@ -56,7 +56,7 @@ erDiagram
 - 소셜 `subject`는 제공자 고유 ID라 대소문자를 구분해야 하므로 `utf8mb4_bin`을 쓴다.
 - 이메일 계정과 소셜 계정은 같은 이메일이어도 자동 연결하지 않는다. 활성 이메일 충돌은 A-9의 `SOCIAL_EMAIL_CONFLICT`로 처리한다(W11).
 - `email_verified_at`은 서비스가 소유권을 확인한 시각이다. 소셜 탈퇴에서 Google `auth_time`을 확인할 수 없을 때 M-18 메일을 보낼 주소의 기준이 된다. 이 값이 없어도 가입 때 제공자가 검증해 준 주소(`social_account.provider_email`)가 `member.email`과 같으면 그 주소로 보낸다(2026-12-17 결정). 둘 다 아니면 탈퇴를 보류한다.
-- `auth_version`은 비밀번호 재설정(A-12)·비밀번호 변경·전체 로그아웃처럼 기존 세션을 무효화할 때 새 비밀번호(해당하는 경우)와 같은 트랜잭션에서 1 올린다. 보호 요청·재발급 시 Redis 세션의 값과 비교한다. **현재 코드에서 이 값을 올리는 곳은 비밀번호 변경(M-5, §3.4.1)뿐이다**(`MemberPasswordMapper`. 가입 시 0). 변경·재설정·전체 로그아웃의 상세는 §3이다. 승인된 것은 변경의 ‘`auth_version`+1·현재 세션 승격·다른 세션 무효’와 전체 로그아웃의 ‘모든 세션 무효’(및 재설정의 기존 방향)이다. 증가 조건(토큰 버전 조건부 UPDATE)과 Redis 정리 방식(새 버전 N 미만 세션만 지우는 버전 인식 정리)은 **엔지니어링 제안**이며 사용자 확인 전까지 확립된 계약이 아니다(§3.6, §3.7.2). 다만 회원 인덱스 전체 삭제 같은 정리는 새로 만든 세션까지 지우므로 제안의 전제로 쓰지 않는다.
+- `auth_version`은 비밀번호 재설정(A-12)·비밀번호 변경·전체 로그아웃처럼 기존 세션을 무효화할 때 새 비밀번호(해당하는 경우)와 같은 트랜잭션에서 1 올린다. 보호 요청·재발급 시 Redis 세션의 값과 비교한다. **현재 코드에서 이 값을 올리는 곳은 비밀번호 변경(M-5, §3.4.1)과 비밀번호 재설정(A-12, §3.11)이다**(`MemberPasswordMapper`의 `replacePassword`·`resetPassword`. 가입 시 0). 전체 로그아웃은 구현하지 않았다. 변경·재설정·전체 로그아웃의 상세는 §3이다. 승인된 것은 변경의 ‘`auth_version`+1·현재 세션 승격·다른 세션 무효’와 전체 로그아웃의 ‘모든 세션 무효’(및 재설정의 기존 방향)이다. 증가 조건(토큰 버전 조건부 UPDATE)과 Redis 정리 방식(새 버전 N 미만 세션만 지우는 버전 인식 정리)은 **엔지니어링 제안**이며 사용자 확인 전까지 확립된 계약이 아니다(§3.6, §3.7.2). 다만 회원 인덱스 전체 삭제 같은 정리는 새로 만든 세션까지 지우므로 제안의 전제로 쓰지 않는다.
 - 시간 컬럼은 KST `DATETIME(6)`이다. 생성·수정 시각은 서비스가 JVM 시간대와 무관하게 KST 시계(`ClockConfig`)로 만들어 매퍼에 넘긴다.
 
 ### 재가입 (D01 승인)
@@ -80,7 +80,7 @@ erDiagram
 - 코드: `member/service/MemberWithdrawalService`. 검증: `MemberWithdrawalIntegrationTest`(Testcontainers MySQL 8.4·Redis 7.4, 이미지 저장소는 메모리 가짜).
 - **호출 전제(신뢰 경계):** 본인 확인(Bearer 세션), 동의(`agreed`), 재인증(비밀번호 또는 일회용 `reauthToken`)은 호출자가 끝내야 하며, 요청 본문의 회원 ID를 넘기면 안 된다. `withdraw(memberId)`는 증명을 확인하지 않는다. 비밀번호로 재인증한 호출자는 `withdraw(memberId, verifiedAuthVersion)`을 쓴다. 매 시도에서 회원 행 `FOR UPDATE` 안에서 `auth_version`을 다시 확인하므로, 대조 뒤의 비밀번호 변경·재설정은 401 `AUTH_UNAUTHORIZED`가 된다.
 - **`Propagation.NEVER`:** 바깥 트랜잭션에서 부르면 `IllegalTransactionStateException`이다. 바깥 트랜잭션에 참여하면 교착 재시도를 할 수 없고, 커밋 전에 이미지 객체를 지우게 된다.
-- **한 트랜잭션:** 회원 행 `FOR UPDATE`·활성 확인(이미 탈퇴면 401 `AUTH_UNAUTHORIZED`) → 프로필 이미지 키·URL 해제와 `profile_image_cleanup` 기록 → `WITHDRAWN` → 활성 `social_account` 해제 → `auth_session_cleanup` 기록 → 이 회원이 누른 `post_like` 삭제 → 팔로우 양방향 삭제. 게시글·댓글과 다른 회원의 좋아요·관계는 남긴다. 상태·소셜 변경은 직접 SQL(MyBatis 매퍼)이다.
+- **한 트랜잭션:** 회원 행 `FOR UPDATE`·활성 확인(이미 탈퇴면 401 `AUTH_UNAUTHORIZED`) → 프로필 이미지 키·URL 해제와 `profile_image_cleanup` 기록 → `WITHDRAWN` → 활성 `social_account` 해제 → `auth_session_cleanup` 기록 → 이 회원이 누른 `post_like` 삭제 → 팔로우 양방향 삭제 → 챌린지 인증·참여 hard delete와 인증 사진 삭제 기록(SCRUM-112) → 살아 있는 유료 구독 종료와 빌링키 삭제 필요 표시(SCRUM-129). 게시글·댓글과 다른 회원의 좋아요·관계, 등록한 챌린지는 남긴다. 상태·소셜 변경은 직접 SQL(MyBatis 매퍼)이다.
 - **교착:** `DeadlockRetryTransaction`으로 전체를 최대 3회 실행한다. 모두 교착이면 예외가 나가고 커밋된 쓰기는 없다. Redis 세션 정리와 이미지 객체 삭제는 커밋 뒤에만 시도하며 실패하면 각 대기열 작업자가 다시 처리한다.
 - **제공자 연결 폐기 기록(현재, SCRUM-27 3단계, 기본 꺼짐):** `app.oauth.revocation.worker.enabled=true`일 때만, 같은 트랜잭션에서 회원 행 잠금 뒤·소셜 해제 전에 활성 연결마다 `provider_revocation_outbox` 한 행을 넣는다. 소셜 재인증 증명과 같은 제공자·식별자이고 M-16에서 암호화한 access token이 있으면 `PENDING`, 그 밖(비밀번호 탈퇴·다른 제공자·token 없는 증명)은 `NEEDS_REAUTH`. 행은 탈퇴와 함께 커밋·롤백되고, 제공자 호출은 커밋 뒤 작업자만 한다. 꺼져 있으면(기본) 이전과 같다. 소셜 재인증을 prod에서 켜려면(4단계, 기본 꺼짐) 이 작업자가 검증된 키로 실제 켜져 있고 OAuth·FE 주소가 loopback이 아닌 https여야 하며, 아니면 기동을 거부한다. 기록·작업자 자체는 재인증과 별개로 켤 수 있다. 기동 통과는 운영 검증이 아니다. 상세: [SCRUM-27 3단계](../deployment/SCRUM-27-revocation-withdrawal.md), [4단계 운영 조건](../deployment/SCRUM-27-revocation-rollout.md)
 
@@ -99,12 +99,12 @@ erDiagram
 | 저장소·트랜잭션 오류(교착 재시도 소진, 커밋 결과 불명 포함) | 503 `AUTH_STATE_UNAVAILABLE`. 커밋 결과 불명을 구분하는 계약 코드는 없다. 커밋됐다면 다시 보낸 요청은 401이다 |
 | 성공 | 204, refresh 쿠키 삭제(발급과 같은 이름·Path·속성), `Cache-Control: no-store`. 오류 응답은 쿠키를 건드리지 않는다 |
 
-**구현하지 않음·제한 (소셜 경로는 기본 꺼짐, 운영 미배포)**
+**구현하지 않음·제한 (소셜 경로는 기본 꺼짐)**
 
 | 항목 | 상태 |
 | --- | --- |
-| 소셜 재인증: M-15~M-18, 증명 발급·검증(W10) | 구현했으나 **기본 꺼짐**. local·test는 켜기만 하면 되고, prod는 SCRUM-27 4단계 가드 조건(폐기 작업자가 검증된 키로 실제 켜짐·loopback이 아닌 https 주소·켠 제공자)을 모두 갖출 때만 기동한다([4단계 문서](../deployment/SCRUM-27-revocation-rollout.md)). (4단계 전에는 prod에서 켤 수 없었다.) **운영에서는 켜지 않았고 배포·실제 제공자·콘솔·FE 검증 전이므로, 운영의 비밀번호 없는 계정은 아직 탈퇴할 수 없다.** 상세·미결은 [SCRUM-27 소셜 탈퇴 문서](../deployment/SCRUM-27-social-withdrawal.md) |
-| 제공자 연결 폐기와 재시도 기록 | (이전: 없음·보류.) **현재:** 로컬 구현, 기본 꺼짐 — 위 ‘제공자 연결 폐기 기록’과 [3단계 문서](../deployment/SCRUM-27-revocation-withdrawal.md). 소셜 재인증의 prod 활성화는 4단계 가드로 작업자 실제 켜짐·검증된 키·https 주소를 요구한다(기본 꺼짐, [4단계 문서](../deployment/SCRUM-27-revocation-rollout.md)). 실제 제공자·콘솔·FE 검증은 미결이다. 꺼져 있으면 `social_account.unlinked_at`은 DB 해제일 뿐이다 |
+| 소셜 재인증: M-15~M-18, 증명 발급·검증(W10) | 구현했으나 **기본 꺼짐**. local·test는 켜기만 하면 되고, prod는 SCRUM-27 4단계 가드 조건(폐기 작업자가 검증된 키로 실제 켜짐·loopback이 아닌 https 주소·켠 제공자)을 모두 갖출 때만 기동한다([4단계 문서](../deployment/SCRUM-27-revocation-rollout.md)). (4단계 전에는 prod에서 켤 수 없었다.) **(이 표를 쓸 때는 운영에서 켜지 않아 운영의 비밀번호 없는 계정이 탈퇴할 수 없었다.)** 후속: 2026-12-17 운영 QA 3-7에서 Google 본인 확인 → 이메일 코드 → 탈퇴 완료와 소셜 연결 해제를 확인했다(SCRUM-154, [BE PR #130](https://github.com/AgriHungry/agrihungry-back-spring/pull/130), [Notion 통합 QA 점검표](https://app.notion.com/p/439790e5641881cd9883d81161428668)). 네이버 계정의 탈퇴 왕복은 확인하지 못했다. 상세·미결은 [SCRUM-27 소셜 탈퇴 문서](../deployment/SCRUM-27-social-withdrawal.md) |
+| 제공자 연결 폐기와 재시도 기록 | (이전: 없음·보류.) **현재:** 로컬 구현, 기본 꺼짐 — 위 ‘제공자 연결 폐기 기록’과 [3단계 문서](../deployment/SCRUM-27-revocation-withdrawal.md). 소셜 재인증의 prod 활성화는 4단계 가드로 작업자 실제 켜짐·검증된 키·https 주소를 요구한다(기본 꺼짐, [4단계 문서](../deployment/SCRUM-27-revocation-rollout.md)). 실제 제공자·콘솔·FE 검증은 미결이다(후속: 소셜 재인증 왕복은 12-17 Google 운영 QA에서 동작했다. 운영의 실제 제공자 폐기 응답과 운영 스위치의 실제 값은 확인한 기록이 없다. [SCRUM-27 소셜 탈퇴 문서](../deployment/SCRUM-27-social-withdrawal.md) 후속 결과). 꺼져 있으면 `social_account.unlinked_at`은 DB 해제일 뿐이다 |
 | SSE 연결의 즉시 종료 | 없음. 기존 연결의 주기적 재확인에 맡긴다(이 작업에서 검증하지 않음) |
 
 제공자 연결 폐기의 재시도 기록은 API v2 탈퇴 처리가 같은 DB 트랜잭션에 요구하므로, 제공자 연동을 만들 때 이 트랜잭션에 더해야 한다(SCRUM-27 3단계에서 opt-in으로 더했다).
@@ -143,7 +143,7 @@ erDiagram
 | 항목 | 담당 작업 |
 | --- | --- |
 | 최종 약관 문구·시행일 승인과 문서 버전 기록 활성화 | D02 승인 후(아래 W07 ‘가입 문서 버전’) |
-| 세션 폐기 재시도 기록(탈퇴·비밀번호 재설정과 같은 트랜잭션) | W13 탈퇴(구현, 아래 ‘탈퇴 뒤 Redis 세션 정리’), W12 비밀번호 재설정(미구현) |
+| 세션 폐기 재시도 기록(탈퇴·비밀번호 재설정과 같은 트랜잭션) | W13 탈퇴(구현, 아래 ‘탈퇴 뒤 Redis 세션 정리’), W12 비밀번호 재설정(이 표를 쓸 때는 미구현, 이후 구현: §3.11) |
 | 탈퇴 회원 개인정보 분리 보관·파기(백업·로그 포함) | 탈퇴 30일 뒤 DB 값 삭제는 SCRUM-143으로 구현(기본 꺼짐, [member-withdrawal-purge.md](member-withdrawal-purge.md)). 법정 보존 기록의 기한, 백업·로그는 미정 |
 
 ### 이메일 가입 (W07, SCRUM-21)
@@ -191,6 +191,8 @@ erDiagram
 `member_signup_consent`는 `member`를 참조하는 FK가 있으므로 회원 행을 직접 `DELETE`하는 테스트는 동의 기록을 먼저 지워야 한다. (W06 `MemberSchemaTest`는 동의 기록을 만들지 않아 영향 없음)
 
 #### 가입 문서 버전 (SCRUM-21, Notion D02)
+
+> 후속 결과 (2026-12-23 기준): 이 절은 `v1`을 기준으로 쓴 기록이다. 이후 가입 문서 v2·v3가 만들어졌고(FE `tests/signupDocuments.test.mjs`의 번들 v2·v3 검증), 2026-12-17 운영 QA 1-3은 문서 v3 동의로 가입을 확인했다. v3는 탈퇴 30일 뒤 개인정보 정리를 반영하기 위한 개정이다([member-withdrawal-purge.md](member-withdrawal-purge.md) ‘남은 일’). 운영 BE의 `SIGNUP_DOCUMENT_VERSION` 값은 이 저장소에 없어 이 문서에서 확인하지 않았다. 아래 `v1` 원문·시행일 ‘미확정’ 표기는 작성 시점의 상태다.
 
 D02의 방향: 승인한 가입 문서 묶음은 `v1`과 시행일로 관리하고, 가입 시 실제 노출 버전과 동의 여부·시각을 저장하며, 확인할 수 없는 기존 가입에는 버전을 소급하지 않는다. **`v1` 원문 승인·게시·시행일은 아직 확정되지 않았다.** 코드·마이그레이션·기본 설정은 어떤 버전도 승인된 것으로 두지 않으며, 테스트의 `v1`은 테스트 전용 값이다.
 
@@ -318,7 +320,7 @@ Allowlist 방식이다. 세션이 Redis에 없으면 인증을 거부한다. 서
 | 재발급(A-5) | Lua 스크립트로 원자 처리: ① 제시 해시 = `refreshHash`(그리고 `authVersion` 일치) → 이전 해시를 `:used`에 넣고 새 해시로 교체, 세션 키·`:used` TTL 갱신(같은 만료), `:sessions`에 추가하고 만료는 **늘리기만** ② 제시 해시 ∈ `:used` → 그 세션의 세션 키·`:used` 삭제·`:sessions`에서 제거 후 `AUTH_REFRESH_REUSED` ③ 그 외·세션 없음 → `AUTH_UNAUTHORIZED`. 유예시간 0. 호출 전에 MySQL 회원 `ACTIVE`·`auth_version`을 확인한다 |
 | 로그아웃(A-6) | D05(아래). 현재 `sid`의 세션 HASH·`:used` 삭제, `:sessions`에서 제거. usable 자격 증명이 없으면 204 |
 | 탈퇴(M-6) | MySQL 탈퇴+소셜 해제+Redis 정리 재시도 기록을 단일 트랜잭션으로 커밋(M-6 성공은 커밋 필요, 이후 기존 인증은 회원 상태로 차단되어 Redis 정리 완료를 기다리지 않음) → `:sessions`의 모든 세션 삭제. 실패 시 같은 트랜잭션에서 저장한 재시도 기록으로 다시 삭제. 외부 제공자 revocation은 W13이 별도 처리 |
-| 비밀번호 재설정(A-12) | **방향은 기존 설계·미구현**: 새 비밀번호와 `auth_version` 증가를 한 트랜잭션에 커밋 → 버전 불일치로 기존 세션 즉시 무효. *제안*: Redis 정리는 버전 인식 방식(새 버전 미만만 삭제)으로 재시도 (§3.5·§3.7.2) |
+| 비밀번호 재설정(A-12) | **구현(§3.11)**: 증명을 소비한 뒤 새 비밀번호와 `auth_version` 증가를 한 트랜잭션에 커밋 → 버전 불일치로 기존 세션 즉시 무효. 재설정 서비스(`PasswordResetService`)는 Redis 세션 삭제나 정리 기록을 따로 만들지 않는다. 버전 인식 정리는 *제안*으로 남아 있다(§3.5·§3.7.2) |
 | 비밀번호 변경(M-5) | **구현(§3.4.1)**: 토큰 버전 조건부 UPDATE로 해시 교체·`auth_version` 증가 커밋 → 현재 Redis 세션을 새 버전으로 승격하고 새 자격 증명 발급, 다른 세션은 버전 불일치로 무효. 다른 세션의 Redis 일괄 정리는 구현하지 않음(TTL) |
 | 전체 로그아웃 | **승인·미구현**: 모든 세션 무효화. *제안*: 토큰 버전 조건부 `auth_version` 증가, 정리는 버전 인식 방식 (§3.6) |
 
@@ -379,7 +381,7 @@ Allowlist 방식이다. 세션이 Redis에 없으면 인증을 거부한다. 서
 - 로그인은 비밀번호 검증 **전에** 이메일·IP 카운터를 한 스크립트로 확인·예약하고, 성공(또는 자격 증명 실패가 아닌 사유로 종료)하면 되돌린다. 그래서 동시 시도가 검증 전에 몰려도 이메일당 검증은 창당 5회로 제한된다. 없는 이메일·탈퇴 계정·비밀번호 없는 계정도 같은 카운터와 같은 bcrypt 비용(더미 해시 대조)을 쓴다.
 - IP는 `remoteAddr`이며 `app.auth.trusted-proxies`(IP/CIDR)를 설정한 경우에만, 그 프록시가 보낸 요청의 `X-Forwarded-For`에서 오른쪽부터 신뢰 프록시를 건너뛴 첫 주소를 쓴다. 설정이 없으면 헤더를 무시한다. 헤더 값은 `InetAddress.ofLiteral`로 IP 리터럴만 파싱하고(DNS 조회 없음, 호스트 이름·`%`스코프·대괄호 거부) 정규 표기로 바꿔 키에 쓴다. 가장 가까운 값이 잘못되었으면 신뢰 프록시의 직접 연결 주소를 쓴다. 키에는 이메일·IP 원문을 쓰지 않는다.
 - 제한 저장소(Redis) 오류는 503 `AUTH_STATE_UNAVAILABLE`이며 제한 없이 통과시키지 않는다.
-- 이메일 인증 코드(A-10 등)의 제한·발송은 이후 작업이며 구현하지 않았다. 승인된 값(만료·시도·재발송·증명)은 §3.3. **현재 구현된** 요청 제한은 로그인 실패와 A-1·A-2뿐이다. API v2 §1(D04)은 코드 발송 한도를 이메일당 3회/15분·IP당 20회/시간으로 이미 명시한다(A-10 포함, 승인·미구현). 이 한도가 A-13·M-18에도 같은 값으로 적용되는지는 API v2에 적혀 있지 않다(§3.8-15). A-11 등 검증 실패 한도는 D07에 따르며 집계 범위는 공동 확인 중이다(§3.3).
+- 이메일 인증 코드(A-10 등)의 제한·발송은 이 절을 쓸 때 이후 작업이었고 구현하지 않았다(후속: A-10~A-12는 §3.11에서 구현, 발급 한도는 같은 절 ‘상태와 제한’). 승인된 값(만료·시도·재발송·증명)은 §3.3. **이 절을 쓸 때 구현된** 요청 제한은 로그인 실패와 A-1·A-2뿐이었다. API v2 §1(D04)은 코드 발송 한도를 이메일당 3회/15분·IP당 20회/시간으로 이미 명시한다(A-10 포함, 승인·미구현). 이 한도가 A-13·M-18에도 같은 값으로 적용되는지는 API v2에 적혀 있지 않다(§3.8-15). A-11 등 검증 실패 한도는 D07에 따르며 집계 범위는 공동 확인 중이다(§3.3).
 
 **남은 작업·주의 (준비 완료로 간주하지 않는다)**
 
@@ -392,6 +394,8 @@ Allowlist 방식이다. 세션이 Redis에 없으면 인증을 거부한다. 서
 - 가용성 조회 제한은 기존 `MemberSignupIntegrationTest`와 같은 Redis를 공유하는 컨텍스트에서 IP당 분당 30회를 쓴다(현재 그 테스트의 호출 수는 약 12회).
 
 ## 3. 승인된 인증 계약 (SCRUM-26, 2026-12-02 사용자 결정)
+
+> 후속 결과 (2026-12-23 기준): 이 절이 ‘미구현’·‘후속 범위’로 적은 비밀번호 재설정 A-10~A-12(§3.11), 소셜 가입 이메일 확인 A-13·A-14, 소셜 탈퇴 재인증 M-15~M-18과 M-6의 `reauthToken`은 이후 구현됐다. 2026-12-17 운영 QA에서 비밀번호 재설정 메일 수신·코드 확인·새 비밀번호 로그인·다른 기기 로그아웃(QA 2-4~2-8)과 Google 소셜 가입·탈퇴(QA 3-1·3-7)를 확인했다([Notion 통합 QA 점검표](https://app.notion.com/p/439790e5641881cd9883d81161428668)). 전체 로그아웃(§3.6)만 구현하지 않았다. 아래 표의 ‘미구현’ 표기는 2026-12-02 작성 시점의 기록이다.
 
 **읽는 법.** 이 절은 계약 문서이며, M-5의 현재 구현은 §3.4.1에 따로 적는다. §3의 나머지 분석·제안은 M-5 구현 전(2026-12-02)에 쓴 기록으로 보존하며, 그중 M-5에 대한 ‘미구현’·‘현재 코드’ 서술은 §3.4.1이 대신한다. 내용은 네 가지로 구분해 표시한다.
 
@@ -770,7 +774,7 @@ Allowlist 방식이다. 세션이 Redis에 없으면 인증을 거부한다. 서
 - **메일 내용**: 제목 `[agrimate] 비밀번호 재설정 코드`(코드 없음. 코드 상수 `SmtpPasswordResetMailer.SUBJECT`, SCRUM-142에서 서비스 이름을 agrimate로 바꿈), 본문에 코드·5분 유효·1회용 안내. 봉투·헤더 발신자와 Message-ID 도메인은 `from`을 따른다.
 - **로그**: 단계(`compose`·`connect`·`send`)·가장 안쪽 예외 클래스명·SMTP 응답 코드만 남긴다. 주소·코드·자격 증명·서버 응답 원문은 기록하거나 예외로 전파하지 않는다.
 - **검증**(외부 연결 없음): `SmtpPasswordResetMailerTest`·`PasswordResetMailConfigTest`·`SmtpPasswordResetIntegrationTest`. 테스트가 직접 띄운 루프백 SMTP 수신기(`LocalSmtpReceiver`, STARTTLS·암묵적 TLS·AUTH PLAIN)와 실행마다 keytool로 만드는 일회용 자체 서명 인증서(`TestCertificate`), `.invalid`·`.test` 합성 주소·난수 자격 증명만 쓴다. 실행: `./mvnw test -Dtest='SmtpPasswordResetMailerTest,PasswordResetMailConfigTest'`(Docker 불필요), `./mvnw test -Dtest=SmtpPasswordResetIntegrationTest`(Docker: Testcontainers MySQL·Redis).
-- **남은 일**: 공급자·발신 주소(SPF·DKIM·DMARC 포함)·검증 수신함 결정, 승인된 보관 경로로 비밀 값 주입, 검증 환경에서 실제 수신함으로 A-10~A-12 확인. 공급자가 SMTP가 아닌 HTTP API만 제공하면 이 어댑터 대신 같은 실패 분류를 따르는 구현이 필요하다.
+- **남은 일**: 공급자·발신 주소(SPF·DKIM·DMARC 포함)·검증 수신함 결정, 승인된 보관 경로로 비밀 값 주입, 검증 환경에서 실제 수신함으로 A-10~A-12 확인(후속: 2026-12-17 운영 QA 2-4~2-7에서 실제 수신함으로 코드 수신과 재설정을 확인했다. SPF·DKIM·DMARC 설정은 이 문서에서 확인하지 않았다). 공급자가 SMTP가 아닌 HTTP API만 제공하면 이 어댑터 대신 같은 실패 분류를 따르는 구현이 필요하다.
 
 **API** (`/api/v1/auth/password-reset`, 공개, `application/json`, 성공 응답 `Cache-Control: no-store`, 쿠키를 읽거나 바꾸지 않음)
 

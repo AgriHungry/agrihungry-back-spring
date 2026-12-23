@@ -7,6 +7,8 @@
 
 > **2026-12-03 갱신(SCRUM-76):** EC2 HTTPS 배포의 현재 절차는 [SCRUM-76 문서](SCRUM-76-ec2-https-deployment.md)다. 아래의 "EC2 없음", 호스트에 설치하는 프록시 예시(§6), "`AUTH_TRUSTED_PROXIES`는 빈 값"은 12-02 시점 기록이며, 새 구성은 Caddy 컨테이너와 전용 네트워크의 고정 주소를 신뢰한다. 비밀 관리·DB 계정·백업·회전(§5·§6)은 계속 유효하다.
 
+> 후속 결과 (2026-12-23 기준): 이 문서는 2026-12-02 후보안 기록이라 "EC2 없음"·"어떤 서버에도 적용하지 않았다"·DNS 상태는 그 시점 그대로 둔다. 이후 EC2 단일 호스트 + Caddy 컨테이너 구성으로 `api.agrimate.site`에 배포돼 가동 중이고(Jira SCRUM-52 완료 2026-12-16, [SCRUM-76 문서의 후속 결과](SCRUM-76-ec2-https-deployment.md)), 운영 구조·배포·롤백 사실은 [Notion 52 발표용 기술 다이어그램](https://app.notion.com/p/43e790e5641881d4b762e6e7d9340b99)에 있다. §4·§6의 `JAVA_OPTS` 이미지 기본값 `MaxRAMPercentage=75.0`은 저장소에서 그대로지만, 운영은 SCRUM-160 부하 시험(2026-12-21) 뒤 앱 컨테이너 `APP_MEM_LIMIT` 1GiB와 `MaxRAMPercentage` 60으로 돈다([SCRUM-160 부하 시험](../verification/SCRUM-160-load-test.md)).
+
 ## 0. 현재 상태 한눈에 보기
 
 | 항목 | 상태 | 근거 |

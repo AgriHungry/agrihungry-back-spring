@@ -2,6 +2,8 @@
 
 > 2026-12-04 기록이다. 기준은 `origin/dev` `3fb6d15`(PR #45 SCRUM-23 병합. 그 앞이 #47 `7dbb310`, #46 `81e80d8`). Jira·Notion·GitHub는 읽기만 했다. push·PR·배포·티켓 상태 변경은 하지 않았다. [이전 검토](SCRUM-38-prerequisite-acceptance.md)(2026-12-03)의 후속이며 인수 판정이 아니다.
 
+> 후속 결과 (2026-12-23 기준): §3의 "실제 탈퇴 M-6은 `dev`에 없다"와 §4·§5의 Jira 상태(SCRUM-36·SCRUM-23 진행 중, SCRUM-27 해야 할 일)는 2026-12-04 기록이다. 이후 `MemberWithdrawalService`(M-6, PR #53, 2026-12-04 병합)가 구현됐고, 맞팔로우 동시 탈퇴는 합성 재현이 아니라 실제 서비스를 부르는 `MemberWithdrawalIntegrationTest.mutualWithdrawalRetriesWholeTransaction`이 다룬다. Jira에서 SCRUM-23·SCRUM-36은 2026-12-06, SCRUM-27은 2026-12-10에 완료됐다. 운영에서는 2026-12-17 QA에서 프로필 사진 업로드·교체·삭제가 확인됐다([Notion 51 통합 QA 점검표](https://app.notion.com/p/439790e5641881cd9883d81161428668) 1-14). #46의 정리 재시도가 운영 R2에서 실제로 객체를 지우는지는 확인한 기록이 없다.
+
 ## 1. 닫힌 작업과 병합된 PR의 대조
 
 `fix/SCRUM-38-acceptance-next`의 세 커밋을 만드는 동안 PR #46·#47이 `dev`에 병합됐고, 그 브랜치의 PR #48은 충돌해 닫혔다.

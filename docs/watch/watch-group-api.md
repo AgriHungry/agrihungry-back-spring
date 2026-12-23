@@ -46,7 +46,7 @@
 | 예측 배치 | I-4와 같은 선택(간격 라벨 = `prediction-interval`, `SUCCEEDED`, `base_date DESC, generated_at DESC, id DESC`)과 같은 표시 기한(기준일이 오늘보다 7일 넘게 지나면 없는 것과 같음, `PriceQueryService.PREDICTION_DISPLAY_MAX_AGE_DAYS`) | 계약 7장 "I-4와 같다" |
 | 예측 실패 | 예측 묶음 조회가 실패하면 모든 항목, 한 항목 계산이 실패하면 그 항목만 `NOT_SUPPORTED`로 답하고 WARN 로그 | 계약 7장 "WG-1~8은 실패하지 않는다". 계약에 '조회 실패' 상태가 없어 가장 가까운 값을 썼다 |
 | N+1 | 상세·목록은 항목 수와 무관하게 그룹 1 + 항목(카탈로그 JOIN) 1 + 실측 1 + 예측 최대 2회. 실측·예측은 계열 `(region_id, item_id)` 묶음을 `IN ((..),(..))`로 한 번에 읽는다(`WatchPriceMapper`) | |
-| 회원 탈퇴 | 이번 범위에서 처리하지 않는다(member는 soft delete라 FK는 남는다) | 계약 9장 후속 결정 |
+| 회원 탈퇴 | 탈퇴 트랜잭션은 관찰 그룹·항목을 지우지 않는다(member는 soft delete라 FK는 남는다). 탈퇴한 지 30일이 지나면 탈퇴 회원 개인정보 정리 작업(SCRUM-143, 2026-12-15에 켬)이 그 회원의 그룹·항목을 삭제한다. 탈퇴한 회원의 요청은 인증에서 401이라 접근할 수 없다 | [탈퇴 회원 개인정보 정리](../db/member-withdrawal-purge.md) 2장, 계약 9장 |
 
 ## 3. 저장
 

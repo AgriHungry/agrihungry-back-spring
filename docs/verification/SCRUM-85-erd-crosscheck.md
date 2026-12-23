@@ -1,5 +1,7 @@
 # SCRUM-85 통합 ERD · Figma · API v2 · FE 대조 (2026-12-03)
 
+> 후속 결과 (2026-12-23 기준): 이 대조는 마이그레이션 10개·테이블 19개·FK 27개 시점(`5207747`)의 기록이며 그대로 둔다. 이후 마이그레이션은 24개, 애플리케이션 테이블은 34개, FK는 44개가 됐고 [ERD](../db/erd.md)는 24개 마이그레이션으로 다시 검증했다(`cce84d8`). §4 1번의 "가격 API I-0~I-4가 `dev`에 없다"와 7번의 "탈퇴·소셜 로그인 API 없음"은 이후 구현돼 운영에 반영됐다([가격 조회 API](../price/price-read-api.md), [소셜 탈퇴](../deployment/SCRUM-27-social-withdrawal.md), [OAuth 롤아웃](../deployment/SCRUM-25-oauth-rollout.md)). §4의 개별 항목이 지금도 그대로인지는 다시 대조하지 않았다.
+
 ## 결론
 
 - **ERD 원본**: [`docs/db/erd.md`](../db/erd.md). BE `dev` `5207747`의 마이그레이션 10개를 합친 테이블 19개·FK 27개다. 실제 FK, 논리적 연관, UNIQUE·인덱스, DB 밖 저장소를 나눠 적었다.

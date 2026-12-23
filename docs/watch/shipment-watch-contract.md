@@ -193,7 +193,7 @@
 - `watch_group(id, member_id, name, created_at, updated_at)`, `UNIQUE(member_id, name)`.
 - `watch_item(id, group_id, region_id, item_id, ship_date, label, base_price DECIMAL(14,4) NULL, base_price_date DATE NULL, created_at, updated_at)`, `UNIQUE(group_id, region_id, item_id, ship_date)`. `base_price`와 `base_price_date`는 둘 다 NULL이거나 둘 다 값이 있다(CHECK).
 - 그룹 삭제는 같은 트랜잭션에서 항목을 먼저 지운 뒤 그룹을 지운다(또는 FK `ON DELETE CASCADE`). 마이그레이션은 기존 `V{yyyyMMddHHmm}__*.sql` 규칙을 따른다.
-- 회원 탈퇴 시 관찰 데이터 처리는 후속 결정('확인 필요', 팀 결정 전).
+- 회원 탈퇴 시 관찰 데이터는 탈퇴 트랜잭션이 지우지 않고, 탈퇴한 지 30일이 지난 뒤 탈퇴 회원 개인정보 정리 작업(SCRUM-143, 2026-12-15에 켬)이 그룹·항목을 삭제한다([규칙](../db/member-withdrawal-purge.md)). 운영 QA(10-9)에서 탈퇴한 회원의 관찰 그룹 요청은 401이었다.
 
 ## 10. FE 진입 (참고)
 

@@ -4,6 +4,8 @@
 >
 > 2026-12-04 후속: F4(이전 프로필 객체 삭제 기록·재시도)는 PR #46([기록](SCRUM-36-profile-image-cleanup.md))으로 `dev`에 들어갔다. F5와 실제 탈퇴(M-6) 검증은 남아 있다.
 
+> 후속 결과 (2026-12-23 기준): §1·§4·§6의 "W19·W23 선행 미완료", "인수 완료로 판정하지 않는다", "탈퇴(M-6) 미구현"(F1·F5)은 2026-12-02 기록이다. 이후 Jira에서 SCRUM-33은 2026-12-02, SCRUM-37은 2026-12-04, SCRUM-36은 2026-12-06에 완료됐고, D13(자기소개 규칙)은 결정완료로 코드와 일치한다([SCRUM-38 선행 인수 §4](SCRUM-38-prerequisite-acceptance.md)). 실제 탈퇴 `MemberWithdrawalService`(M-6, PR #53, 2026-12-04 병합)가 한 트랜잭션에서 프로필 이미지 키·URL 해제와 정리 기록, 본인 좋아요·양방향 팔로우 삭제를 하므로 F1·F5의 전제가 바뀌었다. 격리 R2에서 탈퇴 시 객체 삭제가 확인됐고([SCRUM-27 R2 탈퇴 확인](SCRUM-27-r2-withdrawal.md)), 운영 QA(2026-12-17~18)에서 프로필 사진 올리기·바꾸기·지우기(1-14), 닉네임·소개 변경(1-13), 남의 프로필·좋아요한 글(6-28)을 확인했다([Notion 51 통합 QA 점검표](https://app.notion.com/p/439790e5641881cd9883d81161428668)).
+
 - 기준 커밋: 최초 검토 `3cdc78b`. **재조정 기준 `733c1d3`**(origin/dev, PR #19 SCRUM-32 이미지 수명주기 병합)을 이 브랜치에 merge(충돌 없음, 팀 변경 그대로). §6에서 PR #19가 바꾼 프로필 코드를 다시 확인했다. 프로필 구현은 PR #13(`34025cf`, dev 병합 2026-12-01, 체크 `ci` SUCCESS [`46578875615`](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/46578875615)).
 - 근거(읽기 전용 조회, 2026-12-02): Jira SCRUM-36 완료 기준·링크, Notion 35 API 명세 v2 §0·§2·§3, 15 설계 착수 전 결정 사항(D13·D32·D01/D25), `docs/db/profile.md`.
 - 범위 밖: Docker 실행, 기존 DB·서버, Jira/Notion 쓰기, push·PR.

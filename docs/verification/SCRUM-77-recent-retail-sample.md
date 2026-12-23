@@ -1,5 +1,7 @@
 # SCRUM-77 최근 소매 표본(2026-11-28~12-03)의 격리 검증
 
+> 후속 결과 (2026-12-23 기준): 이 문서의 6장 "미정·없음" 항목(공통 `price_item` ID·제공 목록, 서비스 적재 경로·`calc_rule_version`, I-4 없음, `prod` 기동 거부)은 2026-12-04 시점이다. 이후 제공 목록은 14지역×12품목 중 166조합(`service-actual-v3`, 2026-12-11 승인)으로 정해졌고, 서비스 적재 경로(SCRUM-72)와 규칙 이름 `REGION_MEDIAN_V1`이 정해져(`REGION_MEDIAN_V1_PROVISIONAL`은 실험용 이름) 가격 조회 API가 운영에서 활성화됐으며 I-4 예측도 제공된다(SCRUM-122). `collectedAt`은 계속 `null`이고 KAMIS 이용·재배포 조건은 여전히 미확인이다([README 15장](../../README.md#알려진-한계-및-후속-과제)). [가격 조회 API](../price/price-read-api.md) · [SCRUM-72](SCRUM-72-be-batch-load.md)
+
 - 작성 2026-12-04. 기준: BE `dev` `7f2bba7`, 브랜치 `feat/SCRUM-77-recent-retail`. ML 수집·고정 코드는 agrihungry-ml `feat/SCRUM-70-year-artifact` `fc82faf`(작업 트리 변경 없음).
 - **범위: 사용자가 승인한 추가 KAMIS 수집 결과를 읽기 전용으로 검증하고, 일회용 DB·로컬 서버·합성 계정으로 가격 API와 FE 연결을 확인한 것.**
   운영 배포·운영 DB·실서버 시연이 아니며 SCRUM-77·SCRUM-41 완료 근거가 아니다.

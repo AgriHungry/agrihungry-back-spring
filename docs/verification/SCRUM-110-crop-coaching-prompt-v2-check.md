@@ -1,5 +1,7 @@
 # SCRUM-110 실제 GMS 확인: 사진 코칭 프롬프트 v1·v2 비교
 
+> 후속 결과 (2026-12-23 기준): 이 기록 뒤에 [v3 + `gpt-4o` 확인](SCRUM-110-crop-coaching-prompt-v3-check.md)을 거쳐 현재 기본 프롬프트는 `crop-coaching.v3`이고(v1·v2 파일은 남아 있다), 운영의 사진 코칭 모델은 설정 기본값 `gpt-4o-mini`가 아니라 `AI_VISION_MODEL`로 바꾼 `gpt-4o`다(2026-12-09 운영 확인). [근거](../ai/crop-coaching-api.md)
+
 - 일시: 2026-12-09, 로컬 PC에서 `GmsLiveCropPhotoCompareTest` 실행. 기본 주소(SSAFY GMS).
 - 모델: 요청 `gpt-4o-mini`(설정값) → **응답 `gpt-4o-mini-2024-07-18`**. 비교용으로 요청 `gpt-4o` → **응답 `gpt-4o-2024-08-06`**(환경 변수로만 바꿨고 설정은 그대로다).
 - 조건: 서비스와 같은 사진 처리(`CoachingImageProcessor`, 긴 변 768px, `detail: low`), 프롬프트 파일, strict JSON 스키마, `CropAnswers` 검증, 최대 출력 1,000토큰, 재시도 끔.
