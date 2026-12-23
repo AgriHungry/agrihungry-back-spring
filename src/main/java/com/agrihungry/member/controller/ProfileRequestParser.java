@@ -1,5 +1,7 @@
 package com.agrihungry.member.controller;
 
+import static com.agrihungry.global.validation.TextRules.hasForbiddenCharacter;
+
 import com.agrihungry.global.exception.FieldErrorDetail;
 import com.agrihungry.global.exception.InvalidRequestException;
 import com.agrihungry.member.domain.MemberInputPolicy;
@@ -43,8 +45,7 @@ final class ProfileRequestParser {
         if (bioPresent && body.get("bio") != null) {
             if (!(body.get("bio") instanceof String raw)) {
                 errors.add(new FieldErrorDetail("bio", "bio는 문자열 또는 null이어야 합니다."));
-            } else if (raw.codePoints()
-                    .anyMatch(cp -> cp == 0 || (cp >= Character.MIN_SURROGATE && cp <= Character.MAX_SURROGATE))) {
+            } else if (hasForbiddenCharacter(raw)) {
                 errors.add(new FieldErrorDetail("bio", "bio에 허용되지 않는 문자가 있습니다."));
             } else if (raw.codePointCount(0, raw.length()) > BIO_STORAGE_MAX) {
                 errors.add(new FieldErrorDetail("bio", "bio는 " + BIO_STORAGE_MAX + "자 이하여야 합니다."));

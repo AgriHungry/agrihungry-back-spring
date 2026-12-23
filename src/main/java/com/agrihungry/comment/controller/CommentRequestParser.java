@@ -1,5 +1,9 @@
 package com.agrihungry.comment.controller;
 
+import static com.agrihungry.global.validation.TextRules.hasForbiddenCharacter;
+import static com.agrihungry.global.validation.TextRules.isBlank;
+import static com.agrihungry.global.validation.TextRules.normalizeNewlines;
+
 import com.agrihungry.global.exception.FieldErrorDetail;
 import com.agrihungry.global.exception.InvalidRequestException;
 import java.util.ArrayList;
@@ -35,10 +39,6 @@ final class CommentRequestParser {
         return new CreateComment(content, mentions);
     }
 
-    static String normalizeNewlines(String value) {
-        return value.replace("\r\n", "\n").replace('\r', '\n');
-    }
-
     private static String content(Map<String, Object> body, List<FieldErrorDetail> errors) {
         if (!body.containsKey("content") || body.get("content") == null) {
             errors.add(new FieldErrorDetail("content", "content는 필수입니다."));
@@ -49,12 +49,11 @@ final class CommentRequestParser {
             return null;
         }
         String value = normalizeNewlines(raw);
-        if (value.codePoints().allMatch(cp -> Character.isWhitespace(cp) || Character.isSpaceChar(cp))) {
+        if (isBlank(value)) {
             errors.add(new FieldErrorDetail("content", "댓글은 비어 있을 수 없습니다."));
             return null;
         }
-        if (value.codePoints()
-                .anyMatch(cp -> cp == 0 || (cp >= Character.MIN_SURROGATE && cp <= Character.MAX_SURROGATE))) {
+        if (hasForbiddenCharacter(value)) {
             errors.add(new FieldErrorDetail("content", "댓글에 허용되지 않는 문자가 있습니다."));
             return null;
         }
