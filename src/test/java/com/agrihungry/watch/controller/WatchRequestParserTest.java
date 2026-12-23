@@ -101,6 +101,25 @@ class WatchRequestParserTest {
                 .containsExactly("label");
     }
 
+    @Test
+    @DisplayName("글자를 받는 칸(name·regionCode·label)의 NUL은 거부한다")
+    void rejectsNul() {
+        assertThat(fields(() -> WatchRequestParser.rename(Map.of("name", "a\u0000"))))
+                .containsExactly("name");
+        assertThat(fields(() -> WatchRequestParser.create(Map.of("name", "\u0000"), TODAY)))
+                .containsExactly("name");
+        assertThat(fields(() -> WatchRequestParser.create(
+                        Map.of("name", "x", "items", List.of(item("32\u000011", 101, "2026-12-24", "1\u0000차"))),
+                        TODAY)))
+                .containsExactly("items[0].regionCode", "items[0].label");
+        assertThat(fields(() -> WatchRequestParser.item(item("3211\u0000", 101, "2026-12-24", null), TODAY)))
+                .containsExactly("regionCode");
+        assertThat(fields(() -> WatchRequestParser.item(item("3211", 101, "2026-12-24", "\u0000"), TODAY)))
+                .containsExactly("label");
+        assertThat(fields(() -> WatchRequestParser.patch(Map.of("label", "a\u0000b"), TODAY)))
+                .containsExactly("label");
+    }
+
     private static Map<String, Object> item(String region, Object itemId, String shipDate, String label) {
         Map<String, Object> item = new HashMap<>();
         item.put("regionCode", region);
