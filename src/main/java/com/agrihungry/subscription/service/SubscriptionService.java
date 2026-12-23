@@ -548,6 +548,7 @@ public class SubscriptionService {
                     null,
                     null,
                     null,
+                    null,
                     new Refund(false, null, RefundPolicy.Reason.NO_PAYMENT.name()));
         }
         SubscriptionRow row = found.get();
@@ -571,6 +572,9 @@ public class SubscriptionService {
                 SubscriptionTimes.format(row.currentPeriodEnd()),
                 SubscriptionTimes.format(row.benefitUntil()),
                 SubscriptionTimes.format(row.nextBillingAt()),
+                row.nextBillingAt() == null
+                        ? null
+                        : mapper.renewalAmount(row.id(), properties.plan().amount()),
                 card,
                 new Refund(
                         eligibility.available(),

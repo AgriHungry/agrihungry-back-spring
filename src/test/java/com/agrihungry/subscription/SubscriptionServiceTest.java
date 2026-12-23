@@ -19,6 +19,7 @@ import com.agrihungry.subscription.dto.SubscriptionResponses.MySubscription;
 import com.agrihungry.subscription.gateway.GatewayResult;
 import com.agrihungry.subscription.service.SubscriptionWithdrawal;
 import com.agrihungry.subscription.support.SubscriptionFixture;
+import io.swagger.v3.core.converter.ModelConverters;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.Set;
@@ -345,6 +346,46 @@ class SubscriptionServiceTest {
                 .singleElement()
                 .satisfies(m -> assertThat(m.cipher).startsWith("v1:").doesNotContain("fake_billing"));
         assertThat(fx.mapper.consents).containsExactly(MEMBER + ":" + TERMS);
+    }
+
+    @Test
+    @DisplayName("다음 결제 금액은 마지막으로 승인된 금액이다. 설정 가격을 바꿔도 같고, 다음 결제가 없으면 null이다")
+    void nextBillingAmountIsLastApprovedAmount() {
+        assertThat(fx.service.view(MEMBER).nextBillingAmount()).isNull();
+        assertThat(fx.service.start(MEMBER, "fake-ok", TERMS).nextBillingAmount())
+                .isEqualTo(990);
+
+        var repriced = fx.serviceWithAmount(1_500);
+
+        assertThat(repriced.plan().amount()).isEqualTo(1_500);
+        assertThat(repriced.view(MEMBER).nextBillingAmount()).isEqualTo(990);
+        assertThat(repriced.cancel(MEMBER).nextBillingAmount()).isNull();
+        assertThat(repriced.resume(MEMBER).nextBillingAmount()).isEqualTo(990);
+        assertThat(repriced.refund(MEMBER).nextBillingAmount()).isNull();
+    }
+
+    @Test
+    @DisplayName("응답 스키마의 nextBillingAmount는 설명이 있는 정수이고 기존 필드는 그대로다")
+    void mySubscriptionSchema() {
+        var schema =
+                ModelConverters.getInstance(true).read(MySubscription.class).get("MySubscription");
+
+        assertThat(schema.getProperties().keySet())
+                .containsExactlyInAnyOrder(
+                        "tier",
+                        "status",
+                        "cancelScheduled",
+                        "currentPeriodStart",
+                        "currentPeriodEnd",
+                        "benefitUntil",
+                        "nextBillingAt",
+                        "nextBillingAmount",
+                        "card",
+                        "refund");
+        var amount = (io.swagger.v3.oas.models.media.Schema<?>)
+                schema.getProperties().get("nextBillingAmount");
+        assertThat(amount.getTypes()).contains("integer");
+        assertThat(amount.getDescription()).contains("nextBillingAt");
     }
 
     @Test

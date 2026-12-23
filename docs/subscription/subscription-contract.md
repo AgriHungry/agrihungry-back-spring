@@ -94,6 +94,7 @@
   "currentPeriodEnd": "2027-01-11T10:00:00+09:00",
   "benefitUntil": "2027-01-11T10:00:00+09:00",
   "nextBillingAt": "2027-01-11T10:00:00+09:00",
+  "nextBillingAmount": 990,
   "card": {"issuerCode": "11", "last4": "789*"},
   "refund": {"available": true, "deadline": "2026-12-18T10:00:00+09:00", "reason": null}
 }
@@ -104,7 +105,7 @@
 ```json
 {
   "tier": "FREE", "status": "NONE", "cancelScheduled": false,
-  "currentPeriodStart": null, "currentPeriodEnd": null, "benefitUntil": null, "nextBillingAt": null,
+  "currentPeriodStart": null, "currentPeriodEnd": null, "benefitUntil": null, "nextBillingAt": null, "nextBillingAmount": null,
   "card": null,
   "refund": {"available": false, "deadline": null, "reason": "NO_PAYMENT"}
 }
@@ -113,6 +114,7 @@
 | 필드 | 뜻 |
 | --- | --- |
 | `status` | `NONE`, `PENDING`, `ACTIVE`, `PAST_DUE`, `REFUNDING`, `EXPIRED` |
+| `nextBillingAmount` | 다음 결제에 청구할 금액(원, 정수). 그 구독에서 마지막으로 승인된 금액([4.1](#41-상태-전이))이며 `/plan`의 `amount`와 다를 수 있다. `nextBillingAt`이 `null`이면(해지 예약·`PENDING`·`EXPIRED`·`NONE`) `null` |
 | `card.issuerCode` | 토스 카드 발급사 코드(두 자리 문자열). FE가 이름으로 바꾼다 |
 | `card.last4` | 토스가 가려 보낸 번호의 끝 4글자 그대로. 끝자리도 가려진다(예 `789*`) |
 | `card` | `EXPIRED`·`NONE`이면 `null` |
