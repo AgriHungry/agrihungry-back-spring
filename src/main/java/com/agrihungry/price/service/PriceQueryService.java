@@ -111,17 +111,21 @@ public class PriceQueryService {
         Map<Long, ItemRow> items =
                 availability.itemsIn(region).stream().collect(Collectors.toMap(ItemRow::id, Function.identity()));
         Optional<LocalDate> baseDate = actuals.latestDate(region.id(), items.keySet());
-        List<LatestItem> rows = baseDate.map(date -> actuals.rowsOn(region.id(), date, items.keySet()).stream()
-                        .map(row -> {
-                            ItemRow item = items.get(row.itemId());
-                            return LatestItem.of(
-                                    ref(item),
-                                    item.unit(),
-                                    PriceDisplay.price(row.price()),
-                                    row.status(),
-                                    compare(region, row));
-                        })
-                        .toList())
+        List<LatestItem> rows = baseDate.map(date ->
+                        actuals.rowsWithPreviousOn(region.id(), date, items.keySet()).stream()
+                                .map(row -> {
+                                    ItemRow item = items.get(row.itemId());
+                                    return LatestItem.of(
+                                            ref(item),
+                                            item.unit(),
+                                            PriceDisplay.price(row.price()),
+                                            row.status(),
+                                            row.previousDate() == null
+                                                    ? Comparison.NONE
+                                                    : PriceDisplay.compare(
+                                                            row.price(), row.previousDate(), row.previousPrice()));
+                                })
+                                .toList())
                 .orElse(List.of());
         return new LatestPriceOverview(
                 region.regionCode(),

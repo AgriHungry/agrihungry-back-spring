@@ -19,21 +19,49 @@
         </constructor>
     </resultMap>
 
+    <resultMap id="comparedRow" type="com.agrihungry.price.mapper.PriceActualMapper$ComparedRow">
+        <constructor>
+            <arg name="itemId" column="item_id" javaType="_long"/>
+            <arg name="date" column="price_date" javaType="java.time.LocalDate"/>
+            <arg name="status" column="status" javaType="com.agrihungry.price.domain.PriceStatus"
+                 typeHandler="com.agrihungry.price.mapper.PriceStatusTypeHandler"/>
+            <arg name="price" column="price" javaType="java.math.BigDecimal"/>
+            <arg name="previousDate" column="previous_date" javaType="java.time.LocalDate"/>
+            <arg name="previousPrice" column="previous_price" javaType="java.math.BigDecimal"/>
+        </constructor>
+    </resultMap>
+
     <sql id="columns">item_id, price_date, status, price</sql>
 
     <sql id="itemIdList">
         <foreach collection="itemIds" item="id" open="(" separator="," close=")">#{id}</foreach>
     </sql>
 
+    <!-- LATERAL 안의 ORDER BY는 유일 키의 열을 모두 적는다. price_date만 적으면 MySQL 8.4가 바깥 참조로 고정된 (region_id, item_id)의
+         이력을 모두 읽어 정렬한다. 전체 키를 적으면 인덱스를 거꾸로 읽다가 첫 행에서 멈춘다(WatchPriceMapper도 같다).
+         FORCE INDEX FOR JOIN이 없으면 테이블 통계가 비었거나 낡았을 때 (region_id, item_id)로 찾지 않고 인덱스 전체를 거꾸로 훑는다. -->
+    <!-- 품목마다 유일 키의 마지막 항목 하나만 읽는다. MAX(price_date) ... item_id IN (...)은 그 품목들의 전체 이력을 훑는다. -->
     <select id="selectLatestDate" resultType="java.time.LocalDate">
-        SELECT MAX(price_date) FROM price_daily_actual
-        WHERE region_id = #{regionId} AND item_id IN <include refid="itemIdList"/>
+        SELECT MAX(l.price_date)
+        FROM (VALUES <foreach collection="itemIds" item="id" separator=",">ROW(#{id})</foreach>) AS i (item_id)
+        JOIN LATERAL (SELECT x.price_date FROM price_daily_actual x
+            FORCE INDEX FOR JOIN (uk_price_daily_actual_region_id_item_id_price_date)
+            WHERE x.region_id = #{regionId} AND x.item_id = i.item_id
+            ORDER BY x.region_id DESC, x.item_id DESC, x.price_date DESC LIMIT 1) l ON TRUE
     </select>
 
-    <select id="selectRowsOn" resultMap="actualRow">
-        SELECT <include refid="columns"/> FROM price_daily_actual
-        WHERE region_id = #{regionId} AND price_date = #{date} AND item_id IN <include refid="itemIdList"/>
-        ORDER BY item_id
+    <!-- 그 날짜의 행과 D33 직전 유효 거래가(previousTraded와 같은 조건)를 한 문장에서 읽는다. 현재 행이 TRADED가 아니면 직전 값은 NULL이다. -->
+    <select id="selectRowsWithPreviousOn" resultMap="comparedRow">
+        SELECT a.item_id, a.price_date, a.status, a.price,
+        p.price_date AS previous_date, p.price AS previous_price
+        FROM price_daily_actual a
+        LEFT JOIN LATERAL (SELECT x.price_date, x.price FROM price_daily_actual x
+            FORCE INDEX FOR JOIN (uk_price_daily_actual_region_id_item_id_price_date)
+            WHERE x.region_id = a.region_id AND x.item_id = a.item_id AND x.price_date &lt; a.price_date
+            AND x.status = 'TRADED'
+            ORDER BY x.region_id DESC, x.item_id DESC, x.price_date DESC LIMIT 1) p ON a.status = 'TRADED'
+        WHERE a.region_id = #{regionId} AND a.price_date = #{date} AND a.item_id IN <include refid="itemIdList"/>
+        ORDER BY a.item_id
     </select>
 
     <select id="series" resultMap="actualRow">

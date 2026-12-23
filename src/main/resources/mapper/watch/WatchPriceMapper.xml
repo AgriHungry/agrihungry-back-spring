@@ -38,17 +38,17 @@
         <foreach collection="series" item="s" open="(" separator="," close=")">(#{s.regionId}, #{s.itemId})</foreach>
     </sql>
 
-    <!-- 계열마다 오늘 이전(포함) 최신 TRADED 날짜를 고른 뒤 그 행을 읽는다. 유일 키 (region_id, item_id, price_date)라 계열당 한 행이다.
+    <!-- 계열마다 유일 키 (region_id, item_id, price_date)를 오늘부터 거꾸로 읽어 첫 TRADED 행 하나에서 멈춘다(전체 이력을 집계하지 않는다).
          MISSING·COLLECTION_FAILED 행은 고르지 않는다. -->
     <select id="selectLatestTraded" resultMap="latestRow">
-        SELECT a.region_id, a.item_id, a.price_date, a.price
-        FROM price_daily_actual a
-        JOIN (SELECT x.region_id, x.item_id, MAX(x.price_date) AS price_date
-            FROM price_daily_actual x
-            WHERE x.status = 'TRADED' AND x.price_date &lt;= #{today}
-            AND (x.region_id, x.item_id) IN <include refid="seriesList"/>
-            GROUP BY x.region_id, x.item_id) m
-            ON m.region_id = a.region_id AND m.item_id = a.item_id AND m.price_date = a.price_date
+        SELECT s.region_id, s.item_id, a.price_date, a.price
+        FROM (VALUES <foreach collection="series" item="s" separator=",">ROW(#{s.regionId}, #{s.itemId})</foreach>)
+            AS s (region_id, item_id)
+        JOIN LATERAL (SELECT x.price_date, x.price FROM price_daily_actual x
+            FORCE INDEX FOR JOIN (uk_price_daily_actual_region_id_item_id_price_date)
+            WHERE x.region_id = s.region_id AND x.item_id = s.item_id AND x.price_date &lt;= #{today}
+            AND x.status = 'TRADED'
+            ORDER BY x.region_id DESC, x.item_id DESC, x.price_date DESC LIMIT 1) a ON TRUE
     </select>
 
     <!-- I-4의 latestSucceededBatch와 같은 선택 규칙(SUCCEEDED, 계열·간격의 결과가 있는 배치 중 base_date DESC, generated_at DESC, id DESC 첫 건)을
