@@ -57,22 +57,29 @@ public interface NotificationMapper {
 
     // ---------------------------------------------------------------- 쓰기
 
+    /** {@link #insertAll}의 문장 하나에 담는 최대 행 수. */
+    int INSERT_CHUNK = 500;
+
+    /** {@link #insertRows}의 한 행. {@code sourceType}은 getter가 아닌 메서드에서 나와 따로 넘긴다. */
+    record InsertRow(NewNotification notification, String sourceType) {}
+
     /**
-     * 한 건에 INSERT 한 문장씩 순서대로 넣는다(docs/db/mybatis.md 11.4). 같은 수신자·원천이 이미 있으면 유일 키가
+     * 입력 순서대로 {@value #INSERT_CHUNK}행씩 여러 행 INSERT 한 문장으로 넣는다(docs/db/mybatis.md 11.4). 같은 수신자·원천이 이미 있으면 유일 키가
      * {@link org.springframework.dao.DuplicateKeyException}을 던지고 호출한 트랜잭션 전체가 롤백된다(조용히 무시하지 않는다). 원자성은 호출자의
      * 트랜잭션이 준다. 빈 목록이면 아무것도 하지 않는다.
      */
     default void insertAll(Collection<NewNotification> notifications, LocalDateTime now) {
-        for (NewNotification notification : notifications) {
-            insertRow(notification, notification.type().sourceType(), now);
+        List<InsertRow> rows = notifications.stream()
+                .map(notification ->
+                        new InsertRow(notification, notification.type().sourceType()))
+                .toList();
+        for (int from = 0; from < rows.size(); from += INSERT_CHUNK) {
+            insertRows(rows.subList(from, Math.min(from + INSERT_CHUNK, rows.size())), now);
         }
     }
 
-    /** {@link #insertAll} 전용. 직접 부르지 않는다. */
-    void insertRow(
-            @Param("notification") NewNotification notification,
-            @Param("sourceType") String sourceType,
-            @Param("now") LocalDateTime now);
+    /** {@link #insertAll} 전용. {@code rows}는 비어 있지 않아야 한다. 직접 부르지 않는다. */
+    void insertRows(@Param("rows") List<InsertRow> rows, @Param("now") LocalDateTime now);
 
     /**
      * 본인 알림 한 건을 읽음으로 바꾼다. 이미 읽었으면 바꾸지 않는다(첫 읽음 시각 유지). 시계가 생성 시각보다 이르면 생성 시각으로 맞춘다.

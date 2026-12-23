@@ -38,6 +38,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -296,17 +297,41 @@ public class SubscriptionService {
             case GatewayResult.Unknown<IssuedBillingKey> unknown ->
                 throw new BusinessException(ErrorCode.SUBSCRIPTION_PAYMENT_UNAVAILABLE);
         };
-        boolean replaced;
-        try {
-            replaced = tx.execute(status -> replaceCard(memberId, customerKey, issued));
-        } catch (RuntimeException e) {
-            gateway.deleteBillingKey(issued.billingKey());
-            throw e;
-        }
-        if (!replaced) {
+        if (!commitReplacement(memberId, customerKey, issued)) {
             throw new BusinessException(ErrorCode.SUBSCRIPTION_STATE_CONFLICT);
         }
         return view(memberId);
+    }
+
+    /**
+     * {@link #replaceCard}를 커밋한다. 본문이 끝나기 전의 실패면 저장하지 못한 새 빌링키를 결제사에서 지운다. 본문이 끝난 뒤(커밋 단계)의 실패는 커밋됐는지 알 수 없다: 지우면
+     * 저장된 결제 수단의 키가 없어질 수 있어 남긴다. 어느 쪽이든 원래 예외를 그대로 던진다.
+     */
+    private boolean commitReplacement(long memberId, String customerKey, IssuedBillingKey issued) {
+        AtomicBoolean bodyCompleted = new AtomicBoolean();
+        try {
+            return tx.execute(status -> {
+                boolean replaced = replaceCard(memberId, customerKey, issued);
+                bodyCompleted.set(true);
+                return replaced;
+            });
+        } catch (RuntimeException | Error e) {
+            if (bodyCompleted.get()) {
+                log.warn("card change commit outcome unknown; keeping new billing key. memberId={}", memberId);
+            } else {
+                try {
+                    gateway.deleteBillingKey(issued.billingKey());
+                } catch (RuntimeException deleteFailure) {
+                    e.addSuppressed(deleteFailure);
+                    // 예외 메시지에는 결제사 값이 섞일 수 있어 종류만 남긴다.
+                    log.warn(
+                            "new billing key not deleted after rollback. memberId={} cause={}",
+                            memberId,
+                            deleteFailure.getClass().getSimpleName());
+                }
+            }
+            throw e;
+        }
     }
 
     /** 그 사이 구독이 끝났으면 새 빌링키에 삭제 필요 표시만 하고 {@code false}. */

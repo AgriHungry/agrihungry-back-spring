@@ -286,7 +286,7 @@ public class SubscriptionCycle {
         int cycle = row.nextCycle();
         int attempt = mapper.attempts(subscriptionId, cycle).size() + 1;
         String orderNo = orderNo(subscriptionId, cycle, attempt, now);
-        int amount = properties.plan().amount();
+        int amount = mapper.renewalAmount(subscriptionId, properties.plan().amount());
         mapper.insertPayment(subscriptionId, cycle, attempt, orderNo, amount, now);
         return Optional.of(new Prepared(
                 new Charge(

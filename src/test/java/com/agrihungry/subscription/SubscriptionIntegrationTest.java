@@ -592,6 +592,57 @@ class SubscriptionIntegrationTest {
     }
 
     @Test
+    @DisplayName("갱신 금액은 마지막으로 승인돼 남은 결제의 금액이고, 그런 결제가 없으면 설정값이다")
+    void renewalUsesLatestPaidAmount() throws Exception {
+        start("fake-ok").andExpect(status().isCreated());
+        long subscription = jdbc.queryForObject("SELECT id FROM subscription", Long.class);
+        jdbc.update("UPDATE subscription_payment SET amount = 770");
+        assertThat(mapper.findLatestPaidAmount(subscription)).contains(770);
+
+        billingDueNow();
+        cycle.runOnce();
+
+        assertThat(count("SELECT amount FROM subscription_payment WHERE sequence_no = 2"))
+                .isEqualTo(770);
+        jdbc.update("UPDATE subscription_payment SET status = 'REFUNDED'");
+        assertThat(mapper.findLatestPaidAmount(subscription)).isEmpty();
+        assertThat(mapper.renewalAmount(subscription, 990)).isEqualTo(990);
+    }
+
+    @Test
+    @DisplayName("갱신 금액은 승인된 회차가 여럿이면 가장 마지막 회차의 금액이다")
+    void latestPaidAmountIsOfHighestSequence() throws Exception {
+        long subscription = subscriptionWithThreePaidAmounts();
+
+        assertThat(mapper.findLatestPaidAmount(subscription)).contains(1_200);
+    }
+
+    @Test
+    @DisplayName("갱신 금액은 마지막 회차를 환불했으면 그 앞 승인 회차의 금액이다")
+    void latestPaidAmountSkipsRefundedSequence() throws Exception {
+        long subscription = subscriptionWithThreePaidAmounts();
+        jdbc.update("UPDATE subscription_payment SET status = 'REFUNDED' WHERE sequence_no = 3");
+
+        assertThat(mapper.findLatestPaidAmount(subscription)).contains(770);
+    }
+
+    /** 1회차 990, 2회차 770, 3회차 1,200. 삽입 순서에 기대지 않도록 3회차를 2회차보다 먼저 넣는다. */
+    private long subscriptionWithThreePaidAmounts() throws Exception {
+        start("fake-ok").andExpect(status().isCreated());
+        long subscription = jdbc.queryForObject("SELECT id FROM subscription", Long.class);
+        paid(subscription, 3, 1_200);
+        paid(subscription, 2, 770);
+        return subscription;
+    }
+
+    private void paid(long subscription, int sequenceNo, int amount) {
+        String orderNo = "sub-paid-" + sequenceNo;
+        mapper.insertPayment(subscription, sequenceNo, 1, orderNo, amount, wallClock());
+        assertThat(mapper.succeed(orderNo, "key-" + sequenceNo, wallClock(), wallClock()))
+                .isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("갱신 결과 불명은 5분 뒤 조회로 맞춘다")
     void renewalUnknownIsReconciled() throws Exception {
         start("fake-renew-unknown").andExpect(status().isCreated());

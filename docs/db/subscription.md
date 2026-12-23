@@ -27,4 +27,5 @@
 ## 3. 동시성
 
 - 락 순서는 회원 → 구독 → 결제다.
+- 갱신·재시도 결제의 금액은 설정값이 아니라 그 구독에서 마지막으로 승인돼 남아 있는 결제(`SUCCEEDED`)의 `amount`다(`findLatestPaidAmount`, SCRUM-175). 설정 가격을 바꿔도 다시 동의하지 않은 구독에는 적용하지 않으며, 결제 실패 안내 메일도 같은 금액을 적는다. 환불·취소한 결제(`REFUNDED`)는 보지 않는다. 승인된 결제가 없으면 설정값이다. 첫 결제와 `/plan`의 가격은 설정값이다.
 - 주기 처리는 행을 `FOR UPDATE SKIP LOCKED`로 잠가 `lease_until`을 적고 커밋한 뒤, 트랜잭션 밖에서 결제사·메일 서버를 부른다([계약 4.1.1](../subscription/subscription-contract.md#411-주기-처리)).

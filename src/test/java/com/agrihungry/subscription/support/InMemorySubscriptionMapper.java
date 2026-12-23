@@ -407,6 +407,14 @@ public class InMemorySubscriptionMapper implements SubscriptionMapper {
                 .map(InMemorySubscriptionMapper::row);
     }
 
+    @Override
+    public Optional<Integer> findLatestPaidAmount(long subscriptionId) {
+        return payments.values().stream()
+                .filter(p -> p.subscriptionId == subscriptionId && p.status.equals("SUCCEEDED"))
+                .max(Comparator.comparingInt(p -> p.sequenceNo))
+                .map(p -> p.amount);
+    }
+
     private Optional<Payment> inFlight(String orderNo) {
         return payments.values().stream()
                 .filter(p -> p.orderNo.equals(orderNo) && (p.status.equals("REQUESTED") || p.status.equals("UNKNOWN")))

@@ -48,12 +48,15 @@
         SELECT recipient_id FROM notification WHERE source_type = 'COMMENT' AND source_id = #{commentId}
     </select>
 
-    <insert id="insertRow">
+    <insert id="insertRows">
         INSERT INTO notification (recipient_id, actor_id, type, source_type, source_id, post_id, comment_id,
         created_at, updated_at)
-        VALUES (#{notification.recipientId}, #{notification.actorId}, #{notification.type}, #{sourceType},
-        #{notification.sourceId}, #{notification.postId,jdbcType=BIGINT}, #{notification.commentId,jdbcType=BIGINT},
-        #{now}, #{now})
+        VALUES
+        <foreach collection="rows" item="row" separator=",">
+            (#{row.notification.recipientId}, #{row.notification.actorId}, #{row.notification.type},
+            #{row.sourceType}, #{row.notification.sourceId}, #{row.notification.postId,jdbcType=BIGINT},
+            #{row.notification.commentId,jdbcType=BIGINT}, #{now}, #{now})
+        </foreach>
     </insert>
 
     <update id="markRead">

@@ -14,6 +14,9 @@ public class ScriptedGateway implements PaymentGateway {
     public GatewayResult<ApprovedPayment> approveResult;
     public GatewayResult<Void> cancelResult;
     public GatewayResult<Void> deleteResult;
+    /** 있으면 빌링키 삭제 호출이 이 예외를 던진다. */
+    public RuntimeException deleteFailure;
+
     public GatewayResult<Optional<PaymentSnapshot>> findResult;
     /** 승인 호출 때 실행한다(시간이 흐르는 상황). */
     public Runnable onApprove = () -> {};
@@ -50,6 +53,9 @@ public class ScriptedGateway implements PaymentGateway {
     @Override
     public GatewayResult<Void> deleteBillingKey(String billingKey) {
         deletedKeys.add(billingKey);
+        if (deleteFailure != null) {
+            throw deleteFailure;
+        }
         return deleteResult != null ? deleteResult : fake.deleteBillingKey(billingKey);
     }
 
