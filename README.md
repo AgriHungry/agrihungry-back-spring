@@ -376,7 +376,7 @@ stateDiagram-v2
 
 팀은 Claude Code와 Codex 등의 개발 도구를 활용했다. 개발자들이 기능 범위·계약·기술 결정을 정하고, 작업별 지시서에 변경 범위와 테스트 조건을 명시했다. 별도 worktree에서 생성된 코드와 테스트를 검토하고, 필요한 수정과 CI 검증을 거쳐 병합했다. 운영 환경에서 직접 확인한 결과와 로컬·합성 테스트 결과를 구분해 기록했다.
 
-여러 AI 코딩 세션은 [Orca](https://github.com/stablyai/orca)에서 관리했다. 작업마다 worktree를 나눠 Claude Code·Codex 세션을 병렬로 실행하고, 세션 사이에서 작업 결과와 검증 요청을 주고받았다. Windows와 macOS 두 PC의 세션을 연결해, 한쪽에서 구현한 브랜치의 Docker 기반 통합 테스트를 다른 PC에서 실행하고 결과를 돌려받기도 했다.
+두 개발자 모두 [Orca](https://github.com/stablyai/orca)에서 여러 AI 코딩 세션을 관리했다.
 
 [작업 분해(WBS)](docs/design/wbs.md) · [개발 일정](docs/design/gantt.md) · [생성형 AI 활용 및 검증 방식](docs/design/external-api-and-ai-usage.md) · [ML 개발·검증 흐름](https://github.com/AgriHungry/agrihungry-ml/blob/main/docs/development-workflow.md)
 
