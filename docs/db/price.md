@@ -54,7 +54,7 @@ erDiagram
 
 | 항목 | 규칙 |
 | --- | --- |
-| 날짜 | `DATE` = KST 달력 날짜(`price_date`, `base_date`, `target_date`, 관측일) |
+| 날짜 | `DATE` = KST 달력 날짜(`price_date`, `base_date`, `target_date`) |
 | 시각 | `DATETIME(6)` = KST 벽시계 시각. DEFAULT 없음, **쓰는 쪽(ML)이 채운다**(BE W06과 같은 규칙) |
 | 금액 | 원(KRW) / `price_item.unit`, `DECIMAL(14,4)`, **모두 양수**(W6, CHECK). 실측 중앙값은 반올림하지 않은 정확한 값(정수 가격의 중앙값은 소수 첫째 자리 이하라 손실 없음, 넘치면 쓰지 않고 멈춤). 예측값·구간은 W5 규칙으로 적재기가 반올림한 값. MySQL은 넘치는 소수 자릿수를 INSERT 오류 없이 반올림하므로 **그 동작에 기대지 않는다** — 스키마는 정확성을 강제하지 못하고 적재기 검증이 책임진다. 정수 원 표시(HALF_UP, 소수 첫째 자리)는 API 계층 몫이며 이 스키마에 표시 값은 없다 |
 | 코드·상태·버전·원천 이름 | `utf8mb4_0900_as_cs`. 대소문자·악센트·끝 공백(NO PAD)이 다르면 다른 값이다. 상태는 대문자만 허용 |
@@ -208,7 +208,8 @@ BE를 이 변경 앞의 이미지로 되돌려도 `price_item` 10행은 남는�
 | `market_code_status` | VARCHAR(10) as_cs | N | `CONFIRMED` \| `UNKNOWN` |
 | `source_market_name` | VARCHAR(100) as_cs | N | 응답 `marketname` **원문**(트림·정규화 없음, 빈 문자열 금지) |
 | `unknown_market_name` | 생성 컬럼(STORED) | Y | `UNKNOWN`일 때만 `source_market_name`. 쓰지 않는다 |
-| `first_observed_date`, `last_observed_date` | DATE | Y | 원천에서 처음·마지막으로 관측한 날짜. `first <= last` |
+
+관측일 컬럼은 두지 않는다. 시장을 처음·마지막으로 관측한 날짜가 필요해지면 저장하지 않고 원본 행(`price_daily_actual_market`이 가리키는 `price_daily_actual.price_date`)에서 계산한다. `first_observed_date`·`last_observed_date`는 채우는 코드도 읽는 코드도 없어 `V202612231000`에서 지웠다(SCRUM-175, 운영 절차: [SCRUM-175 관측일 컬럼 삭제](../deployment/SCRUM-175-drop-observed-dates.md)).
 
 식별과 병합 금지:
 
@@ -216,7 +217,7 @@ BE를 이 변경 앞의 이미지로 되돌려도 `price_item` 10행은 남는�
 - **병합 컬럼이 없다.** 같은 지역에 같은 이름의 `UNKNOWN` 행과 `CONFIRMED` 행이 함께 있을 수 있고, 대소문자·끝 공백만 다른 이름도 별개 행이다. 예: 강릉 `C-유통`(UNKNOWN)은 강릉 A-유통이나 전주 C-유통(`0350401`)과 합치지 않는다.
 - 나중에 UNKNOWN 시장의 공식 코드가 확인되거나 시장 이름이 바뀌어도 **기존 행을 고치거나 합치지 않는다.** 확인된 코드는 새 `CONFIRMED` 행으로 넣고, 둘의 관계는 검토 기록으로 남긴다(검토 기록 절차·테이블은 미정, 이 스키마에 없음).
 - 강릉 `C-유통`처럼 공식 코드가 없는 `UNKNOWN` 시장의 유효 가격도 지역 대표값(§5.1 중앙값)과 `valid_market_count`·사용 시장에 포함한다. 표시는 "코드 미확인"(`UNKNOWN`, `market_code` NULL)으로 둔다(2026-12-05 고경민 승인).
-- 스키마가 강제하는 것은 "병합·식별 컬럼 변경 없음"까지다(7장 컬럼 단위 UPDATE 권한과 함께). 현재 ML은 시장코드를 **지역 + 이름 정확 일치**로만 얻으므로 이름이 바뀐 응답은 기존 `CONFIRMED` 행으로 가지 않고 새 `UNKNOWN` 행이 된다(병합 금지와는 맞음). 이 사실을 남길 검토 기록이 없다는 점이 미결 #7이다.
+- 스키마가 강제하는 것은 "병합·식별 컬럼 변경 없음"까지다(7장에서 이 테이블에 UPDATE 권한을 주지 않는 것과 함께). 현재 ML은 시장코드를 **지역 + 이름 정확 일치**로만 얻으므로 이름이 바뀐 응답은 기존 `CONFIRMED` 행으로 가지 않고 새 `UNKNOWN` 행이 된다(병합 금지와는 맞음). 이 사실을 남길 검토 기록이 없다는 점이 미결 #7이다.
 - UNKNOWN 시장의 `market_code`는 빈 문자열이 아닌 `NULL`로 써야 한다(CHECK). ML 산출물의 `code=""`·`OFFICIAL_TABLE` 어휘는 적재 때 `NULL`·`CONFIRMED`로 바꿔야 한다.
 
 ## 5. 지역 대표 실측 (D18·D19)
@@ -389,7 +390,7 @@ Notion 방향(결정완료(변경 가능)): ML 전용 계정은 필요한 가격
 | 테이블 | ML 계정 최소 권한 | 이유 |
 | --- | --- | --- |
 | `price_region`, `price_item` | SELECT | 카탈로그는 BE 카탈로그 관리자가 등록(W1). ML은 코드 → ID 조회만 |
-| `price_source_market` | SELECT, INSERT, UPDATE(`first_observed_date`, `last_observed_date`, `updated_at`)만 — **컬럼 단위** | 새 시장(UNKNOWN 포함) 등록과 관측 이력 갱신. 식별 컬럼(지역·코드·상태·원문 이름)은 수정 불가로 두어 병합·이름 덮어쓰기를 권한으로 막는다 |
+| `price_source_market` | SELECT, INSERT — **UPDATE 없음** | 새 시장(UNKNOWN 포함) 등록. 등록한 행은 고치지 않는다(식별 컬럼(지역·코드·상태·원문 이름)의 병합·이름 덮어쓰기를 권한으로 막는다) |
 | `price_daily_actual` | SELECT, INSERT, UPDATE | `COLLECTION_FAILED` → 유효 갱신(§5.4), 승인된 정정(§5.5) |
 | `price_daily_actual_market` | SELECT, INSERT, **DELETE** | 정정 시 링크 원자 교체(§5.5). **ML의 DELETE는 이 테이블에만**(W4) |
 | `price_prediction_batch` | SELECT, INSERT, UPDATE(`status`, `generated_at`, `updated_at`) | 상태 전이 |
@@ -422,7 +423,7 @@ BE 앱 계정은 가격 테이블에 SELECT면 충분하다(이 이슈 범위에
 | 14 | ~~새 `price_item` 행을 누가 넣는가~~ | → W1 | — |
 | 15 | ~~0원 유효 가격·저장 금액 부호~~ (원천 0원을 다른 상태로 표현할지는 교차 확인 대상, §5.2) | → W6 | — |
 | 16 | 같은 `batch_key` 재시도 시 `RUNNING`/`FAILED` 처리, 오래된 `RUNNING` 정리, `SUCCEEDED` 되돌림 금지. (W5 거부 시 처리는 → W5: 결과 쓰기 트랜잭션 전체 중단, 배치는 `SUCCEEDED` 불가, §6.2) | 스키마 강제 없음 | BE·ML |
-| 17 | `active=false` 지역·품목에 실측·예측을 써도 되는가, 시장 관측일에 `-` 행을 포함하는가 | 강제 없음 | BE·ML (D17) |
+| 17 | `active=false` 지역·품목에 실측·예측을 써도 되는가. (시장 관측일 저장은 컬럼 삭제로 해당 없음, §4) | 강제 없음 | BE·ML (D17) |
 | 18 | 기존 `COLLECTION_FAILED` 행에 다른 실패 근거가 다시 기록될 때 `collection_ref` 갱신 여부·`updated_at` 처리 | 정하지 않음(W2는 유효 → 실패 덮기만 금지). §5.4의 `TRADED`/`MISSING` "변경 0행" 규칙은 이 경우에 적용하지 않는다 | BE·ML |
 | 19 | ~~정정 승인자 역할(누가 승인하는가)~~ → 근거 검토 이영후(SCRUM-71), 승인 고경민(SCRUM-45). 적재기는 SCRUM-72에서 구현됐고(`docs/verification/SCRUM-72-be-batch-load.md`) 정정 경로(§5.5)만 미구현 | 기록 필드만 정함(§5.5) | — |
 | 20 | (2026-12-02 추가, ML PR #17 검토 F8; 같은 날 SCRUM-40 방향 반영) 이전에는 §5.4 비교 값에 `collection_ref`가 들어 있어, 값·상태·시장 집합이 같은 재수집이 실행마다 다른 `collection_ref`를 채우면 "다른 값"이 되어 §5.5 승인된 정정을 요구했다. **방향(경민님 채택, Notion `논의 중`, 공동 확인 전):** 기존 `TRADED`/`MISSING` 행에서 `collection_ref`만 다르면 실측 행을 유지하고 수집 이력만 기록한다(§5.4). 기존 `COLLECTION_FAILED` 행의 반복 실패에는 확장하지 않는다(#18). **여전히 미결:** `collection_ref` 형식·발급 담당, `COLLECTION_FAILED` → `TRADED`/`MISSING` 때 행에 저장할 `collection_ref` 값, 기존 `NULL` 행에 첫 `collection_ref`를 채울지(지금은 채우지 않음), 수집 이력을 감사 산출물 어디에 어떤 키로 남길지, `collectedAt`의 출처(DB에 근거 컬럼 없음) | 기존 `TRADED`/`MISSING`의 내용 비교 값에서 `collection_ref` 제외(§5.4) | BE·ML (#5·#18, 매핑 A10·A11과 함께) |

@@ -49,7 +49,6 @@ ML이 `OFFLINE_PROVISIONAL_NOT_FOR_SERVICE`로 표시하며 `model_version`·`ge
 | 원천 행이 없는 날(휴장 포함) | 행 없음 | 휴장 여부를 추정하지 않음 |
 | (표현 없음) | `COLLECTION_FAILED` | 이 입력으로는 만들지 않음. 기존에 있는 행의 갱신만 지원 |
 | `src_marketname`·`market_code`·`market_code_status` | `price_source_market` | `OFFICIAL_TABLE`→`CONFIRMED`(지역+코드), `UNKNOWN`→`UNKNOWN`(지역+원문 이름). 유효 가격이 있는 시장만 등록·연결 |
-| (미결, ML A2) | `first_observed_date`·`last_observed_date` | NULL |
 | 실행 설정 | `calc_rule_version` | 기본값 없음. 서비스 이름은 `REGION_MEDIAN_V1`(2026-12-05 결정) |
 | (미결 #5·#20) | `collection_ref` | 쓰지 않고, 기존 값은 건드리지 않음 |
 

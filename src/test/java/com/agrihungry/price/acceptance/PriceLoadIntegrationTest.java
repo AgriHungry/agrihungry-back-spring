@@ -142,10 +142,10 @@ class PriceLoadIntegrationTest extends AbstractFrozenRetailPriceAcceptance {
                         "2026-11-05|MISSING||0|1|" + RULE + "||0",
                         "2026-11-06|TRADED|2200.0000|1|1|" + RULE + "||1");
         assertThat(jdbc.queryForList(
-                        "SELECT CONCAT_WS('|', market_code_status, market_code, source_market_name,"
-                                + " IFNULL(first_observed_date, '-')) FROM price_source_market",
+                        "SELECT CONCAT_WS('|', market_code_status, market_code, source_market_name)"
+                                + " FROM price_source_market",
                         String.class))
-                .containsExactly("CONFIRMED|0320001|중앙|-");
+                .containsExactly("CONFIRMED|0320001|중앙");
         List<String> before = dump();
 
         assertThat(actuals.load(MlSyntheticOutputs.snapshot(), RULE))

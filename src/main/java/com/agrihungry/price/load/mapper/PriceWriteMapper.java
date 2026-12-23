@@ -16,7 +16,7 @@ import org.apache.ibatis.annotations.Param;
 
 /**
  * 적재기의 SQL({@code mapper/price/PriceWriteMapper.xml}). {@code docs/db/price.md} §7의 ML 최소 권한 범위 안에서만 쓴다: 카탈로그는 SELECT만(W1), 시장은
- * INSERT만(관측일은 {@code -} 행 포함 여부가 미결이라 채우지 않는다), 실측은 INSERT·UPDATE, 예측 결과는 INSERT만. DELETE는 하지 않는다(승인된 정정 경로 미구현).
+ * INSERT만, 실측은 INSERT·UPDATE, 예측 결과는 INSERT만. DELETE는 하지 않는다(승인된 정정 경로 미구현).
  *
  * <p><b>{@code com.agrihungry.price.load} 전용이다.</b> 매퍼 스캔 때문에 공개 인터페이스이고 빈은 적재 스위치와 무관하게 만들어지지만, 다른 패키지에서 쓰지
  * 않는다({@code PriceWriteMapperUsageTest}).

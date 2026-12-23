@@ -6,9 +6,9 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 
 | 항목 | 값 |
 | --- | --- |
-| 기준 | BE [`ae4fe33`](https://github.com/AgriHungry/agrihungry-back-spring/tree/ae4fe33)의 [Flyway 마이그레이션](../../src/main/resources/db/migration) 24개. 마지막 버전은 `V202612151000`이다 |
+| 기준 | BE [`023df75`](https://github.com/AgriHungry/agrihungry-back-spring/tree/023df75)에 `V202612231000`을 더한 [Flyway 마이그레이션](../../src/main/resources/db/migration) 25개. 마지막 버전은 `V202612231000`이다 |
 | 검증 | 2026-12-23 빈 MySQL 8.4.13에 버전 순서로 적용한 뒤 `information_schema`와 시드 행 수를 조회했다(§9) |
-| 규모 | 테이블 **34**개, 컬럼 320개, FK **44**개, PK 외 UNIQUE 33개, 비유일 인덱스 59개, CHECK 65개, 생성 컬럼 6개. 카탈로그 초기 데이터는 지역 14행·품목 12행이다 |
+| 규모 | 테이블 **34**개, 컬럼 318개, FK **44**개, PK 외 UNIQUE 33개, 비유일 인덱스 59개, CHECK 64개, 생성 컬럼 6개. 카탈로그 초기 데이터는 지역 14행·품목 12행이다 |
 
 설계 이유와 서비스 규칙은 도메인 문서에 있다: [회원·인증](member-auth.md) · [커뮤니티](community.md) · [게시글 이미지](post-image.md) · [팔로우](follow.md) · [프로필 통계](profile.md) · [알림](notification.md) · [가격](price.md) · [생성형 AI](../ai/README.md) · [유료 구독](subscription.md).
 
@@ -49,6 +49,7 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | 202612111500 | [create_subscription](../../src/main/resources/db/migration/V202612111500__create_subscription.sql) | `billing_method`, `subscription`, `subscription_payment`, `subscription_consent` 생성(FK 5개, 생성 컬럼 `live_member_id`의 UNIQUE로 회원당 살아 있는 구독 하나). 규칙: [유료 구독](subscription.md). SCRUM-129 |
 | 202612141000 | [create_subscription_notice](../../src/main/resources/db/migration/V202612141000__create_subscription_notice.sql) | `subscription_notice` 생성(`subscription` FK, `UNIQUE (subscription_id, sequence_no, kind)`). SCRUM-129 |
 | 202612151000 | [add_member_purged_at](../../src/main/resources/db/migration/V202612151000__add_member_purged_at.sql) | `member.purged_at`과 `idx_member_status_purged_at_withdrawn_at` 추가. 데이터는 바꾸지 않는다. 규칙: [탈퇴 회원 개인정보 정리](member-withdrawal-purge.md). SCRUM-143 |
+| 202612231000 | [drop_price_source_market_observed_dates](../../src/main/resources/db/migration/V202612231000__drop_price_source_market_observed_dates.sql) | `price_source_market`의 `first_observed_date`·`last_observed_date`와 `ck_price_source_market_observed` 삭제. 두 컬럼에 값이 있으면 실패한다. 절차: [SCRUM-175](../deployment/SCRUM-175-drop-observed-dates.md). SCRUM-175 |
 
 ## 3. 테이블 목록
 
@@ -70,7 +71,7 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | 12 | 알림 | `notification` | 202612011500 (202612041500) | 읽기·쓰기. 보관 기간 정리 삭제는 `local`·`test`에서 켤 때만([notification.md](notification.md) §9) |
 | 13 | 가격 | `price_region` | 202612011700 (202612051000·202612071000 행 삽입) | 읽기만(가격 조회 API, 적재기 카탈로그 확인). 행은 시드 마이그레이션이 넣는다 |
 | 14 | 가격 | `price_item` | 202612011700 (202612051000 행 삽입) | 읽기만(가격 조회 API, 적재기 카탈로그 확인, `item-source=price-catalog`일 때 게시글 품목). 행은 시드 마이그레이션이 넣는다 |
-| 15 | 가격 | `price_source_market` | 202612011700 | 적재기 읽기·쓰기 |
+| 15 | 가격 | `price_source_market` | 202612011700 (202612231000) | 적재기 읽기·쓰기 |
 | 16 | 가격 | `price_daily_actual` | 202612011700 | 가격 조회 API 읽기, 적재기 읽기·쓰기 |
 | 17 | 가격 | `price_daily_actual_market` | 202612011700 | 적재기 읽기·쓰기 |
 | 18 | 가격 | `price_prediction_batch` | 202612011700 | 가격 조회 API 읽기, 적재기 읽기·쓰기 |
@@ -442,8 +443,6 @@ erDiagram
         VARCHAR(10) market_code_status "CONFIRMED, UNKNOWN"
         VARCHAR(100) source_market_name
         VARCHAR(100) unknown_market_name "NULL · 생성 컬럼"
-        DATE first_observed_date "NULL"
-        DATE last_observed_date "NULL"
         DATETIME(6) created_at
         DATETIME(6) updated_at
     }
@@ -700,7 +699,7 @@ UNIQUE는 값의 중복을 막는 제약이고, 비유일 인덱스는 조회용
 | `subscription_consent` | (id) | — | `idx_subscription_consent_member_id` (member_id, id) |
 | `subscription_notice` | (id) | `uk_subscription_notice_subscription_sequence_kind` (subscription_id, sequence_no, kind) | `idx_subscription_notice_status_next_attempt_at` (status, next_attempt_at) |
 
-### 6.3 CHECK (65)
+### 6.3 CHECK (64)
 
 | 테이블 | CHECK | 의미 |
 | --- | --- | --- |
@@ -729,7 +728,6 @@ UNIQUE는 값의 중복을 막는 제약이고, 비유일 인덱스는 조회용
 | `price_item` | `ck_price_item_codes_not_blank` | 코드·단위 빈 값 금지 |
 | `price_source_market` | `ck_price_source_market_code_status` | CONFIRMED는 시장코드 필수, UNKNOWN은 NULL |
 | `price_source_market` | `ck_price_source_market_name_not_blank` | 시장명 빈 값 금지 |
-| `price_source_market` | `ck_price_source_market_observed` | 최초 관측일 ≤ 마지막 관측일 |
 | `price_daily_actual` | `ck_price_daily_actual_calc_rule_version_not_blank` | 산출 규칙 버전 빈 값 금지 |
 | `price_daily_actual` | `ck_price_daily_actual_status` | TRADED·MISSING·COLLECTION_FAILED별 가격·시장 수·`collection_ref` 조합 |
 | `price_prediction_batch` | `ck_price_prediction_batch_not_blank` | `batch_key`·`model_version` 빈 값 금지 |
@@ -858,7 +856,7 @@ Q "SELECT
 )
 ```
 
-2026-12-23 재현 결과는 위 조회 순서대로 `34 / 320 / 44 / 33 / 59 / 65 / 6`이다. 트리거·뷰·루틴은 `0 / 0 / 0`, 초기 지역·품목 행은 `14 / 12`다.
+2026-12-23 재현 결과는 위 조회 순서대로 `34 / 318 / 44 / 33 / 59 / 64 / 6`이다. 트리거·뷰·루틴은 `0 / 0 / 0`, 초기 지역·품목 행은 `14 / 12`다.
 
 Flyway를 통한 적용과 제약 동작은 저장소의 스키마 테스트(`*SchemaTest`, 시드는 `ServiceCatalogMigrationTest`, Testcontainers MySQL 8.4)가 다루며 CI에서 실행된다. 두 정리 대기열에는 전용 `*SchemaTest`가 없고, 그 테이블을 쓰는 통합 테스트(예: `WithdrawnSessionCleanupIntegrationTest`)가 Flyway로 만든 스키마 위에서 돈다. `provider_revocation_outbox`의 CHECK·유일성은 `ProviderRevocationOutboxMapperIntegrationTest`가 다룬다([SCRUM-27 outbox·작업자](../deployment/SCRUM-27-revocation-worker.md) §3). 2026-12-08 갱신에서는 이 테스트들을 실행하지 않았다. 2026-12-06에는 로컬 JDK 25와 Testcontainers MySQL·Redis로 `MemberSchemaTest`, `FollowSchemaTest`, `CommunitySchemaTest`, `PriceSchemaTest`, `ServiceCatalogMigrationTest`, `WithdrawnSessionCleanupIntegrationTest`를 실행해 67개 테스트가 실패·스킵 0으로 통과했다. 추가로 `CommonContractWebMvcTest`, `ProfileAcceptanceCrossCheckIntegrationTest`, `PriceApiIntegrationTest`를 `verify`로 실행해 44개 테스트와 Spotless 검사가 통과했다.
 
