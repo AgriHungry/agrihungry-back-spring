@@ -46,6 +46,8 @@
 
 ## 4. 요청
 
+`name`·`regionCode`·`label`에 NUL이나 짝 없는 서로게이트가 있으면 400 `INVALID_INPUT`이다.
+
 ### WG-2 그룹 생성
 ```json
 {
@@ -178,7 +180,7 @@
 
 | HTTP | `code` | 경우 |
 | --- | --- | --- |
-| 400 | `INVALID_INPUT` | 이름·메모 길이, 날짜 형식·범위, 필드 누락, `items` 31개 이상, WG-7 빈 본문 |
+| 400 | `INVALID_INPUT` | 이름·메모 길이, 이름·지역 코드·메모의 허용되지 않는 문자(NUL·짝 없는 서로게이트), 날짜 형식·범위, 필드 누락, `items` 31개 이상, WG-7 빈 본문 |
 | 401 | `AUTH_UNAUTHORIZED` | 비로그인 |
 | 404 | `WATCH_GROUP_NOT_FOUND` | 없는 그룹 또는 **다른 회원의 그룹** |
 | 404 | `WATCH_ITEM_NOT_FOUND` | 없는 항목, 다른 회원 항목, 경로 그룹에 속하지 않은 항목 |
