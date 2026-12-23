@@ -23,6 +23,7 @@ import com.jayway.jsonpath.JsonPath;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -431,6 +432,31 @@ class CommentApiIntegrationTest {
         send(post(comments(postId)), otherToken, "{\"content\":\"나\",\"mentionMemberIds\":[%d]}".formatted(other))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.mentions[0].memberId").value(other));
+    }
+
+    @Test
+    @DisplayName("작성·수정: 서로 다른 회원 11명을 언급하면 400이며 댓글·언급·알림이 늘지 않는다")
+    void mentionLimit() throws Exception {
+        List<Long> ids = new ArrayList<>();
+        for (int i = 0; i < 11; i++) {
+            ids.add(member("mention" + i + "@example.com", "mention" + i, "USER", "ACTIVE", null));
+        }
+        String body = "{\"content\":\"언급\",\"mentionMemberIds\":" + ids + "}";
+
+        send(post(comments(postId)), otherToken, body)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_INPUT"))
+                .andExpect(jsonPath("$.errors[*].field", contains("mentionMemberIds")));
+        assertThat(count("comment")).isZero();
+        assertThat(count("comment_mention")).isZero();
+        assertThat(count("notification")).isZero();
+
+        long existing = comment(postId, other, "본문", base, null);
+        edit(existing, otherToken, body)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[*].field", contains("mentionMemberIds")));
+        assertThat(count("comment_mention")).isZero();
+        assertThat(count("notification")).isZero();
     }
 
     @Test

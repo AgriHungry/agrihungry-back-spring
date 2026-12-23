@@ -3,11 +3,14 @@ package com.agrihungry.comment.controller;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.agrihungry.global.exception.FieldErrorDetail;
 import com.agrihungry.global.exception.InvalidRequestException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.LongStream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -52,6 +55,29 @@ class CommentRequestParserTest {
         nullMentions.put("content", "x");
         nullMentions.put("mentionMemberIds", null);
         assertThat(CommentRequestParser.create(nullMentions).mentionMemberIds()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("언급은 중복을 뺀 회원 10명까지다. 11명부터는 mentionMemberIds 오류다")
+    void limitsDistinctMentions() {
+        List<Long> ten = LongStream.rangeClosed(1, 10).boxed().toList();
+        assertThat(CommentRequestParser.create(Map.of("content", "x", "mentionMemberIds", ten))
+                        .mentionMemberIds())
+                .isEqualTo(ten);
+
+        List<Long> repeated = new ArrayList<>(ten);
+        repeated.add(1L); // 11개지만 서로 다른 회원은 10명
+        assertThat(CommentRequestParser.create(Map.of("content", "x", "mentionMemberIds", repeated))
+                        .mentionMemberIds())
+                .isEqualTo(ten);
+
+        List<Long> eleven = LongStream.rangeClosed(1, 11).boxed().toList();
+        assertThatThrownBy(() -> CommentRequestParser.create(Map.of("content", "x", "mentionMemberIds", eleven)))
+                .isInstanceOfSatisfying(
+                        InvalidRequestException.class,
+                        e -> assertThat(e.getErrors())
+                                .extracting(FieldErrorDetail::field)
+                                .containsExactly("mentionMemberIds"));
     }
 
     @Test

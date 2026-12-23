@@ -13,12 +13,13 @@ import java.util.Set;
  *
  * <ul>
  *   <li>{@code content}: CR·CRLF → LF로 바꾼 뒤 1~500 코드포인트. 앞뒤 공백은 그대로 저장한다. 공백만 있는 값·NUL·짝 없는 서로게이트는 400.
- *   <li>{@code mentionMemberIds}: 생략·{@code null}은 언급 없음. 양의 JSON 정수 배열이며 중복은 한 번만 처리하고 처음 나온 순서를 유지한다.
+ *   <li>{@code mentionMemberIds}: 생략·{@code null}은 언급 없음. 양의 JSON 정수 배열이며 중복은 한 번만 처리하고 처음 나온 순서를 유지한다. 중복을 뺀 회원은 최대 10명이며 넘으면 400.
  * </ul>
  */
 final class CommentRequestParser {
 
     static final int CONTENT_MAX = 500;
+    static final int MENTION_MAX = 10;
 
     private CommentRequestParser() {}
 
@@ -76,6 +77,11 @@ final class CommentRequestParser {
         for (Object element : list) {
             if ((element instanceof Integer || element instanceof Long) && ((Number) element).longValue() > 0) {
                 ids.add(((Number) element).longValue());
+                if (ids.size() > MENTION_MAX) {
+                    errors.add(
+                            new FieldErrorDetail("mentionMemberIds", "mentionMemberIds는 최대 " + MENTION_MAX + "개입니다."));
+                    return List.of();
+                }
             } else {
                 errors.add(new FieldErrorDetail("mentionMemberIds", "mentionMemberIds는 양의 정수 배열이어야 합니다."));
                 return List.of();
