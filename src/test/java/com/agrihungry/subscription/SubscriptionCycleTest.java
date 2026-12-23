@@ -140,6 +140,30 @@ class SubscriptionCycleTest {
         assertThat(fx.mapper.onlySubscription().anchorSequence).isZero();
     }
 
+    @Test
+    @DisplayName("설정 가격을 올려도 갱신은 마지막으로 승인된 금액을 청구한다")
+    void renewalKeepsPaidAmount() {
+        subscribe("fake-ok");
+        toFirstPeriodEnd();
+
+        fx.cycleWithAmount(1_990).runOnce();
+
+        assertThat(fx.gateway.charges).extracting(c -> c.amount()).containsExactly(990, 990);
+        assertThat(payment(1).amount).isEqualTo(990);
+    }
+
+    @Test
+    @DisplayName("승인된 결제가 없는 구독의 갱신 금액은 설정값이다(환불한 결제는 보지 않는다)")
+    void renewalWithoutPaidPaymentUsesPlanAmount() {
+        subscribe("fake-ok");
+        payment(0).status = "REFUNDED";
+        toFirstPeriodEnd();
+
+        fx.cycleWithAmount(1_990).runOnce();
+
+        assertThat(payment(1).amount).isEqualTo(1_990);
+    }
+
     // ---------------------------------------------------------------- 늦은 승인
 
     private void assertPeriod(LocalDateTime start, LocalDateTime end) {

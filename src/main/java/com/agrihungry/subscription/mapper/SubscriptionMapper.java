@@ -245,6 +245,17 @@ public interface SubscriptionMapper {
 
     Optional<PaymentRow> findLatestSucceeded(@Param("subscriptionId") long subscriptionId);
 
+    /** 마지막으로 승인돼 남아 있는 결제({@code SUCCEEDED})의 금액. 환불·취소한 결제({@code REFUNDED})는 보지 않는다. */
+    Optional<Integer> findLatestPaidAmount(@Param("subscriptionId") long subscriptionId);
+
+    /**
+     * 갱신 결제에 청구하고 안내하는 금액: 구독자가 마지막으로 동의해 승인된 금액이다. 설정 가격을 바꿔도 다시 동의하지 않은 구독에는 적용하지 않는다. 승인된 결제가 없으면
+     * {@code planAmount}.
+     */
+    default int renewalAmount(long subscriptionId, int planAmount) {
+        return findLatestPaidAmount(subscriptionId).orElse(planAmount);
+    }
+
     Optional<PaymentRow> findPayment(@Param("id") long id);
 
     /** 그 회차의 시도, 시도 순서대로. */

@@ -592,6 +592,24 @@ class SubscriptionIntegrationTest {
     }
 
     @Test
+    @DisplayName("갱신 금액은 마지막으로 승인돼 남은 결제의 금액이고, 그런 결제가 없으면 설정값이다")
+    void renewalUsesLatestPaidAmount() throws Exception {
+        start("fake-ok").andExpect(status().isCreated());
+        long subscription = jdbc.queryForObject("SELECT id FROM subscription", Long.class);
+        jdbc.update("UPDATE subscription_payment SET amount = 770");
+        assertThat(mapper.findLatestPaidAmount(subscription)).contains(770);
+
+        billingDueNow();
+        cycle.runOnce();
+
+        assertThat(count("SELECT amount FROM subscription_payment WHERE sequence_no = 2"))
+                .isEqualTo(770);
+        jdbc.update("UPDATE subscription_payment SET status = 'REFUNDED'");
+        assertThat(mapper.findLatestPaidAmount(subscription)).isEmpty();
+        assertThat(mapper.renewalAmount(subscription, 990)).isEqualTo(990);
+    }
+
+    @Test
     @DisplayName("갱신 결과 불명은 5분 뒤 조회로 맞춘다")
     void renewalUnknownIsReconciled() throws Exception {
         start("fake-renew-unknown").andExpect(status().isCreated());

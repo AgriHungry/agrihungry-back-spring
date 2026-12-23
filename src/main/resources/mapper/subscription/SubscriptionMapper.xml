@@ -320,6 +320,12 @@
         ORDER BY sequence_no DESC LIMIT 1
     </select>
 
+    <select id="findLatestPaidAmount" resultType="java.lang.Integer">
+        SELECT amount FROM subscription_payment
+        WHERE subscription_id = #{subscriptionId} AND status = 'SUCCEEDED'
+        ORDER BY sequence_no DESC LIMIT 1
+    </select>
+
     <update id="succeed">
         UPDATE subscription_payment SET status = 'SUCCEEDED', payment_key = #{paymentKey},
         approved_at = #{approvedAt}, updated_at = #{now}
