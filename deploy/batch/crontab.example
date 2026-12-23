@@ -1,0 +1,2 @@
+# 일일 가격 배치. UTC 01:00 = KST 10:00. 실측 배치가 끝나면 성공·실패와 무관하게 예측 배치를 실행한다(`;`).
+0 1 * * * "$HOME/agrihungry-batch/daily-price-batch.sh"; "$HOME/agrihungry-batch/daily-forecast-batch.sh"
