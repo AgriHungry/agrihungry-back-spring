@@ -155,6 +155,7 @@ flowchart LR
 - FE는 `app.agrimate.site`, BE는 `api.agrimate.site`에 배포한다. 두 주소를 같은 사이트의 HTTPS 하위 도메인으로 구성해 Refresh 쿠키와 CORS의 허용 Origin을 관리한다.
 - Caddy가 HTTPS 공개 진입점이며 API와 헬스 체크 경로를 전달한다. MySQL·Redis의 포트는 외부에 공개하지 않는다.
 - 매일 배치가 실측을 적재한 뒤 이력 CSV로 모델을 학습하고 예측 파일을 만든다. BE 적재기는 API 서버와 같은 이미지에서 일회성 컨테이너로 실행하므로 적재 중 서비스 컨테이너를 교체할 필요가 없다.
+- 일일 배치 스크립트와 설명은 [`deploy/batch/`](deploy/batch/README.md)에 있다.
 - 이미지 원본은 R2 비공개 버킷에 저장하고 접근 권한에 따라 API 경로를 통해 전달한다. 외부 API의 비밀 키는 서버 환경에서 관리한다. OAuth 인증 화면과 결제사의 카드 등록창은 브라우저에서 이용한다.
 
 관련 문서 [HTTPS 배포 절차](docs/deployment/SCRUM-76-ec2-https-deployment.md) · [비공개 이미지 전달](docs/deployment/SCRUM-32-private-bucket-delivery.md) · [실측 배치 적재](docs/verification/SCRUM-72-be-batch-load.md) · [예측 배치 적재](docs/verification/SCRUM-122-service-forecast-load.md)

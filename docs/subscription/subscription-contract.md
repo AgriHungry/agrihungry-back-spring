@@ -57,7 +57,7 @@
 }
 ```
 
-`testPayment`가 `true`면 FE는 실제로 청구되지 않는 시험 결제라고 보여 준다. 이 구현에서는 항상 `true`다. 약관 본문은 이 API에 없다.
+`testPayment`가 `true`면 FE는 실제로 청구되지 않는 시험 결제라고 보여 준다. 이 구현에서는 항상 `true`다. 약관 본문은 이 API에 없다. `amount`는 설정 가격(`plan.amount`)이며 새 구독의 첫 결제에 쓴다. 기존 구독의 갱신 금액은 다를 수 있다([4.1](#41-상태-전이)).
 
 ### 2.2 카드 등록과 시작
 
@@ -207,6 +207,7 @@ PENDING·ACTIVE·PAST_DUE·REFUNDING ─회원 탈퇴─▶ EXPIRED(WITHDRAWN)
 - **기간:** n번째 기간의 끝은 첫 기간 시작의 n개월 뒤(없는 날은 말일)다. 1월 31일 시작은 2월 28일, 3월 31일로 이어진다. 갱신의 새 기간은 직전 기간 끝에서 시작한다(아래의 늦은 승인 제외).
 - **늦은 승인:** 쓰지 못한 날은 청구하지 않는다. 아래 둘 중 하나면 새 기간을 **승인 시각부터 한 달**로 잡고 기준일이 그날로 바뀌며, 이후 갱신은 그 기준을 따른다. (1) **혜택이 끊긴 시간**(직전 기간 끝부터 혜택이 다시 이어진 시각까지. `PAST_DUE`면 처음 거절된 시각 `past_due_since`, `ACTIVE`면 결제사의 승인 시각 `approvedAt`)이 **1시간(`renewal.late-start-after`)을 넘는다**. (2) 승인 시각이 혜택이 끝난 시각(`benefitUntil`: `ACTIVE`는 기간 끝, `PAST_DUE`는 유예 끝)보다 1시간 넘게 늦다. 회원 탓이 아닌 실패·결과 불명으로 결제가 밀렸거나 주기 처리가 멈춘 경우가 여기에 든다. 주기 처리가 오래 멈춘 뒤 처음 거절돼 `PAST_DUE`가 된 구독도 유예 혜택은 새로 주되(카드를 고칠 시간) 재시도가 승인되면 승인 시각부터 잡는다. 정확히 1시간까지와, 기간 끝에 거절된 뒤 유예 안의 재시도 승인은 직전 기간 끝에서 시작한다. 회차(`sequence`)는 건너뛰지 않고 1씩 늘어난다. 한 구독은 한 실행에서 한 번만 승인한다.
 - **갱신 실패(카드 거절):** 첫 실패 시각 + 3일까지 혜택을 유지하고, 첫 실패 + 1일과 + 3일에 다시 결제한다. 두 번째 재시도도 거절되면 끝난다.
+- **갱신 금액:** 갱신·재시도 결제의 금액은 그 구독에서 마지막으로 승인돼 남아 있는 결제(`SUCCEEDED`)의 금액이다. 설정 가격(`plan.amount`)을 바꿔도 다시 동의하지 않은 기존 구독에는 적용하지 않는다. 승인된 결제가 없으면 설정값이다.
 - **회원 탓이 아닌 실패**(키·계약·요청 형식, 모르는 코드)로 갱신하지 못하면 상태·유예·재시도 횟수를 바꾸지 않는다. 그 회차에서 처음 실패한 뒤 24시간 동안은 1시간 간격, 그 뒤는 하루 간격으로 시도하며 매번 ERROR를 남긴다. 횟수 상한은 없다.
 - 회원 탈퇴는 구독과 혜택을 즉시 끝낸다. 빌링키는 삭제 필요 표시만 남기고 주기 처리가 지운다. 이미 승인된 결제는 **자동 환불하지 않는다.** 다만 결과를 모르던 결제가 끝난 구독에 승인된 것으로 확인되면 전액 취소한다.
 
@@ -248,7 +249,7 @@ PENDING·ACTIVE·PAST_DUE·REFUNDING ─회원 탈퇴─▶ EXPIRED(WITHDRAWN)
 
 | 때 | 안내(`kind`) | 내용 |
 | --- | --- | --- |
-| 갱신 결제가 처음 거절돼 `ACTIVE` → `PAST_DUE` | `PAYMENT_FAILED` | 금액, 카드 끝자리(결제사가 가린 값), 다시 결제하는 때(`nextBillingAt`), 이용할 수 있는 기간(`benefitUntil`), 카드를 바꾸라는 안내, 구독 관리 링크 |
+| 갱신 결제가 처음 거절돼 `ACTIVE` → `PAST_DUE` | `PAYMENT_FAILED` | 갱신 금액([4.1](#41-상태-전이)), 카드 끝자리(결제사가 가린 값), 다시 결제하는 때(`nextBillingAt`), 이용할 수 있는 기간(`benefitUntil`), 카드를 바꾸라는 안내, 구독 관리 링크 |
 | 마지막 재시도까지 거절돼 `EXPIRED(PAYMENT_FAILED)` | `ENDED_PAYMENT_FAILED` | 구독이 끝났고 무료 한도가 적용된다는 것, 카드의 자동 결제 정보를 지운다는 것, 다시 시작하는 방법, 구독 관리 링크 |
 
 - **보내지 않는 경우:** 중간 재시도의 거절, 회원 탓이 아닌 실패·원인 모름(상태가 바뀌지 않는다), 첫 결제 실패(화면에서 바로 안내한다), 해지 예약 중 거절돼 끝난 `EXPIRED(CANCELED)`.
@@ -381,7 +382,7 @@ HTTP 상태가 아니라 **코드**로 나눈다(목록은 `PaymentErrorCodes` �
 | `toss.short-response-timeout` | | `15s` | 발급·취소·삭제·조회 |
 | `encryption.keys.<버전>` | `APP_SUBSCRIPTION_ENCRYPTION_KEYS_<버전>` | 없음 | 켜면 필수. Base64 32바이트, JWT 키와 달라야 함 |
 | `encryption.active-key-version` | `APP_SUBSCRIPTION_ENCRYPTION_ACTIVEKEYVERSION` | 없음 | 켜면 필수 |
-| `plan.code`·`name`·`amount`·`terms-version`·`refund-window` | | `plus-monthly`·`agrimate 플러스`·`990`·`plus-2026-12-11`·`P7D` | |
+| `plan.code`·`name`·`amount`·`terms-version`·`refund-window` | | `plus-monthly`·`agrimate 플러스`·`990`·`plus-2026-12-11`·`P7D` | `amount`는 새 구독의 첫 결제와 요금제 안내에 쓴다. 기존 구독의 갱신에는 적용하지 않는다([4.1](#41-상태-전이)) |
 | `plan.daily-limits.<용도>` | | `price-chat` 100, `crop-coaching` 30 | 무료 한도보다 작으면 기동 실패 |
 | `notice.manage-url` | `SUBSCRIPTION_NOTICE_MANAGE_URL` | 없음 | 결제 실패 안내 메일의 구독 관리 링크(FE의 http(s) 절대 URL, 예: `https://<FE 도메인>/subscription/manage`). 비우면 "계정 메뉴의 ‘구독 관리’" 문구로 안내 |
 
