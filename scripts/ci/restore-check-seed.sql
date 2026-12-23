@@ -59,10 +59,10 @@ VALUES (11, '9311', '합성지역', 1, '2026-01-01 00:00:00.000000', '2026-01-01
 INSERT INTO price_item (id, category_code, product_code, variety_code, grade_code, unit, product_name, variety_name, grade_name, active, created_at, updated_at)
 VALUES (21, '200', '211', '03', '04', '1포기', '배추', '가을', '상품', 1, '2026-01-01 00:00:00.000000', '2026-01-01 00:00:00.000000');
 
-INSERT INTO price_source_market (id, region_id, market_code, market_code_status, source_market_name, first_observed_date, last_observed_date, created_at, updated_at)
+INSERT INTO price_source_market (id, region_id, market_code, market_code_status, source_market_name, created_at, updated_at)
 VALUES
-    (31, 11, '0001', 'CONFIRMED', '합성시장', '2026-01-02', '2026-01-02', '2026-01-02 00:00:00.000000', '2026-01-02 00:00:00.000000'),
-    (32, 11, NULL, 'UNKNOWN', '합성시장 ', NULL, NULL, '2026-01-02 00:00:00.000000', '2026-01-02 00:00:00.000000');
+    (31, 11, '0001', 'CONFIRMED', '합성시장', '2026-01-02 00:00:00.000000', '2026-01-02 00:00:00.000000'),
+    (32, 11, NULL, 'UNKNOWN', '합성시장 ', '2026-01-02 00:00:00.000000', '2026-01-02 00:00:00.000000');
 
 INSERT INTO price_daily_actual (id, region_id, item_id, price_date, status, price, valid_market_count, missing_market_count, calc_rule_version, collection_ref, created_at, updated_at)
 VALUES (41, 11, 21, '2026-01-02', 'TRADED', 1234.5678, 1, 0, 'synthetic-v1', NULL, '2026-01-02 06:00:00.000000', '2026-01-02 06:00:00.000000');
