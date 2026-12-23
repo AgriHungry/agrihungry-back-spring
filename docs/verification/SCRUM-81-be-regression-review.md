@@ -1,5 +1,7 @@
 # SCRUM-81 BE 방어적 회귀 검토
 
+> 후속 결과 (2026-12-23 기준): §4의 공백 1~3은 2026-12-08에 테스트로 보강했고([`SCRUM-81-regression-gap-followup-2026-12-08.md`](SCRUM-81-regression-gap-followup-2026-12-08.md)), 공백 4(OpenAPI의 엔드포인트별 오류 상태·code)는 12/08 8개 연산([`SCRUM-81-openapi-contract-2026-12-08.md`](SCRUM-81-openapi-contract-2026-12-08.md))에 이어 12/18 PR #132로 나머지 `/api/**` 연산까지 보강했다([`SCRUM-81-openapi-remaining-2026-12-14.md`](SCRUM-81-openapi-remaining-2026-12-14.md), [PR #132](https://github.com/AgriHungry/agrihungry-back-spring/pull/132)). 아래 본문은 12/02 기준 기록 그대로 둔다.
+
 - 기준: `docs/SCRUM-81-be-regression-review` `0a99ecb`(`origin/dev`와 동일), 검토일 2026-12-02, 담당 Lee
 - 범위: 정상 인증 수명주기, 게시글 소유자 권한, 공개한 오류 계약에 대한 **기존 테스트 매핑**. 소스·테스트·계약 문서를 읽기만 했다. 코드 변경, 외부 대상 트래픽, commit·push는 없다.
 - 규칙: 저장소에 `CLAUDE.md`·`AGENTS.md`는 없어 `README.md`와 PR 템플릿을 따랐다. ECC는 이 저장소에 없어 형제 저장소 `agrihungry-ml`(worktree `herring`)의 `.claude` 고정본(revision `4adeee6732a12d1540f49a4d50a38ce8c97f9a53`, `verification-loop/SKILL.md` SHA-256이 `ECC-PROVENANCE.md`와 일치)을 읽고, diff 검토와 로컬·대상 환경 분리 보고만 적용했다.

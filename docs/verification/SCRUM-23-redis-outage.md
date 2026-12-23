@@ -2,6 +2,8 @@
 
 BE `dev` `58fdcb9`에서 시작했다. FE SCRUM-23 인수의 보고(전용 Redis를 멈추면 A-5의 503 `AUTH_STATE_UNAVAILABLE`이 60,014ms 뒤에 와서 FE의 8초 제한이 먼저 끝남)를 확인하고 고쳤다. Jira·Notion(API v2)은 읽기만 했다. 운영 환경은 접속·배포·설정 변경하지 않았고 이 문서는 인수 판정이 아니다.
 
+> 후속 결과 (2026-12-23 기준): 이 수정은 PR #45(`3fb6d15`, 2026-12-04)로 `dev`에 병합됐고, 현재 `application.yml`에 `spring.data.redis.timeout`·`connect-timeout` 2초가 그대로 있다. `application-prod.yml`과 `deploy/prod.env.example`에는 이 키를 덮어쓰는 항목이 없어 운영에서도 기본값 2초가 적용되는 구조다. Jira SCRUM-23(FE)은 2026-12-06에 완료됐다. 요약은 [README §9.1](../../README.md#91-redis-장애가-인증-재발급과-정상-세션에-미친-영향)에 있다. 이 문서의 "배포 HTTPS 확인은 하지 않았다"와 §8의 병합 CI 미확인은 그 날짜의 기록이며, 운영에서 Redis를 멈춰 재확인한 기록은 찾지 못했다.
+
 ## 1. 원인과 수정
 
 | 문제 | 원인 | 수정 |

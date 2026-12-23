@@ -1110,3 +1110,44 @@ CREATE TABLE subscription_notice (
 ALTER TABLE member
     ADD COLUMN purged_at DATETIME(6) NULL COMMENT '탈퇴 뒤 개인정보를 지운 시각(KST). NULL이면 아직 지우지 않음',
     ADD INDEX idx_member_status_purged_at_withdrawn_at (status, purged_at, withdrawn_at);
+
+-- ===== V202612231000__drop_price_source_market_observed_dates.sql =====
+-- SCRUM-175: price_source_market의 first_observed_date·last_observed_date와 둘의 순서 CHECK를 지운다.
+-- 두 컬럼은 채우는 코드도 읽는 코드도 없었다. 관측일이 필요해지면 원본 행에서 계산한다(docs/db/price.md §4).
+--
+-- 값이 있으면 지우지 않고 멈춘다: 아래 CHECK를 거는 ALTER는 기존 행을 검사하므로, 두 컬럼 가운데 하나라도 NULL이 아닌 행이
+-- 있으면 ERROR 3819로 실패하고 뒤의 DROP은 실행되지 않는다. 걸린 뒤에는 새 값도 쓸 수 없다.
+-- 실패했을 때의 복구 절차: docs/deployment/SCRUM-175-drop-observed-dates.md
+ALTER TABLE price_source_market
+    ADD CONSTRAINT ck_price_source_market_observed_unused CHECK (
+        first_observed_date IS NULL AND last_observed_date IS NULL);
+
+ALTER TABLE price_source_market
+    DROP CHECK ck_price_source_market_observed_unused,
+    DROP CHECK ck_price_source_market_observed,
+    DROP COLUMN first_observed_date,
+    DROP COLUMN last_observed_date;
+
+-- ===== V202612231800__add_post_view_count.sql =====
+-- SCRUM-175: 글의 누적 조회수를 post에 저장한다. 이전에는 post_daily_view 행 수였으므로 지난 조회 기록을 지울 수 없었다.
+-- 앱은 조회 기록이 새로 들어간 트랜잭션에서만 1 올린다(docs/db/community.md §7.2). 기록을 지우는 작업은 여기에 없다.
+--
+-- 채운 뒤 이 컬럼을 올리지 않는 이전 앱이 조회를 기록하면 그만큼 어긋난다. 그런 구간이 있었고 조회 기록을 지운 적이 없으면
+-- 아래 UPDATE를 다시 실행해 맞춘다. 기록을 지운 뒤에는 실행하지 않는다(조회수가 줄어든다).
+ALTER TABLE post
+    ADD COLUMN view_count BIGINT NOT NULL DEFAULT 0 COMMENT '누적 조회수. 조회 기록이 새로 들어갈 때 1 올리며 기록을 지워도 줄지 않는다',
+    ADD CONSTRAINT ck_post_view_count CHECK (view_count >= 0);
+
+UPDATE post p SET p.view_count = (SELECT COUNT(*) FROM post_daily_view v WHERE v.post_id = p.id);
+
+-- ===== V202612232000__add_idempotency_key.sql =====
+-- SCRUM-176: 새 글·새 댓글 요청의 Idempotency-Key를 저장해 같은 요청이 다시 와도 한 번만 만든다.
+-- 헤더 없이 만든 행과 기존 행은 NULL이며 UNIQUE는 NULL의 중복을 허용한다. 키는 회원별이고 대소문자를 구분한다(ascii_bin).
+-- 글과 댓글은 서로 다른 테이블이라 키 공간도 서로 다르다.
+ALTER TABLE post
+    ADD COLUMN idempotency_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL COMMENT '작성 요청의 Idempotency-Key. 헤더가 없었으면 NULL',
+    ADD CONSTRAINT uk_post_member_idempotency_key UNIQUE (member_id, idempotency_key);
+
+ALTER TABLE comment
+    ADD COLUMN idempotency_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL COMMENT '작성 요청의 Idempotency-Key. 헤더가 없었으면 NULL',
+    ADD CONSTRAINT uk_comment_member_idempotency_key UNIQUE (member_id, idempotency_key);

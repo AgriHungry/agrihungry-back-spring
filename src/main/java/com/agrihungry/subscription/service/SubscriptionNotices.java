@@ -61,7 +61,9 @@ public class SubscriptionNotices {
             finish(notice, skip);
             return false;
         }
-        Mail mail = compose(notice.type(), target);
+        int amount = tx.execute(status ->
+                mapper.renewalAmount(notice.subscriptionId(), properties.plan().amount()));
+        Mail mail = compose(notice.type(), target, amount);
         try {
             mailer.sendNotice(target.email(), mail.subject(), mail.text());
         } catch (PasswordResetMailer.NotDeliveredException e) {
@@ -126,8 +128,12 @@ public class SubscriptionNotices {
 
     // ---------------------------------------------------------------- 문구
 
-    /** 지금 값으로 메일을 만든다. 카드는 결제사가 가려 보낸 끝자리만 쓴다. */
-    Mail compose(NoticeKind kind, NoticeTarget target) {
+    /**
+     * 지금 값으로 메일을 만든다. 카드는 결제사가 가려 보낸 끝자리만 쓴다.
+     *
+     * @param amount 이 구독의 갱신 금액({@link SubscriptionMapper#renewalAmount})
+     */
+    Mail compose(NoticeKind kind, NoticeTarget target, int amount) {
         String plan = properties.plan().name();
         return switch (kind) {
             case PAYMENT_FAILED ->
@@ -144,7 +150,7 @@ public class SubscriptionNotices {
 
                     %s""".formatted(
                                 plan,
-                                properties.plan().amount(),
+                                amount,
                                 card(target.cardLast4()),
                                 target.nextBillingAt() == null
                                         ? ""

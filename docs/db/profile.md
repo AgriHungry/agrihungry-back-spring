@@ -32,9 +32,9 @@
 
 ## 4. 임시 한계 (완료 선행 미완료)
 
-- W19(SCRUM-33, 좋아요·조회 집계): P-7·P-8과 일별 조회 기준선은 SCRUM-63에서 구현됐다(`community.md` §7). 프로필 테스트는 여전히 좋아요 행을 직접 넣는다. 자기 글 좋아요는 현재 허용(가안)이며 `receivedLikeCount`는 그 관계 행을 그대로 센다. `viewCount`는 P-1과 같은 `post_daily_view` 행 수다.
-- W13/M-6 탈퇴 서비스 미구현: 탈퇴 시 좋아요·팔로우 관계 삭제가 아직 없다. 그 전까지 탈퇴 회원이 남긴 좋아요는 P-1 `likeCount`와 똑같이 `receivedLikeCount`에 포함되고, 팔로우 통계는 비활성 상대를 쿼리에서 제외한다. 탈퇴와의 경합은 회원 행 잠금(M-2 `FOR UPDATE`)으로 직렬화하며, 테스트는 `docs/db/follow.md`의 잠금 규칙을 따르는 독립 트랜잭션으로 재현했다.
-- W23(SCRUM-37) 진행 중: 팔로우 통계는 현재 dev의 M-10~M-13 기준과 맞췄다.
+- W19(SCRUM-33, 좋아요·조회 집계): P-7·P-8과 일별 조회 기준선은 SCRUM-63에서 구현됐다(`community.md` §7). 프로필 테스트는 여전히 좋아요 행을 직접 넣는다. 자기 글 좋아요는 현재 허용하며(가안이었고 2026-12-17 운영 QA 6-10에서 이대로 두기로 했다) `receivedLikeCount`는 그 관계 행을 그대로 센다. `viewCount`는 P-1과 같은 `post.view_count`다.
+- W13/M-6 탈퇴 서비스: 이 문서를 쓸 때는 미구현이었고, 이후 `MemberWithdrawalService`가 구현됐다(SCRUM-27). 탈퇴 트랜잭션이 그 회원이 누른 좋아요와 양방향 팔로우 관계를 hard delete하므로([member-auth.md](member-auth.md) ‘탈퇴 DB 트랜잭션’, [follow.md](follow.md) §7.4), 탈퇴 회원이 남긴 좋아요는 `receivedLikeCount`와 P-1 `likeCount`에서 함께 빠진다. 팔로우 통계는 그와 별개로 비활성 상대를 쿼리에서 제외한다. 탈퇴와의 경합은 회원 행 잠금(M-2 `FOR UPDATE`)으로 직렬화하며, 테스트는 `docs/db/follow.md`의 잠금 규칙을 따르는 독립 트랜잭션으로 재현했다.
+- W23(SCRUM-37): M-10~M-13이 구현돼 팔로우 통계가 그 기준과 같다([follow.md](follow.md) §7).
 - 프로필 이미지 URL은 저장값(`profile_image_url`)을 그대로 내린다(비공개 버킷 앱 전달이면 §6 규칙). M-3·M-4는 아래 §6.
 
 ## 6. 프로필 이미지 M-3·M-4 (W18, SCRUM-32)
@@ -58,7 +58,7 @@
   - `r2`: 명시적으로 선택했을 때만. `R2_ACCOUNT_ID`·`R2_BUCKET`·`R2_ACCESS_KEY_ID`·`R2_SECRET_ACCESS_KEY`(선택 `R2_ENDPOINT`)가 모두 유효해야 기동한다. 검증은 바인딩이 아니라 빈 생성 시 하므로 기동 실패 로그에 비밀 값이 찍히지 않고, 설정 `toString`도 키를 가린다.
   - R2 어댑터(`R2ImageStorage`, AWS SDK for Java v2 BOM `aws-sdk.version`): 계정 엔드포인트 `https://<account>.r2.cloudflarestorage.com`, 리전 `auto`, path-style, chunked 인코딩 끔, 요청·응답 체크섬 `WHEN_REQUIRED`, 정적 자격 증명만(기본 자격 증명 체인 미사용). 판정한 Content-Type·Content-Length로 PutObject, 해제·교체 시 DeleteObject. 연결 5초·읽기 30초·시도 60초·전체 120초 제한(설정 가능). SDK 예외는 `ImageStorageException`(키·버킷만 기록). 컨텍스트 종료 시 SDK·HTTP 클라이언트를 닫는다. 생성 시 네트워크 호출 없음. 테스트는 가짜 HTTP 클라이언트로 요청 형태만 검증하며 실제 계정에 접속하지 않는다.
   - 버킷 생성·공개 도메인·CORS·수명주기 규칙 등 R2 쪽 준비는 이 코드 범위 밖이다.
-- 남은 것: "20 MB" 바이트 환산(현재 두 해석의 공통 하한), 이미지 디코딩·EXIF 제거 여부. **커밋되지 않은 새 업로드**(롤백 뒤 보상 삭제 실패, 커밋 결과 불명, 업로드 뒤 프로세스 종료)와 이 마이그레이션 전에 삭제에 실패한 객체는 대기열에 없다. 탈퇴(M-6, SCRUM-27)는 미구현이며, 구현할 때 탈퇴 트랜잭션에서 키를 비우고 `ProfileImageCleanup.record`를 불러야 한다. P-3·P-9(임시 게시글 이미지)와 P-4·P-5 새 첨부 연결은 임시 메타데이터·미리보기 접근 결정 전이라 구현하지 않았다.
+- 남은 것: "20 MB" 바이트 환산(현재 두 해석의 공통 하한), 이미지 디코딩·EXIF 제거 여부. **커밋되지 않은 새 업로드**(롤백 뒤 보상 삭제 실패, 커밋 결과 불명, 업로드 뒤 프로세스 종료)와 이 마이그레이션 전에 삭제에 실패한 객체는 대기열에 없다. 탈퇴(M-6, SCRUM-27)는 이 문서를 쓸 때 미구현이었고 이후 구현됐다. `MemberWithdrawalService`가 탈퇴 트랜잭션에서 키·URL을 비우고 `ProfileImageCleanup.record`를 부르며, 커밋 뒤 `deleteNow`로 객체를 지운다. P-3·P-9(임시 게시글 이미지)와 P-4·P-5 새 첨부 연결도 이후 SCRUM-32에서 구현됐다([post-image.md](post-image.md)).
 
 ## 5. 가안 (팀 확인 필요)
 

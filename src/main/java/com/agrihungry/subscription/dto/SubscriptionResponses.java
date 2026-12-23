@@ -1,5 +1,6 @@
 package com.agrihungry.subscription.dto;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 import java.util.Map;
 
@@ -29,6 +30,10 @@ public final class SubscriptionResponses {
             String currentPeriodEnd,
             String benefitUntil,
             String nextBillingAt,
+
+            @Schema(description = "다음 결제에 청구할 금액(원). 마지막으로 승인된 결제 금액이며 nextBillingAt이 null이면 null이다.")
+            Integer nextBillingAmount,
+
             Card card,
             Refund refund) {}
 

@@ -1,6 +1,6 @@
 # 가격 데이터 계약 스키마 (SCRUM-65, 상위 SCRUM-40)
 
-> **상태**: SCRUM-65의 BE 몫으로 만든 스키마와 계약이다. **일부 방향은 결정됐고 운영 구현은 끝나지 않았다.**
+> 운영 가격 카탈로그는 지역 14곳·품목 12종의 166조합이다. ML이 수집·예측 산출물을 만들고 BE 일회성 적재기가 실측·예측을 저장한다. 조회와 예측 제공 조건은 [가격 조회 API](../price/price-read-api.md)에 있다.
 > - 최신 결정(2026-12-03 전달, 이 갱신에서 Notion을 직접 읽지 않음): 공통 `price_item` ID, BE가 버전 관리하는 초기 제공 목록과 ML 읽기, 실제 매핑·목록 선정은 SCRUM-44/69,
 >   수집 manifest는 ML 발급, 정정 근거 검토 이영후(SCRUM-71), 정정 승인 고경민(SCRUM-45).
 > - 2026-12-05(SCRUM-41): 1단계 카탈로그 초기 데이터(§3.3)와 BE 버전 관리 제공 목록을 더했다. 목록은 2026-12-05 BE 담당(고경민)이 승인했다.
@@ -11,7 +11,7 @@
 > - 작성 시점 근거(이력): Notion 가격 결정 DB 22행은 모두 "결정완료(변경 가능)"였고 원문은 "팀 전체 합의 또는 구현 완료를 뜻하지 않는다"였다. 2026-12-01 사용자가 Notion 권장안 적용을
 >   승인해 §0의 항목을 **작업 결정**(팀 교차 확인 전, 바뀔 수 있음)으로 채택했다. 위 최신 결정이 다루지 않은 항목은 §8 미결 그대로다.
 > 테이블·컬럼·인덱스 이름과 상태 코드 문자열은 BE 제안이다(Notion에서 이름을 정한 적 없음. ML과의 공동 검토 완료는 이 문서에서 확인하지 않았다).
-> API·적재기(writer)·스케줄러·계정·GRANT 생성은 이 스키마 작업(SCRUM-65)의 범위 밖이다(읽기 API I-0~I-3은 SCRUM-41에서 추가됐고 기본 꺼짐). 아래 쓰기 규칙은 앞으로 만들 ML 적재기가 지켜야 할 계약이다.
+> API·적재기(writer)·스케줄러·계정·GRANT 생성은 이 스키마 작업(SCRUM-65)의 범위 밖이다(읽기 API I-0~I-3은 SCRUM-41에서 추가됐고 기본 꺼짐). 아래 쓰기 규칙은 산출물과 BE 적재기의 계약이다.
 
 - 근거: Notion 15 설계 착수 전 결정 사항(DB 구성 "확정 기준": MySQL · BE Flyway 소유 · ML 쓰기/BE 읽기), 가격 결정 DB(D17·D18·D19·D21·D22, SCRUM-40 행),
   35 API 명세 v2 §5 I-3·I-4. Notion을 직접 읽지 않고, ML 저장소의 git 추적 문서를 근거로 삼았다:
@@ -54,7 +54,7 @@ erDiagram
 
 | 항목 | 규칙 |
 | --- | --- |
-| 날짜 | `DATE` = KST 달력 날짜(`price_date`, `base_date`, `target_date`, 관측일) |
+| 날짜 | `DATE` = KST 달력 날짜(`price_date`, `base_date`, `target_date`) |
 | 시각 | `DATETIME(6)` = KST 벽시계 시각. DEFAULT 없음, **쓰는 쪽(ML)이 채운다**(BE W06과 같은 규칙) |
 | 금액 | 원(KRW) / `price_item.unit`, `DECIMAL(14,4)`, **모두 양수**(W6, CHECK). 실측 중앙값은 반올림하지 않은 정확한 값(정수 가격의 중앙값은 소수 첫째 자리 이하라 손실 없음, 넘치면 쓰지 않고 멈춤). 예측값·구간은 W5 규칙으로 적재기가 반올림한 값. MySQL은 넘치는 소수 자릿수를 INSERT 오류 없이 반올림하므로 **그 동작에 기대지 않는다** — 스키마는 정확성을 강제하지 못하고 적재기 검증이 책임진다. 정수 원 표시(HALF_UP, 소수 첫째 자리)는 API 계층 몫이며 이 스키마에 표시 값은 없다 |
 | 코드·상태·버전·원천 이름 | `utf8mb4_0900_as_cs`. 대소문자·악센트·끝 공백(NO PAD)이 다르면 다른 값이다. 상태는 대문자만 허용 |
@@ -208,7 +208,8 @@ BE를 이 변경 앞의 이미지로 되돌려도 `price_item` 10행은 남는�
 | `market_code_status` | VARCHAR(10) as_cs | N | `CONFIRMED` \| `UNKNOWN` |
 | `source_market_name` | VARCHAR(100) as_cs | N | 응답 `marketname` **원문**(트림·정규화 없음, 빈 문자열 금지) |
 | `unknown_market_name` | 생성 컬럼(STORED) | Y | `UNKNOWN`일 때만 `source_market_name`. 쓰지 않는다 |
-| `first_observed_date`, `last_observed_date` | DATE | Y | 원천에서 처음·마지막으로 관측한 날짜. `first <= last` |
+
+관측일 컬럼은 두지 않는다. 시장을 처음·마지막으로 관측한 날짜가 필요해지면 저장하지 않고 원본 행(`price_daily_actual_market`이 가리키는 `price_daily_actual.price_date`)에서 계산한다. `first_observed_date`·`last_observed_date`는 채우는 코드도 읽는 코드도 없어 `V202612231000`에서 지웠다(SCRUM-175, 운영 절차: [SCRUM-175 관측일 컬럼 삭제](../deployment/SCRUM-175-drop-observed-dates.md)).
 
 식별과 병합 금지:
 
@@ -216,7 +217,7 @@ BE를 이 변경 앞의 이미지로 되돌려도 `price_item` 10행은 남는�
 - **병합 컬럼이 없다.** 같은 지역에 같은 이름의 `UNKNOWN` 행과 `CONFIRMED` 행이 함께 있을 수 있고, 대소문자·끝 공백만 다른 이름도 별개 행이다. 예: 강릉 `C-유통`(UNKNOWN)은 강릉 A-유통이나 전주 C-유통(`0350401`)과 합치지 않는다.
 - 나중에 UNKNOWN 시장의 공식 코드가 확인되거나 시장 이름이 바뀌어도 **기존 행을 고치거나 합치지 않는다.** 확인된 코드는 새 `CONFIRMED` 행으로 넣고, 둘의 관계는 검토 기록으로 남긴다(검토 기록 절차·테이블은 미정, 이 스키마에 없음).
 - 강릉 `C-유통`처럼 공식 코드가 없는 `UNKNOWN` 시장의 유효 가격도 지역 대표값(§5.1 중앙값)과 `valid_market_count`·사용 시장에 포함한다. 표시는 "코드 미확인"(`UNKNOWN`, `market_code` NULL)으로 둔다(2026-12-05 고경민 승인).
-- 스키마가 강제하는 것은 "병합·식별 컬럼 변경 없음"까지다(7장 컬럼 단위 UPDATE 권한과 함께). 현재 ML은 시장코드를 **지역 + 이름 정확 일치**로만 얻으므로 이름이 바뀐 응답은 기존 `CONFIRMED` 행으로 가지 않고 새 `UNKNOWN` 행이 된다(병합 금지와는 맞음). 이 사실을 남길 검토 기록이 없다는 점이 미결 #7이다.
+- 스키마가 강제하는 것은 "병합·식별 컬럼 변경 없음"까지다(7장에서 이 테이블에 UPDATE 권한을 주지 않는 것과 함께). 현재 ML은 시장코드를 **지역 + 이름 정확 일치**로만 얻으므로 이름이 바뀐 응답은 기존 `CONFIRMED` 행으로 가지 않고 새 `UNKNOWN` 행이 된다(병합 금지와는 맞음). 이 사실을 남길 검토 기록이 없다는 점이 미결 #7이다.
 - UNKNOWN 시장의 `market_code`는 빈 문자열이 아닌 `NULL`로 써야 한다(CHECK). ML 산출물의 `code=""`·`OFFICIAL_TABLE` 어휘는 적재 때 `NULL`·`CONFIRMED`로 바꿔야 한다.
 
 ## 5. 지역 대표 실측 (D18·D19)
@@ -235,6 +236,7 @@ BE를 이 변경 앞의 이미지로 되돌려도 `price_item` 10행은 남는�
 | `collection_ref` | VARCHAR(128) as_cs | Y | 근거 수집 실행·시도 식별자. 발급 주체·형식은 미결(#5·#20). `COLLECTION_FAILED`는 필수, 다른 상태는 선택 |
 
 - 유일 키: `(region_id, item_id, price_date)`. I-3 기간 조회와 D33 "직전 유효 거래가" 조회가 이 키의 범위 스캔이다.
+- I-2(최신가)와 지켜보기 최신 실측은 품목·계열마다 이 키를 뒤에서부터 읽는 `LATERAL` 조인이다(SCRUM-175). I-2는 지역·품목·기준일·행(직전 유효 거래가 포함)의 4쿼리로 품목 수와 무관하다. `LATERAL` 안에서는 `ORDER BY`에 키의 세 열을 모두 적고 `FORCE INDEX FOR JOIN`으로 이 키를 지정한다(빠지면 계열 이력이나 인덱스 전체를 읽는다). 측정: [SCRUM-175 최신 거래가 조회](../verification/SCRUM-175-latest-price-query.md).
 - 시장 단위 `-`와 지역 대표값 `MISSING`은 다르다. 그날 일부 시장만 `-`면 나머지 유효 시장의 중앙값으로 `TRADED`이고 `-` 수만 기록한다.
 
 ### 5.2 결측 · 없음 · 수집 실패 (CHECK `ck_price_daily_actual_status`)
@@ -389,7 +391,7 @@ Notion 방향(결정완료(변경 가능)): ML 전용 계정은 필요한 가격
 | 테이블 | ML 계정 최소 권한 | 이유 |
 | --- | --- | --- |
 | `price_region`, `price_item` | SELECT | 카탈로그는 BE 카탈로그 관리자가 등록(W1). ML은 코드 → ID 조회만 |
-| `price_source_market` | SELECT, INSERT, UPDATE(`first_observed_date`, `last_observed_date`, `updated_at`)만 — **컬럼 단위** | 새 시장(UNKNOWN 포함) 등록과 관측 이력 갱신. 식별 컬럼(지역·코드·상태·원문 이름)은 수정 불가로 두어 병합·이름 덮어쓰기를 권한으로 막는다 |
+| `price_source_market` | SELECT, INSERT — **UPDATE 없음** | 새 시장(UNKNOWN 포함) 등록. 등록한 행은 고치지 않는다(식별 컬럼(지역·코드·상태·원문 이름)의 병합·이름 덮어쓰기를 권한으로 막는다) |
 | `price_daily_actual` | SELECT, INSERT, UPDATE | `COLLECTION_FAILED` → 유효 갱신(§5.4), 승인된 정정(§5.5) |
 | `price_daily_actual_market` | SELECT, INSERT, **DELETE** | 정정 시 링크 원자 교체(§5.5). **ML의 DELETE는 이 테이블에만**(W4) |
 | `price_prediction_batch` | SELECT, INSERT, UPDATE(`status`, `generated_at`, `updated_at`) | 상태 전이 |
@@ -422,9 +424,9 @@ BE 앱 계정은 가격 테이블에 SELECT면 충분하다(이 이슈 범위에
 | 14 | ~~새 `price_item` 행을 누가 넣는가~~ | → W1 | — |
 | 15 | ~~0원 유효 가격·저장 금액 부호~~ (원천 0원을 다른 상태로 표현할지는 교차 확인 대상, §5.2) | → W6 | — |
 | 16 | 같은 `batch_key` 재시도 시 `RUNNING`/`FAILED` 처리, 오래된 `RUNNING` 정리, `SUCCEEDED` 되돌림 금지. (W5 거부 시 처리는 → W5: 결과 쓰기 트랜잭션 전체 중단, 배치는 `SUCCEEDED` 불가, §6.2) | 스키마 강제 없음 | BE·ML |
-| 17 | `active=false` 지역·품목에 실측·예측을 써도 되는가, 시장 관측일에 `-` 행을 포함하는가 | 강제 없음 | BE·ML (D17) |
+| 17 | `active=false` 지역·품목에 실측·예측을 써도 되는가. (시장 관측일 저장은 컬럼 삭제로 해당 없음, §4) | 강제 없음 | BE·ML (D17) |
 | 18 | 기존 `COLLECTION_FAILED` 행에 다른 실패 근거가 다시 기록될 때 `collection_ref` 갱신 여부·`updated_at` 처리 | 정하지 않음(W2는 유효 → 실패 덮기만 금지). §5.4의 `TRADED`/`MISSING` "변경 0행" 규칙은 이 경우에 적용하지 않는다 | BE·ML |
-| 19 | ~~정정 승인자 역할(누가 승인하는가)~~ → 근거 검토 이영후(SCRUM-71), 승인 고경민(SCRUM-45). 적재기·정정 경로 구현은 미완료 | 기록 필드만 정함(§5.5) | — |
+| 19 | ~~정정 승인자 역할(누가 승인하는가)~~ → 근거 검토 이영후(SCRUM-71), 승인 고경민(SCRUM-45). 적재기는 SCRUM-72에서 구현됐고(`docs/verification/SCRUM-72-be-batch-load.md`) 정정 경로(§5.5)만 미구현 | 기록 필드만 정함(§5.5) | — |
 | 20 | (2026-12-02 추가, ML PR #17 검토 F8; 같은 날 SCRUM-40 방향 반영) 이전에는 §5.4 비교 값에 `collection_ref`가 들어 있어, 값·상태·시장 집합이 같은 재수집이 실행마다 다른 `collection_ref`를 채우면 "다른 값"이 되어 §5.5 승인된 정정을 요구했다. **방향(경민님 채택, Notion `논의 중`, 공동 확인 전):** 기존 `TRADED`/`MISSING` 행에서 `collection_ref`만 다르면 실측 행을 유지하고 수집 이력만 기록한다(§5.4). 기존 `COLLECTION_FAILED` 행의 반복 실패에는 확장하지 않는다(#18). **여전히 미결:** `collection_ref` 형식·발급 담당, `COLLECTION_FAILED` → `TRADED`/`MISSING` 때 행에 저장할 `collection_ref` 값, 기존 `NULL` 행에 첫 `collection_ref`를 채울지(지금은 채우지 않음), 수집 이력을 감사 산출물 어디에 어떤 키로 남길지, `collectedAt`의 출처(DB에 근거 컬럼 없음) | 기존 `TRADED`/`MISSING`의 내용 비교 값에서 `collection_ref` 제외(§5.4) | BE·ML (#5·#18, 매핑 A10·A11과 함께) |
 
 ## 9. 검증
@@ -447,4 +449,4 @@ Docker가 없으면 이 테스트는 건너뛰어진다(`disabledWithoutDocker`)
 아래 2026-12-02 두 문단은 그 시점의 정정 이력이다. 이후 결정은 문서 머리말(2026-12-03 전달)을 본다.
 
 2026-12-02 문서 정정(SCRUM-40): §5.4·§8 #18·#20과 `collection_ref` 컬럼 설명만 바꿨다. 근거는 Notion `SCRUM-40 · collection_ref 발급과 실측 정정 경계`(경민님 채택, `논의 중`)와 ML 매핑 문서 개정의 검토(ML `a877dfc`: §5.3 "같은 내용 무변경" 행은 `TRADED`/`MISSING`에만 적용, 반복 실패는 #18)이며, 마이그레이션·테스트·코드·실제 DB와 무관하고 팀 전체 승인을 뜻하지 않는다. 이 변경으로 운영 매핑·목록·`collection_ref` 발급 형식·정정 승인자·적재 구현은 확정되지 않는다.
-그 정정 시점의 구현은 가격 스키마 마이그레이션과 `PriceSchemaTest`뿐이었다. 이후 읽기 API(SCRUM-41, 기본 꺼짐)가 추가됐지만 서비스 적재기는 없다(SCRUM-72에서 local·test 전용 검증용 적재 경로만 추가, `docs/verification/SCRUM-72-be-batch-load.md`. §5.5 정정은 구현하지 않음). 2026-12-07 갱신: SCRUM-72의 `prod` 실측 적재 경로는 운영에서 실행되고 있다(마스터 확인, `docs/verification/SCRUM-94-real-sample-load-evidence.md` 10장). §5.4·§5.5는 적재기를 만들 때 따를 계약 방향이며 구현·검증된 동작이 아니다. §5.5 정정 기록의 `before`/`after` 값(`collection_ref` 포함)은 이 정정으로 바뀌지 않았다.
+그 정정 시점의 구현은 가격 스키마 마이그레이션과 `PriceSchemaTest`뿐이었다. 이후 읽기 API(SCRUM-41, 기본 꺼짐)가 추가됐지만 서비스 적재기는 없다(SCRUM-72에서 local·test 전용 검증용 적재 경로만 추가, `docs/verification/SCRUM-72-be-batch-load.md`. §5.5 정정은 구현하지 않음). 2026-12-07 갱신: SCRUM-72의 `prod` 실측 적재 경로는 운영에서 실행되고 있다(마스터 확인, `docs/verification/SCRUM-94-real-sample-load-evidence.md` 10장). 2026-12-23 기준: §5.4(재실행 멱등·실패가 기존 값을 덮지 않음·값이 다르면 `UNAPPROVED_ACTUAL_CHANGE` 거부)는 SCRUM-72 적재기가 구현해 통합 테스트로 검증했다(`docs/verification/SCRUM-72-be-batch-load.md` 4.2). §5.5 승인된 정정은 구현하지 않았고 계약 방향으로만 남아 있다. §5.5 정정 기록의 `before`/`after` 값(`collection_ref` 포함)은 이 정정으로 바뀌지 않았다.

@@ -1,0 +1,8 @@
+# 서버의 $HOME/agrihungry-batch/batch.conf 예시. 두 배치 스크립트가 셸로 읽는다. <...> 자리를 실제 값으로 바꾼다.
+# 실제 batch.conf는 커밋하지 않는다.
+ML_IMAGE="agrihungry-ml:<git-sha>"
+# 실패 알림 메일의 받는 주소와 보내는 주소
+MAIL_TO="<받는 주소>"
+MAIL_FROM="<보내는 주소>"
+# 선택(예측 배치만 쓴다). 지정하지 않으면 lgbm-price-v1
+# FORECAST_MODEL="<모델 이름>"

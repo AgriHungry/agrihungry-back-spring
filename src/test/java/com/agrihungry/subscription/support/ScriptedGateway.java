@@ -14,6 +14,7 @@ public class ScriptedGateway implements PaymentGateway {
     public GatewayResult<ApprovedPayment> approveResult;
     public GatewayResult<Void> cancelResult;
     public GatewayResult<Void> deleteResult;
+
     public GatewayResult<Optional<PaymentSnapshot>> findResult;
     /** 승인 호출 때 실행한다(시간이 흐르는 상황). */
     public Runnable onApprove = () -> {};

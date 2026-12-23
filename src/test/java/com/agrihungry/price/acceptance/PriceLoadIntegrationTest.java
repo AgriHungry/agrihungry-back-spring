@@ -15,6 +15,7 @@ import com.agrihungry.price.load.PredictionLoadService;
 import com.agrihungry.price.load.PredictionLoadService.Outcome;
 import com.agrihungry.price.load.PriceLoadException;
 import com.agrihungry.price.load.PriceLoadGate;
+import com.agrihungry.price.load.PriceLoadReportAssertions;
 import com.agrihungry.price.load.SyntheticFourItemSnapshot;
 import com.agrihungry.price.service.ServiceItemList;
 import com.zaxxer.hikari.HikariDataSource;
@@ -71,6 +72,9 @@ import tools.jackson.databind.JsonNode;
             "app.price.read-api.availability.regions.3211=3"
         })
 class PriceLoadIntegrationTest extends AbstractFrozenRetailPriceAcceptance {
+
+    /** 로그 전체에는 해시·ID·시각의 소수 자리도 있어, 가격 값이 앞뒤가 끊긴 숫자로 나오는지만 본다. */
+    private static final String STANDALONE_PRICE = "(?<![0-9A-Za-z.])73519(?![0-9A-Za-z])";
 
     private static final Path REPORTS = temporaryDirectory();
     private static final String RULE = "SYNTHETIC_RULE_FOR_TEST";
@@ -142,10 +146,10 @@ class PriceLoadIntegrationTest extends AbstractFrozenRetailPriceAcceptance {
                         "2026-11-05|MISSING||0|1|" + RULE + "||0",
                         "2026-11-06|TRADED|2200.0000|1|1|" + RULE + "||1");
         assertThat(jdbc.queryForList(
-                        "SELECT CONCAT_WS('|', market_code_status, market_code, source_market_name,"
-                                + " IFNULL(first_observed_date, '-')) FROM price_source_market",
+                        "SELECT CONCAT_WS('|', market_code_status, market_code, source_market_name)"
+                                + " FROM price_source_market",
                         String.class))
-                .containsExactly("CONFIRMED|0320001|중앙|-");
+                .containsExactly("CONFIRMED|0320001|중앙");
         List<String> before = dump();
 
         assertThat(actuals.load(MlSyntheticOutputs.snapshot(), RULE))
@@ -222,8 +226,11 @@ class PriceLoadIntegrationTest extends AbstractFrozenRetailPriceAcceptance {
 
         assertThat(reports("result.json").stream().filter(r -> r.contains("UNAPPROVED_ACTUAL_CHANGE")))
                 .hasSize(3)
-                .allMatch(r -> r.contains("\"REJECTED\"") && !r.contains("73519"));
-        assertThat(output.getAll()).contains("UNAPPROVED_ACTUAL_CHANGE").doesNotContain("73519");
+                .allSatisfy(r -> {
+                    assertThat(r).contains("\"REJECTED\"");
+                    PriceLoadReportAssertions.assertNoPriceValues(r, "73519");
+                });
+        assertThat(output.getAll()).contains("UNAPPROVED_ACTUAL_CHANGE").doesNotContainPattern(STANDALONE_PRICE);
     }
 
     @Test
@@ -434,10 +441,11 @@ class PriceLoadIntegrationTest extends AbstractFrozenRetailPriceAcceptance {
         assertThat(latestSucceededBatch()).containsExactly(first);
         assertThat(reports("result.json").stream().filter(r -> r.contains("PREDICTION_NONPOSITIVE")))
                 .singleElement()
-                .satisfies(r -> assertThat(r)
-                        .contains("test-batch-2", "\"FAILED\"", "horizon=28")
-                        .doesNotContain("73519"));
-        assertThat(output.getAll()).contains("PREDICTION_NONPOSITIVE").doesNotContain("73519");
+                .satisfies(r -> {
+                    assertThat(r).contains("test-batch-2", "\"FAILED\"", "horizon=28");
+                    PriceLoadReportAssertions.assertNoPriceValues(r, "73519");
+                });
+        assertThat(output.getAll()).contains("PREDICTION_NONPOSITIVE").doesNotContainPattern(STANDALONE_PRICE);
 
         assertThat(rejection(() -> predictions.load(MlSyntheticOutputs.artifact(), request("test-batch-2", GENERATED)))
                         .code())

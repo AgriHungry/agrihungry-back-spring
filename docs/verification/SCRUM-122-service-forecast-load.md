@@ -1,5 +1,7 @@
 # SCRUM-122 BE: 운영 참고용 예측의 적재와 I-4 켜기
 
+> 후속 결과 (2026-12-23 기준): 아래 1장의 설정과 일회성 적재로 운영에서 I-4 예측이 켜졌고, 일일 배치(매일 10:00 KST)가 가격 전용 모델 `lgbm-price-v1`의 예측을 적재해 제공한다(기준일 +1·7·14·28일, 10·90 분위수, 166조합 기준 최대 664점. SCRUM-127의 개선안은 채택하지 않아 모델은 그대로다). 12월 16일 운영 확인에서 166개 조합의 예측 API 응답이 모두 200이었고 12월 22일 공개 API에서도 확인했다([README 8.3](../../README.md#83-운영-연동), [가격 조회 API](../price/price-read-api.md), [ML 산출물 계약](https://github.com/AgriHungry/agrihungry-ml/blob/702912b/docs/service-forecast-contract.md)). 아래 "이 변경만으로 운영 동작은 켜지지 않는다"와 6.2의 운영 미확인은 2026-12-11 작성 시점의 기록이다. 1~5장의 명령·환경 변수는 현재 `deploy/compose.price-forecast-load-once.yaml`과 같다.
+
 - 작성일: 2026-12-11
 - 범위: ML `agrihungry-service-forecast-v1`(`SERVICE_REFERENCE`) 산출물의 적재, `prod` 적재·조회 게이트, I-4의 구간 응답. 새 마이그레이션 없음, 응답 모양 변경 없음.
 - **이 변경만으로 운영 동작은 켜지지 않는다.** 아래 설정을 넣기 전까지 운영 I-4는 503이고 예측은 적재되지 않는다. 이 작업에서 운영 서버·운영 DB·운영 설정은 건드리지 않았다.

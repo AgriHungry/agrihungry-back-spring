@@ -1,5 +1,9 @@
 package com.agrihungry.challenge.domain;
 
+import static com.agrihungry.global.validation.TextRules.hasForbiddenCharacter;
+import static com.agrihungry.global.validation.TextRules.isBlank;
+import static com.agrihungry.global.validation.TextRules.normalizeNewlines;
+
 import com.agrihungry.global.exception.FieldErrorDetail;
 import com.agrihungry.global.exception.InvalidRequestException;
 import java.time.LocalDate;
@@ -112,10 +116,6 @@ public final class ChallengeInputPolicy {
         return new CheckinPatchCommand(memo != null, value, remove);
     }
 
-    public static String normalizeNewlines(String value) {
-        return value.replace("\r\n", "\n").replace('\r', '\n');
-    }
-
     private static String required(String raw, String field, int max, List<FieldErrorDetail> errors) {
         if (raw == null) {
             errors.add(new FieldErrorDetail(field, field + "은(는) 필수입니다."));
@@ -142,8 +142,7 @@ public final class ChallengeInputPolicy {
     }
 
     private static String checked(String value, String field, int max, List<FieldErrorDetail> errors) {
-        if (value.codePoints()
-                .anyMatch(cp -> cp == 0 || (cp >= Character.MIN_SURROGATE && cp <= Character.MAX_SURROGATE))) {
+        if (hasForbiddenCharacter(value)) {
             errors.add(new FieldErrorDetail(field, field + "에 허용되지 않는 문자가 있습니다."));
             return null;
         }
@@ -152,10 +151,6 @@ public final class ChallengeInputPolicy {
             return null;
         }
         return value;
-    }
-
-    private static boolean isBlank(String value) {
-        return value.codePoints().allMatch(cp -> Character.isWhitespace(cp) || Character.isSpaceChar(cp));
     }
 
     private static LocalDate date(String raw, String field, List<FieldErrorDetail> errors) {

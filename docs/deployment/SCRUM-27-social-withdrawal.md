@@ -4,6 +4,8 @@
 
 FE 화면은 고경민 [SCRUM-28](https://rhrudals312.atlassian.net/browse/SCRUM-28) 범위다. 아래 §5는 FE 연동에 필요한 BE 동작만 적는다.
 
+> 후속 결과 (2026-12-23 기준): 위 "현재(2026-12-08)"와 §6·§8·§9의 "운영 활성화·운영 확인은 하지 않았다"는 그 날짜의 기록이다. 이후 SCRUM-27의 BE 작업이 2026-12-10에 완료됐고([Jira SCRUM-27](https://rhrudals312.atlassian.net/browse/SCRUM-27)), 운영 BE에서 소셜 로그인이 2026-12-10 17:26에 켜졌다([Jira SCRUM-52](https://rhrudals312.atlassian.net/browse/SCRUM-52) 2026-12-16 댓글). 2026-12-17 운영 QA에서 Google 소셜 가입자의 재인증 → 이메일 코드 확인 → 탈퇴 완료와 같은 Google 계정의 신규 가입이 확인됐다([Notion 51 통합 QA 점검표](https://app.notion.com/p/439790e5641881cd9883d81161428668) 3-7). 이 흐름은 Google 가입자가 이메일 코드를 받지 못하던 결함을 고친 SCRUM-154([BE PR #130](https://github.com/AgriHungry/agrihungry-back-spring/pull/130), §4의 둘째 조건)을 포함한다. §9 끝의 "FE `dev`의 `withdrawal.js`는 소셜 전용 회원의 탈퇴 폼을 숨긴다"는 당시 상태이며, 지금 FE에는 `VITE_SOCIAL_WITHDRAWAL=true`일 때 켜지는 재인증 탈퇴 흐름(`socialWithdrawal.js`)이 있다. 네이버 가입자의 전체 탈퇴 왕복, 운영의 실제 제공자 폐기 응답, 운영 스위치(FE·BE)의 실제 값은 확인한 기록이 없다([README §9.2](../../README.md#92-google-소셜-가입자의-탈퇴-실패)).
+
 ## 1. 계약 (Notion 35 API 명세 v2 기준, 구현한 응답)
 
 | API | 요청 | 성공 | 오류 |

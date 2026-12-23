@@ -147,7 +147,7 @@ class PriceWriteMapperIntegrationTest {
     }
 
     @Test
-    @DisplayName("시장: 생성 키, 코드가 있으면 CONFIRMED·없으면 NULL 코드의 UNKNOWN, 두 식별은 합치지 않고 관측일은 NULL")
+    @DisplayName("시장: 생성 키, 코드가 있으면 CONFIRMED·없으면 NULL 코드의 UNKNOWN, 두 식별은 합치지 않는다")
     void markets() {
         assertThat(mapper.findMarket(REGION, "0320001", "중앙")).isEmpty();
         assertThat(mapper.findMarket(REGION, null, "중앙")).isEmpty();
@@ -161,12 +161,11 @@ class PriceWriteMapperIntegrationTest {
         assertThat(mapper.findMarket(REGION, null, "중앙")).contains(new MarketRow(unknown, "중앙"));
         assertThat(mapper.findMarket(OTHER_REGION, "0320001", "중앙")).isEmpty();
         assertThat(strings("SELECT CONCAT_WS('|', id, region_id, IFNULL(market_code, 'NULL'), market_code_status,"
-                        + " source_market_name, IFNULL(first_observed_date, 'NULL'),"
-                        + " IFNULL(last_observed_date, 'NULL'), created_at, updated_at)"
+                        + " source_market_name, created_at, updated_at)"
                         + " FROM price_source_market ORDER BY id"))
                 .containsExactly(
-                        confirmed + "|11|0320001|CONFIRMED|중앙|NULL|NULL|" + NOW_TEXT + "|" + NOW_TEXT,
-                        unknown + "|11|NULL|UNKNOWN|중앙|NULL|NULL|" + NOW_TEXT + "|" + NOW_TEXT);
+                        confirmed + "|11|0320001|CONFIRMED|중앙|" + NOW_TEXT + "|" + NOW_TEXT,
+                        unknown + "|11|NULL|UNKNOWN|중앙|" + NOW_TEXT + "|" + NOW_TEXT);
     }
 
     @Test

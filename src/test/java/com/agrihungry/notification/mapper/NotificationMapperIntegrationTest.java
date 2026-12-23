@@ -3,9 +3,17 @@ package com.agrihungry.notification.mapper;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doCallRealMethod;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 import com.agrihungry.TestcontainersConfiguration;
 import com.agrihungry.notification.domain.NotificationType;
+import com.agrihungry.notification.mapper.NotificationMapper.InsertRow;
 import com.agrihungry.notification.mapper.NotificationMapper.NewNotification;
 import com.agrihungry.notification.mapper.NotificationMapper.RawNotificationRow;
 import java.lang.reflect.Method;
@@ -16,11 +24,13 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.LongStream;
 import org.apache.ibatis.mapping.BoundSql;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -30,7 +40,10 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /** 알림 매퍼를 실제 MySQL(Flyway 스키마)에서 직접 본다({@code docs/db/mybatis.md} 테스트 방법). 각 테스트는 한 트랜잭션이며 끝나면 되돌린다. */
@@ -50,6 +63,9 @@ class NotificationMapperIntegrationTest {
 
     @Autowired
     private SqlSessionFactory sqlSessionFactory;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     @Autowired
     private JdbcTemplate jdbc;
@@ -164,7 +180,7 @@ class NotificationMapperIntegrationTest {
     }
 
     @Test
-    @DisplayName("중복 키: DuplicateKeyException, 실패한 행 뒤는 보내지 않고 앞 행의 롤백은 호출자 트랜잭션이 한다")
+    @DisplayName("중복 키: DuplicateKeyException, 같은 문장의 행은 하나도 들어가지 않는다")
     void duplicateKey() {
         NewNotification first = new NewNotification(bob, alice, NotificationType.FOLLOW, 1L, null, null);
         NewNotification after = new NewNotification(carol, alice, NotificationType.FOLLOW, 1L, null, null);
@@ -172,7 +188,60 @@ class NotificationMapperIntegrationTest {
         assertThatThrownBy(() -> notifications.insertAll(List.of(first, first, after), AT))
                 .isExactlyInstanceOf(DuplicateKeyException.class)
                 .hasMessageContaining("uk_notification_source_recipient");
-        assertThat(count()).isEqualTo(1);
+        assertThat(count()).isZero();
+    }
+
+    @Test
+    @DisplayName("정확히 500건은 빈 문장 없이 한 문장으로 입력 순서대로 모두 들어간다")
+    void insertAllExactlyOneChunk() {
+        NotificationMapper counting = mock(NotificationMapper.class, delegatesTo(notifications));
+        doCallRealMethod().when(counting).insertAll(any(), any());
+
+        counting.insertAll(follows(500), AT);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<InsertRow>> statements = ArgumentCaptor.forClass(List.class);
+        verify(counting, times(1)).insertRows(statements.capture(), eq(AT));
+        assertThat(statements.getValue()).hasSize(500);
+        assertThat(jdbc.queryForList("SELECT source_id FROM notification ORDER BY id", Long.class))
+                .containsExactlyElementsOf(
+                        LongStream.rangeClosed(1, 500).boxed().toList());
+    }
+
+    @Test
+    @DisplayName("501건은 500건·1건 두 문장으로 나뉘어 입력 순서대로 모두 들어간다")
+    void insertAllInChunks() {
+        NotificationMapper counting = mock(NotificationMapper.class, delegatesTo(notifications));
+        doCallRealMethod().when(counting).insertAll(any(), any());
+
+        counting.insertAll(follows(501), AT);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<InsertRow>> statements = ArgumentCaptor.forClass(List.class);
+        verify(counting, times(2)).insertRows(statements.capture(), eq(AT));
+        assertThat(statements.getAllValues()).extracting(List::size).containsExactly(500, 1);
+        assertThat(jdbc.queryForList("SELECT source_id FROM notification ORDER BY id", Long.class))
+                .containsExactlyElementsOf(
+                        LongStream.rangeClosed(1, 501).boxed().toList());
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    @DisplayName("두 번째 문장의 중복 키는 호출자 트랜잭션이 첫 문장까지 롤백한다")
+    void duplicateInSecondChunkRollsBackAll() {
+        List<NewNotification> batch = new ArrayList<>(follows(500));
+        batch.add(batch.getFirst());
+        try {
+            assertThatThrownBy(() -> new TransactionTemplate(transactionManager)
+                            .executeWithoutResult(status -> notifications.insertAll(batch, AT)))
+                    .isExactlyInstanceOf(DuplicateKeyException.class);
+            assertThat(count()).isZero();
+        } finally {
+            // 테스트 트랜잭션 밖이라 setUp이 만든 행이 커밋됐다. 다음 테스트의 setUp이 지우지만 다른 클래스를 위해 지금 지운다.
+            for (String table : List.of("notification", "comment", "post", "member")) {
+                jdbc.update("DELETE FROM " + table);
+            }
+        }
     }
 
     @Test
@@ -335,12 +404,17 @@ class NotificationMapperIntegrationTest {
 
         assertThat(normalized(bound("deleteExpiredRows", Map.of("ids", List.of(1L, 2L, 3L), "cutoff", AT))))
                 .isEqualTo("DELETE FROM notification WHERE id IN ( ? , ? , ? ) AND created_at < ?");
+        List<InsertRow> rows = List.of(
+                new InsertRow(new NewNotification(1, 2, NotificationType.FOLLOW, 3, null, null), "FOLLOW"),
+                new InsertRow(new NewNotification(4, 2, NotificationType.FOLLOW, 3, null, null), "FOLLOW"));
+        assertThat(normalized(bound("insertRows", Map.of("rows", rows, "now", AT))))
+                .endsWith("VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) , (?, ?, ?, ?, ?, ?, ?, ?, ?)");
         assertThat(normalized(bound("expiredIds", Map.of("cutoff", AT, "limit", 1))))
                 .contains("FORCE INDEX (idx_notification_created_at_id)");
 
         Map<String, Object> anything = new HashMap<>(page);
         anything.put("ids", List.of(1L));
-        anything.put("notification", new NewNotification(1, 2, NotificationType.FOLLOW, 3, null, null));
+        anything.put("rows", rows);
         for (Method method : NotificationMapper.class.getDeclaredMethods()) {
             if (!method.isDefault() && !method.isSynthetic()) {
                 assertThat(normalized(bound(method.getName(), anything)))
@@ -371,6 +445,13 @@ class NotificationMapperIntegrationTest {
                             .addValue("commentId", n.commentId(), Types.BIGINT)
                             .addValue("now", AT)
                 });
+    }
+
+    /** 원천 ID 1부터 {@code count}까지의 팔로우 알림. */
+    private List<NewNotification> follows(int count) {
+        return LongStream.rangeClosed(1, count)
+                .mapToObj(source -> new NewNotification(bob, alice, NotificationType.FOLLOW, source, null, null))
+                .toList();
     }
 
     private BoundSql bound(String id, Map<String, Object> parameters) {

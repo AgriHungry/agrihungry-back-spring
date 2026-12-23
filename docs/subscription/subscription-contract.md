@@ -2,6 +2,8 @@
 
 > **상태:** 설정 기본값은 **꺼짐**이다. 실제 결제 계약이 없어 토스페이먼츠 **테스트 키(`test_`)만 받으며** 실제로 청구되지 않는다. 운영(`prod` 프로필)에서 켤 때는 `gateway=toss`만 허용한다(가짜 결제사는 거부). 토스 서버 쪽 왕복은 2026-12-11에 테스트 키로 직접 호출해 확인했고([6장](#6-토스-응답과-분류)), 구현과 토스 테스트 환경의 통합 확인은 2026-12-14에 했다([6.3](#63-통합-확인), 그 뒤의 변경은 포함하지 않는다). 자동 테스트는 토스를 호출하지 않는다(로컬 가짜 HTTP 서버). 결제 실패 안내 메일은 실제 메일 공급자로 보내 보지 않았다(로컬 TLS 수신기 테스트만).
 
+운영 테스트 키로 구독 시작·해지 예약·해지 취소·환불·재구독·카드 변경·구독 중 탈퇴를 확인했다. 갱신 거절·유예·재시도·만료는 로컬 가짜 결제사로 검증했다. 운영 월 갱신과 실제 메일 수신은 미확인이다. [Notion 통합 QA 점검표](https://app.notion.com/p/439790e5641881cd9883d81161428668)
+
 - 코드: `com.agrihungry.subscription`. AI 한도는 [공통 AI 모듈](../ai/README.md)의 `AiDailyLimits`를 구독 쪽이 구현한다.
 - 요금제 안내(`/plan`)만 공개이고 나머지는 회원 전용이다(비회원 401 `AUTH_UNAUTHORIZED`). 회원 전용 응답은 `Cache-Control: private, no-store`다. 오류는 ProblemDetail + `code`.
 - 시각은 오프셋을 붙인 ISO-8601(`+09:00`)이다. 값이 없는 필드는 생략하지 않고 `null`이다.
@@ -55,7 +57,7 @@
 }
 ```
 
-`testPayment`가 `true`면 FE는 실제로 청구되지 않는 시험 결제라고 보여 준다. 이 구현에서는 항상 `true`다. 약관 본문은 이 API에 없다.
+`testPayment`가 `true`면 FE는 실제로 청구되지 않는 시험 결제라고 보여 준다. 이 구현에서는 항상 `true`다. 약관 본문은 이 API에 없다. `amount`는 설정 가격(`plan.amount`)이며 새 구독의 첫 결제에 쓴다. 기존 구독의 갱신 금액은 다를 수 있다([4.1](#41-상태-전이)).
 
 ### 2.2 카드 등록과 시작
 
@@ -92,6 +94,7 @@
   "currentPeriodEnd": "2027-01-11T10:00:00+09:00",
   "benefitUntil": "2027-01-11T10:00:00+09:00",
   "nextBillingAt": "2027-01-11T10:00:00+09:00",
+  "nextBillingAmount": 990,
   "card": {"issuerCode": "11", "last4": "789*"},
   "refund": {"available": true, "deadline": "2026-12-18T10:00:00+09:00", "reason": null}
 }
@@ -102,7 +105,7 @@
 ```json
 {
   "tier": "FREE", "status": "NONE", "cancelScheduled": false,
-  "currentPeriodStart": null, "currentPeriodEnd": null, "benefitUntil": null, "nextBillingAt": null,
+  "currentPeriodStart": null, "currentPeriodEnd": null, "benefitUntil": null, "nextBillingAt": null, "nextBillingAmount": null,
   "card": null,
   "refund": {"available": false, "deadline": null, "reason": "NO_PAYMENT"}
 }
@@ -111,6 +114,7 @@
 | 필드 | 뜻 |
 | --- | --- |
 | `status` | `NONE`, `PENDING`, `ACTIVE`, `PAST_DUE`, `REFUNDING`, `EXPIRED` |
+| `nextBillingAmount` | 다음 결제에 청구할 금액(원, 정수). 그 구독에서 마지막으로 승인된 금액([4.1](#41-상태-전이))이며 `/plan`의 `amount`와 다를 수 있다. `nextBillingAt`이 `null`이면(해지 예약·`PENDING`·`EXPIRED`·`NONE`) `null` |
 | `card.issuerCode` | 토스 카드 발급사 코드(두 자리 문자열). FE가 이름으로 바꾼다 |
 | `card.last4` | 토스가 가려 보낸 번호의 끝 4글자 그대로. 끝자리도 가려진다(예 `789*`) |
 | `card` | `EXPIRED`·`NONE`이면 `null` |
@@ -205,6 +209,7 @@ PENDING·ACTIVE·PAST_DUE·REFUNDING ─회원 탈퇴─▶ EXPIRED(WITHDRAWN)
 - **기간:** n번째 기간의 끝은 첫 기간 시작의 n개월 뒤(없는 날은 말일)다. 1월 31일 시작은 2월 28일, 3월 31일로 이어진다. 갱신의 새 기간은 직전 기간 끝에서 시작한다(아래의 늦은 승인 제외).
 - **늦은 승인:** 쓰지 못한 날은 청구하지 않는다. 아래 둘 중 하나면 새 기간을 **승인 시각부터 한 달**로 잡고 기준일이 그날로 바뀌며, 이후 갱신은 그 기준을 따른다. (1) **혜택이 끊긴 시간**(직전 기간 끝부터 혜택이 다시 이어진 시각까지. `PAST_DUE`면 처음 거절된 시각 `past_due_since`, `ACTIVE`면 결제사의 승인 시각 `approvedAt`)이 **1시간(`renewal.late-start-after`)을 넘는다**. (2) 승인 시각이 혜택이 끝난 시각(`benefitUntil`: `ACTIVE`는 기간 끝, `PAST_DUE`는 유예 끝)보다 1시간 넘게 늦다. 회원 탓이 아닌 실패·결과 불명으로 결제가 밀렸거나 주기 처리가 멈춘 경우가 여기에 든다. 주기 처리가 오래 멈춘 뒤 처음 거절돼 `PAST_DUE`가 된 구독도 유예 혜택은 새로 주되(카드를 고칠 시간) 재시도가 승인되면 승인 시각부터 잡는다. 정확히 1시간까지와, 기간 끝에 거절된 뒤 유예 안의 재시도 승인은 직전 기간 끝에서 시작한다. 회차(`sequence`)는 건너뛰지 않고 1씩 늘어난다. 한 구독은 한 실행에서 한 번만 승인한다.
 - **갱신 실패(카드 거절):** 첫 실패 시각 + 3일까지 혜택을 유지하고, 첫 실패 + 1일과 + 3일에 다시 결제한다. 두 번째 재시도도 거절되면 끝난다.
+- **갱신 금액:** 갱신·재시도 결제의 금액은 그 구독에서 마지막으로 승인돼 남아 있는 결제(`SUCCEEDED`)의 금액이다. 설정 가격(`plan.amount`)을 바꿔도 다시 동의하지 않은 기존 구독에는 적용하지 않는다. 승인된 결제가 없으면 설정값이다.
 - **회원 탓이 아닌 실패**(키·계약·요청 형식, 모르는 코드)로 갱신하지 못하면 상태·유예·재시도 횟수를 바꾸지 않는다. 그 회차에서 처음 실패한 뒤 24시간 동안은 1시간 간격, 그 뒤는 하루 간격으로 시도하며 매번 ERROR를 남긴다. 횟수 상한은 없다.
 - 회원 탈퇴는 구독과 혜택을 즉시 끝낸다. 빌링키는 삭제 필요 표시만 남기고 주기 처리가 지운다. 이미 승인된 결제는 **자동 환불하지 않는다.** 다만 결과를 모르던 결제가 끝난 구독에 승인된 것으로 확인되면 전액 취소한다.
 
@@ -237,6 +242,7 @@ PENDING·ACTIVE·PAST_DUE·REFUNDING ─회원 탈퇴─▶ EXPIRED(WITHDRAWN)
 - **같은 주문의 승인은 다시 보내지 않는다.**
 - **자동 환불**(끝났거나 해지한 구독에 승인된 결제): 환불 요청을 적고 취소를 보낸다. 보내기 전에 멈췄거나 결과를 모르거나 거절됐으면, 임대(3분)가 끝난 뒤의 실행이 조회해 `CANCELED`면 완료, `DONE`이면 **취소를 다시 보낸다**(전액 취소는 두 번 환불되지 않는다). 횟수는 응답을 받은 뒤에 **거절과 장애가 아닌 결과 불명만** 세고, 세었으면 다음 시도는 새 멱등키(`autorefund-<주문 번호>-<n>`)다. **장애**(시간 초과·연결 실패·5xx·408·429)와 보내기 전후의 중단은 세지 않고 같은 멱등키로 다시 보낸다. 5번을 센 뒤에는 결제를 `SUCCEEDED`로 두고 ERROR(`수동 환불 필요(refund manually)`)를 남기고 멈춘다. 장애만 이어지면 상한 없이 계속한다. 회원이 요청한 환불(`REFUNDING`)은 다시 보내지 않는다.
 - **빌링키 삭제:** 200·`ALREADY_REMOVED_BILLING_KEY`·`INVALID_BILL_KEY_REQUEST`·`NOT_FOUND_BILLING`은 결제사에 키가 없는 것이므로 암호문을 지운다(뒤의 둘은 WARN). **장애**(시간 초과·연결 실패·5xx·408·429)는 횟수를 세지 않고 상한 없이 다시 한다. 그 밖의 모든 실패(거절·설정 문제, 장애가 아닌 결과 불명, 복호화 실패 포함)는 시도 횟수를 세고 5번 뒤에는 ERROR(`billing key deletion gave up`)를 남기고 멈춘다.
+- **저장하지 못한 새 빌링키(구독 시작·카드 변경 공통):** 요청 처리가 바로 지운다. 성공이 아니면 ERROR(`new billing key not deleted`)를 남기고 삭제 필요 표시를 해 위 규칙으로 다시 지운다. 표시도 남기지 못하면 ERROR(`new billing key deletion not scheduled`)를 남기며 사람이 지워야 한다. 회원이 받는 응답은 삭제 결과와 무관하다.
 - **한 실행의 제한:** 시작한 지 2분이 지나면 새 행을 가져가지 않는다. 결제사 호출이 시간 초과·연결 실패·5xx·408·429로 끝나면 그 실행의 남은 결제사 호출을 하지 않는다. 승인은 한 실행에 5건까지다.
 - 하루(`scheduler.alert-after`)가 지나도 맞추지 못한 행은 계속 보며, 보는 실행마다 ERROR(`subscription result still unresolved`)를 남긴다. 빌링키 삭제(`delete_requested_at` 기준)와 자동 환불(`refund_requested_at` 기준)도 같다. 결제 조회부터 실패하는 자동 환불은 결제 요청 시각 기준의 ERROR다.
 
@@ -246,7 +252,7 @@ PENDING·ACTIVE·PAST_DUE·REFUNDING ─회원 탈퇴─▶ EXPIRED(WITHDRAWN)
 
 | 때 | 안내(`kind`) | 내용 |
 | --- | --- | --- |
-| 갱신 결제가 처음 거절돼 `ACTIVE` → `PAST_DUE` | `PAYMENT_FAILED` | 금액, 카드 끝자리(결제사가 가린 값), 다시 결제하는 때(`nextBillingAt`), 이용할 수 있는 기간(`benefitUntil`), 카드를 바꾸라는 안내, 구독 관리 링크 |
+| 갱신 결제가 처음 거절돼 `ACTIVE` → `PAST_DUE` | `PAYMENT_FAILED` | 갱신 금액([4.1](#41-상태-전이)), 카드 끝자리(결제사가 가린 값), 다시 결제하는 때(`nextBillingAt`), 이용할 수 있는 기간(`benefitUntil`), 카드를 바꾸라는 안내, 구독 관리 링크 |
 | 마지막 재시도까지 거절돼 `EXPIRED(PAYMENT_FAILED)` | `ENDED_PAYMENT_FAILED` | 구독이 끝났고 무료 한도가 적용된다는 것, 카드의 자동 결제 정보를 지운다는 것, 다시 시작하는 방법, 구독 관리 링크 |
 
 - **보내지 않는 경우:** 중간 재시도의 거절, 회원 탓이 아닌 실패·원인 모름(상태가 바뀌지 않는다), 첫 결제 실패(화면에서 바로 안내한다), 해지 예약 중 거절돼 끝난 `EXPIRED(CANCELED)`.
@@ -379,7 +385,7 @@ HTTP 상태가 아니라 **코드**로 나눈다(목록은 `PaymentErrorCodes` �
 | `toss.short-response-timeout` | | `15s` | 발급·취소·삭제·조회 |
 | `encryption.keys.<버전>` | `APP_SUBSCRIPTION_ENCRYPTION_KEYS_<버전>` | 없음 | 켜면 필수. Base64 32바이트, JWT 키와 달라야 함 |
 | `encryption.active-key-version` | `APP_SUBSCRIPTION_ENCRYPTION_ACTIVEKEYVERSION` | 없음 | 켜면 필수 |
-| `plan.code`·`name`·`amount`·`terms-version`·`refund-window` | | `plus-monthly`·`agrimate 플러스`·`990`·`plus-2026-12-11`·`P7D` | |
+| `plan.code`·`name`·`amount`·`terms-version`·`refund-window` | | `plus-monthly`·`agrimate 플러스`·`990`·`plus-2026-12-11`·`P7D` | `amount`는 새 구독의 첫 결제와 요금제 안내에 쓴다. 기존 구독의 갱신에는 적용하지 않는다([4.1](#41-상태-전이)) |
 | `plan.daily-limits.<용도>` | | `price-chat` 100, `crop-coaching` 30 | 무료 한도보다 작으면 기동 실패 |
 | `notice.manage-url` | `SUBSCRIPTION_NOTICE_MANAGE_URL` | 없음 | 결제 실패 안내 메일의 구독 관리 링크(FE의 http(s) 절대 URL, 예: `https://<FE 도메인>/subscription/manage`). 비우면 "계정 메뉴의 ‘구독 관리’" 문구로 안내 |
 
@@ -415,14 +421,15 @@ HTTP 상태가 아니라 **코드**로 나눈다(목록은 `PaymentErrorCodes` �
 
 - 빌링키는 AES-256-GCM으로 암호화해 저장하고(회원 ID에 묶음), 결제사에서 지우면 암호문도 지운다.
 - `subscription_payment.paid_used_at`은 유료분을 **마지막으로** 쓴 시각이다(쓸 때마다 갱신, [3장](#3-환불-규칙)). `paid_hold_until`은 진행 중 표시의 끝이다.
+- 탈퇴한 지 30일이 지나면 탈퇴 회원 개인정보 정리(SCRUM-143, 2026-12-15에 켬)가 `billing_method`의 카드사 코드·끝 4자리를 지운다. 구독·결제 기록과 빌링키 암호문(결제사 삭제 전)은 남긴다([규칙](../db/member-withdrawal-purge.md)).
 - 시크릿 키·빌링키·`authKey`·`customerKey`·카드 번호를 로그·예외 문구에 넣지 않는다. `customerKey`는 `billing-auth` 응답으로만 본인에게 준다.
 - 결제사 호출은 DB 트랜잭션 밖이다. 의도를 먼저 적고(구독 `PENDING`·결제 `REQUESTED`, 또는 `REFUNDING`) 호출한 뒤 결과를 적는다. 승인과 회원이 요청한 취소는 다시 보내지 않는다. 자동 환불의 취소만 다시 보낸다.
 - 주문 번호는 `sub-<구독 ID>-<회차>-<시도>-<요청 시각>`이며 시도마다 다르고 승인 멱등키로도 쓴다.
 
 ## 9. 남은 것
 
-- 웹훅, 실제 결제 키 지원, 영수증 메일, 앱 내 알림, 가격 알림, 관리자 화면, 요금제 변경, 부분 환불, 가입 약관·개인정보 문서, 약관 문서 본문, 주기 처리 감시 장치.
-- 운영에서 켜기: 호스트 `prod.env`의 키 입력과 확인은 하지 않았다(예시 파일만 있다).
+- 웹훅, 실제 결제 키 지원, 영수증 메일, 앱 내 알림, 가격 알림, 관리자 화면, 요금제 변경, 부분 환불, 주기 처리 감시 장치.
+- 운영 환경의 테스트 결제 동작은 QA 8-13~21에서 확인했다. 운영 월 갱신과 메일 공급자를 통한 수신 확인은 남아 있다.
 
 ### 알려진 한계
 
@@ -435,7 +442,7 @@ HTTP 상태가 아니라 **코드**로 나눈다(목록은 `PaymentErrorCodes` �
 - 한 실행의 시간 예산은 새 행을 가져가는 것만 막는다. 이미 가져간 행의 호출은 끝까지 기다린다(승인 최대 65초).
 - 결제 실패 안내 메일: 메일 서버가 받은 뒤 결과를 적기 전에 멈추면 임대(3분)가 끝난 뒤 한 번 더 보낼 수 있다. 받았는지 모르는 발송은 다시 보내지 않으므로 회원이 못 받을 수 있다. 메일 발송(`PASSWORD_RESET_MAIL_ENABLED`)이 꺼진 환경에서는 안내가 나가지 않는다.
 - 결제사가 응답하지 못하는 행이 계속 있으면 그 행을 가져가는 실행마다 뒤의 처리가 밀린다.
-- 카드 등록 결과를 받지 못하거나, 발급 뒤 저장과 삭제가 모두 실패하면 결제사에 쓰지 않는 빌링키가 남을 수 있다.
+- 카드 등록 결과를 받지 못하거나, 발급 뒤 저장·삭제·삭제 재시도 예약이 모두 실패하면 결제사에 쓰지 않는 빌링키가 남을 수 있다.
 - 삭제에 5번 실패한 빌링키는 암호문과 삭제 필요 표시가 남은 채 더 시도하지 않는다(포기할 때의 ERROR뿐이다). 거절은 시도 간격이 임대(3분)라서 15분쯤이면 상한에 이른다. 자동 환불의 상한도 같다.
 - 장애는 횟수를 세지 않으므로 한 건에만 계속 5xx 등이 오면 삭제·자동 환불이 끝나지 않는다(하루 뒤부터 ERROR). 결제사가 같은 멱등키에 장애 응답을 계속 되돌려주는지는 실측하지 않았다.
 - 장애가 난 실행은 남은 행을 보지 않으므로, 하루 넘은 삭제·환불의 ERROR는 그 행을 가져간 실행에서만 남는다.

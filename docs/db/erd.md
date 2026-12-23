@@ -6,14 +6,9 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 
 | 항목 | 값 |
 | --- | --- |
-| 기준 commit | `dev` [`8adf443c558f03535f55ea3d2bd338124b919e80`](https://github.com/AgriHungry/agrihungry-back-spring/tree/8adf443c558f03535f55ea3d2bd338124b919e80) (2026-12-08 갱신. 갱신 시점에 그 커밋의 [push CI](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/47966472320)는 진행 중이었다(결과는 확인하지 않음)). 이전 판의 기준은 `a40bc77d3dbc6a581883ec0b979b38fb41d4fe0e`(2026-12-06, [CI](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/47565287848/job/145815536818) 성공), 그 앞은 `5207747c1b821cfe234a1f8342fd6889304d7639`(2026-12-03, [push CI](https://github.com/AgriHungry/agrihungry-back-spring/actions/runs/47067834765) 성공)였다 |
-| SCRUM-106 추가 | `ai_usage_log`(`V202612081500`)는 위 기준 commit 뒤 SCRUM-106 작업에서 더했다(2026-12-08, 커밋 `37f682c`, 이후 `dev`에 병합). 아래 표·그림·개수는 이를 포함한다 |
-| SCRUM-112 추가 | 챌린지 테이블 네 개(`challenge`·`challenge_participation`·`challenge_checkin`·`challenge_image_cleanup`, `V202612091000`)를 더했다(2026-12-09, SCRUM-112, PR #113으로 `dev`에 병합 `a90059e`). 아래 표·그림·개수는 이를 포함한다. 규칙: [챌린지](challenge.md) |
-| SCRUM-118 추가(구현 중) | 출하 관찰 테이블 두 개(`watch_group`·`watch_item`, `V202612101000`)를 더했다(2026-12-10, 브랜치 `feat/SCRUM-118-shipment-watch-api`, 아직 `dev` 미병합). §2·§3·§4에 넣었고 **§5·§6의 컬럼·제약 표와 아래 ‘규모’ 개수, §9 대조에는 넣지 않았다**(병합 뒤 다시 확인한다). 규칙: [출하 관찰 API](../watch/watch-group-api.md) |
-| SCRUM-129 추가(구현 중) | 유료 구독 테이블 다섯 개(`billing_method`·`subscription`·`subscription_payment`·`subscription_consent`, `V202612111500`; `subscription_notice`, `V202612141000`)를 더했다(2026-12-14, 브랜치 `feat/SCRUM-129-subscription-plus`, 아직 `dev` 미병합). §2·§3·§4에 넣었고 **§5·§6의 컬럼·제약 표와 아래 ‘규모’ 개수, §9 대조에는 넣지 않았다**(병합 뒤 다시 확인한다). 규칙: [유료 구독](subscription.md) |
-| 원본의 우선순위 | 스키마의 원본은 [`src/main/resources/db/migration`](../../src/main/resources/db/migration)이다. 이 문서는 거기서 만든 통합 ERD이며, 어긋나면 마이그레이션이 맞다 |
-| 확인 방법 | 마이그레이션 18개를 버전 순서로 새 MySQL 8.4.13 컨테이너(포트 공개 없음, `--network none`)에 적용하고 `information_schema`를 읽었다(§9). 컬럼 상세(§5)와 인덱스·FK 표(§6.1·§6.2)는 그 결과에서 만들었다 |
-| 규모 | 애플리케이션 테이블 **27**개, 컬럼 236개, FK **34**개, PK 밖 UNIQUE 27개, 비유일 인덱스 43개, CHECK 53개, 생성 컬럼 5개. 트리거·뷰·저장 루틴 0개. 마이그레이션이 넣는 행: `price_region` 14행(5 + 2026-12-07의 9)·`price_item` 12행(2 + 2026-12-11의 10) |
+| 기준 | BE [`3c58ed2`](https://github.com/AgriHungry/agrihungry-back-spring/tree/3c58ed2)에 `V202612231800`·`V202612232000`을 더한 [Flyway 마이그레이션](../../src/main/resources/db/migration) 27개. 마지막 버전은 `V202612232000`이다 |
+| 검증 | 2026-12-23 빈 MySQL 8.4.13에 버전 순서로 적용한 뒤 `information_schema`와 시드 행 수를 조회했다(§9). `V202612232000`의 열 2개·UNIQUE 2개는 DDL에서 더해 계산했고 MySQL 조회는 다시 하지 않았다 |
+| 규모 | 테이블 **34**개, 컬럼 321개, FK **44**개, PK 외 UNIQUE 35개, 비유일 인덱스 59개, CHECK 65개, 생성 컬럼 6개. 카탈로그 초기 데이터는 지역 14행·품목 12행이다 |
 
 설계 이유와 서비스 규칙은 도메인 문서에 있다: [회원·인증](member-auth.md) · [커뮤니티](community.md) · [게시글 이미지](post-image.md) · [팔로우](follow.md) · [프로필 통계](profile.md) · [알림](notification.md) · [가격](price.md) · [생성형 AI](../ai/README.md) · [유료 구독](subscription.md).
 
@@ -21,10 +16,9 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 
 | 구분 | 내용 |
 | --- | --- |
-| 포함 | 위 commit의 Flyway가 만드는 애플리케이션 테이블 22개와 SCRUM-106의 `ai_usage_log`, SCRUM-112의 챌린지 테이블 4개, 그 제약 |
+| 포함 | 회원·인증, 커뮤니티, 가격, AI, 챌린지, 출하 관찰, 구독 등 애플리케이션 테이블 34개와 그 제약 |
 | Flyway 메타 테이블 | `flyway_schema_history`는 Flyway가 자동으로 만드는 이력 테이블이라 ERD에서 뺐다. §9는 SQL을 직접 적용하므로 그 테이블이 생기지 않는다 |
 | DB 테이블 아님 | Redis 키, 객체 저장소(R2·로컬 디렉터리) 객체, 설정 기반 품목 목록(`app.community.items`), FE mock(§8) |
-| 미병합 | SCRUM-106의 `ai_usage_log`(`V202612081500`)는 아직 `dev`에 병합되지 않았다(2026-12-08 GitHub 조회: 열린 PR은 [#103](https://github.com/AgriHungry/agrihungry-back-spring/pull/103) 1건). 이 문서는 위 기준 `dev` commit의 스키마에 그 테이블을 더해 나타낸다 |
 | 데이터 | `V202612051000__seed_service_price_catalog`가 서비스 가격 카탈로그 `price_region` 5행(id 101~105)·`price_item` 2행(id 101·102)을 넣고, 마지막에 두 테이블의 `AUTO_INCREMENT`를 1000으로 올린다(ID 생략 INSERT가 예약 ID를 받지 않게. 규칙: [price.md](price.md) §3.3). `V202612071000__add_service_price_regions`가 `price_region` 9행(id 106~114)을 더한다(합계 14행, `AUTO_INCREMENT`는 다시 올리지 않음). `V202612111000__add_service_price_items`가 `price_item` 10행(id 105~114)을 더한다(합계 12행, 103·104는 예약). 그 밖의 마이그레이션은 행을 넣지 않는다(`V202612021000`의 기존 행 백필 UPDATE만 있음). 로컬 전용 시드 디렉터리 `db/seed`에는 `.gitkeep`만 있다 |
 
 ## 2. Migration 출처
@@ -48,14 +42,16 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | 202612071000 | [add_service_price_regions](../../src/main/resources/db/migration/V202612071000__add_service_price_regions.sql) | 스키마 변경 없음. `price_region` 9행(id 106~114: 수원·성남·고양·용인·천안·순천·안동·창원·제주)을 ID 명시로 삽입. `ALTER` 없음, `AUTO_INCREMENT`는 1000 그대로. 규칙: [price.md](price.md) §3.3 |
 | 202612081000 | [create_provider_revocation_outbox](../../src/main/resources/db/migration/V202612081000__create_provider_revocation_outbox.sql) | `provider_revocation_outbox` 생성(FK 없음, `(member_id, provider)` UNIQUE). 규칙: [SCRUM-27 outbox·작업자](../deployment/SCRUM-27-revocation-worker.md), [탈퇴 연결](../deployment/SCRUM-27-revocation-withdrawal.md) |
 | 202612081500 | [create_ai_usage_log](../../src/main/resources/db/migration/V202612081500__create_ai_usage_log.sql) | `ai_usage_log` 생성(`member` FK, 생성 컬럼 `content_created_at`). 규칙: [생성형 AI](../ai/README.md) §7 |
-| 202612081800 | [add_ai_usage_log_invalid_response_status](../../src/main/resources/db/migration/V202612081800__add_ai_usage_log_invalid_response_status.sql) | `ck_ai_usage_log_status`만 바꿔 `INVALID_RESPONSE`를 더함(테이블·컬럼·개수 변화 없음, 열 COMMENT는 처음 다섯 값 그대로). SCRUM-107, Testcontainers MySQL 8.4에서 적용·값 확인(§9의 `information_schema` 대조는 다시 하지 않음). 규칙: [생성형 AI](../ai/README.md) §7 |
+| 202612081800 | [add_ai_usage_log_invalid_response_status](../../src/main/resources/db/migration/V202612081800__add_ai_usage_log_invalid_response_status.sql) | `ck_ai_usage_log_status`만 바꿔 `INVALID_RESPONSE`를 더함(테이블·컬럼·개수 변화 없음, 열 COMMENT는 처음 다섯 값 그대로). SCRUM-107, Testcontainers MySQL 8.4에서 적용·값 확인. 규칙: [생성형 AI](../ai/README.md) §7 |
 | 202612091000 | [create_challenge](../../src/main/resources/db/migration/V202612091000__create_challenge.sql) | `challenge`, `challenge_participation`, `challenge_checkin`, `challenge_image_cleanup` 생성(FK 6개, 정리 대기열은 FK 없음). 규칙: [챌린지](challenge.md). SCRUM-112 |
-| 202612101000 | [create_watch_group](../../src/main/resources/db/migration/V202612101000__create_watch_group.sql) | `watch_group`, `watch_item` 생성(FK 4개, `UNIQUE (member_id, name)`·`UNIQUE (group_id, region_id, item_id, ship_date)`, 기준가·관측일 동시 NULL CHECK). 규칙: [출하 관찰 API](../watch/watch-group-api.md). SCRUM-118(구현 중, 미병합) |
-| 202612111500 | [create_subscription](../../src/main/resources/db/migration/V202612111500__create_subscription.sql) | `billing_method`, `subscription`, `subscription_payment`, `subscription_consent` 생성(FK 5개, 생성 컬럼 `live_member_id`의 UNIQUE로 회원당 살아 있는 구독 하나). 규칙: [유료 구독](subscription.md). SCRUM-129(구현 중, 미병합) |
-| 202612141000 | [create_subscription_notice](../../src/main/resources/db/migration/V202612141000__create_subscription_notice.sql) | `subscription_notice` 생성(`subscription` FK, `UNIQUE (subscription_id, sequence_no, kind)`). SCRUM-129(구현 중, 미병합) |
+| 202612101000 | [create_watch_group](../../src/main/resources/db/migration/V202612101000__create_watch_group.sql) | `watch_group`, `watch_item` 생성(FK 4개, `UNIQUE (member_id, name)`·`UNIQUE (group_id, region_id, item_id, ship_date)`, 기준가·관측일 동시 NULL CHECK). 규칙: [출하 관찰 API](../watch/watch-group-api.md). SCRUM-118 |
+| 202612111000 | [add_service_price_items](../../src/main/resources/db/migration/V202612111000__add_service_price_items.sql) | 가격 품목 10종 추가. 카탈로그는 12종이며 103·104는 예약 ID다 |
+| 202612111500 | [create_subscription](../../src/main/resources/db/migration/V202612111500__create_subscription.sql) | `billing_method`, `subscription`, `subscription_payment`, `subscription_consent` 생성(FK 5개, 생성 컬럼 `live_member_id`의 UNIQUE로 회원당 살아 있는 구독 하나). 규칙: [유료 구독](subscription.md). SCRUM-129 |
+| 202612141000 | [create_subscription_notice](../../src/main/resources/db/migration/V202612141000__create_subscription_notice.sql) | `subscription_notice` 생성(`subscription` FK, `UNIQUE (subscription_id, sequence_no, kind)`). SCRUM-129 |
 | 202612151000 | [add_member_purged_at](../../src/main/resources/db/migration/V202612151000__add_member_purged_at.sql) | `member.purged_at`과 `idx_member_status_purged_at_withdrawn_at` 추가. 데이터는 바꾸지 않는다. 규칙: [탈퇴 회원 개인정보 정리](member-withdrawal-purge.md). SCRUM-143 |
-
-202612041000·202612041500·202612041600·202612051000은 이전 판(기준 `5207747`)에서 ‘기준 commit 뒤 추가’로 따로 적었던 것이며, 이번 갱신에서 §3~§9의 표·그림·개수에 넣고 §9로 다시 확인했다. 202612081000은 2026-12-08 갱신에서 넣었고, 16개 전부를 §9로 다시 확인했다.
+| 202612231000 | [drop_price_source_market_observed_dates](../../src/main/resources/db/migration/V202612231000__drop_price_source_market_observed_dates.sql) | `price_source_market`의 `first_observed_date`·`last_observed_date`와 `ck_price_source_market_observed` 삭제. 두 컬럼에 값이 있으면 실패한다. 절차: [SCRUM-175](../deployment/SCRUM-175-drop-observed-dates.md). SCRUM-175 |
+| 202612231800 | [add_post_view_count](../../src/main/resources/db/migration/V202612231800__add_post_view_count.sql) | `post.view_count`(누적 조회수)와 `ck_post_view_count` 추가, 기존 `post_daily_view` 행 수로 채움. 조회 기록을 지워도 조회수가 줄지 않는다, 보관 기간은 미결. 규칙: [community.md](community.md) §7.2. SCRUM-175 |
+| 202612232000 | [add_idempotency_key](../../src/main/resources/db/migration/V202612232000__add_idempotency_key.sql) | `post`·`comment`에 `idempotency_key`(NULL 허용)와 `UNIQUE (member_id, idempotency_key)` 추가. 기존 행은 NULL. 규칙: [community.md](community.md) §5.9. SCRUM-176 |
 
 ## 3. 테이블 목록
 
@@ -63,10 +59,10 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 
 | # | 영역 | 테이블 | 생성(변경) | BE 사용 |
 | --- | --- | --- | --- | --- |
-| 1 | 회원 | `member` | 202611301000 (202612011800, 202612151000) | 읽기·쓰기. 탈퇴(M-6)는 `WITHDRAWN`·`withdrawn_at`과 프로필 이미지 해제를 쓴다([member-auth.md](member-auth.md) ‘탈퇴 DB 트랜잭션’). 보관 기간 뒤 개인정보 정리(기본 꺼짐)는 [member-withdrawal-purge.md](member-withdrawal-purge.md) |
+| 1 | 회원 | `member` | 202611301000 (202612011800, 202612151000) | 읽기·쓰기. 탈퇴(M-6)는 `WITHDRAWN`·`withdrawn_at`과 프로필 이미지 해제를 쓴다([member-auth.md](member-auth.md) ‘탈퇴 DB 트랜잭션’). 보관 기간 뒤 개인정보 정리(기본 꺼짐, 운영은 2026-12-15 활성화)는 [member-withdrawal-purge.md](member-withdrawal-purge.md) |
 | 2 | 인증 | `social_account` | 202611301010 | 읽기·쓰기. 소셜 최초 가입이 행을 만들고(W11, HTTP 경로는 기본 꺼짐), 탈퇴가 `unlinked_at`을 채운다. M-1 `socialProviders` 읽기. 소셜 탈퇴 재인증(M-15~M-18, 기본 꺼짐)과 폐기 기록·작업자(기본 꺼짐)가 활성 연결을 읽는다 |
 | 3 | 회원 | `member_signup_consent` | 202612010900 (202612031000) | 가입(A-3) 쓰기 |
-| 4 | 커뮤니티 | `post` | 202612010910 | 읽기·쓰기 |
+| 4 | 커뮤니티 | `post` | 202612010910 (202612231800) | 읽기·쓰기 |
 | 5 | 커뮤니티 | `post_image` | 202612010910 (202612021000) | 읽기·쓰기 |
 | 6 | 커뮤니티 | `post_image_cleanup` | 202612021000 | 읽기·쓰기(삭제 작업자) |
 | 7 | 커뮤니티 | `comment` | 202612010910 | 읽기·쓰기 |
@@ -77,7 +73,7 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | 12 | 알림 | `notification` | 202612011500 (202612041500) | 읽기·쓰기. 보관 기간 정리 삭제는 `local`·`test`에서 켤 때만([notification.md](notification.md) §9) |
 | 13 | 가격 | `price_region` | 202612011700 (202612051000·202612071000 행 삽입) | 읽기만(가격 조회 API, 적재기 카탈로그 확인). 행은 시드 마이그레이션이 넣는다 |
 | 14 | 가격 | `price_item` | 202612011700 (202612051000 행 삽입) | 읽기만(가격 조회 API, 적재기 카탈로그 확인, `item-source=price-catalog`일 때 게시글 품목). 행은 시드 마이그레이션이 넣는다 |
-| 15 | 가격 | `price_source_market` | 202612011700 | 적재기 읽기·쓰기 |
+| 15 | 가격 | `price_source_market` | 202612011700 (202612231000) | 적재기 읽기·쓰기 |
 | 16 | 가격 | `price_daily_actual` | 202612011700 | 가격 조회 API 읽기, 적재기 읽기·쓰기 |
 | 17 | 가격 | `price_daily_actual_market` | 202612011700 | 적재기 읽기·쓰기 |
 | 18 | 가격 | `price_prediction_batch` | 202612011700 | 가격 조회 API 읽기, 적재기 읽기·쓰기 |
@@ -90,19 +86,19 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | 25 | 챌린지 | `challenge_participation` | 202612091000 | 읽기·쓰기(CH-5~CH-7, 인증 API). 그만두면 `quit_at`만 채우고, 탈퇴(M-6)는 hard delete |
 | 26 | 챌린지 | `challenge_checkin` | 202612091000 | 읽기·쓰기(CH-8~CH-11). 탈퇴(M-6)는 hard delete |
 | 27 | 챌린지 | `challenge_image_cleanup` | 202612091000 | 읽기·쓰기(대표 이미지·인증 사진 객체 삭제 대기열. 챌린지 삭제·사진 교체·삭제·탈퇴가 넣고, 정리 작업자가 처리) |
-| 28 | 출하 관찰 | `watch_group` | 202612101000 | 읽기·쓰기(WG-1~WG-5). 삭제는 hard delete(항목 먼저). SCRUM-118 구현 중 |
-| 29 | 출하 관찰 | `watch_item` | 202612101000 | 읽기·쓰기(WG-2·WG-3·WG-6~WG-8). 기준가는 등록 때만 쓴다. SCRUM-118 구현 중 |
+| 28 | 출하 관찰 | `watch_group` | 202612101000 | 읽기·쓰기(WG-1~WG-5). 삭제는 hard delete(항목 먼저) |
+| 29 | 출하 관찰 | `watch_item` | 202612101000 | 읽기·쓰기(WG-2·WG-3·WG-6~WG-8). 기준가는 등록 때만 쓴다 |
 | 30 | 유료 구독 | `billing_method` | 202612111500 | 읽기·쓰기(시작·카드 변경이 넣고, 탈퇴·주기 처리가 삭제 표시·삭제를 적는다) |
 | 31 | 유료 구독 | `subscription` | 202612111500 | 읽기·쓰기. 탈퇴(M-6)는 구독이 꺼져 있어도 읽는다 |
 | 32 | 유료 구독 | `subscription_payment` | 202612111500 | 읽기·쓰기(결제 의도·결과, 환불, 유료분 사용) |
 | 33 | 유료 구독 | `subscription_consent` | 202612111500 | 쓰기만(시작 요청 한 번에 한 행) |
 | 34 | 유료 구독 | `subscription_notice` | 202612141000 | 읽기·쓰기(결제 결과가 넣고, 주기 처리가 메일을 보낸다) |
 
-‘생성(변경)’은 §2의 마이그레이션 버전이다. 20~22는 이전 판 번호를 유지하려고 끝에 붙였다. 가격 테이블의 쓰기 계약은 ML 적재기 기준으로 설계되어 있다([price.md](price.md) §7). 기준 commit의 BE 적재기(`price/load`)는 설정한 입력을 기동할 때 한 번 적재하는 검증·일회성 경로이고(`prod`는 예측 적재 거부, [SCRUM-72 기록](../verification/SCRUM-72-be-batch-load.md)), 가격 조회 API는 기본 꺼짐이다.
+‘생성(변경)’은 §2의 마이그레이션 버전이다. 20~22는 이전 판 번호를 유지하려고 끝에 붙였다. 가격 테이블의 쓰기 계약은 ML 적재기 기준으로 설계되어 있다([price.md](price.md) §7). 운영 일일 배치는 실측 적재 후 참고용 예측을 적재한다. 조회 활성화 조건과 예측 선택 규칙은 [가격 조회 API](../price/price-read-api.md)에 있다.
 
 ## 4. 통합 관계도
 
-- **실선(`--`)** = DB에 있는 FK 제약. 라벨이 제약 이름이며 34개 전부에 SCRUM-118의 4개(`watch_*`, 구현 중)와 SCRUM-129의 6개(`fk_billing_method_member`·`fk_subscription_*`, 구현 중)를 더했다. 모든 FK는 `ON DELETE`/`ON UPDATE` 절이 없어 참조 중인 부모의 삭제·키 변경을 거부한다.
+- **실선(`--`)** = DB에 있는 FK 제약. 라벨은 FK 이름이며 실선 44개를 MySQL 제약과 대조했다. 모든 FK는 `ON DELETE`/`ON UPDATE` 절이 없어 참조 중인 부모의 삭제·키 변경을 거부한다.
 - **점선(`..`)** = FK 없는 논리적 연관. 라벨이 `논리:`로 시작한다. DB가 참조 무결성을 보장하지 않는다(§7).
 - `provider_revocation_outbox`는 FK가 없어 선을 긋지 않고 엔터티만 두었다(이유 §6.1, 논리적 연관 §7).
 
@@ -153,6 +149,7 @@ erDiagram
     member |o..o{ profile_image_cleanup : "논리: member_id, profile_image_key"
     member |o..o| auth_session_cleanup : "논리: member_id"
     provider_revocation_outbox
+    challenge_image_cleanup
 
     price_region ||--o{ price_source_market : "fk_price_source_market_region"
     price_region ||--o{ price_daily_actual : "fk_price_daily_actual_region"
@@ -336,6 +333,8 @@ erDiagram
         DATETIME(6) deleted_at "NULL · soft delete"
         DATETIME(6) created_at
         DATETIME(6) updated_at
+        BIGINT view_count "기본 0 · 누적 조회수"
+        VARCHAR(64) idempotency_key "NULL"
     }
     post_image {
         BIGINT id PK
@@ -366,6 +365,7 @@ erDiagram
         DATETIME(6) deleted_at "NULL · soft delete"
         DATETIME(6) created_at
         DATETIME(6) updated_at
+        VARCHAR(64) idempotency_key "NULL"
     }
     comment_mention {
         BIGINT id PK
@@ -448,8 +448,6 @@ erDiagram
         VARCHAR(10) market_code_status "CONFIRMED, UNKNOWN"
         VARCHAR(100) source_market_name
         VARCHAR(100) unknown_market_name "NULL · 생성 컬럼"
-        DATE first_observed_date "NULL"
-        DATE last_observed_date "NULL"
         DATETIME(6) created_at
         DATETIME(6) updated_at
     }
@@ -497,37 +495,146 @@ erDiagram
     }
 ```
 
+### 5.4 출하 관찰
+
+```mermaid
+erDiagram
+    watch_group {
+        BIGINT id PK
+        BIGINT member_id FK
+        VARCHAR(30) name
+        DATETIME(6) created_at
+        DATETIME(6) updated_at
+    }
+    watch_item {
+        BIGINT id PK
+        BIGINT group_id FK
+        BIGINT region_id FK
+        BIGINT item_id FK
+        DATE ship_date
+        VARCHAR(20) label "NULL"
+        DECIMAL base_price "(14,4) · NULL"
+        DATE base_price_date "NULL"
+        DATETIME(6) created_at
+        DATETIME(6) updated_at
+    }
+```
+
+### 5.5 유료 구독
+
+```mermaid
+erDiagram
+    billing_method {
+        BIGINT id PK
+        BIGINT member_id FK
+        VARCHAR(64) customer_key
+        VARCHAR(1024) billing_key_cipher "NULL"
+        VARCHAR(10) card_issuer_code "NULL"
+        VARCHAR(4) card_last4 "NULL"
+        DATETIME(6) delete_requested_at "NULL"
+        DATETIME(6) deleted_at "NULL"
+        INT delete_attempts
+        DATETIME(6) lease_until "NULL"
+        DATETIME(6) created_at
+        DATETIME(6) updated_at
+    }
+    subscription {
+        BIGINT id PK
+        BIGINT member_id FK
+        VARCHAR(40) plan_code
+        VARCHAR(20) status
+        BIGINT billing_method_id FK "NULL"
+        DATETIME(6) current_period_start "NULL"
+        DATETIME(6) current_period_end "NULL"
+        DATETIME(6) benefit_until "NULL"
+        DATETIME(6) next_billing_at "NULL"
+        TINYINT(1) cancel_scheduled
+        DATETIME(6) billing_anchor_at "NULL"
+        INT billing_anchor_sequence
+        INT retry_count
+        DATETIME(6) past_due_since "NULL"
+        DATETIME(6) lease_until "NULL"
+        VARCHAR(30) end_reason "NULL"
+        DATETIME(6) ended_at "NULL"
+        BIGINT live_member_id UK "NULL · 생성 컬럼"
+        DATETIME(6) created_at
+        DATETIME(6) updated_at
+    }
+    subscription_payment {
+        BIGINT id PK
+        BIGINT subscription_id FK
+        INT sequence_no
+        INT attempt_no
+        VARCHAR(64) order_no UK
+        INT amount
+        VARCHAR(20) status
+        VARCHAR(200) payment_key "NULL"
+        VARCHAR(100) failure_code "NULL"
+        VARCHAR(20) failure_kind "NULL"
+        DATETIME(6) requested_at
+        DATETIME(6) approved_at "NULL"
+        DATETIME(6) paid_hold_until "NULL"
+        DATETIME(6) paid_used_at "NULL"
+        DATETIME(6) refund_requested_at "NULL"
+        INT refund_attempts
+        DATETIME(6) refunded_at "NULL"
+        DATETIME(6) lease_until "NULL"
+        DATETIME(6) created_at
+        DATETIME(6) updated_at
+    }
+    subscription_consent {
+        BIGINT id PK
+        BIGINT member_id FK
+        VARCHAR(40) terms_version
+        DATETIME(6) agreed_at
+    }
+    subscription_notice {
+        BIGINT id PK
+        BIGINT subscription_id FK
+        INT sequence_no
+        VARCHAR(30) kind
+        VARCHAR(20) status
+        VARCHAR(30) result_code "NULL"
+        INT attempts
+        DATETIME(6) next_attempt_at
+        DATETIME(6) lease_until "NULL"
+        DATETIME(6) finished_at "NULL"
+        DATETIME(6) created_at
+        DATETIME(6) updated_at
+    }
+```
+
 ## 6. 제약
 
-### 6.1 FK (34)
+### 6.1 FK (44)
 
 | 제약 | 자식 컬럼 | 부모 컬럼 | 자식 NULL |
 | --- | --- | --- | --- |
 | `fk_social_account_member` | `social_account(member_id)` | `member(id)` | 불가 |
 | `fk_ai_usage_log_member` | `ai_usage_log(member_id)` | `member(id)` | 불가 |
 | `fk_challenge_created_by_member` | `challenge(created_by)` | `member(id)` | 불가 |
-| `fk_challenge_price_item` | `challenge(item_id)` | `price_item(id)` | 불가 |
-| `fk_challenge_price_region` | `challenge(region_id)` | `price_region(id)` | 불가 |
+| `fk_challenge_price_item` | `challenge(item_id)` | `price_item(id)` | 가능 |
+| `fk_challenge_price_region` | `challenge(region_id)` | `price_region(id)` | 가능 |
 | `fk_challenge_participation_challenge` | `challenge_participation(challenge_id)` | `challenge(id)` | 불가 |
 | `fk_challenge_participation_member` | `challenge_participation(member_id)` | `member(id)` | 불가 |
 | `fk_challenge_checkin_participation` | `challenge_checkin(participation_id)` | `challenge_participation(id)` | 불가 |
 | `fk_member_signup_consent_member` | `member_signup_consent(member_id)` | `member(id)` | 불가 |
 | `fk_post_member` | `post(member_id)` | `member(id)` | 불가 |
-| `fk_post_image_member` | `post_image(member_id)` | `member(id)` | 허용 |
-| `fk_post_image_post` | `post_image(post_id)` | `post(id)` | 허용 |
+| `fk_post_image_member` | `post_image(member_id)` | `member(id)` | 가능 |
+| `fk_post_image_post` | `post_image(post_id)` | `post(id)` | 가능 |
 | `fk_comment_member` | `comment(member_id)` | `member(id)` | 불가 |
 | `fk_comment_post` | `comment(post_id)` | `post(id)` | 불가 |
 | `fk_comment_mention_comment` | `comment_mention(comment_id)` | `comment(id)` | 불가 |
 | `fk_comment_mention_member` | `comment_mention(mentioned_member_id)` | `member(id)` | 불가 |
 | `fk_post_like_member` | `post_like(member_id)` | `member(id)` | 불가 |
 | `fk_post_like_post` | `post_like(post_id)` | `post(id)` | 불가 |
-| `fk_post_daily_view_member` | `post_daily_view(member_id)` | `member(id)` | 허용 |
+| `fk_post_daily_view_member` | `post_daily_view(member_id)` | `member(id)` | 가능 |
 | `fk_post_daily_view_post` | `post_daily_view(post_id)` | `post(id)` | 불가 |
 | `fk_follow_followee_member` | `follow(following_id)` | `member(id)` | 불가 |
 | `fk_follow_follower_member` | `follow(follower_id)` | `member(id)` | 불가 |
 | `fk_notification_actor_member` | `notification(actor_id)` | `member(id)` | 불가 |
-| `fk_notification_comment` | `notification(comment_id)` | `comment(id)` | 허용 |
-| `fk_notification_post` | `notification(post_id)` | `post(id)` | 허용 |
+| `fk_notification_comment` | `notification(comment_id)` | `comment(id)` | 가능 |
+| `fk_notification_post` | `notification(post_id)` | `post(id)` | 가능 |
 | `fk_notification_recipient_member` | `notification(recipient_id)` | `member(id)` | 불가 |
 | `fk_price_source_market_region` | `price_source_market(region_id)` | `price_region(id)` | 불가 |
 | `fk_price_daily_actual_item` | `price_daily_actual(item_id)` | `price_item(id)` | 불가 |
@@ -537,6 +644,16 @@ erDiagram
 | `fk_price_prediction_result_batch` | `price_prediction_result(batch_id)` | `price_prediction_batch(id)` | 불가 |
 | `fk_price_prediction_result_item` | `price_prediction_result(item_id)` | `price_item(id)` | 불가 |
 | `fk_price_prediction_result_region` | `price_prediction_result(region_id)` | `price_region(id)` | 불가 |
+| `fk_billing_method_member` | `billing_method(member_id)` | `member(id)` | 불가 |
+| `fk_subscription_billing_method` | `subscription(billing_method_id)` | `billing_method(id)` | 가능 |
+| `fk_subscription_member` | `subscription(member_id)` | `member(id)` | 불가 |
+| `fk_subscription_consent_member` | `subscription_consent(member_id)` | `member(id)` | 불가 |
+| `fk_subscription_notice_subscription` | `subscription_notice(subscription_id)` | `subscription(id)` | 불가 |
+| `fk_subscription_payment_subscription` | `subscription_payment(subscription_id)` | `subscription(id)` | 불가 |
+| `fk_watch_group_member` | `watch_group(member_id)` | `member(id)` | 불가 |
+| `fk_watch_item_group` | `watch_item(group_id)` | `watch_group(id)` | 불가 |
+| `fk_watch_item_price_item` | `watch_item(item_id)` | `price_item(id)` | 불가 |
+| `fk_watch_item_price_region` | `watch_item(region_id)` | `price_region(id)` | 불가 |
 
 `price_daily_actual_market`의 두 복합 FK는 `region_id`를 공유해 실측과 시장이 같은 지역일 때만 연결되게 한다.
 
@@ -552,13 +669,13 @@ UNIQUE는 값의 중복을 막는 제약이고, 비유일 인덱스는 조회용
 
 | 테이블 | PK | UNIQUE | 비유일 인덱스 |
 | --- | --- | --- | --- |
-| `member` | (id) | `uk_member_active_email` (active_email)<br>`uk_member_active_nickname` (active_nickname) | — |
+| `member` | (id) | `uk_member_active_email` (active_email)<br>`uk_member_active_nickname` (active_nickname) | `idx_member_status_purged_at_withdrawn_at` (status, purged_at, withdrawn_at) |
 | `social_account` | (id) | `uk_social_account_provider_active_subject` (provider, active_subject) | `idx_social_account_member_id` (member_id) |
 | `member_signup_consent` | (member_id) | — | — |
-| `post` | (id) | — | `idx_post_category_created_at_id` (category, created_at, id)<br>`idx_post_created_at_id` (created_at, id)<br>`idx_post_item_id_created_at_id` (item_id, created_at, id)<br>`idx_post_member_id_created_at_id` (member_id, created_at, id) |
+| `post` | (id) | `uk_post_member_idempotency_key` (member_id, idempotency_key) | `idx_post_category_created_at_id` (category, created_at, id)<br>`idx_post_created_at_id` (created_at, id)<br>`idx_post_item_id_created_at_id` (item_id, created_at, id)<br>`idx_post_member_id_created_at_id` (member_id, created_at, id) |
 | `post_image` | (id) | `uk_post_image_object_key` (object_key)<br>`uk_post_image_post_position` (post_id, position) | `idx_post_image_expires_at` (expires_at)<br>`idx_post_image_member_id` (member_id) |
 | `post_image_cleanup` | (id) | `uk_post_image_cleanup_object_key` (object_key) | `idx_post_image_cleanup_next_attempt_at` (next_attempt_at) |
-| `comment` | (id) | — | `idx_comment_member_id` (member_id)<br>`idx_comment_post_id_created_at_id` (post_id, created_at, id)<br>`idx_comment_post_id_deleted_at` (post_id, deleted_at) |
+| `comment` | (id) | `uk_comment_member_idempotency_key` (member_id, idempotency_key) | `idx_comment_member_id` (member_id)<br>`idx_comment_post_id_created_at_id` (post_id, created_at, id)<br>`idx_comment_post_id_deleted_at` (post_id, deleted_at) |
 | `comment_mention` | (id) | `uk_comment_mention_comment_member` (comment_id, mentioned_member_id) | `idx_comment_mention_member_id` (mentioned_member_id) |
 | `post_like` | (id) | `uk_post_like_post_member` (post_id, member_id) | `idx_post_like_member_id` (member_id) |
 | `post_daily_view` | (id) | `uk_post_daily_view_guest` (post_id, view_date, guest_hash)<br>`uk_post_daily_view_member` (post_id, view_date, member_id) | `idx_post_daily_view_member_id` (member_id)<br>`idx_post_daily_view_view_date` (view_date) |
@@ -579,8 +696,15 @@ UNIQUE는 값의 중복을 막는 제약이고, 비유일 인덱스는 조회용
 | `challenge_participation` | (id) | `uk_challenge_participation_challenge_id_member_id` (challenge_id, member_id) | `idx_challenge_participation_member_id_challenge_id` (member_id, challenge_id) |
 | `challenge_checkin` | (id) | `uk_challenge_checkin_participation_id_checkin_date` (participation_id, checkin_date) | `idx_challenge_checkin_image_key` (image_key) |
 | `challenge_image_cleanup` | (id) | `uk_challenge_image_cleanup_object_key` (object_key) | `idx_challenge_image_cleanup_next_attempt_at` (next_attempt_at) |
+| `watch_group` | (id) | `uk_watch_group_member_id_name` (member_id, name) | `idx_watch_group_member_id_updated_at_id` (member_id, updated_at, id) |
+| `watch_item` | (id) | `uk_watch_item_group_id_region_id_item_id_ship_date` (group_id, region_id, item_id, ship_date) | `idx_watch_item_item_id` (item_id)<br>`idx_watch_item_region_id_item_id` (region_id, item_id) |
+| `billing_method` | (id) | — | `idx_billing_method_delete_pending` (deleted_at, delete_requested_at)<br>`idx_billing_method_member_id` (member_id, id) |
+| `subscription` | (id) | `uk_subscription_live_member` (live_member_id) | `fk_subscription_billing_method` (billing_method_id)<br>`idx_subscription_member_id` (member_id, id)<br>`idx_subscription_status_next_billing_at` (status, next_billing_at)<br>`idx_subscription_status_period_end` (status, cancel_scheduled, current_period_end) |
+| `subscription_payment` | (id) | `uk_subscription_payment_order_no` (order_no)<br>`uk_subscription_payment_subscription_sequence` (subscription_id, sequence_no, attempt_no) | `idx_subscription_payment_status_refund_requested_at` (status, refund_requested_at)<br>`idx_subscription_payment_status_requested_at` (status, requested_at) |
+| `subscription_consent` | (id) | — | `idx_subscription_consent_member_id` (member_id, id) |
+| `subscription_notice` | (id) | `uk_subscription_notice_subscription_sequence_kind` (subscription_id, sequence_no, kind) | `idx_subscription_notice_status_next_attempt_at` (status, next_attempt_at) |
 
-### 6.3 CHECK (53)
+### 6.3 CHECK (65)
 
 | 테이블 | CHECK | 의미 |
 | --- | --- | --- |
@@ -592,6 +716,7 @@ UNIQUE는 값의 중복을 막는 제약이고, 비유일 인덱스는 조회용
 | `post` | `ck_post_category` | 대문자 FREE·PEST·CROP |
 | `post` | `ck_post_deleted_at` | `deleted_at` ≥ `created_at` |
 | `post` | `ck_post_edited_at` | `edited_at` ≥ `created_at` |
+| `post` | `ck_post_view_count` | `view_count` ≥ 0 |
 | `post_image` | `ck_post_image_position` | `position` 1~5 |
 | `post_image` | `ck_post_image_private` | PRIVATE는 업로더·형식(JPEG·PNG·WebP)·크기 > 0 필수 |
 | `post_image` | `ck_post_image_state` | 첨부(글·순서 있음, 만료 없음) 또는 임시(글·순서 없음, 만료 있음, PRIVATE) |
@@ -609,7 +734,6 @@ UNIQUE는 값의 중복을 막는 제약이고, 비유일 인덱스는 조회용
 | `price_item` | `ck_price_item_codes_not_blank` | 코드·단위 빈 값 금지 |
 | `price_source_market` | `ck_price_source_market_code_status` | CONFIRMED는 시장코드 필수, UNKNOWN은 NULL |
 | `price_source_market` | `ck_price_source_market_name_not_blank` | 시장명 빈 값 금지 |
-| `price_source_market` | `ck_price_source_market_observed` | 최초 관측일 ≤ 마지막 관측일 |
 | `price_daily_actual` | `ck_price_daily_actual_calc_rule_version_not_blank` | 산출 규칙 버전 빈 값 금지 |
 | `price_daily_actual` | `ck_price_daily_actual_status` | TRADED·MISSING·COLLECTION_FAILED별 가격·시장 수·`collection_ref` 조합 |
 | `price_prediction_batch` | `ck_price_prediction_batch_not_blank` | `batch_key`·`model_version` 빈 값 금지 |
@@ -637,6 +761,18 @@ UNIQUE는 값의 중복을 막는 제약이고, 비유일 인덱스는 조회용
 | `challenge_participation` | `ck_challenge_participation_quit_at` | `quit_at`은 NULL이거나 `joined_at` 이후 |
 | `challenge_image_cleanup` | `ck_challenge_image_cleanup_storage` | `storage`는 PUBLIC·PRIVATE |
 | `challenge_image_cleanup` | `ck_challenge_image_cleanup_attempts` | `attempts` ≥ 0 |
+| `subscription` | `ck_subscription_end_reason` | `((end_reason is null) or (end_reason in ('FIRST_PAYMENT_FAILED','REFUNDED','WITHDRAWN','CANCELED','PAYMENT_FAILED')))` |
+| `subscription` | `ck_subscription_retry_count` | `(retry_count >= 0)` |
+| `subscription` | `ck_subscription_status` | `(status in ('PENDING','ACTIVE','PAST_DUE','REFUNDING','EXPIRED','FAILED'))` |
+| `subscription_notice` | `ck_subscription_notice_attempts` | `(attempts >= 0)` |
+| `subscription_notice` | `ck_subscription_notice_kind` | `(kind in ('PAYMENT_FAILED','ENDED_PAYMENT_FAILED'))` |
+| `subscription_notice` | `ck_subscription_notice_status` | `(status in ('PENDING','SENT','SKIPPED','FAILED'))` |
+| `subscription_payment` | `ck_subscription_payment_amount` | `(amount > 0)` |
+| `subscription_payment` | `ck_subscription_payment_failure_kind` | `((failure_kind is null) or (failure_kind in ('MERCHANT','UNCONFIRMED')))` |
+| `subscription_payment` | `ck_subscription_payment_status` | `(status in ('REQUESTED','SUCCEEDED','FAILED','UNKNOWN','REFUNDED'))` |
+| `watch_group` | `ck_watch_group_name_not_blank` | `(name <> '')` |
+| `watch_item` | `ck_watch_item_base_price` | `(((base_price is null) and (base_price_date is null)) or ((base_price is not null) and (base_price > 0) and (base_price_date is not null)))` |
+| `watch_item` | `ck_watch_item_label_not_blank` | `((label is null) or (label <> ''))` |
 
 ### 6.4 생성 컬럼 · DEFAULT
 
@@ -647,8 +783,9 @@ UNIQUE는 값의 중복을 막는 제약이고, 비유일 인덱스는 조회용
 | `social_account.active_subject` | `unlinked_at IS NULL`일 때 `subject` (STORED) | 활성 연결에만 `(provider, subject)` 유일 |
 | `price_source_market.unknown_market_name` | `market_code_status = 'UNKNOWN'`일 때 `source_market_name` (STORED) | 코드 미확인 시장의 지역 내 유일 |
 | `ai_usage_log.content_created_at` | `question`·`answer` 중 하나라도 있으면 `created_at`, 둘 다 NULL이면 NULL (STORED) | 원문 정리 후보 조회 |
+| `subscription.live_member_id` | 상태가 PENDING·ACTIVE·PAST_DUE·REFUNDING이면 `member_id` (STORED) | 회원당 진행 중인 구독 하나 |
 
-DB `DEFAULT`는 `member.auth_version = 0`, `post_image.storage = 'LEGACY_PUBLIC'` 둘뿐이다. 시각 컬럼은 DEFAULT 없이 쓰는 쪽이 KST 값을 채운다(두 정리 대기열의 `attempts`·`next_attempt_at`, `provider_revocation_outbox`의 `status`·`attempts`·`next_attempt_at`도 DEFAULT 없음). `price_region`·`price_item`의 `AUTO_INCREMENT`는 시드 마이그레이션이 1000으로 올린다(컬럼 DEFAULT가 아닌 테이블 속성, ID를 명시한 INSERT는 막지 않음. [price.md](price.md) §3.3).
+DB `DEFAULT`는 `member.auth_version = 0`, `post.view_count = 0`, `post_image.storage = 'LEGACY_PUBLIC'` 외에 구독 테이블의 `delete_attempts`, `cancel_scheduled`, `billing_anchor_sequence`, `retry_count`, `refund_attempts`, `subscription_notice.attempts`에 0이 있다. 시각 컬럼은 DEFAULT 없이 쓰는 쪽이 KST 값을 채운다(두 정리 대기열의 `attempts`·`next_attempt_at`, `provider_revocation_outbox`의 `status`·`attempts`·`next_attempt_at`도 DEFAULT 없음). `price_region`·`price_item`의 `AUTO_INCREMENT`는 시드 마이그레이션이 1000으로 올린다(컬럼 DEFAULT가 아닌 테이블 속성, ID를 명시한 INSERT는 막지 않음. [price.md](price.md) §3.3).
 
 ## 7. 논리적 연관 (FK 아님)
 
@@ -667,7 +804,8 @@ DB `DEFAULT`는 `member.auth_version = 0`, `post_image.storage = 'LEGACY_PUBLIC'
 | `price_daily_actual.valid_market_count` = 그 실측의 `price_daily_actual_market` 행 수 | 복합 FK(지역 일치)만 | 적재기(ML) 책임 |
 | 실측 ↔ 예측 비교 | 둘 다 `region_id`·`item_id` FK. 서로를 참조하는 FK는 없음 | 조회 쿼리에서 결합 |
 | 최신 정상 예측 | `price_prediction_batch.status`와 선택용 인덱스 | `SUCCEEDED`만 노출하는 것은 조회 규칙([price.md](price.md) §6.3) |
-| 게시글·좋아요·댓글·조회·팔로우 수, D33 증감 | 저장 컬럼 없음 | 조회 시 계산 |
+| 게시글·좋아요·댓글·팔로우 수, D33 증감 | 저장 컬럼 없음 | 조회 시 계산 |
+| 게시글 조회수 | `post.view_count`(누적) | 조회 기록이 새로 생길 때 앱이 1 증가. 기록 행 수와의 일치는 DB 제약이 아니다 |
 | `member.auth_version` ↔ Redis 세션의 `authVersion` | `member` 컬럼 | 인증 필터가 비교(§8) |
 | `member.profile_image_key`, `post_image.object_key`, 두 이미지 정리 대기열의 `object_key` ↔ 저장소 객체 | 객체 키 문자열 | 객체 존재는 DB가 보장하지 않음 |
 
@@ -688,14 +826,17 @@ DB `DEFAULT`는 `member.auth_version = 0`, `post_image.storage = 'LEGACY_PUBLIC'
 저장소 루트에서 Git Bash로 실행한다. 새 일회용 컨테이너만 만들고 지운다(포트 공개·볼륨·네트워크 없음). 기존 DB에는 실행하지 않는다.
 
 ```bash
+(
+set -e
 export MSYS_NO_PATHCONV=1   # Windows Git Bash
 NAME=erd-check-$$
 docker run -d --name $NAME --network none --tmpfs /var/lib/mysql \
   -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -e MYSQL_DATABASE=agrihungry mysql:8.4 \
   --character-set-server=utf8mb4 --collation-server=utf8mb4_0900_ai_ci --default-time-zone=+09:00
+trap 'docker rm -f -v "$NAME" >/dev/null' EXIT
 until docker exec $NAME mysql -uroot -h127.0.0.1 -e 'select 1' >/dev/null 2>&1; do sleep 2; done
 for f in src/main/resources/db/migration/V*.sql; do   # 파일명 순서 = 버전 순서
-  docker exec -i $NAME mysql -uroot --default-character-set=utf8mb4 agrihungry < "$f" || { echo "FAILED $f"; break; }
+  docker exec -i $NAME mysql -uroot --default-character-set=utf8mb4 agrihungry < "$f" || { echo "FAILED $f" >&2; exit 1; }
 done
 Q() { docker exec $NAME mysql -uroot agrihungry -e "$1"; }
 # 개수: tables, columns, fk, unique(PK 제외), non-unique index, check, generated
@@ -719,23 +860,23 @@ Q "SELECT
  (SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema=DATABASE()) routines_,
  (SELECT COUNT(*) FROM price_region) seed_regions,
  (SELECT COUNT(*) FROM price_item) seed_items"
-docker rm -f -v $NAME
+)
 ```
 
-기대 개수: `27 / 236 / 34 / 27 / 45 / 53 / 5`, 트리거·뷰·루틴 `0 / 0 / 0`, 시드 `14 / 2`. SCRUM-112의 마이그레이션 18개를 2026-12-09 MySQL 8.4(`--pull=never --memory 768m`, `--performance-schema=OFF`)에 적용해 개수(앞의 일곱 값)를 확인했다(FK 6개, UNIQUE 3개, 비유일 인덱스 8개 = 명시 5(`idx_challenge_start_date_id`·`idx_challenge_image_key`·`idx_challenge_checkin_image_key` 포함) + `challenge`의 FK용 3, CHECK 7개 증가). 그 전의 `23 / 201 / 28 / 24 / 37 / 46 / 5`는 SCRUM-106의 17개를 2026-12-08 MySQL 8.4.13에 적용해 얻었다. 그 전의 `22 / 187 / 27 / 24 / 35 / 44 / 4`는 2026-12-08 기준 commit의 마이그레이션 16개를 MySQL 8.4.13에 적용해 얻었다(메모리를 아끼려고 `--pull=never --memory 768m`, `--performance-schema=OFF`를 더해 실행). 이전 판 기준 `a40bc77`의 14개는 `21 / 172 / 27 / 23 / 31 / 35 / 4`, 그 앞 `5207747`의 10개는 `19 / 159 / 27 / 21 / 28 / 33 / 4`였다.
+2026-12-23 재현 결과는 위 조회 순서대로 `34 / 319 / 44 / 33 / 59 / 65 / 6`이다. 트리거·뷰·루틴은 `0 / 0 / 0`, 초기 지역·품목 행은 `14 / 12`다.
 
-Flyway를 통한 적용과 제약 동작은 저장소의 스키마 테스트(`*SchemaTest`, 시드는 `ServiceCatalogMigrationTest`, Testcontainers MySQL 8.4)가 다루며 CI에서 실행된다. 두 정리 대기열에는 전용 `*SchemaTest`가 없고, 그 테이블을 쓰는 통합 테스트(예: `WithdrawnSessionCleanupIntegrationTest`)가 Flyway로 만든 스키마 위에서 돈다. `provider_revocation_outbox`의 CHECK·유일성은 `ProviderRevocationOutboxMapperIntegrationTest`가 다룬다([SCRUM-27 outbox·작업자](../deployment/SCRUM-27-revocation-worker.md) §3). 2026-12-08 갱신에서는 이 테스트들을 실행하지 않았다. 이 갱신(2026-12-06)에서 로컬 JDK 25와 Testcontainers MySQL·Redis로 `MemberSchemaTest`, `FollowSchemaTest`, `CommunitySchemaTest`, `PriceSchemaTest`, `ServiceCatalogMigrationTest`, `WithdrawnSessionCleanupIntegrationTest`를 실행해 67개 테스트가 실패·스킵 0으로 통과했다. 추가로 `CommonContractWebMvcTest`, `ProfileAcceptanceCrossCheckIntegrationTest`, `PriceApiIntegrationTest`를 `verify`로 실행해 44개 테스트와 Spotless 검사가 통과했다.
+Flyway를 통한 적용과 제약 동작은 저장소의 스키마 테스트(`*SchemaTest`, 시드는 `ServiceCatalogMigrationTest`, Testcontainers MySQL 8.4)가 다루며 CI에서 실행된다. 두 정리 대기열에는 전용 `*SchemaTest`가 없고, 그 테이블을 쓰는 통합 테스트(예: `WithdrawnSessionCleanupIntegrationTest`)가 Flyway로 만든 스키마 위에서 돈다. `provider_revocation_outbox`의 CHECK·유일성은 `ProviderRevocationOutboxMapperIntegrationTest`가 다룬다([SCRUM-27 outbox·작업자](../deployment/SCRUM-27-revocation-worker.md) §3). 2026-12-08 갱신에서는 이 테스트들을 실행하지 않았다. 2026-12-06에는 로컬 JDK 25와 Testcontainers MySQL·Redis로 `MemberSchemaTest`, `FollowSchemaTest`, `CommunitySchemaTest`, `PriceSchemaTest`, `ServiceCatalogMigrationTest`, `WithdrawnSessionCleanupIntegrationTest`를 실행해 67개 테스트가 실패·스킵 0으로 통과했다. 추가로 `CommonContractWebMvcTest`, `ProfileAcceptanceCrossCheckIntegrationTest`, `PriceApiIntegrationTest`를 `verify`로 실행해 44개 테스트와 Spotless 검사가 통과했다.
 
 ## 10. 기존 도메인 ERD와의 차이
 
-기존 문서는 고치지 않았다. 컬럼·관계의 최신 통합본은 이 문서다.
+도메인 문서는 각 기능의 저장 규칙을 설명한다. 전체 컬럼과 제약은 §5·§6에서 확인할 수 있다.
 
 | 문서 | 차이 |
 | --- | --- |
 | [challenge.md](challenge.md) | 챌린지 네 테이블의 상세는 그 문서가 설명하고, 이 문서가 통합본이다(이 판에서 같은 시점에 더했으므로 차이 없음) |
-| [member-auth.md](member-auth.md) §1 | `member` 그림에 `profile_image_key`(202612011800)가 없다. `auth_session_cleanup`(202612041600)은 ‘탈퇴 뒤 Redis 세션 정리’에 글로만 있고 그림에 없다. `provider_revocation_outbox`(202612081000)도 ‘제공자 연결 폐기 기록’에 글로만 있다 |
+| [member-auth.md](member-auth.md) §1 | 회원·소셜 연결 두 테이블 중심이다. 세션 정리와 제공자 연결 폐기 대기열은 통합 관계도와 §5.1에서 함께 볼 수 있다 |
 | [profile.md](profile.md) §6 | `profile_image_cleanup`(202612041000)을 글로만 설명하며 Mermaid ERD가 없다 |
-| [community.md](community.md) §1 | `post_image` 그림이 202612021000 이전 형태다(`member_id` FK·`storage`·`content_type`·`byte_size`·`expires_at` 없음, `post_id` 필수로 표시). `post_image_cleanup`이 없다 |
+| [community.md](community.md) §1 | 게시글 이미지의 임시·첨부 상태와 객체 삭제 대기열을 포함한다. 팔로우·알림 등 다른 도메인과의 연결은 통합 관계도에서 확인한다 |
 | [post-image.md](post-image.md), [notification.md](notification.md) | Mermaid ERD가 없다 |
 | [price.md](price.md) §1 | 관계만 있고 컬럼이 없다 |
 | `V202612010935` 주석 | D14를 ‘미확정’으로 적었다. 이후 커서로 결정됐다([follow.md](follow.md) §3). 적용된 마이그레이션은 체크섬 때문에 고치지 않는다 |

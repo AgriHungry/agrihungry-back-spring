@@ -1,8 +1,8 @@
 # 외부 API 및 생성형 AI 활용 내용 정리
 
-- 기준일: 2026-12-16 (외부 API 목록의 운영 상태와 가격 예측은 2026-12-16, 생성형 AI 서비스 기능의 운영 확인은 2026-12-09, 아래 2.3의 커밋 집계는 2026-12-08 기준 그대로)
+- 2026-12-23 대조. 운영 기능은 12월 17~18일 QA, 수집 예산은 ML `702912b`의 일일 수집기 기준이다. 2.3절 커밋 집계는 12월 8일 당시 수치다.
 - 기준 커밋(`dev`, 2.3의 집계 기준): BE `d403801`, FE `f9d6947`, ML `711562f`
-- 출처: 세 저장소의 코드·문서·커밋 이력, 저장소 밖의 팀 작업 기록(작업 규칙, 지시서 틀, 지시서). 이 문서를 만들며 운영 서버·DB와 외부 API는 호출하지 않았다. 생성형 AI 서비스 기능의 운영 상태와 운영 확인(2026-12-09), 2026-12-16 운영 상태(소셜 로그인, 가격 예측, 유료 구독 결제)는 운영에서 확인한 결과다. 2026-12-16 갱신에서도 운영 서버·DB와 외부 API는 호출하지 않았다.
+- 세 저장소의 코드·문서·커밋 이력, 개발 당시의 작업 기록, [Notion 통합 QA 점검표](https://app.notion.com/p/439790e5641881cd9883d81161428668)를 참고했다.
 - 이 문서의 초안도 아래 2.2의 방식으로 AI 작업자 세션이 만들었다.
 
 ## 요약
@@ -17,12 +17,12 @@
 
 | 이름 | 용도(구현 기능) | 호출하는 곳 | 인증(키 이름만) | 호출 제한·주의 | 운영 상태 | 근거 |
 | --- | --- | --- | --- | --- | --- | --- |
-| KAMIS 일별 품목별 소매가격 | 지역·품목별 최신 가격, 기간 차트·표의 원천(12품목, 운영은 지역별 11~12개 품목 제공, 2026-12-16 기준) | ML 저장소의 수집기(일일 배치) | `KAMIS_CERT_ID`, `KAMIS_CERT_KEY` | 요청 1건의 조회 기간 최대 1년. 공식 쿼터·요청 간격은 미확인이며, 수집기는 자체 선택값(간격 2초, 질의당 3회 시도, 일일 실행의 요청 예산 90)을 쓴다. 이용·재배포·출처 표시 조건 미확인 | 사용 중(2026-12-07 전달 기록) | [원본 계약](https://github.com/AgriHungry/agrihungry-ml/blob/dev/docs/kamis-source-contract.md), [수집 계획](https://github.com/AgriHungry/agrihungry-ml/blob/dev/docs/collection-plan.md), [데이터 계약](https://github.com/AgriHungry/agrihungry-ml/blob/dev/docs/price-data-contract.md), [수집기 이미지](https://github.com/AgriHungry/agrihungry-ml/blob/dev/docs/scrum80-collector-image.md), [운영 적재 현황](../verification/SCRUM-94-real-sample-load-evidence.md) 10장 |
-| 메일 발송(SMTP) | 비밀번호 재설정 코드, 소셜 가입·탈퇴의 이메일 확인 코드, 구독 결제 실패 안내 | BE | `PASSWORD_RESET_MAIL_HOST`, `_PORT`, `_USERNAME`, `_PASSWORD`, `_FROM`(켜기 `_ENABLED`) | TLS 필수(STARTTLS 또는 SSL), 무인증 발송 없음. 발송 스레드 2개·대기열 100건. 메일 공급자는 저장소 문서에 정해 적은 것이 없다 | 재설정 메일 사용 중(2026-12-04부터 켜졌다는 기록). 소셜 가입 확인 메일은 켠 기록 없음. 결제 실패 안내 메일은 실제 메일 공급자로 보내 보지 않았다 | [`application.yml`](../../src/main/resources/application.yml), [OAuth 롤아웃](../deployment/SCRUM-25-oauth-rollout.md) 0장 |
+| KAMIS 일별 품목별 소매가격 | 지역·품목별 최신 가격, 기간 차트·표의 원천(12품목, 운영은 지역별 11~12개 품목 제공, 2026-12-16 기준) | ML 저장소의 수집기(일일 배치) | `KAMIS_CERT_ID`, `KAMIS_CERT_KEY` | 요청 1건의 조회 기간 최대 1년. 공식 쿼터·요청 간격은 미확인이며, 수집기는 자체 선택값(간격 2초, 질의당 3회 시도, 166조합 실행 시 재시도를 포함한 기본 요청 예산 498회)을 쓴다. 이용·재배포·출처 표시 조건 미확인 | 사용 중(2026-12-07 전달 기록) | [원본 계약](https://github.com/AgriHungry/agrihungry-ml/blob/dev/docs/kamis-source-contract.md), [일일 수집기](https://github.com/AgriHungry/agrihungry-ml/blob/702912b/src/agrihungry_ml/daily_cli.py), [데이터 계약](https://github.com/AgriHungry/agrihungry-ml/blob/dev/docs/price-data-contract.md), [수집기 이미지](https://github.com/AgriHungry/agrihungry-ml/blob/dev/docs/scrum80-collector-image.md), [운영 적재 현황](../verification/SCRUM-94-real-sample-load-evidence.md) 10장 |
+| 메일 발송(SMTP) | 비밀번호 재설정 코드, 소셜 가입·탈퇴의 이메일 확인 코드, 구독 결제 실패 안내 | BE | `PASSWORD_RESET_MAIL_HOST`, `_PORT`, `_USERNAME`, `_PASSWORD`, `_FROM`(켜기 `_ENABLED`) | TLS 필수(STARTTLS 또는 SSL), 무인증 발송 없음. 발송 스레드 2개·대기열 100건. 메일 공급자는 저장소 문서에 정해 적은 것이 없다 | 12월 17일 운영에서 비밀번호 재설정 코드 메일 수신 확인(QA 2-4). 소셜 가입 확인 메일은 켠 기록 없음. 결제 실패 안내 메일은 실제 메일 공급자로 보내 보지 않았다 | [`application.yml`](../../src/main/resources/application.yml), [OAuth 롤아웃](../deployment/SCRUM-25-oauth-rollout.md) 0장 |
 | Google OAuth(OpenID Connect) | 소셜 로그인·가입, 탈퇴 본인 재확인. 제공자 연결 폐기는 작업자와 탈퇴 트랜잭션 연결이 코드에 있고([폐기 3단계](../deployment/SCRUM-27-revocation-withdrawal.md)), 운영에서 켰는지는 확인하지 못했다 | BE(브라우저는 제공자 화면으로 이동만 한다) | `OAUTH_GOOGLE_CLIENT_ID`, `OAUTH_GOOGLE_CLIENT_SECRET`(켜기 `OAUTH_GOOGLE_ENABLED`) | 시도마다 state·nonce·PKCE 값을 새로 만든다. `prod`에서 탈퇴 재인증을 켜려면 폐기 작업자 설정 등 운영 조건을 갖춰야 한다(`WithdrawalReauthSettings`). 실제 제공자 왕복은 BE 저장소 검증에 없다(가짜 제공자) | **켜짐**(소셜 로그인 2026-12-10부터, 탈퇴 본인 확인 2026-12-16 기준 제공. 2026-12-16 운영 확인) | [OAuth 롤아웃](../deployment/SCRUM-25-oauth-rollout.md), [소셜 탈퇴](../deployment/SCRUM-27-social-withdrawal.md), [폐기 작업자](../deployment/SCRUM-27-revocation-worker.md) |
 | 네이버 로그인(OAuth) | 위와 같음 | BE | `OAUTH_NAVER_CLIENT_ID`, `OAUTH_NAVER_CLIENT_SECRET`(켜기 `OAUTH_NAVER_ENABLED`) | 신규 가입은 항상 이메일 코드 확인이 필요하다. 그 밖은 위와 같음 | **켜짐**(위와 같음) | 위와 같음 |
-| 토스페이먼츠(자동결제 빌링) | 유료 구독(agrimate 플러스)의 카드 등록(빌링키)·정기 결제·환불 | BE(카드 등록창은 브라우저가 결제사 화면으로 연다) | `TOSS_SECRET_KEY`(서버 환경 변수. 이 문서에 값은 없다) | 테스트 키만 받으며 `prod`에서는 `gateway=toss`만 허용한다. 카드 번호·빌링키 원문·주문 번호는 메일·로그에 넣지 않고 빌링키는 암호문으로 저장한다. 시작·카드 변경은 회원별 10분 10번 | 테스트 키로 제공 중(실제 청구 없음, 2026-12-16 기준). 카드 변경, 결제 실패·재시도·만료, 갱신 결제는 운영에서 확인하지 않음 | [유료 구독 API 계약](../subscription/subscription-contract.md), [유료 구독 DB](../db/subscription.md) |
-| Cloudflare R2(S3 호환 객체 저장소) | 프로필 사진, 게시글 이미지 저장 | BE | `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, 게시글용 `POST_IMAGE_R2_*` | 버킷은 비공개이고 이미지는 앱 경로로 전달한다. 키가 빠지면 기동을 거부한다 | 프로필 사진: 사용 중(2026-12-06 운영 확인, 저장소 밖 작업 기록). 게시글 이미지: 2026-12-04 기록은 꺼짐, 이후 상태 미확인 | [비공개 버킷 전달](../deployment/SCRUM-32-private-bucket-delivery.md), [프로필 이미지 배포 절차](../deployment/SCRUM-38-r2-profile-image-rollout.md) |
+| 토스페이먼츠(자동결제 빌링) | 유료 구독(agrimate 플러스)의 카드 등록(빌링키)·정기 결제·환불 | BE(카드 등록창은 브라우저가 결제사 화면으로 연다) | `TOSS_SECRET_KEY`(서버 환경 변수. 이 문서에 값은 없다) | 테스트 키만 받으며 `prod`에서는 `gateway=toss`만 허용한다. 카드 번호·빌링키 원문·주문 번호는 메일·로그에 넣지 않고 빌링키는 암호문으로 저장한다. 시작·카드 변경은 회원별 10분 10번 | 운영 테스트 키로 카드 변경·환불·재구독 확인(QA 8-18~20). 유예·재시도·만료는 로컬 검증. 운영 월 갱신 미확인 | [유료 구독 API 계약](../subscription/subscription-contract.md), [유료 구독 DB](../db/subscription.md) |
+| Cloudflare R2(S3 호환 객체 저장소) | 프로필·게시글 사진, 챌린지 대표 이미지·인증 사진 저장 | BE | `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, 게시글용 `POST_IMAGE_R2_*` | 버킷은 비공개이고 이미지는 앱 경로로 전달한다. 키가 빠지면 기동을 거부한다 | 프로필 사진: 사용 중(2026-12-06 운영 확인, 저장소 밖 작업 기록). 운영 QA에서 게시글 사진 첨부와 챌린지 인증 사진 저장·제거를 확인했다(QA 6-3·7-4·7-7) | [비공개 버킷 전달](../deployment/SCRUM-32-private-bucket-delivery.md), [프로필 이미지 배포 절차](../deployment/SCRUM-38-r2-profile-image-rollout.md) |
 | SSAFY GMS(생성형 AI, OpenAI 중계) | 챗봇 시세 질문, 사진 출하 준비 코칭([2.1](#21-서비스-기능-ai-농사-도우미-운영-반영)) | BE | `AI_API_KEY`(켜기 `AI_ENABLED`, `AI_PRICE_CHAT_ENABLED`, `AI_CROP_COACHING_ENABLED`) | 회원당 하루(무료 기준) 시세 질문 30회·사진 10장(구독 회원은 100회·30장), 호출당 20초·질문당 최대 45초. 제공처의 쿼터·보관 정책은 미확인 | **켜짐**(전체·시세 질문·사진 코칭 스위치 모두, 2026-12-09 운영 확인) | [공통 AI 모듈](../ai/README.md) |
 
 - 운영 주소: FE `https://app.agrimate.site`, API `https://api.agrimate.site`.
@@ -52,7 +52,7 @@
 | 항목 | 내용 |
 | --- | --- |
 | 제공처·모델 | SSAFY GMS(OpenAI Chat Completions 중계), 운영 모델 `gpt-4o-mini`. BE 서버만 호출하며 키는 서버 환경 변수 `AI_API_KEY`다 |
-| 기능 | 회원이 "춘천 양파값 지난주보다 올랐어?"처럼 묻으면 AI가 질문을 해석해 서버 도구(최신 가격, 가격 변화, 지역 비교)를 부르고 쉬운 말로 설명한다. 숫자·근거·차트 링크는 서버가 도구 결과로 만든다. 회원당 하루 30회. 남은 횟수는 AI-3으로 본다 |
+| 기능 | 회원이 "춘천 양파값 지난주보다 올랐어?"처럼 묻으면 AI가 질문을 해석해 서버 도구(최신 가격, 가격 변화, 지역 비교)를 부르고 쉬운 말로 설명한다. 숫자·근거·차트 링크는 서버가 도구 결과로 만든다. 회원당 하루 30회(무료 기준, 플러스는 100회). 남은 횟수는 AI-3으로 본다 |
 | 프롬프트 | 지금 운영 버전은 `price-chat.v3`다(2026-12-09 오후 운영 확인에서 사용량 기록의 프롬프트 버전이 `price-chat.v3`였다). 사용량 기록에 프롬프트 버전을 남긴다. 이 저장소 `dev`의 설정 기본도 [`price-chat.v3`](../../src/main/resources/ai/prompts/price-chat.v3.md)(SCRUM-111, 가격 변화를 이전→최근 순서와 해요체로 말하게 함)이며 운영에 반영됐다. 이전 판 [`v1`](../../src/main/resources/ai/prompts/price-chat.v1.md)·[`v2`](../../src/main/resources/ai/prompts/price-chat.v2.md)는 남겨 둔다 |
 | 외부로 가는 자료 | 회원이 쓴 질문·대화, 프롬프트, 가격 도구 결과. 회원 식별 정보는 넣지 않는다 |
 | 과제 대응 | **F1316(AI 식단 분석)을 구현한 것은 아니다.** 식단은 출하 전 시세 지켜보기로 대응했고(SCRUM-117/118, 구현·운영 제공 2026-12-16) 그 생성형 AI 분석은 만들지 않았고, 이 서비스 영역의 생성형 AI 기능으로 시세 질문 챗봇을 만들었다 |
@@ -65,7 +65,7 @@
 
 | 항목 | 내용 |
 | --- | --- |
-| 기능 | 회원이 작물 사진을 올리면 AI가 작물 후보와 확신 등급, 보관·선별·포장 체크리스트를 만든다. 확신이 낮거나 여러 작물이 섞였으면 후보 확인을 요청하고, 회원이 작물을 고른 뒤(확인 단계, 일회용 확인 토큰) 코칭한다. 지원 품목이면 **서버가** 가격 서비스의 값으로 지역 시세 메모를 붙인다(모델은 숫자를 만들지 않는다). 사진으로 품질을 판정하지 않고 출하를 권하지 않는다. 하루 10장(사진 단계만 센다). JPEG·PNG, 10MB 이하 |
+| 기능 | 회원이 작물 사진을 올리면 AI가 작물 후보와 확신 등급, 보관·선별·포장 체크리스트를 만든다. 확신이 낮거나 여러 작물이 섞였으면 후보 확인을 요청하고, 회원이 작물을 고른 뒤(확인 단계, 일회용 확인 토큰) 코칭한다. 지원 품목이면 **서버가** 가격 서비스의 값으로 지역 시세 메모를 붙인다(모델은 숫자를 만들지 않는다). 사진으로 품질을 판정하지 않고 출하를 권하지 않는다. 무료 하루 10장, 플러스 30장(사진 단계만 센다). JPEG·PNG, 10MB 이하 |
 | 과제 대응 | **F1317**에 대응한다. 생성형 AI의 이미지 입력으로 사진을 분석해 이용자에게 도움 정보를 준다 |
 | 제공처·모델 | 위와 같은 GMS. 운영 모델은 `gpt-4o`다(환경 변수 `AI_VISION_MODEL`로 바꿨다. 설정 기본값은 `gpt-4o-mini`). 사진은 `detail: low`. 답은 JSON 스키마 형식이며 서버가 다시 검증한다 |
 | 프롬프트 | 운영 버전은 [`crop-coaching.v3`](../../src/main/resources/ai/prompts/crop-coaching.v3.md)다(사용량 기록에 `crop-coaching.v3`를 남긴다). v3는 후보 이름에서 품종·색을 빼고, 빛 가리기를 필수에서 빼고, 눌러 확인하는 선별을 금지한다. 이전 판 [`v1`](../../src/main/resources/ai/prompts/crop-coaching.v1.md)·[`v2`](../../src/main/resources/ai/prompts/crop-coaching.v2.md)는 남겨 둔다 |
@@ -82,7 +82,7 @@
 - 시세 질문 AI의 문장이 도구 결과와 다를 수 있다. 서버는 `answer`를 검사하지 않으며 숫자·근거·링크만 도구 결과로 만든다.
 - 실기기 확인과 음성 입력은 없다.
 - 하루 사용 횟수 제한이 있다(무료 기준 시세 질문 30회, 사진 10장. 구독 회원은 100회·30장).
-- 운영 확인은 위의 몇 건뿐이며 부하·장기 사용은 확인하지 않았다.
+- 12월 17일 QA에서는 춘천 양파와 후속 질문인 강릉 양파의 답을 가격 API와 대조했다. 미지원 품목·주제 이탈 안내, 무료 질문 한도, 사진 형식 거절도 확인했다. AI 장기 사용·부하 시험은 별도다. [Notion 통합 QA 점검표](https://app.notion.com/p/439790e5641881cd9883d81161428668)
 
 가격 예측은 생성형 AI가 아니라 통계·ML 모델이다.
 

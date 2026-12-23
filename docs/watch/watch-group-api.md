@@ -4,7 +4,7 @@
 | --- | --- |
 | Jira | 스토리 SCRUM-117 · BE SCRUM-118 · FE SCRUM-119 (에픽 SCRUM-12) |
 | 계약 | [`docs/watch/shipment-watch-contract.md`](shipment-watch-contract.md) **v1.1(2026-12-10)**. 이 문서는 그 요약과 BE 구현 선택이다. 어긋나면 계약이 맞다 |
-| 상태 | **구현 중**(2026-12-10, 브랜치 `feat/SCRUM-118-shipment-watch-api`, 아직 `dev`에 병합되지 않았다). 운영 반영 전이다 |
+| 상태 | BE·FE 구현 및 운영 제공. 그룹·항목 CRUD와 출하일 예측 표시를 12월 17~18일 운영에서 점검했다. [Notion 통합 QA 점검표](https://app.notion.com/p/439790e5641881cd9883d81161428668) |
 | 과제 대응 | 식단 CRUD(F1301~F1304)를 이 도메인으로 대응한다(2026-12-10 사용자 확인). F1305(분석)의 범위는 **확인 필요**: 등록 대비 시세 변화율·그룹 상태 요약만으로 충족했다고 보지 않는다. 대응표와 결정은 [6장](#6-과제-대응과-기획-결정) |
 | 마이그레이션 | [`V202612101000__create_watch_group.sql`](../../src/main/resources/db/migration/V202612101000__create_watch_group.sql) (`watch_group`, `watch_item`) |
 | 코드 | `com.agrihungry.watch` (컨트롤러 `WatchGroupController`, 서비스 `WatchGroupCommandService`·`WatchGroupQueryService`·`WatchPriceReader`·`WatchCatalog`, 매퍼 `WatchGroupMapper`·`WatchPriceMapper`) |
@@ -31,7 +31,7 @@
 | 주제 | 선택 | 이유 |
 | --- | --- | --- |
 | 본문 검증 | JSON 객체를 `Map`으로 직접 읽어 필드별 오류(`items[1].shipDate` 등)를 400 `errors`에 모은다. 알 수 없는 키는 무시. `itemId`는 JSON 정수만(`"101"`·`101.0` 거부), 날짜는 `uuuu-MM-dd` STRICT | WG-7의 생략·`null` 구분(M-2 프로필과 같은 방식) |
-| 이름·메모 | `String.strip()`(유니코드 공백) 뒤 코드포인트로 센다. 짝 없는 서로게이트는 저장할 수 없어 400 | DB 컬럼 VARCHAR(30)·VARCHAR(20)과 같은 단위 |
+| 이름·메모 | `String.strip()`(유니코드 공백) 뒤 코드포인트로 센다. NUL과 짝 없는 서로게이트는 400(`regionCode`도 같다) | DB 컬럼 VARCHAR(30)·VARCHAR(20)과 같은 단위 |
 | 이름 비교 | 컬럼 콜레이션 `utf8mb4_0900_as_cs`(대소문자·악센트 구분). 유일 키 `(member_id, name)`도 같은 콜레이션 | 계약 "대소문자 구분". 저장소의 대소문자 구분 문자열 관례 |
 | 검사 순서 | 400 → 그룹 소유 404 → 가격 기능 503(항목 추가만) → 카탈로그 404 → 개수 409 → 중복 409 | 다른 회원 그룹 존재를 503으로 드러내지 않는다 |
 | 동시성 | 그룹 생성은 회원 행 `FOR UPDATE`(그룹 20개 제한), 그룹 변경은 그룹 행 `FOR UPDATE`(항목 30개 제한, 삭제와 경합). 유일 키 위반(`DuplicateKeyException`)은 키 이름으로 `WATCH_GROUP_NAME_DUPLICATED`/`WATCH_ITEM_DUPLICATED`로 바꾼다 | 탈퇴와 같은 잠금 방향(회원 → 그룹 → 항목) |
@@ -45,8 +45,8 @@
 | `offered` | 가격 기능이 켜져 있으면 `RegionItemAvailability.isAvailable`(I-1과 같은 규칙). **꺼져 있으면 판단할 수 없어 `null`**(키는 항상 있다, `actual.status=UNAVAILABLE`과 함께). 그 외는 `true`/`false` | 계약 v1.1 5장. 판단 불가를 '제공 안 함'과 구분한다 |
 | 예측 배치 | I-4와 같은 선택(간격 라벨 = `prediction-interval`, `SUCCEEDED`, `base_date DESC, generated_at DESC, id DESC`)과 같은 표시 기한(기준일이 오늘보다 7일 넘게 지나면 없는 것과 같음, `PriceQueryService.PREDICTION_DISPLAY_MAX_AGE_DAYS`) | 계약 7장 "I-4와 같다" |
 | 예측 실패 | 예측 묶음 조회가 실패하면 모든 항목, 한 항목 계산이 실패하면 그 항목만 `NOT_SUPPORTED`로 답하고 WARN 로그 | 계약 7장 "WG-1~8은 실패하지 않는다". 계약에 '조회 실패' 상태가 없어 가장 가까운 값을 썼다 |
-| N+1 | 상세·목록은 항목 수와 무관하게 그룹 1 + 항목(카탈로그 JOIN) 1 + 실측 1 + 예측 최대 2회. 실측·예측은 계열 `(region_id, item_id)` 묶음을 `IN ((..),(..))`로 한 번에 읽는다(`WatchPriceMapper`) | |
-| 회원 탈퇴 | 이번 범위에서 처리하지 않는다(member는 soft delete라 FK는 남는다) | 계약 9장 후속 결정 |
+| N+1 | 상세·목록은 항목 수와 무관하게 그룹 1 + 항목(카탈로그 JOIN) 1 + 실측 1 + 예측 최대 2회. 실측·예측은 계열 `(region_id, item_id)` 묶음으로 한 번에 읽는다(`WatchPriceMapper`). 실측은 계열마다 유일 키를 오늘부터 거꾸로 읽는 `LATERAL` 조인이라 이력 길이를 따라 늘지 않고, 예측 배치·예측점은 `IN ((..),(..))`다(배치 선택은 계열의 예측 이력을 읽는다) | |
+| 회원 탈퇴 | 탈퇴 트랜잭션은 관찰 그룹·항목을 지우지 않는다(member는 soft delete라 FK는 남는다). 탈퇴한 지 30일이 지나면 탈퇴 회원 개인정보 정리 작업(SCRUM-143, 2026-12-15에 켬)이 그 회원의 그룹·항목을 삭제한다. 탈퇴한 회원의 요청은 인증에서 401이라 접근할 수 없다 | [탈퇴 회원 개인정보 정리](../db/member-withdrawal-purge.md) 2장, 계약 9장 |
 
 ## 3. 저장
 
@@ -63,9 +63,11 @@
 
 | 서버 설정 | WG-1~8 | `actual` | `prediction` |
 | --- | --- | --- | --- |
-| 기본(가격 조회 꺼짐, 운영 현재) | CRUD 동작, 항목 추가만 503 | `UNAVAILABLE`, 목록 `summary: null` | `DISABLED` |
+| 저장소 기본값(가격 조회 꺼짐) | CRUD 동작, 항목 추가만 503 | `UNAVAILABLE`, 목록 `summary: null` | `DISABLED` |
 | `APP_PRICE_READAPI_ENABLED=true` (+ `local`/`test`, `DATAORIGIN`, 제공 목록) | 모두 동작 | 6종 계산 | `DISABLED` |
-| 위 + `APP_PRICE_READAPI_PREDICTIONINTERVAL=<라벨>` (`local`·`test`만) | 모두 동작 | 6종 계산 | 4종 계산 |
+| 위 + `APP_PRICE_READAPI_PREDICTIONINTERVAL=<라벨>` (로컬 예시) | 모두 동작 | 6종 계산 | 4종 계산 |
+
+운영에서는 승인된 서비스 목록과 KAMIS 실측을 사용하며 예측 간격은 `D1_D7_D14_D28`이다. 출하일에 값이 없는 경우의 화면 표시는 [계약 7장](shipment-watch-contract.md#7-예측-prediction)에 있다.
 
 local에서 FE와 붙여 볼 때(예):
 
@@ -95,21 +97,21 @@ VALUES (101, 101, '2026-12-09', 'TRADED', 2100.0000, 1, 0, 'LOCAL_TEST', NULL, N
 | `watch/WatchGroupPriceOffIntegrationTest` | 필요 | 가격 조회 꺼짐(기본): 그룹 CRUD, 항목 추가 503(그룹 미생성), `UNAVAILABLE`·`summary: null`·`DISABLED`·`offered: null`(키 있음, 상세·WG-7 응답), 출하일 수정·제거 |
 | `watch/domain/ActualComparisonTest` | 불필요 | 상태 판정·반올림·변화율·0 기준 |
 | `watch/controller/WatchRequestParserTest` | 불필요 | 본문 검증 |
-| `watch/service/WatchPriceReaderTest` | 불필요 | 켜짐·간격 미지정 `DISABLED`(운영과 같은 조건), 예측 조회 실패 격리 |
+| `watch/service/WatchPriceReaderTest` | 불필요 | 켜짐·간격 미지정 `DISABLED`(간격 미설정 환경), 예측 조회 실패 격리 |
 | `watch/service/WatchGroupCommandServiceTest` | 불필요 | 유일 키 위반 → 409 코드 |
 
 ## 6. 과제 대응과 기획 결정
 
-SCRUM-117 기획 문서(2026-12-10, 저장소 밖 개인 작업 폴더)의 3장 대응표와 4장 결정 표를 그대로 옮겼다. 나머지 장은 옮기지 않았다.
+SCRUM-117 기획 문서(2026-12-10, 저장소 밖 개인 작업 폴더)의 3·4장을 바탕으로 대응 관계를 정리했다. 구현 상태는 12월 운영 QA 기준이다.
 
 ### 6.1 과제 F1301~F1305 대응표
 
 | 번호 | 명세 | 이 서비스 대응 | 상태 |
 | --- | --- | --- | --- |
-| F1301 | 식단 작성 | 관찰 그룹 생성(WG-2), 작물 항목 추가(WG-6) | 구현 예정(SCRUM-118/119) |
-| F1302 | 식단 조회 | 그룹 목록(WG-1), 그룹 상세(WG-3) | 구현 예정 |
-| F1303 | 식단 수정 | 그룹 이름(WG-4), 출하일·메모(WG-7), 항목 추가·제거 | 구현 예정 |
-| F1304 | 식단 삭제 | 그룹 삭제(WG-5), 항목 제거(WG-8) | 구현 예정 |
+| F1301 | 식단 작성 | 관찰 그룹 생성(WG-2), 작물 항목 추가(WG-6) | 구현·운영 제공 |
+| F1302 | 식단 조회 | 그룹 목록(WG-1), 그룹 상세(WG-3) | 구현·운영 제공 |
+| F1303 | 식단 수정 | 그룹 이름(WG-4), 출하일·메모(WG-7), 항목 추가·제거 | 구현·운영 제공 |
+| F1304 | 식단 삭제 | 그룹 삭제(WG-5), 항목 제거(WG-8) | 구현·운영 제공 |
 | F1305 | 식단 분석 | 등록 대비 시세 변화율·그룹 상태 요약은 **별도 분석 지표**이며, 이것만으로 F1305를 충족했다고 보지 않는다 | **확인 필요**: 분석 범위(예: 출하일까지 남은 기간 대비 추세, 지역 간 비교, 예측 대비 비교) 팀 결정 필요 |
 
 식단 → 출하 관찰 대응은 사용자 확인(2026-12-10)으로 승인됐다. 예시 기능의 도메인 치환이다.

@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import com.agrihungry.global.exception.BusinessException;
@@ -20,6 +21,7 @@ import com.agrihungry.price.dto.PriceResponses.PriceRegion;
 import com.agrihungry.price.dto.PriceResponses.PriceSeries;
 import com.agrihungry.price.mapper.PriceActualMapper;
 import com.agrihungry.price.mapper.PriceActualMapper.ActualRow;
+import com.agrihungry.price.mapper.PriceActualMapper.RegionActualRow;
 import com.agrihungry.price.mapper.PriceActualMapper.TradedPoint;
 import com.agrihungry.price.mapper.PriceCatalogMapper;
 import com.agrihungry.price.mapper.PriceCatalogMapper.ItemRow;
@@ -141,6 +143,32 @@ class PriceQueryServiceTest {
 
         when(availability.isAvailable(REGION, ITEM)).thenReturn(false);
         assertThat(service.latestByRegion(1).regions()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("지역별 최신 관측은 지역 수와 무관하게 한 번 읽고 지역 순서·표시 규칙·행 없는 지역의 null을 지킨다")
+    void latestByRegion_singleQuery() {
+        RegionRow first = new RegionRow(12, "9003", "앞지역", true);
+        RegionRow empty = new RegionRow(13, "9004", "행없는지역", true);
+        when(catalog.activeRegions()).thenReturn(List.of(first, empty, REGION));
+        when(availability.isAvailable(any(), any())).thenReturn(true);
+        // 조회 결과의 순서는 지역 순서와 다를 수 있다.
+        when(actuals.latestByRegions(1, List.of(12L, 13L, 10L)))
+                .thenReturn(List.of(
+                        new RegionActualRow(10, D20, PriceStatus.MISSING, null),
+                        new RegionActualRow(12, D20.minusDays(1), PriceStatus.TRADED, new BigDecimal("1234.5"))));
+
+        assertThat(service.latestByRegion(1).regions())
+                .containsExactly(
+                        new PriceQueryService.RegionLatest(
+                                new PriceRegion("9003", "앞지역"),
+                                new DailyPrice(D20.minusDays(1), 1235L, PriceStatus.TRADED)),
+                        new PriceQueryService.RegionLatest(new PriceRegion("9004", "행없는지역"), null),
+                        new PriceQueryService.RegionLatest(
+                                new PriceRegion("9001", "테스트지역"), new DailyPrice(D20, null, PriceStatus.MISSING)));
+
+        verify(actuals).latestByRegions(1, List.of(12L, 13L, 10L));
+        verifyNoMoreInteractions(actuals);
     }
 
     @Test

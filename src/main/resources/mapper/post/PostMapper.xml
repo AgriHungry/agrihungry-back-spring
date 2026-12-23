@@ -96,7 +96,7 @@
     <sql id="authorAndCounts">
         m.id AS author_id, m.status AS author_status, m.nickname AS author_nickname,
         m.profile_image_url AS author_image, m.profile_image_key AS author_image_key,
-        (SELECT COUNT(*) FROM post_daily_view v WHERE v.post_id = p.id) AS view_count,
+        p.view_count AS view_count,
         (SELECT COUNT(*) FROM post_like l WHERE l.post_id = p.id) AS like_count,
         (SELECT COUNT(*) FROM comment c WHERE c.post_id = p.id AND c.deleted_at IS NULL) AS comment_count
     </sql>
@@ -120,10 +120,14 @@
     </select>
 
     <insert id="insertPostRow" useGeneratedKeys="true" keyProperty="post.id" keyColumn="id">
-        INSERT INTO post (member_id, category, item_id, title, content, created_at, updated_at)
+        INSERT INTO post (member_id, category, item_id, title, content, created_at, updated_at, idempotency_key)
         VALUES (#{post.memberId}, #{post.category}, #{post.itemId,jdbcType=BIGINT}, #{post.title}, #{post.content},
-        #{post.now}, #{post.now})
+        #{post.now}, #{post.now}, #{post.idempotencyKey,jdbcType=VARCHAR})
     </insert>
+
+    <select id="selectPostIdByIdempotencyKey" resultType="java.lang.Long">
+        SELECT id FROM post WHERE member_id = #{memberId} AND idempotency_key = #{key}
+    </select>
 
     <update id="updatePost">
         UPDATE post SET category = #{category}, item_id = #{itemId,jdbcType=BIGINT}, title = #{title},
@@ -176,7 +180,7 @@
         <choose>
             <when test="sort.name() == 'CREATED_AT'">p.created_at DESC, p.id DESC</when>
             <when test="sort.name() == 'VIEW_COUNT'">
-                (SELECT COUNT(*) FROM post_daily_view v WHERE v.post_id = p.id) DESC, p.created_at DESC, p.id DESC
+                p.view_count DESC, p.created_at DESC, p.id DESC
             </when>
             <when test="sort.name() == 'LIKE_COUNT'">
                 (SELECT COUNT(*) FROM post_like l WHERE l.post_id = p.id) DESC, p.created_at DESC, p.id DESC

@@ -435,6 +435,7 @@ class PostEngagementCrossCheckIntegrationTest {
                     base.toLocalDate(),
                     hash,
                     base);
+            jdbc.update("UPDATE post SET view_count = view_count + 1 WHERE id = ?", postId);
         }
         for (long liker : likers) {
             insertLike(postId, liker);
@@ -474,6 +475,7 @@ class PostEngagementCrossCheckIntegrationTest {
         row.put("updated_at", createdAt);
         return new SimpleJdbcInsert(jdbc)
                 .withTableName("post")
+                .usingColumns(row.keySet().toArray(String[]::new))
                 .usingGeneratedKeyColumns("id")
                 .executeAndReturnKey(row)
                 .longValue();

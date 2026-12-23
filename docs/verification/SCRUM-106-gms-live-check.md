@@ -1,5 +1,7 @@
 # SCRUM-106 실제 GMS 로컬 확인 (2026-12-08)
 
+> 후속 결과 (2026-12-23 기준): 아래 "확인하지 않은 것" 중 도구 결과를 돌려보내는 두 번째 호출은 같은 날 [SCRUM-107 도구 결과 확인](SCRUM-107-gms-tool-result-check.md)에서, 사진과 JSON 응답 형식의 조합은 [SCRUM-107 사진 + JSON 스키마 확인](SCRUM-107-gms-crop-coaching-check.md)에서 실제 GMS로 확인했다. 사진 코칭은 2026-12-09 운영에서 켜졌고 운영 모델은 시세 질문 `gpt-4o-mini`, 사진 코칭 `gpt-4o`다. [근거](../ai/crop-coaching-api.md)
+
 `GmsLiveSmokeTest`를 로컬(Windows, JDK 25)에서 한 번 실행했다. 재시도를 끄고 아래 3번만 호출했다. 키는 저장소 밖 파일에서 환경 변수로만 읽었고,
 키와 응답 원문은 기록하지 않았다. 실행 뒤 `target/`과 실행 로그에서 키 문자열을 찾아 0건임을 확인했다.
 

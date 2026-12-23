@@ -1,5 +1,7 @@
 # SCRUM-75 BE 인증 배포 준비 검토
 
+> 후속 결과 (2026-12-23 기준): 아래 "운영/스테이징 HTTPS 미검증"·"OAuth 콜백 API 미구현"·"저장소에 배포 워크플로·Dockerfile 없음"은 2026-12-02 검토 시점의 기록이며 그대로 둔다. 이후 Dockerfile·`deploy/`·배포 문서가 추가됐고, 운영은 FE `app.agrimate.site`(Vercel)와 API `api.agrimate.site`(EC2, Caddy)로 가동 중이다([SCRUM-76 문서](../deployment/SCRUM-76-ec2-https-deployment.md)). Google·네이버 OAuth 콜백은 SCRUM-25에서 구현됐고 2026-12-10에 운영에서 켠 뒤 로그인을 확인했다([SCRUM-25 롤아웃](../deployment/SCRUM-25-oauth-rollout.md), [Jira SCRUM-52](https://rhrudals312.atlassian.net/browse/SCRUM-52) 2026-12-16 댓글). 2026-12-17~18 운영 QA에서는 이메일 가입·로그인·새로고침 유지·로그아웃·비밀번호 재설정과 Google 가입·로그인·탈퇴를 브라우저로 확인했고 네이버 흐름은 실행하지 않았다([Notion 51 통합 QA 점검표](https://app.notion.com/p/439790e5641881cd9883d81161428668)).
+
 - 기준: `origin/dev` `424d449`, 검토일 2026-12-02, 담당 Lee
 - 범위: 소스·README·`.env.example`·계약 문서 검토와 로컬 테스트. Java·설정은 바꾸지 않았다. `.env`·비밀 값은 읽지 않았고, 배포 환경에는 접속·변경하지 않았다.
 - 절차: 저장소에 `CLAUDE.md`·`AGENTS.md`는 없다. ECC는 이 BE 저장소에 설치돼 있지 않아, 형제 저장소 `agrihungry-ml/.claude`의 고정본(revision `4adeee6732a12d1540f49a4d50a38ce8c97f9a53`, `verification-loop/SKILL.md` SHA-256 일치 확인)을 읽고 테스트·diff 검토·대상 환경 분리 보고만 적용했다. 전체 build·lint·coverage 단계는 실행하지 않았다.

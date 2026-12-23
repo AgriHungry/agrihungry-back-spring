@@ -1,5 +1,7 @@
 # SCRUM-77 BE 로컬 데모 리허설 (Lee 범위)
 
+> 후속 결과 (2026-12-23 기준): 이 문서의 "가격 API 없음·I-4 없음·404" 기록은 2026-12-02 시점이다. 이후 가격 조회 API(I-0~I-3)는 운영에서 `service-list`·`kamis`로 활성화됐고, I-4 예측 적재·조회는 SCRUM-122로 구현돼 운영에서 모델 `lgbm-price-v1`의 예측을 제공한다(제공 목록은 14지역×12품목 중 166조합). 12월 17~18일 운영 통합 QA에서 가입·로그인, 게시글·댓글, 가격 화면과 예측 표시가 확인됐다. [가격 조회 API](../price/price-read-api.md) · [SCRUM-122](SCRUM-122-service-forecast-load.md) · [운영 QA](https://app.notion.com/p/439790e5641881cd9883d81161428668)
+
 - 작성: 2026-12-02. 소스 기준: BE `origin/dev` `07daafb`.
 - **이 문서는 재현 절차와 소스로 읽은 기대값이다. 작성 과정에서 서버 기동·HTTP 요청·테스트·build를 실행하지 않았다.** 격리 BE의 실제 실행은 Codex가 별도로 했고, 전달받은 결과는 6절에 Codex의 것으로 구분해 적었다.
 - 절차: 이 저장소에는 `CLAUDE.md`·`AGENTS.md`가 없어 `README.md`를 따랐다. ECC는 형제 저장소 `agrihungry-ml/.claude` 고정본(revision `4adeee6732a12d1540f49a4d50a38ce8c97f9a53`, `verification-loop/SKILL.md` SHA-256이 `ECC-PROVENANCE.md`와 일치)을 읽고 diff 검토와 대상 환경 분리 보고만 적용했다.

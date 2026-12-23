@@ -1,5 +1,7 @@
 # SCRUM-79 BE 운영·복구 검토
 
+> 후속 결과 (2026-12-23 기준): 아래 "배포 절차서·Dockerfile·배포 워크플로 없음"과 "운영/통합 환경 미검증"은 2026-12-02 검토 시점의 기록이며 그대로 둔다. 이후 Dockerfile·`deploy/`(`compose.prod.yaml`은 Redis `--maxmemory`와 `noeviction`·AOF를 지정)·배포 문서([SCRUM-52](../deployment/SCRUM-52-deployment-preparation.md)·[SCRUM-76](../deployment/SCRUM-76-ec2-https-deployment.md))가 추가돼 운영 EC2가 가동 중이다. 격리 복원·앱 롤백 점검은 PR CI에서 실행돼 왔고([격리 복원](SCRUM-79-isolated-restore.md)·[앱 롤백](SCRUM-79-isolated-app-rollback.md)의 후속 결과), 2026-12-11 운영 배포에서는 점검 조건 오판으로 자동 복원이 실제로 동작해 조건을 고쳐 재배포했다([Notion 52](https://app.notion.com/p/43e790e5641881d4b762e6e7d9340b99)). Redis 장애 시 재발급 응답은 [SCRUM-23 기록](SCRUM-23-redis-outage.md)(PR #45)에서 보강했다. 운영 EC2에서의 실제 백업 복원 훈련과 백업 주기·RPO·RTO는 [README 15장](../../README.md#15-회고-및-개선-방향)에 남은 과제로 적혀 있다. §3의 "마이그레이션 9개"는 작성 시점 값이며 현재는 24개다.
+
 - 기준: `origin/dev` `0a99ecb`, 검토일 2026-12-02, 담당 Lee
 - 범위: 설정·소스·README·마이그레이션 읽기. 코드·설정은 바꾸지 않았고, 운영 환경 접속·`.env`·비밀 값 열람·실제 백업/복원은 하지 않았다. 이 문서 작성자는 build·test·앱 실행을 하지 않았다(§7의 로컬 런타임 증거는 Codex 별도 확인).
 - 절차: 저장소에 `CLAUDE.md`·`AGENTS.md`는 없다. 상위 작업 공간 `CLAUDE.md`를 확인했다. ECC는 BE에 설치돼 있지 않아 `agrihungry-ml/.claude`의 고정본(revision `4adeee6732a12d1540f49a4d50a38ce8c97f9a53`, `verification-loop/SKILL.md`)을 읽고 대상 환경 검증을 로컬 확인과 분리해 보고하는 규칙을 적용했다.

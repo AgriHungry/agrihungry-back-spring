@@ -2,6 +2,8 @@
 
 `SCRUM-27-social-withdrawal.md` §10.7의 3단계다. 1단계 부품은 `SCRUM-27-revocation-adapter.md`, 2단계 outbox·작업자는 `SCRUM-27-revocation-worker.md`. **기본 꺼짐이며 운영 가드(`WithdrawalReauthSettings`: `prod`에서 재인증 켜면 기동 거부)는 바꾸지 않았다(4단계).** 새 설정 키·환경 변수·마이그레이션은 없다. 실제 Google·네이버 호출, 제공자 콘솔·배포 설정 변경은 하지 않았다.
 
+> 후속 결과 (2026-12-23 기준): 이 문서는 3단계(PR #97, 2026-12-08) 시점 기록이다. 4단계 운영 가드는 PR #104로 들어갔고([4단계 문서](SCRUM-27-revocation-rollout.md)), 운영에서는 2026-12-17에 Google 소셜 가입자의 탈퇴가 끝까지 확인됐다([소셜 탈퇴 문서의 후속 결과](SCRUM-27-social-withdrawal.md)). 운영 스위치의 실제 값과 제공자 폐기 응답은 확인하지 못했다.
+
 ## 1. 스위치 (새 키 없음)
 
 `app.oauth.revocation.worker.enabled`(2단계 키) 하나로 켠다. 켜면 `ProviderRevocationWorkerConfig`가 키를 검증해 **`ProviderTokenCipher` 빈 하나**를 만들고, M-16 캡처(암호화)·작업자(복호화)가 같은 빈을 쓴다(키 설정 중복 없음). 캡처·기록 여부는 이 빈의 유무로 정한다.

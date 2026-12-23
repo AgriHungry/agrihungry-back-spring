@@ -4,7 +4,7 @@
 | --- | --- |
 | 문서 위치 | **저장소 사본, FE·BE 공통 계약의 기준**(`docs/watch/shipment-watch-contract.md`). 계약을 바꿀 때는 이 파일을 고친다 |
 | Jira | 스토리 SCRUM-117 · BE SCRUM-118 · FE SCRUM-119 (상위 에픽 SCRUM-12) |
-| 상태 | **v1.1 (2026-12-10)**. BE 구현(SCRUM-118, 미병합)에서 정한 빈칸을 반영. 바뀌면 이 문서와 변경 이력을 먼저 고친다 |
+| 상태 | **v1.1 (2026-12-10)**. BE 구현(SCRUM-118)에서 정한 응답 규칙을 반영했다. 바뀌면 이 문서와 변경 이력을 먼저 고친다 |
 | 기준 | 가격 API [`docs/price/price-read-api.md`](../price/price-read-api.md) (I-0~I-4), 가격 스키마 [`V202612011700__create_price.sql`](../../src/main/resources/db/migration/V202612011700__create_price.sql) |
 | 과제 대응 | F1301~F1305(식단 CRUD 예시)를 이 도메인으로 대응 (2026-12-10 사용자 확인). 대응표는 [`docs/watch/watch-group-api.md` 6.1절](watch-group-api.md#61-과제-f1301f1305-대응표) |
 
@@ -45,6 +45,8 @@
 품목·지역 변경 경로는 두지 않는다. 바꾸려면 항목을 제거하고 다시 추가한다(새 기준가가 그 시점에 정해진다).
 
 ## 4. 요청
+
+`name`·`regionCode`·`label`에 NUL이나 짝 없는 서로게이트가 있으면 400 `INVALID_INPUT`이다.
 
 ### WG-2 그룹 생성
 ```json
@@ -172,13 +174,13 @@
 
 - 출하일 가격을 다른 날짜에서 계산(보간·외삽)하지 않는다.
 - 배치 선택 규칙은 I-4와 같다([`docs/db/price.md`](../db/price.md) §6.3). 기준일이 7일보다 오래된 배치는 쓰지 않는다(I-4 표시 기한과 같음). 화면은 실측과 구분해 "예측가 (기준일 …)"로 표시한다.
-- ML 개발 중이므로 이번 배포에서 운영 화면은 `DISABLED`만 보인다. 이것이 CRUD 배포의 선행 조건은 아니다.
+- 운영은 I-4 간격 `D1_D7_D14_D28`을 사용한다. 출하일이 오늘 이후(오늘 포함)이고 서버 상태가 `NO_DATA`·`OUT_OF_RANGE`이면 FE는 I-4에서 같은 지역·품목의 가까운 예측일을 찾아 날짜와 가격을 참고값으로 표시한다. 거리가 같으면 앞 날짜, 마지막 예측일을 넘으면 마지막 값, 첫 예측일보다 앞이면 기존 안내를 사용한다. WG 응답의 상태와 출하일 가격은 바뀌지 않는다. [FE 선택 규칙](https://github.com/AgriHungry/agrihungry-front/blob/3dbea28/src/features/watch/watchNearest.js)
 
 ## 8. 오류
 
 | HTTP | `code` | 경우 |
 | --- | --- | --- |
-| 400 | `INVALID_INPUT` | 이름·메모 길이, 날짜 형식·범위, 필드 누락, `items` 31개 이상, WG-7 빈 본문 |
+| 400 | `INVALID_INPUT` | 이름·메모 길이, 이름·지역 코드·메모의 허용되지 않는 문자(NUL·짝 없는 서로게이트), 날짜 형식·범위, 필드 누락, `items` 31개 이상, WG-7 빈 본문 |
 | 401 | `AUTH_UNAUTHORIZED` | 비로그인 |
 | 404 | `WATCH_GROUP_NOT_FOUND` | 없는 그룹 또는 **다른 회원의 그룹** |
 | 404 | `WATCH_ITEM_NOT_FOUND` | 없는 항목, 다른 회원 항목, 경로 그룹에 속하지 않은 항목 |
@@ -193,7 +195,7 @@
 - `watch_group(id, member_id, name, created_at, updated_at)`, `UNIQUE(member_id, name)`.
 - `watch_item(id, group_id, region_id, item_id, ship_date, label, base_price DECIMAL(14,4) NULL, base_price_date DATE NULL, created_at, updated_at)`, `UNIQUE(group_id, region_id, item_id, ship_date)`. `base_price`와 `base_price_date`는 둘 다 NULL이거나 둘 다 값이 있다(CHECK).
 - 그룹 삭제는 같은 트랜잭션에서 항목을 먼저 지운 뒤 그룹을 지운다(또는 FK `ON DELETE CASCADE`). 마이그레이션은 기존 `V{yyyyMMddHHmm}__*.sql` 규칙을 따른다.
-- 회원 탈퇴 시 관찰 데이터 처리는 후속 결정('확인 필요', 팀 결정 전).
+- 회원 탈퇴 시 관찰 데이터는 탈퇴 트랜잭션이 지우지 않고, 탈퇴한 지 30일이 지난 뒤 탈퇴 회원 개인정보 정리 작업(SCRUM-143, 2026-12-15에 켬)이 그룹·항목을 삭제한다([규칙](../db/member-withdrawal-purge.md)). 운영 QA(10-9)에서 탈퇴한 회원의 관찰 그룹 요청은 401이었다.
 
 ## 10. FE 진입 (참고)
 

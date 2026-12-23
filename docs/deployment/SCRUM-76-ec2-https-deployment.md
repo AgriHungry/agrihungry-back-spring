@@ -6,6 +6,13 @@
 - 전제(사용자·조정자 보고, 이 작업에서 재확인하지 않음): AgriHungry 전용 Ubuntu 24.04 EC2가 있고, `api.agrimate.site`의 권한 DNS A 레코드가 그 공인 IP를 반환하며 공개 DNS는 전파 중이다. 공개 저장소이므로 IP는 적지 않고 `<EC2_IP>`로 쓴다.
 - 범위 밖: 운영 가격 API, KAMIS, OAuth, 메일 발송(A-10 비밀번호 재설정 코드는 메일 어댑터가 없어 사용 불가 응답), R2 이미지 저장소(기본 꺼짐).
 
+> 후속 결과 (2026-12-23 기준): 위 12/3 기록(미실행, 메일 사용 불가 응답 등)은 작성 시점 그대로 두고, 이후 확인된 사실만 덧붙인다.
+>
+> - 배포: 운영 BE는 `api.agrimate.site`로 가동 중이다. Jira SCRUM-76은 2026-12-07, SCRUM-52는 2026-12-16에 완료됐다. 합성 계정의 가입·로그인 확인(로그인 200, 재발급 200, 로그아웃 204)도 이미 있다([SCRUM-38 선행 인수 §6](../verification/SCRUM-38-prerequisite-acceptance.md)). 2026-12-11 배포에서는 낡은 헬스체크 조건이 정상 버전을 실패로 판정해 자동 롤백이 실제로 동작했고, 조건을 고친 뒤 다시 배포했다([Notion 52 발표용 기술 다이어그램](https://app.notion.com/p/43e790e5641881d4b762e6e7d9340b99)).
+> - 비밀번호 재설정 메일: 운영 BE의 메일 발송은 2026-12-04부터 켜져 있다([Jira SCRUM-28](https://rhrudals312.atlassian.net/browse/SCRUM-28) 2026-12-06 댓글). 2026-12-17 운영 QA에서 재설정 코드 메일(제목 "[agrimate] 비밀번호 재설정 코드")을 실제로 받고 재설정 흐름을 확인했다([Notion 51 통합 QA 점검표](https://app.notion.com/p/439790e5641881cd9883d81161428668) 2-4~2-8).
+> - OAuth·이미지: 소셜 로그인은 2026-12-10 17:26에 운영에서 켰고 같은 날 Google·네이버 로그인을 확인했다([Jira SCRUM-52](https://rhrudals312.atlassian.net/browse/SCRUM-52) 2026-12-16 댓글). 프로필 이미지 업로드·교체·삭제와 게시글 이미지는 2026-12-17 운영 QA에서 확인했다(Notion 51 1-14, 6-3).
+> - 메모리: §3-4의 시작값 `APP_MEM_LIMIT=768m`은 SCRUM-160 부하 시험 전 값이다. 2026-12-21부터 운영은 `APP_MEM_LIMIT` 1GiB와 `MaxRAMPercentage` 60으로 돈다([SCRUM-160 부하 시험](../verification/SCRUM-160-load-test.md)). 나머지 시작값(MySQL 1g, Redis 256m, Caddy 128m)의 현재 운영 값은 확인하지 않았다.
+
 ## 1. 구성
 
 ```
@@ -172,7 +179,7 @@ cd ~/agrihungry-be/deploy && bash smoke.sh https://api.agrimate.site https://app
 
 ## 7. 합성 계정 뒤처리
 
-탈퇴 API가 없어 `smoke-…@example.invalid` 계정이 남는다. 무작위 비밀번호는 버려지고 메일도 발송되지 않는다. 비활성화가 필요하면(운영 DB 쓰기이므로 담당자가 결정, 백업 후):
+탈퇴 API가 없어 `smoke-…@example.invalid` 계정이 남는다(작성 당시 기준이다. 탈퇴 API(M-6)는 이후 생겼지만 `smoke.sh`는 호출하지 않으므로 지금도 계정이 남는다). 무작위 비밀번호는 버려지고 메일도 발송되지 않는다. 비활성화가 필요하면(운영 DB 쓰기이므로 담당자가 결정, 백업 후):
 
 ```bash
 bash dc.sh exec -T mysql sh -c 'MYSQL_PWD="$(cat /run/secrets/mysql_root_password)" exec mysql -uroot agrihungry' <<'SQL'

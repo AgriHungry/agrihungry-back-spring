@@ -5,6 +5,8 @@
 최초 대조(커밋 `793d4ac`) 뒤 사용자 지시에 따라 API v2가 §3의 X-1~X-5대로 수정됐고, 원문을 다시 읽어 반영을 확인했다(2026-12-04 재대조). 아래에서 **‘최초 대조’**는 수정 전의 발견, **‘재대조’**는 현재 상태다.
 Jira SCRUM-26 전체 구현과 운영 메일 발송은 이 요청과 다른 범위다(§5).
 
+> 후속 결과 (2026-12-23 기준): §5의 "`UnconfiguredPasswordResetMailer`뿐이어서 A-10은 503", "FE `dev`에 없다", "BE에 소셜 엔드포인트 자체가 없다", "M-5 … 운영 HTTPS 검증"은 2026-12-04 기록이다. 이후 BE에는 `SmtpPasswordResetMailer`가 있고(설정이 없으면 `UnconfiguredPasswordResetMailer`), 운영 BE의 재설정 메일은 2026-12-04부터 켜져 있다([Jira SCRUM-28](https://rhrudals312.atlassian.net/browse/SCRUM-28) 2026-12-06 댓글). FE에는 `PasswordResetView`와 비밀번호 변경 화면이 있고, 2026-12-17 운영 QA에서 재설정 코드 메일을 실제로 받고 재설정 흐름을 확인했다([Notion 51 통합 QA 점검표](https://app.notion.com/p/439790e5641881cd9883d81161428668) 2-4~2-8). 소셜 엔드포인트(A-7~A-9·A-13·A-14·M-15~M-18)도 구현됐다([SCRUM-25](../deployment/SCRUM-25-oauth-rollout.md), [SCRUM-27](../deployment/SCRUM-27-social-withdrawal.md)). 비밀번호 변경과 이메일 계정 탈퇴는 2026-12-16 운영에서 확인됐다(Jira SCRUM-28 같은 날 댓글). Jira SCRUM-26은 2026-12-06에 완료됐다. 운영에서 Redis 장애 시 M-5의 503 응답을 재확인한 기록과 이영후 담당의 이 대조 확인 기록은 찾지 못했다.
+
 ## 1. 결론
 
 ### 현재 (재대조, API v2 12-03T19:01Z = 12-04 04:01 KST)

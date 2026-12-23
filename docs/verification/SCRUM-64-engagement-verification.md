@@ -6,6 +6,8 @@
 - 1차 커밋 `abac093`은 테스트 2개와 이 보고서만 추가했다. CI가 F1을 관찰한 뒤 2차 작업 `318eb65`에서 `PostLikeService`에 교착 재시도를 넣었다(§6). `318eb65`의 CI 실행 결과는 §6.7에 적었다.
 - 3차 작업(마스터 검토 반영)은 테스트 3의 단언만 문서화된 조회 기록 계약에 맞췄다(§6.8). 운영 코드·정책·테스트 1·2·4·5는 바꾸지 않았다. 3차 테스트는 CI에서 아직 실행되지 않았다.
 
+> 후속 결과 (2026-12-23 기준): 이 문서는 2026-12-02 기록이며 SCRUM-64와 SCRUM-33은 같은 날 Jira 완료됐다. §4 F6의 "탈퇴 회원의 좋아요 행은 W13 탈퇴 처리 전까지 집계된다"는 이후 바뀌었다. 실제 탈퇴 `MemberWithdrawalService`(M-6, PR #53, 2026-12-04 병합)가 본인 좋아요를 삭제한다. 3차 테스트 3(`detail_concurrentSameViewerOverHttp_noDuplicateRowsAndConvergesAfterSequentialRead`)은 지금도 `PostEngagementCrossCheckIntegrationTest`에 있고, 조회 기록의 잠금 실패 건너뛰기(`PostViewService`)도 그대로다. 운영 QA(2026-12-17~18)에서 좋아요 누르기·취소·연타가 확인됐다([Notion 51 통합 QA 점검표](https://app.notion.com/p/439790e5641881cd9883d81161428668) 6-9). 조회수 KST 경계와 동시성의 운영 재확인은 기록을 찾지 못했다.
+
 ## 1. 실행 환경과 결과
 
 | 항목 | 값 |

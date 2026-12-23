@@ -236,6 +236,20 @@ class SubscriptionNoticeTest {
     }
 
     @Test
+    @DisplayName("설정 가격을 올려도 결제 실패 안내의 금액은 청구한 금액이다")
+    void mailShowsChargedAmount() {
+        subscribe("fake-renew-decline");
+        toFirstPeriodEnd();
+
+        fx.cycleWithAmount(1_990).runOnce();
+
+        assertThat(fx.mail.sent)
+                .singleElement()
+                .satisfies(
+                        mail -> assertThat(mail.text()).contains("정기 결제(990원)").doesNotContain("1,990"));
+    }
+
+    @Test
     @DisplayName("링크 주소를 비우면 계정 메뉴의 구독 관리로 안내한다. 카드 끝자리를 모르면 '등록한 카드'")
     void composeWithoutLinkOrCard() {
         SubscriptionFixture plain = new SubscriptionFixture("");

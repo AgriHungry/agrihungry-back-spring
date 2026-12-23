@@ -1,5 +1,7 @@
 # 탈퇴 회원 개인정보 정리 (SCRUM-143)
 
+> 후속 결과 (2026-12-23 기준): 운영에서는 2026-12-15 20:25에 `WITHDRAWAL_PURGE_ENABLED=true`, `WITHDRAWAL_PURGE_RETENTION=P30D`(실행 시각은 기본값 04:30 KST)로 켰다. 켤 때 30일이 지난 대상은 0명이었고(탈퇴 2명, 가장 이른 대상일 2027-01-05) DB 백업을 만들었다. 실제 삭제 대상이 생긴 뒤의 처리 결과는 아직 확인하지 못했다([README](../../README.md) ‘남은 과제’). 12월 17일 운영 QA 1-3은 가입 문서 v3 동의로 가입을 확인했다(아래 ‘남은 일’의 v3). [Jira SCRUM-143](https://rhrudals312.atlassian.net/browse/SCRUM-143) · [Notion 통합 QA 점검표](https://app.notion.com/p/439790e5641881cd9883d81161428668)
+
 탈퇴한 지 보관 기간(기본 30일)이 지난 회원의 개인정보를 하루 한 번 지운다. **기본 꺼짐**이며, 지운 값은 애플리케이션으로 **되돌릴 수 없다**.
 
 - 코드: `member/service/WithdrawnMemberPurge`·`WithdrawnMemberPurgeScheduler`, `member/mapper/MemberPurgeMapper`, `member/config/WithdrawalPurgeProperties`
@@ -28,7 +30,7 @@
 | `provider_revocation_outbox` | 그 회원의 행 삭제(상태 무관) | 제공자 식별값과 남아 있을 수 있는 token 암호문. 작업자가 처리 중이던 행은 보내기 전 소유 확인에서 건너뛰거나 결과 기록이 0행이 된다 |
 | `notification`(`recipient_id`) | 삭제 | 그 계정에 귀속된 알림 |
 | `watch_group`, `watch_item` | 삭제 | 본인만 보는 데이터 |
-| `post_daily_view` | 행은 남기고 `member_id`를 NULL, `guest_hash`를 행마다 새 32바이트 난수로 | 조회수는 행 수라 지우면 줄어든다. 난수는 회원 값에서 계산하지 않는다 |
+| `post_daily_view` | 행은 남기고 `member_id`를 NULL, `guest_hash`를 행마다 새 32바이트 난수로 | 행은 조회 기록으로 남긴다(조회수는 `post.view_count`에 따로 있다). 난수는 회원 값에서 계산하지 않는다 |
 | `ai_usage_log` | `question`, `answer`를 NULL | 원문. 행·토큰 수·상태는 남긴다(30일 원문 정리가 꺼져 있어도 지운다) |
 | `billing_method` | `card_issuer_code`, `card_last4`를 NULL | 카드를 가리키는 표시 값 |
 
@@ -83,5 +85,5 @@
 
 ## 남은 일
 
-- 가입 문서 v2는 ‘탈퇴해도 남는다’고 적고 있다. 운영에서 켜기 전에 위 2·3 표에 맞춰 v3로 고친다.
+- 가입 문서 v2는 ‘탈퇴해도 남는다’고 적고 있다. 운영에서 켜기 전에 위 2·3 표에 맞춰 v3로 고친다. (후속: 12월 17일 운영 QA 1-3에서 문서 v3 동의로 가입했다. v3 본문이 위 표와 일치하는지는 이 문서에서 확인하지 않았다.)
 - 결제 기록 등 법정 보존 대상의 기한과 파기, 이메일 삭제 요청 처리, 알림 90일 만료 정리, 백업·로그 순환.

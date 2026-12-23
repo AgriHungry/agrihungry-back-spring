@@ -114,7 +114,7 @@ class ActualLoadScopeTest {
                 .doesNotContain("3112|105", "3211|111")
                 .endsWith("3911|113", "3911|114")
                 .hasSize(162);
-        assertThat(report.toString()).doesNotContain("1500", "1200", "1100");
+        PriceLoadReportAssertions.assertNoPriceValues(report, "1500", "1200", "1100");
         assertThat(logged.list)
                 .filteredOn(event -> event.getLevel() == Level.WARN)
                 .singleElement()

@@ -2,6 +2,7 @@ package com.agrihungry.post.view;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
 import com.agrihungry.auth.config.AuthProperties;
 import com.agrihungry.post.mapper.PostViewMapper;
@@ -23,6 +24,8 @@ import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * SCRUM-64 독립 교차 검증(Docker 불필요). {@link PostViewService}가 KST 날짜를 앱 시계로 계산하는지를 JVM·시계 시간대가 KST가 아닌 조건에서 확인한다.
@@ -48,11 +51,30 @@ class PostViewKstBoundaryTest {
                 throw failure;
             }
         }
+
+        @Override
+        public Long lockLivePost(long postId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void insertView(long postId, LocalDate viewDate, Long memberId, byte[] guestHash, LocalDateTime now) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void incrementViewCount(long postId) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
+    private static PostViewService service(PostViewMapper repository, Clock clock) {
+        return new PostViewService(repository, clock, new TransactionTemplate(mock(PlatformTransactionManager.class)));
     }
 
     private static Object[] memberViewAt(Instant instant, ZoneId clockZone) {
         RecordingRepository repository = new RecordingRepository();
-        new PostViewService(repository, Clock.fixed(instant, clockZone)).recordMemberView(POST_ID, MEMBER_ID);
+        service(repository, Clock.fixed(instant, clockZone)).recordMemberView(POST_ID, MEMBER_ID);
         assertThat(repository.calls).hasSize(1);
         return repository.calls.get(0);
     }
@@ -105,7 +127,7 @@ class PostViewKstBoundaryTest {
     void record_viewerColumnsAreMutuallyExclusive() throws Exception {
         RecordingRepository repository = new RecordingRepository();
         PostViewService service =
-                new PostViewService(repository, Clock.fixed(Instant.parse("2026-12-02T03:00:00Z"), ZoneOffset.UTC));
+                service(repository, Clock.fixed(Instant.parse("2026-12-02T03:00:00Z"), ZoneOffset.UTC));
         String guestId = UUID.randomUUID().toString();
 
         service.recordMemberView(POST_ID, MEMBER_ID);
@@ -125,7 +147,7 @@ class PostViewKstBoundaryTest {
     @DisplayName("잠금 충돌(교착·잠금 대기 실패)은 기록만 건너뛰고, 그 밖의 DB 오류는 그대로 전파한다")
     void record_onlyLockingFailuresAreSwallowed() {
         RecordingRepository repository = new RecordingRepository();
-        PostViewService service = new PostViewService(repository, Clock.systemUTC());
+        PostViewService service = service(repository, Clock.systemUTC());
 
         repository.failure = new PessimisticLockingFailureException("deadlock");
         service.recordMemberView(POST_ID, MEMBER_ID);

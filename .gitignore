@@ -53,3 +53,6 @@ __pycache__/
 loadtest/accounts.local.json
 loadtest/accounts*.local.json
 loadtest/results/
+
+# 일일 배치 설정 실제 파일(deploy/batch/batch.conf.example만 커밋한다)
+deploy/batch/batch.conf

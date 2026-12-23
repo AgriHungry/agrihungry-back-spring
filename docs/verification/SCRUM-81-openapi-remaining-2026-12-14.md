@@ -1,5 +1,7 @@
 # SCRUM-81 OpenAPI 나머지 연산 계약 (2026-12-14)
 
+> 후속 결과 (2026-12-23 기준): 이 작업은 2026-12-18 PR #132(`e8ac6a7`)로 병합했고 이후 OpenAPI 코드는 바뀌지 않았다. 운영 Swagger UI와 `/v3/api-docs`는 외부에 공개하지 않으므로 생성 문서는 로컬·테스트에서만 확인한다. 12/17~18 운영 QA에서는 구독·탈퇴·알림 흐름의 실제 동작을 확인했지만 OpenAPI 문서 캡처는 아니다(§5 판정 경계는 그대로). [근거](../../README.md), [PR #132](https://github.com/AgriHungry/agrihungry-back-spring/pull/132)
+
 - 기준: 브랜치 `fix/SCRUM-81-openapi-remaining`, 기준 커밋 `origin/dev` `c55efcf`(2026-12-18, PR #131 병합). 처음 출발점은 `d3c3189`(PR #119 병합)였고, 2026-12-18에 `c55efcf`로 fast-forward한 뒤 §1-1을 반영했다.
 - 앞선 작업: [`SCRUM-81-openapi-contract-2026-12-08.md`](SCRUM-81-openapi-contract-2026-12-08.md)(PR #109, 8개 연산). 그 문서 §4 "남은 일" 1~3을 이어서 처리한다.
 - 성격: **문서(OpenAPI)만** 고쳤다. 컨트롤러·서비스·보안 설정·HTTP 동작은 바꾸지 않았다.

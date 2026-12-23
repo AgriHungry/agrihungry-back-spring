@@ -43,7 +43,7 @@
         DELETE FROM watch_group WHERE member_id = #{memberId}
     </delete>
 
-    <!-- 행 수가 조회수이므로 지우지 않는다. CHECK가 member_id와 guest_hash 중 정확히 하나를 요구하고 (post_id, view_date, guest_hash)가 UNIQUE라
+    <!-- 조회수는 post.view_count에 있어 행을 지워도 줄지 않는다. 다만 조회 기록의 보관·파기는 정하지 않았으므로(docs/db/community.md) 행은 남기고 회원과의 연결만 끊는다. CHECK가 member_id와 guest_hash 중 정확히 하나를 요구하고 (post_id, view_date, guest_hash)가 UNIQUE라
          행마다 새 32바이트 난수를 넣는다. 회원 값에서 계산하지 않으므로 되짚을 수 없다. -->
     <update id="unlinkDailyViews">
         UPDATE post_daily_view SET member_id = NULL, guest_hash = RANDOM_BYTES(32) WHERE member_id = #{memberId}
