@@ -60,3 +60,4 @@ FORECAST_OUT_NAME=<이름> ./daily-forecast-batch.sh --no-mail --no-load
 
 - `daily-price.log`, `daily-forecast.log`: 실행 결과 한 줄(JSON)
 - `collect-stderr.log`, `load-output.log`, `forecast-stderr.log`, `forecast-load-output.log`: 컨테이너 출력. 1MB를 넘으면 정리 단계에서 끝 2000줄만 남긴다
+- `cron.log`: cron이 실행한 두 스크립트의 표준 출력·오류
