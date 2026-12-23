@@ -9,6 +9,7 @@ import com.agrihungry.auth.security.CredentialedRequestFilter;
 import com.agrihungry.auth.security.SecurityErrorHandlers;
 import com.agrihungry.auth.service.AccessAuthenticator;
 import com.agrihungry.global.exception.ErrorResponseWriter;
+import com.agrihungry.global.idempotency.IdempotencyKeys;
 import java.time.Duration;
 import java.util.List;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -85,8 +86,8 @@ public class SecurityConfig {
                 HttpMethod.PATCH.name(),
                 HttpMethod.DELETE.name(),
                 HttpMethod.OPTIONS.name()));
-        configuration.setAllowedHeaders(
-                List.of(HttpHeaders.AUTHORIZATION, HttpHeaders.CONTENT_TYPE, HttpHeaders.ACCEPT));
+        configuration.setAllowedHeaders(List.of(
+                HttpHeaders.AUTHORIZATION, HttpHeaders.CONTENT_TYPE, HttpHeaders.ACCEPT, IdempotencyKeys.HEADER));
         // Location: P-3(201) 응답의 임시 업로드 미리보기 경로를 교차 출처 FE가 읽을 수 있게 한다.
         configuration.setExposedHeaders(List.of(HttpHeaders.RETRY_AFTER, HttpHeaders.LOCATION));
         configuration.setAllowCredentials(true);

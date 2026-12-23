@@ -6,9 +6,9 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 
 | 항목 | 값 |
 | --- | --- |
-| 기준 | BE [`3c58ed2`](https://github.com/AgriHungry/agrihungry-back-spring/tree/3c58ed2)에 `V202612231800`을 더한 [Flyway 마이그레이션](../../src/main/resources/db/migration) 26개. 마지막 버전은 `V202612231800`이다 |
-| 검증 | 2026-12-23 빈 MySQL 8.4.13에 버전 순서로 적용한 뒤 `information_schema`와 시드 행 수를 조회했다(§9) |
-| 규모 | 테이블 **34**개, 컬럼 319개, FK **44**개, PK 외 UNIQUE 33개, 비유일 인덱스 59개, CHECK 65개, 생성 컬럼 6개. 카탈로그 초기 데이터는 지역 14행·품목 12행이다 |
+| 기준 | BE [`3c58ed2`](https://github.com/AgriHungry/agrihungry-back-spring/tree/3c58ed2)에 `V202612231800`·`V202612232000`을 더한 [Flyway 마이그레이션](../../src/main/resources/db/migration) 27개. 마지막 버전은 `V202612232000`이다 |
+| 검증 | 2026-12-23 빈 MySQL 8.4.13에 버전 순서로 적용한 뒤 `information_schema`와 시드 행 수를 조회했다(§9). `V202612232000`의 열 2개·UNIQUE 2개는 DDL에서 더해 계산했고 MySQL 조회는 다시 하지 않았다 |
+| 규모 | 테이블 **34**개, 컬럼 321개, FK **44**개, PK 외 UNIQUE 35개, 비유일 인덱스 59개, CHECK 65개, 생성 컬럼 6개. 카탈로그 초기 데이터는 지역 14행·품목 12행이다 |
 
 설계 이유와 서비스 규칙은 도메인 문서에 있다: [회원·인증](member-auth.md) · [커뮤니티](community.md) · [게시글 이미지](post-image.md) · [팔로우](follow.md) · [프로필 통계](profile.md) · [알림](notification.md) · [가격](price.md) · [생성형 AI](../ai/README.md) · [유료 구독](subscription.md).
 
@@ -51,6 +51,7 @@ BE `dev`의 Flyway 마이그레이션 전체를 합친 MySQL 스키마 ERD다. F
 | 202612151000 | [add_member_purged_at](../../src/main/resources/db/migration/V202612151000__add_member_purged_at.sql) | `member.purged_at`과 `idx_member_status_purged_at_withdrawn_at` 추가. 데이터는 바꾸지 않는다. 규칙: [탈퇴 회원 개인정보 정리](member-withdrawal-purge.md). SCRUM-143 |
 | 202612231000 | [drop_price_source_market_observed_dates](../../src/main/resources/db/migration/V202612231000__drop_price_source_market_observed_dates.sql) | `price_source_market`의 `first_observed_date`·`last_observed_date`와 `ck_price_source_market_observed` 삭제. 두 컬럼에 값이 있으면 실패한다. 절차: [SCRUM-175](../deployment/SCRUM-175-drop-observed-dates.md). SCRUM-175 |
 | 202612231800 | [add_post_view_count](../../src/main/resources/db/migration/V202612231800__add_post_view_count.sql) | `post.view_count`(누적 조회수)와 `ck_post_view_count` 추가, 기존 `post_daily_view` 행 수로 채움. 조회 기록을 지워도 조회수가 줄지 않는다, 보관 기간은 미결. 규칙: [community.md](community.md) §7.2. SCRUM-175 |
+| 202612232000 | [add_idempotency_key](../../src/main/resources/db/migration/V202612232000__add_idempotency_key.sql) | `post`·`comment`에 `idempotency_key`(NULL 허용)와 `UNIQUE (member_id, idempotency_key)` 추가. 기존 행은 NULL. 규칙: [community.md](community.md) §5.9. SCRUM-176 |
 
 ## 3. 테이블 목록
 
@@ -333,6 +334,7 @@ erDiagram
         DATETIME(6) created_at
         DATETIME(6) updated_at
         BIGINT view_count "기본 0 · 누적 조회수"
+        VARCHAR(64) idempotency_key "NULL"
     }
     post_image {
         BIGINT id PK
@@ -363,6 +365,7 @@ erDiagram
         DATETIME(6) deleted_at "NULL · soft delete"
         DATETIME(6) created_at
         DATETIME(6) updated_at
+        VARCHAR(64) idempotency_key "NULL"
     }
     comment_mention {
         BIGINT id PK
@@ -669,10 +672,10 @@ UNIQUE는 값의 중복을 막는 제약이고, 비유일 인덱스는 조회용
 | `member` | (id) | `uk_member_active_email` (active_email)<br>`uk_member_active_nickname` (active_nickname) | `idx_member_status_purged_at_withdrawn_at` (status, purged_at, withdrawn_at) |
 | `social_account` | (id) | `uk_social_account_provider_active_subject` (provider, active_subject) | `idx_social_account_member_id` (member_id) |
 | `member_signup_consent` | (member_id) | — | — |
-| `post` | (id) | — | `idx_post_category_created_at_id` (category, created_at, id)<br>`idx_post_created_at_id` (created_at, id)<br>`idx_post_item_id_created_at_id` (item_id, created_at, id)<br>`idx_post_member_id_created_at_id` (member_id, created_at, id) |
+| `post` | (id) | `uk_post_member_idempotency_key` (member_id, idempotency_key) | `idx_post_category_created_at_id` (category, created_at, id)<br>`idx_post_created_at_id` (created_at, id)<br>`idx_post_item_id_created_at_id` (item_id, created_at, id)<br>`idx_post_member_id_created_at_id` (member_id, created_at, id) |
 | `post_image` | (id) | `uk_post_image_object_key` (object_key)<br>`uk_post_image_post_position` (post_id, position) | `idx_post_image_expires_at` (expires_at)<br>`idx_post_image_member_id` (member_id) |
 | `post_image_cleanup` | (id) | `uk_post_image_cleanup_object_key` (object_key) | `idx_post_image_cleanup_next_attempt_at` (next_attempt_at) |
-| `comment` | (id) | — | `idx_comment_member_id` (member_id)<br>`idx_comment_post_id_created_at_id` (post_id, created_at, id)<br>`idx_comment_post_id_deleted_at` (post_id, deleted_at) |
+| `comment` | (id) | `uk_comment_member_idempotency_key` (member_id, idempotency_key) | `idx_comment_member_id` (member_id)<br>`idx_comment_post_id_created_at_id` (post_id, created_at, id)<br>`idx_comment_post_id_deleted_at` (post_id, deleted_at) |
 | `comment_mention` | (id) | `uk_comment_mention_comment_member` (comment_id, mentioned_member_id) | `idx_comment_mention_member_id` (mentioned_member_id) |
 | `post_like` | (id) | `uk_post_like_post_member` (post_id, member_id) | `idx_post_like_member_id` (member_id) |
 | `post_daily_view` | (id) | `uk_post_daily_view_guest` (post_id, view_date, guest_hash)<br>`uk_post_daily_view_member` (post_id, view_date, member_id) | `idx_post_daily_view_member_id` (member_id)<br>`idx_post_daily_view_view_date` (view_date) |

@@ -48,13 +48,34 @@ public class PostCommandService {
 
     @Transactional
     public PostDetail create(long memberId, PostCreateCommand command) {
+        return create(memberId, command, null);
+    }
+
+    /**
+     * 키가 있고 이 회원이 그 키로 이미 만든 글이 있으면 아무것도 쓰지 않고 그 글의 현재 상태를 돌려준다(본문은 비교하지 않음, 삭제됐으면 404). 조회는 품목·이미지 검사보다 먼저다:
+     * 첫 요청이 임시 업로드를 이미 첨부했으므로 뒤에 두면 {@code IMAGE_NOT_FOUND}가 된다.
+     */
+    @Transactional
+    public PostDetail create(long memberId, PostCreateCommand command, String idempotencyKey) {
         Viewer actor = activeActor(memberId);
+        if (idempotencyKey != null) {
+            Long existing = posts.selectPostIdByIdempotencyKey(memberId, idempotencyKey);
+            if (existing != null) {
+                return queries.detail(existing, actor);
+            }
+        }
         if (command.itemId() != null) {
             requireItem(command.itemId());
         }
         LocalDateTime now = now();
         long postId = posts.insertPost(
-                memberId, command.category().name(), command.itemId(), command.title(), command.content(), now);
+                memberId,
+                command.category().name(),
+                command.itemId(),
+                command.title(),
+                command.content(),
+                now,
+                idempotencyKey);
         // 새 글에는 기존 첨부가 없으므로 요청 ID는 모두 본인의 만료 전 임시 업로드여야 한다(같은 트랜잭션, 실패 시 글도 롤백).
         apply(planImages(memberId, postId, command.imageIds()));
         // 같은 트랜잭션: 게시글이 롤백되면 FOLLOWING_POST 알림도 남지 않는다(W35).

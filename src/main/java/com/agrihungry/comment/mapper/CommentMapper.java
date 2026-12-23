@@ -31,6 +31,9 @@ public interface CommentMapper {
 
     record LiveComment(long memberId, String content, LocalDateTime createdAt, LocalDateTime updatedAt) {}
 
+    /** 같은 Idempotency-Key로 이미 만든 댓글. */
+    record KeyedComment(long id, long postId, boolean deleted) {}
+
     record MentionRow(long commentId, long memberId, String memberStatus, String nickname) {}
 
     /** 댓글 한 건의 원본 열. {@code CommentReader} 밖에서 쓰지 않는다. */
@@ -54,6 +57,7 @@ public interface CommentMapper {
         private final long memberId;
         private final String content;
         private final LocalDateTime now;
+        private final String idempotencyKey;
 
         @Setter
         private Long id;
@@ -88,7 +92,12 @@ public interface CommentMapper {
 
     /** @return 생성된 댓글 ID */
     default long insertComment(long postId, long memberId, String content, LocalDateTime now) {
-        NewComment comment = new NewComment(postId, memberId, content, now);
+        return insertComment(postId, memberId, content, now, null);
+    }
+
+    /** @return 생성된 댓글 ID. 같은 회원의 같은 키가 이미 있으면 {@link org.springframework.dao.DuplicateKeyException}이다. */
+    default long insertComment(long postId, long memberId, String content, LocalDateTime now, String idempotencyKey) {
+        NewComment comment = new NewComment(postId, memberId, content, now, idempotencyKey);
         insertCommentRow(comment);
         if (comment.getId() == null) {
             throw new IllegalStateException("comment id was not generated");
@@ -98,6 +107,9 @@ public interface CommentMapper {
 
     /** {@link #insertComment} 전용. 직접 부르지 않는다. */
     void insertCommentRow(@Param("comment") NewComment comment);
+
+    /** 이 회원이 이 키로 만든 댓글(삭제된 댓글 포함). */
+    Optional<KeyedComment> selectByIdempotencyKey(@Param("memberId") long memberId, @Param("key") String key);
 
     /**
      * 요청 순서(중복 제거 후)대로 넣는다. 조회는 {@code comment_mention.id} 순이므로 응답 순서가 요청 순서와 같다. 한 행에 INSERT 한 문장이며 호출자의 트랜잭션 안에서

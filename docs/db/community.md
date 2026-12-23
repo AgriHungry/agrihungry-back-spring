@@ -3,7 +3,7 @@
 게시글·댓글·반응과 이미지 수명 주기를 다룬다. 임시 업로드부터 첨부·삭제 대기까지의 동작은 [게시글 이미지](post-image.md), 전체 제약은 [통합 ERD](erd.md)에 있다.
 
 - 근거: 35 API 명세 v2 P-1~P-9, R-1~R-3, W15 완료 기준, 41-6 DB 규칙
-- 스키마는 [커뮤니티 생성](../../src/main/resources/db/migration/V202612010910__create_community.sql)과 [이미지 수명 주기 추가](../../src/main/resources/db/migration/V202612021000__post_image_lifecycle.sql), [누적 조회수 추가](../../src/main/resources/db/migration/V202612231800__add_post_view_count.sql)를 따른다.
+- 스키마는 [커뮤니티 생성](../../src/main/resources/db/migration/V202612010910__create_community.sql)과 [이미지 수명 주기 추가](../../src/main/resources/db/migration/V202612021000__post_image_lifecycle.sql), [누적 조회수 추가](../../src/main/resources/db/migration/V202612231800__add_post_view_count.sql), [중복 저장 방지 키 추가](../../src/main/resources/db/migration/V202612232000__add_idempotency_key.sql)를 따른다.
 - 검증: `src/test/java/com/agrihungry/community/domain/CommunitySchemaTest.java` (Testcontainers MySQL 8.4 + Flyway, W06 `MemberSchemaTest` 형식)
 
 ## 1. ERD
@@ -34,6 +34,7 @@ erDiagram
         DATETIME(6) created_at
         DATETIME(6) updated_at
         BIGINT view_count "누적 조회수"
+        VARCHAR(64) idempotency_key "NULL, (member_id, 키) 유일"
     }
     post_image {
         BIGINT id PK
@@ -64,6 +65,7 @@ erDiagram
         DATETIME(6) deleted_at "NULL = 노출"
         DATETIME(6) created_at
         DATETIME(6) updated_at
+        VARCHAR(64) idempotency_key "NULL, (member_id, 키) 유일"
     }
     comment_mention {
         BIGINT id PK
@@ -98,6 +100,7 @@ erDiagram
 | soft delete | `deleted_at`을 채우고 원본 행·내용은 보존한다. API는 삭제된 게시글을 404로 숨기며(작성자·내용을 null로 내리지 않음), 작성자·내용이 null로 내려가는 것은 삭제된 댓글뿐이다. 댓글 수는 `deleted_at IS NULL`만 센다. `deleted_at`·`edited_at`은 `created_at`보다 앞설 수 없다 |
 | 개수 | 좋아요·댓글 수는 비정규화 컬럼 없이 관계 행을 `COUNT`한다. 댓글 수는 `idx_comment_post_id_deleted_at`, 좋아요 수는 `uk_post_like_post_member`가 커버한다 |
 | 조회수 | `post.view_count`(누적, 0 이상, SCRUM-175). `post_daily_view`에 행이 새로 들어간 트랜잭션에서만 1 올린다. 추가 시점의 행 수로 채웠다. 조회 기록을 지워도 조회수가 줄지 않는다, 보관 기간은 미결 |
+| 중복 저장 방지 키 | `post.idempotency_key`·`comment.idempotency_key`는 NULL 허용 `VARCHAR(64)` `ascii_bin`(대소문자 구분)이며 `(member_id, idempotency_key)` 유일(SCRUM-176). 헤더 없이 만든 행은 NULL이고 NULL은 중복이 허용된다. 만료·정리 작업은 없다. 탈퇴 30일 뒤 개인정보 정리에서도 지우지 않는다(클라이언트가 만든 요청 식별자이며 글·댓글 행과 함께 남는다). 계약은 §5.9 |
 | 목록 인덱스 | 정렬은 `created_at DESC, id DESC`(`Cursor`와 동일). 전체 `(created_at, id)`, 카테고리 `(category, created_at, id)`, 품목 `(item_id, created_at, id)`, 작성자 `(member_id, created_at, id)`. 키워드 부분 문자열 검색용 인덱스는 만들지 않는다(일반 B-tree로 `LIKE '%q%'`를 돕지 못하며 검색 방식은 별도 결정) |
 | 이미지 | `position` 1~5 CHECK, `(post_id, position)` 유일, `object_key`는 대소문자 구분 유일. W18(V202612021000)부터 임시 업로드도 같은 행(같은 `id`)이며 `post_id`·`position`이 NULL이다. 상태·저장소 구분·삭제 대기열은 `post-image.md` |
 | 멘션 | `comment_mention (comment_id, mentioned_member_id)` 유일. API가 받은 멘션 ID를 저장할 뿐 알림 발송은 하지 않는다. 자기 멘션·탈퇴 회원 멘션 허용 여부는 API 정책 |
@@ -160,6 +163,8 @@ erDiagram
 - `itemId`는 양의 JSON 정수이며 카탈로그에 없으면 404 `ITEM_NOT_FOUND`(PATCH에서 기존 값과 같아도 명시하면 다시 검증, 생략하면 오래된 저장 값 유지). `imageIds`는 최대 5개·양의 정수·중복 없음(위반 400).
 - `imageIds`는 요청자 본인의 만료 전 임시 업로드(P-3)여야 하며 요청 순서대로 같은 id로 첨부된다. 다른 회원의 것·만료·취소·없는 ID·다른 글의 첨부는 404 `IMAGE_NOT_FOUND`이고 글도 만들어지지 않는다(`post-image.md`).
 
+- `Idempotency-Key` 헤더(선택)는 §5.9를 따른다.
+
 ### 5.4 P-5 수정 `PATCH /api/v1/posts/{postId}` (작성자만, 관리자도 불가)
 
 | 필드 | 생략 | `null` | 값 |
@@ -193,9 +198,25 @@ erDiagram
 | W18 (이미지 업로드, D11, 비공개 버킷 전달은 `../deployment/SCRUM-32-private-bucket-delivery.md`) | 최종 `post_image` 행을 읽어 `imageId`·공개 URL(`app.community.image-base-url`/`COMMUNITY_IMAGE_BASE_URL` + 인코딩한 `object_key`)로 내린다. 접두어는 호스트가 있는 공개 http(s) URL이어야 하며 userinfo·query·fragment는 기동 시 거부한다. 접두어가 비어 있거나 객체 키에 `.`·`..` 경로 조각(브라우저가 정규화)이 있으면 `url`·`thumbnailUrl`은 null이고 저장소 위치를 추측하지 않는다. 이 규칙은 `LEGACY_PUBLIC` 행에 그대로 유지된다 | **구현됨(SCRUM-32)**: 임시 업로드(P-3)·취소(P-9)·P-4/P-5 새 첨부·비공개 버킷·읽기 경로·만료·삭제 대기열. `PRIVATE` 행 URL은 API 경로다. 계약은 `post-image.md` |
 | W19 (조회수, D10) | `viewCount`를 읽기만 한다(당시에는 `post_daily_view` 행 수, 현재는 `post.view_count`) | `post_daily_view` 쓰기, 비회원 쿠키 발급·해시, 집계 대상 정책, 상세 조회 시 기록 (기준선은 §7.2에서 구현, 정책은 미결) |
 
+### 5.9 중복 저장 방지 `Idempotency-Key` (SCRUM-176, P-4 작성·R-2 댓글 작성)
+
+응답만 끊겨 같은 저장 요청을 다시 보내도 글·댓글이 한 번만 생기게 한다.
+
+| 항목 | 규칙 |
+| --- | --- |
+| 대상 | `POST /api/v1/posts`, `POST /api/v1/posts/{postId}/comments`. 헤더는 선택이며 없으면 이전과 같다(보낼 때마다 새로 만든다). 수정(PATCH)·다른 쓰기 API는 대상이 아니다 |
+| 형식 | 1~64자, `[A-Za-z0-9_-]`만. 어긋나면 400 `INVALID_INPUT`(`errors[].field`는 `Idempotency-Key`). 본문 검증 400이 먼저다 |
+| 범위 | 회원별이며 글과 댓글은 서로 다른 키 공간이다. 대소문자를 구분한다. 만료되지 않는다 |
+| 다시 보낸 요청 | 새로 만들지 않고 처음 만든 리소스로 201, `Location`, **현재 상태**의 본문을 돌려준다. 요청 본문은 비교하지 않는다(처음 저장한 것이 남는다). 이미지 연결·언급·알림도 다시 만들지 않는다 |
+| 삭제 뒤 | 처음 만든 글이 삭제됐으면 404 `POST_NOT_FOUND`, 댓글이 삭제됐으면 404 `COMMENT_NOT_FOUND`. 댓글 요청은 게시글 확인이 먼저라 게시글이 삭제됐으면 404 `POST_NOT_FOUND`. 삭제된 리소스의 키를 다시 써서 새로 만들 수는 없다 |
+| 다른 게시글 | 댓글 키가 다른 게시글의 댓글에 이미 쓰였으면 400 `INVALID_INPUT`(`Idempotency-Key`) |
+| 검사 순서 | 키 조회는 본문 검증·작성자 확인(댓글은 게시글 확인까지) 뒤, 품목·이미지·언급 대상 검사와 INSERT 전이다 |
+| 동시 요청 | 유일 키로 한쪽만 INSERT에 성공한다. 진 쪽은 트랜잭션을 롤백하고 새 트랜잭션에서 한 번 다시 실행해 이긴 쪽의 행을 돌려준다 |
+| CORS | 허용 요청 헤더에 `Idempotency-Key`를 포함한다 |
+
 ## 6. W20 댓글·언급 API (SCRUM-34, R-4는 SCRUM-87)
 
-범위는 R-1(목록)·R-2(작성)·R-3(삭제)·R-4(수정, SCRUM-87)와 언급 자동완성용 M-14(닉네임 접두 검색)다. W15 `comment`·`comment_mention`을 그대로 쓰며 마이그레이션을 추가하지 않는다. 코드: `com.agrihungry.comment`, `member.controller.MemberSearchController`. 알림(COMMENT·MENTION) 생성은 W35 범위라 이 절에서는 다루지 않는다(R-4 알림은 아래 표).
+범위는 R-1(목록)·R-2(작성)·R-3(삭제)·R-4(수정, SCRUM-87)와 언급 자동완성용 M-14(닉네임 접두 검색)다. W15 `comment`·`comment_mention`을 그대로 쓰며 W20 자체는 마이그레이션을 추가하지 않는다(R-2의 `Idempotency-Key`는 §5.9, SCRUM-176). 코드: `com.agrihungry.comment`, `member.controller.MemberSearchController`. 알림(COMMENT·MENTION) 생성은 W35 범위라 이 절에서는 다루지 않는다(R-4 알림은 아래 표).
 
 | 항목 | 규칙 |
 | --- | --- |

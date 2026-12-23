@@ -4,6 +4,7 @@ import com.agrihungry.auth.security.AuthenticatedMember;
 import com.agrihungry.comment.controller.CommentRequestParser.CreateComment;
 import com.agrihungry.comment.dto.CommentResponse;
 import com.agrihungry.comment.service.CommentService;
+import com.agrihungry.global.idempotency.IdempotencyKeys;
 import com.agrihungry.global.response.PageParams;
 import com.agrihungry.global.response.PageResponse;
 import com.agrihungry.post.domain.Viewer;
@@ -23,6 +24,7 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -58,10 +60,13 @@ public class CommentController {
     public ResponseEntity<CommentResponse> create(
             @PathVariable long postId,
             @AuthenticationPrincipal AuthenticatedMember member,
-            @RequestBody Map<String, Object> body) {
+            @RequestBody Map<String, Object> body,
+            @RequestHeader(name = IdempotencyKeys.HEADER, required = false) String idempotencyKey) {
         CreateComment command = CommentRequestParser.create(body);
-        CommentResponse created =
-                comments.create(member.memberId(), postId, command.content(), command.mentionMemberIds());
+        String key = IdempotencyKeys.parse(idempotencyKey);
+        CommentResponse created = IdempotencyKeys.retryOnDuplicate(
+                key,
+                () -> comments.create(member.memberId(), postId, command.content(), command.mentionMemberIds(), key));
         return noStore(ResponseEntity.created(
                         URI.create("/api/v1/posts/" + postId + "/comments/" + created.commentId())))
                 .body(created);
