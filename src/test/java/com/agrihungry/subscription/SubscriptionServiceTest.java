@@ -21,13 +21,21 @@ import com.agrihungry.subscription.service.SubscriptionWithdrawal;
 import com.agrihungry.subscription.support.SubscriptionFixture;
 import java.time.Duration;
 import java.util.Optional;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionSystemException;
 
 /** 구독 흐름(메모리 매퍼 + 가짜 결제사). SQL·잠금·동시성은 {@code SubscriptionIntegrationTest}가 실제 MySQL로 본다. */
+@ExtendWith(OutputCaptureExtension.class)
 class SubscriptionServiceTest {
 
     private final SubscriptionFixture fx = new SubscriptionFixture();
@@ -111,23 +119,79 @@ class SubscriptionServiceTest {
         assertThat(fx.gateway.charges).isEmpty();
     }
 
-    @Test
-    @DisplayName("카드 변경: 저장 본문에서 실패하면 새 빌링키를 지우고 원래 예외를 던진다(삭제 실패는 suppressed)")
-    void cardChangeBodyFailureDeletesNewKey() {
+    /** 저장 본문(두 번째 잠금)에서 실패시킨다. 첫 번째 잠금은 customerKey 트랜잭션, 세 번째부터는 뒤처리다. */
+    private QueryTimeoutException failCardChangeBody() {
         fx.subscribe();
         QueryTimeoutException failure = new QueryTimeoutException("body");
-        IllegalStateException deleteFailure = new IllegalStateException("delete");
-        fx.gateway.deleteFailure = deleteFailure;
-        // 첫 번째 잠금은 customerKey 트랜잭션, 두 번째가 저장 본문이다.
+        Optional<MemberLock> active = Optional.of(new MemberLock("ACTIVE", "n"));
+        when(fx.members.lockForUpdate(MEMBER))
+                .thenReturn(active)
+                .thenThrow(failure)
+                .thenReturn(active);
+        return failure;
+    }
+
+    @Test
+    @DisplayName("카드 변경: 저장 본문에서 실패하면 새 빌링키를 지우고 원래 예외를 던진다")
+    void cardChangeBodyFailureDeletesNewKey(CapturedOutput output) {
+        QueryTimeoutException failure = failCardChangeBody();
+        int methods = fx.mapper.methods.size();
+
+        assertThatThrownBy(() -> fx.service.changeCard(MEMBER, "fake-ok")).isSameAs(failure);
+
+        assertThat(fx.gateway.deletedKeys).hasSize(1);
+        assertThat(fx.mapper.methods).hasSize(methods);
+        assertThat(output).doesNotContain("new billing key not deleted");
+    }
+
+    static Stream<Arguments> failedDeletions() {
+        return Stream.of(
+                Arguments.of(new GatewayResult.Declined<Void>("FORBIDDEN_REQUEST", true), "DECLINED:FORBIDDEN_REQUEST"),
+                Arguments.of(new GatewayResult.Unknown<Void>("HTTP_500"), "UNKNOWN:HTTP_500"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("failedDeletions")
+    @DisplayName("카드 변경: 새 빌링키 삭제가 실패 결과를 돌려주면 ERROR를 남기고 삭제 표시 행을 만들어 주기 처리가 지운다")
+    void cardChangeFailedDeletionIsRetried(GatewayResult<Void> result, String logged, CapturedOutput output) {
+        QueryTimeoutException failure = failCardChangeBody();
+        long current = fx.mapper.onlySubscription().billingMethodId;
+        fx.gateway.deleteResult = result;
+
+        assertThatThrownBy(() -> fx.service.changeCard(MEMBER, "fake-ok")).isSameAs(failure);
+
+        String newKey = fx.gateway.deletedKeys.getFirst();
+        assertThat(output)
+                .containsPattern("ERROR .*new billing key not deleted\\. memberId=" + MEMBER + " result=" + logged)
+                .doesNotContain(newKey);
+        assertThat(fx.mapper.onlySubscription().billingMethodId).isEqualTo(current);
+        assertThat(fx.mapper.methods.values())
+                .filteredOn(m -> m.deleteRequestedAt != null)
+                .singleElement()
+                .satisfies(m -> assertThat(fx.cipher.decrypt(MEMBER, m.cipher)).isEqualTo(newKey));
+
+        fx.gateway.deleteResult = null;
+        fx.cycle.runOnce();
+
+        assertThat(fx.gateway.deletedKeys).containsExactly(newKey, newKey);
+        assertThat(fx.mapper.methods.get(current).deletedAt).isNull();
+    }
+
+    @Test
+    @DisplayName("카드 변경: 삭제도 재시도 예약도 실패하면 수동 삭제 ERROR를 남기고 원래 예외를 던진다")
+    void cardChangeDeletionCannotBeScheduled(CapturedOutput output) {
+        fx.subscribe();
+        QueryTimeoutException failure = new QueryTimeoutException("body");
         when(fx.members.lockForUpdate(MEMBER))
                 .thenReturn(Optional.of(new MemberLock("ACTIVE", "n")))
                 .thenThrow(failure);
+        fx.gateway.deleteResult = new GatewayResult.Unknown<>("HTTP_500");
 
-        assertThatThrownBy(() -> fx.service.changeCard(MEMBER, "fake-ok"))
-                .isSameAs(failure)
-                .hasSuppressedException(deleteFailure);
+        assertThatThrownBy(() -> fx.service.changeCard(MEMBER, "fake-ok")).isSameAs(failure);
 
-        assertThat(fx.gateway.deletedKeys).hasSize(1);
+        assertThat(output)
+                .containsPattern("ERROR .*deletion not scheduled.*memberId=" + MEMBER)
+                .doesNotContain(fx.gateway.deletedKeys.getFirst());
     }
 
     @Test

@@ -319,16 +319,7 @@ public class SubscriptionService {
             if (bodyCompleted.get()) {
                 log.warn("card change commit outcome unknown; keeping new billing key. memberId={}", memberId);
             } else {
-                try {
-                    gateway.deleteBillingKey(issued.billingKey());
-                } catch (RuntimeException deleteFailure) {
-                    e.addSuppressed(deleteFailure);
-                    // 예외 메시지에는 결제사 값이 섞일 수 있어 종류만 남긴다.
-                    log.warn(
-                            "new billing key not deleted after rollback. memberId={} cause={}",
-                            memberId,
-                            deleteFailure.getClass().getSimpleName());
-                }
+                deleteNewKey(memberId, customerKey, issued);
             }
             throw e;
         }
@@ -342,13 +333,7 @@ public class SubscriptionService {
                 .flatMap(row -> mapper.lockById(row.id()))
                 .filter(row -> active && cardChangeable(row));
         LocalDateTime now = SubscriptionTimes.now(clock);
-        long methodId = mapper.insertBillingMethod(memberId, customerKey, now);
-        mapper.storeBillingKey(
-                methodId,
-                cipher.encrypt(memberId, issued.billingKey()),
-                truncate(issued.cardIssuerCode(), 10),
-                truncate(issued.cardLast4(), 4),
-                now);
+        long methodId = insertNewKey(memberId, customerKey, issued, now);
         if (live.isEmpty()) {
             mapper.requestDeletion(methodId, now);
             return false;
@@ -356,6 +341,47 @@ public class SubscriptionService {
         mapper.attachBillingMethod(live.get().id(), methodId, now);
         mapper.requestDeletion(live.get().billingMethodId(), now);
         return true;
+    }
+
+    /** 새 빌링키를 담은 결제 수단 행을 만든다. 회원 행을 잠근 트랜잭션에서 부른다. */
+    private long insertNewKey(long memberId, String customerKey, IssuedBillingKey issued, LocalDateTime now) {
+        long methodId = mapper.insertBillingMethod(memberId, customerKey, now);
+        mapper.storeBillingKey(
+                methodId,
+                cipher.encrypt(memberId, issued.billingKey()),
+                truncate(issued.cardIssuerCode(), 10),
+                truncate(issued.cardLast4(), 4),
+                now);
+        return methodId;
+    }
+
+    /**
+     * 저장되지 않은 새 빌링키를 결제사에서 지운다. 지우지 못하면 삭제 필요 표시를 한 결제 수단 행을 남겨 주기 처리가 다시 지운다. 그 행도 남기지 못하면 사람이 지워야 한다.
+     * {@link PaymentGateway}는 던지지 않고 결과로 답한다.
+     */
+    private void deleteNewKey(long memberId, String customerKey, IssuedBillingKey issued) {
+        String failure = switch (gateway.deleteBillingKey(issued.billingKey())) {
+            case GatewayResult.Success<Void> success -> null;
+            case GatewayResult.Declined<Void> declined -> "DECLINED:" + declined.code();
+            case GatewayResult.Unknown<Void> unknown -> "UNKNOWN:" + unknown.reason();
+        };
+        if (failure == null) {
+            return;
+        }
+        log.error("new billing key not deleted. memberId={} result={}", memberId, failure);
+        try {
+            tx.executeWithoutResult(status -> {
+                members.lockForUpdate(memberId);
+                LocalDateTime now = SubscriptionTimes.now(clock);
+                mapper.requestDeletion(insertNewKey(memberId, customerKey, issued, now), now);
+            });
+        } catch (RuntimeException e) {
+            // 예외 메시지에는 저장하려던 값이 섞일 수 있어 종류만 남긴다.
+            log.error(
+                    "new billing key deletion not scheduled; 수동 삭제 필요(delete manually). memberId={} cause={}",
+                    memberId,
+                    e.getClass().getSimpleName());
+        }
     }
 
     /** 회원의 모든 구독의 결제를 최신순으로. */
