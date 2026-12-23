@@ -34,10 +34,6 @@
         </constructor>
     </resultMap>
 
-    <sql id="seriesList">
-        <foreach collection="series" item="s" open="(" separator="," close=")">(#{s.regionId}, #{s.itemId})</foreach>
-    </sql>
-
     <!-- 계열마다 유일 키 (region_id, item_id, price_date)를 오늘부터 거꾸로 읽어 첫 TRADED 행 하나에서 멈춘다(전체 이력을 집계하지 않는다).
          MISSING·COLLECTION_FAILED 행은 고르지 않는다. -->
     <select id="selectLatestTraded" resultMap="latestRow">
@@ -52,22 +48,31 @@
     </select>
 
     <!-- I-4의 latestSucceededBatch와 같은 선택 규칙(SUCCEEDED, 계열·간격의 결과가 있는 배치 중 base_date DESC, generated_at DESC, id DESC 첫 건)을
-         계열마다 한 번에 적용한다. 그 배치에서 이 계열·간격의 대상일 최소·최대도 같은 문장에서 구한다. -->
+         계열마다 LATERAL로 적용한다. 배치를 최신부터 읽다가 이 계열·간격의 결과가 있는 첫 배치에서 멈추고, 대상일 최소·최대는 그 배치의 행에서만 구한다.
+         - 바깥 WHERE EXISTS: 결과가 한 번도 없는 계열은 배치를 훑지 않는다.
+         - NO_SEMIJOIN: 세미조인으로 바뀌면 결과 테이블이 먼저 읽혀 계열의 이력 전체를 읽을 수 있다.
+         - price_prediction_result의 FORCE INDEX: 테이블 통계가 비면 region_id 단일 인덱스를 골라 지역의 이력 전체를 읽는다. -->
     <select id="selectLatestBatches" resultMap="batchRow">
-        SELECT t.region_id, t.item_id, t.batch_id, t.base_date, t.generated_at, t.model_version, t.min_target_date,
-        t.max_target_date
-        FROM (
-            SELECT r.region_id, r.item_id, b.id AS batch_id, b.base_date, b.generated_at, b.model_version,
-            MIN(r.target_date) AS min_target_date, MAX(r.target_date) AS max_target_date,
-            ROW_NUMBER() OVER (PARTITION BY r.region_id, r.item_id
-                ORDER BY b.base_date DESC, b.generated_at DESC, b.id DESC) AS rn
-            FROM price_prediction_result r
-            JOIN price_prediction_batch b ON b.id = r.batch_id AND b.status = 'SUCCEEDED'
-            WHERE r.prediction_interval = #{interval}
-            AND (r.region_id, r.item_id) IN <include refid="seriesList"/>
-            GROUP BY r.region_id, r.item_id, b.id, b.base_date, b.generated_at, b.model_version
-        ) t
-        WHERE t.rn = 1
+        SELECT s.region_id, s.item_id, l.batch_id, l.base_date, l.generated_at, l.model_version, d.min_target_date,
+        d.max_target_date
+        FROM (VALUES <foreach collection="series" item="s" separator=",">ROW(#{s.regionId}, #{s.itemId})</foreach>)
+            AS s (region_id, item_id)
+        JOIN LATERAL (SELECT b.id AS batch_id, b.base_date, b.generated_at, b.model_version
+            FROM price_prediction_batch b FORCE INDEX FOR JOIN (idx_price_prediction_batch_status_base_date_generated_at)
+            WHERE b.status = 'SUCCEEDED'
+            AND EXISTS (SELECT /*+ NO_SEMIJOIN() */ 1 FROM price_prediction_result r
+                FORCE INDEX FOR JOIN (idx_price_prediction_result_item_region_interval_batch)
+                WHERE r.item_id = s.item_id AND r.region_id = s.region_id AND r.prediction_interval = #{interval}
+                AND r.batch_id = b.id)
+            ORDER BY b.status DESC, b.base_date DESC, b.generated_at DESC, b.id DESC LIMIT 1) l ON TRUE
+        JOIN LATERAL (SELECT MIN(p.target_date) AS min_target_date, MAX(p.target_date) AS max_target_date
+            FROM price_prediction_result p
+            FORCE INDEX FOR JOIN (uk_price_prediction_result_batch_item_region_target_interval)
+            WHERE p.batch_id = l.batch_id AND p.item_id = s.item_id AND p.region_id = s.region_id
+            AND p.prediction_interval = #{interval}) d ON TRUE
+        WHERE EXISTS (SELECT /*+ NO_SEMIJOIN() */ 1 FROM price_prediction_result h
+            FORCE INDEX FOR JOIN (idx_price_prediction_result_item_region_interval_batch)
+            WHERE h.item_id = s.item_id AND h.region_id = s.region_id AND h.prediction_interval = #{interval})
     </select>
 
     <select id="selectPoints" resultMap="pointRow">
