@@ -6,7 +6,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.agrihungry.global.exception.BusinessException;
@@ -22,6 +24,8 @@ import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.QueryTimeoutException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionSystemException;
 
 /** 구독 흐름(메모리 매퍼 + 가짜 결제사). SQL·잠금·동시성은 {@code SubscriptionIntegrationTest}가 실제 MySQL로 본다. */
 class SubscriptionServiceTest {
@@ -105,6 +109,54 @@ class SubscriptionServiceTest {
         assertThat(fx.mapper.consents).isEmpty();
         assertThat(fx.mapper.methods).isEmpty();
         assertThat(fx.gateway.charges).isEmpty();
+    }
+
+    @Test
+    @DisplayName("카드 변경: 저장 본문에서 실패하면 새 빌링키를 지우고 원래 예외를 던진다(삭제 실패는 suppressed)")
+    void cardChangeBodyFailureDeletesNewKey() {
+        fx.subscribe();
+        QueryTimeoutException failure = new QueryTimeoutException("body");
+        IllegalStateException deleteFailure = new IllegalStateException("delete");
+        fx.gateway.deleteFailure = deleteFailure;
+        // 첫 번째 잠금은 customerKey 트랜잭션, 두 번째가 저장 본문이다.
+        when(fx.members.lockForUpdate(MEMBER))
+                .thenReturn(Optional.of(new MemberLock("ACTIVE", "n")))
+                .thenThrow(failure);
+
+        assertThatThrownBy(() -> fx.service.changeCard(MEMBER, "fake-ok"))
+                .isSameAs(failure)
+                .hasSuppressedException(deleteFailure);
+
+        assertThat(fx.gateway.deletedKeys).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("카드 변경: 커밋 단계의 실패는 결과를 모르므로 새 빌링키를 지우지 않는다")
+    void cardChangeCommitFailureKeepsNewKey() {
+        fx.subscribe();
+        PlatformTransactionManager manager = mock(PlatformTransactionManager.class);
+        TransactionSystemException failure = new TransactionSystemException("commit response lost");
+        doNothing().doThrow(failure).when(manager).commit(any());
+        fx.tx.setTransactionManager(manager);
+
+        assertThatThrownBy(() -> fx.service.changeCard(MEMBER, "fake-ok")).isSameAs(failure);
+
+        assertThat(fx.gateway.deletedKeys).isEmpty();
+    }
+
+    @Test
+    @DisplayName("카드 변경이 성공하면 새 빌링키를 지우지 않고 이전 결제 수단에만 삭제 표시를 한다")
+    void cardChangeSuccessKeepsNewKey() {
+        fx.subscribe();
+        long before = fx.mapper.onlySubscription().billingMethodId;
+
+        fx.service.changeCard(MEMBER, "fake-ok");
+
+        long after = fx.mapper.onlySubscription().billingMethodId;
+        assertThat(after).isNotEqualTo(before);
+        assertThat(fx.mapper.methods.get(after).deleteRequestedAt).isNull();
+        assertThat(fx.mapper.methods.get(before).deleteRequestedAt).isNotNull();
+        assertThat(fx.gateway.deletedKeys).isEmpty();
     }
 
     @Test
