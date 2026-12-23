@@ -2,7 +2,9 @@
 
 **농산물 시세부터 출하 준비까지, 농업인을 위한 데이터 기반 서비스**
 
-[서비스 바로가기](https://app.agrimate.site) · [API 상태 확인](https://api.agrimate.site/actuator/health) · [기술 문서](#14-상세-기술-문서)
+- **서비스 바로가기** [https://app.agrimate.site](https://app.agrimate.site) (2026년 12월 31일까지 운영)
+- **팀 Notion** [Agrimate 관통 프로젝트](https://app.notion.com/p/414790e56418802b8cf0f315f3cb362b) (기획·설계·작업 관리·QA 기록)
+- **API 상태 확인** [https://api.agrimate.site/actuator/health](https://api.agrimate.site/actuator/health) · **기술 문서** [14. 상세 기술 문서](#14-상세-기술-문서)
 
 SSAFY 16기 1학기 관통 프로젝트 | 2인 팀 AgriHungry
 
@@ -30,15 +32,34 @@ KAMIS 소매가격은 농가의 실제 판매대금과 차이가 있을 수 있�
 
 ## 2. 서비스 화면 및 시연
 
-### 홈
+<table>
+  <tr>
+    <td width="50%" valign="top"><b>홈</b><br><sub>오늘의 시세와 출하 지켜보기·AI 도우미 바로가기</sub><br><img src="docs/assets/readme/home.jpg" alt="Agrimate 홈 화면" width="100%"></td>
+    <td width="50%" valign="top"><b>가격 조회·예측</b><br><sub>지역·품목별 실측 차트와 1·7·14·28일 예측 범위</sub><br><img src="docs/assets/readme/price.jpg" alt="춘천 양파 소매가격 차트와 예측 범위를 표시한 가격 화면" width="100%"></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><b>출하 지켜보기</b><br><sub>등록 당시 기준가와 최신가, 출하일 예측가 비교</sub><br><img src="docs/assets/readme/watch-group.jpg" alt="관찰 그룹에 담은 대파·사과의 기준가, 최신가, 출하일 예측가 화면" width="100%"></td>
+    <td width="50%" valign="top"><b>AI 시세 질문</b><br><sub>서버 도구로 조회한 가격 근거와 함께 답변</sub><br><img src="docs/assets/readme/ai-chat.jpg" alt="안동과 춘천 사과 소매가를 비교한 AI 답변과 지역별 가격 근거" width="100%"></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><b>AI 사진 코칭</b><br><sub>작물 사진으로 출하 준비 점검표와 시세 참고 정보 제공</sub><br><img src="docs/assets/readme/ai-coaching.jpg" alt="사과 상자 사진에 대한 보관·선별·포장 점검표와 시세 참고 정보" width="100%"></td>
+    <td width="50%" valign="top"><b>게시판</b><br><sub>말머리·품목·정렬 필터와 사진 첨부 글 목록</sub><br><img src="docs/assets/readme/board.jpg" alt="말머리와 품목 필터가 있는 게시판 목록" width="100%"></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><b>게시글·댓글</b><br><sub>좋아요·댓글, 작성자 팔로우, 같은 품목의 다른 글</sub><br><img src="docs/assets/readme/post.jpg" alt="게시글 본문과 댓글, 작성자 카드가 있는 게시글 상세 화면" width="100%"></td>
+    <td width="50%" valign="top"><b>프로필·팔로우</b><br><sub>작성 글·받은 좋아요, 팔로워·팔로잉 목록</sub><br><img src="docs/assets/readme/member.jpg" alt="작성 글과 팔로워·팔로잉 탭이 있는 회원 프로필" width="100%"></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><b>챌린지</b><br><sub>진행 중·예정·종료 챌린지와 참여자 수</sub><br><img src="docs/assets/readme/challenges.jpg" alt="농사 챌린지 목록" width="100%"></td>
+    <td width="50%" valign="top"><b>챌린지 인증</b><br><sub>하루 한 번 메모·사진 인증과 목표 달성도</sub><br><img src="docs/assets/readme/challenge.jpg" alt="챌린지 상세의 내 진행과 인증 기록" width="100%"></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><b>agrimate 플러스</b><br><sub>월 990원 테스트 결제 구독과 등급별 AI 한도</sub><br><img src="docs/assets/readme/subscription.jpg" alt="무료와 플러스의 AI 한도를 비교한 구독 화면" width="100%"></td>
+    <td width="50%" valign="top"><b>로그인</b><br><sub>이메일·Google·네이버 로그인</sub><br><img src="docs/assets/readme/login.jpg" alt="이메일과 소셜 로그인 화면" width="100%"></td>
+  </tr>
+</table>
 
-![Agrimate 홈 화면](docs/assets/readme/home.jpg)
-
-### 가격 조회 및 예측
-
-![지역별 농산물 소매가격 시계열과 예측 범위를 표시한 가격 상세 화면](docs/assets/readme/price.jpg)
-
-*2026년 12월 22일 운영 웹 서비스의 PC 화면을 캡처했다.*
+*2026년 12월 23일 운영 웹 서비스의 PC 화면을 캡처했다. 출하 지켜보기·AI·챌린지 인증 화면의 데이터는 시연 계정으로 입력했다.*
 
 | 시연 항목 | 진입 경로 | 주요 흐름 |
 | --- | --- | --- |
@@ -90,7 +111,8 @@ KAMIS 소매가격은 농가의 실제 판매대금과 차이가 있을 수 있�
 | Infra | AWS EC2, Docker Compose, Caddy, Vercel |
 | External API | KAMIS, Google OAuth, 네이버 OAuth, SSAFY GMS, 토스페이먼츠 테스트 API, SMTP |
 | CI & Test | GitHub Actions, JUnit, Testcontainers, Spotless, Node Test Runner, pytest, Ruff, k6 |
-| Collaboration | Jira, Notion, Figma, GitHub |
+| Collaboration | Jira, Notion, Make (Jira → Notion 동기화), Figma, GitHub |
+| AI 개발 도구 | Claude Code, Codex, Orca |
 
 ### 주요 기술 선정 이유
 
@@ -333,9 +355,15 @@ stateDiagram-v2
 
 [실측 적재 검증](docs/verification/SCRUM-94-real-sample-load-evidence.md) · [OpenAPI 검증](docs/verification/SCRUM-81-openapi-remaining-2026-12-14.md) · [격리 복원](docs/verification/SCRUM-79-isolated-restore.md) · [앱 롤백 점검](docs/verification/SCRUM-79-isolated-app-rollback.md)
 
-운영 QA 상세는 팀 Notion의 [51 통합 QA 점검표](https://app.notion.com/p/439790e5641881cd9883d81161428668), 배포 확인은 [52 발표용 기술 다이어그램](https://app.notion.com/p/43e790e5641881d4b762e6e7d9340b99)에 기록했다(팀 워크스페이스 접근 권한 필요).
+운영 QA 상세는 팀 Notion의 [51 통합 QA 점검표](https://app.notion.com/p/439790e5641881cd9883d81161428668), 배포 확인은 [52 발표용 기술 다이어그램](https://app.notion.com/p/43e790e5641881d4b762e6e7d9340b99)에 기록했다.
 
 ## 11. 협업 및 개발 프로세스
+
+### Jira · Notion 연동
+
+작업은 Jira SCRUM 프로젝트에서 에픽·스토리·작업·하위 작업 이슈로 관리했다. 이슈 상태는 `해야 할 일 → 진행 중 → 완료` 3단계로 두고, 막힌 작업은 플래그로 표시했다. 인수 조건 충족, PR 병합, CI 통과를 모두 만족해야 `완료`로 옮겼다.
+
+기획·설계 문서와 작업 현황을 한 곳에서 보기 위해 서드파티 자동화 도구 [Make](https://www.make.com)로 Jira와 Notion을 연동했다. Make 시나리오가 Jira 이슈의 제목·키·상태·링크를 Notion의 `Jira 이슈 미러` 데이터베이스에 동기화하고, 팀은 Notion에서 요구사항·API 명세·WBS·QA 기록과 이슈 진행 상황을 함께 확인했다. 이슈의 생성·수정은 Jira에서만 하고 Notion 미러는 조회·링크용으로 사용했다.
 
 ### 작업 관리 · Git
 
@@ -347,6 +375,8 @@ stateDiagram-v2
 ### AI 개발 도구 활용
 
 팀은 Claude Code와 Codex 등의 개발 도구를 활용했다. 개발자들이 기능 범위·계약·기술 결정을 정하고, 작업별 지시서에 변경 범위와 테스트 조건을 명시했다. 별도 worktree에서 생성된 코드와 테스트를 검토하고, 필요한 수정과 CI 검증을 거쳐 병합했다. 운영 환경에서 직접 확인한 결과와 로컬·합성 테스트 결과를 구분해 기록했다.
+
+여러 AI 코딩 세션은 [Orca](https://github.com/stablyai/orca)에서 관리했다. 작업마다 worktree를 나눠 Claude Code·Codex 세션을 병렬로 실행하고, 세션 사이에서 작업 결과와 검증 요청을 주고받았다. Windows와 macOS 두 PC의 세션을 연결해, 한쪽에서 구현한 브랜치의 Docker 기반 통합 테스트를 다른 PC에서 실행하고 결과를 돌려받기도 했다.
 
 [작업 분해(WBS)](docs/design/wbs.md) · [개발 일정](docs/design/gantt.md) · [생성형 AI 활용 및 검증 방식](docs/design/external-api-and-ai-usage.md) · [ML 개발·검증 흐름](https://github.com/AgriHungry/agrihungry-ml/blob/main/docs/development-workflow.md)
 
@@ -388,14 +418,16 @@ cd agrihungry-back-spring
 cp .env.example .env
 cp src/main/resources/application-local.example.yml src/main/resources/application-local.yml
 docker compose up -d
+export JWT_SECRET="$(openssl rand -base64 32)"
 ./mvnw spring-boot:run
 ```
 
-Windows에서는 파일을 `Copy-Item`으로 복사하고 Maven Wrapper 명령에 `.\mvnw.cmd`를 사용한다. `JAVA_HOME`이 JDK 25를 가리키는지 `./mvnw -v`로 확인한다.
+Windows PowerShell에서는 파일을 `Copy-Item`으로 복사하고, `$env:JWT_SECRET = (openssl rand -base64 32)`로 서명 키를 지정한 뒤 Maven Wrapper 명령에 `.\mvnw.cmd`를 사용한다. PowerShell에서 `openssl`을 찾지 못하면 Git Bash에서 같은 명령으로 값을 만든다. `JAVA_HOME`이 JDK 25를 가리키는지 `./mvnw -v`로 확인한다.
 
 - 헬스 체크 `http://localhost:8080/actuator/health`
 - Swagger UI `http://localhost:8080/swagger-ui.html`
-- Compose는 `.env`를 읽지만 Spring Boot는 자동으로 읽지 않는다. `.env`에서 DB 비밀번호나 포트를 변경했으면 앱 실행 환경에도 동일한 값을 설정한다.
+- `JWT_SECRET`은 필수 값이다. 기본값이 없어 설정하지 않으면 앱이 기동하지 않는다. Base64로 디코딩했을 때 32바이트 이상이어야 하며, `.env.example`의 예시 값은 `-`가 들어 있어 Base64 디코딩에 실패하므로 위 생성 명령으로 만든 값을 쓴다.
+- Compose는 `.env`를 읽지만 Spring Boot는 자동으로 읽지 않는다. `JWT_SECRET`은 앱을 실행하는 셸의 환경 변수로 지정하고, `.env`에서 DB 비밀번호나 포트를 변경했으면 앱 실행 환경에도 동일한 값을 설정한다.
 - 애플리케이션 실행 시 스키마는 Flyway가 초기화한다. 가격 카탈로그는 초기화되지만 운영 관측·예측 데이터는 포함되지 않는다.
 
 ### Frontend
@@ -466,7 +498,7 @@ uv build --wheel
 | MyBatis·DB 설계 | [DB 문서](docs/db) · [MyBatis 관례](docs/db/mybatis.md) |
 | 운영 배포·복구 | [배포 준비](docs/deployment/SCRUM-52-deployment-preparation.md) · [HTTPS 배포](docs/deployment/SCRUM-76-ec2-https-deployment.md) · [검증 기록](docs/verification) |
 | 데이터 수집·모델 실험 | [ML docs](https://github.com/AgriHungry/agrihungry-ml/tree/main/docs) |
-| 발표용 기술 다이어그램 | [Notion 52 발표용 기술 다이어그램](https://app.notion.com/p/43e790e5641881d4b762e6e7d9340b99) (팀 워크스페이스) |
+| 발표용 기술 다이어그램 | [Notion 52 발표용 기술 다이어그램](https://app.notion.com/p/43e790e5641881d4b762e6e7d9340b99) |
 
 **DB Schema.sql**은 24개 Flyway SQL 마이그레이션을 기반으로 34개 애플리케이션 테이블과 14지역·12품목의 카탈로그 초기 데이터를 포함한다. 변경 시 `bash scripts/docs/build-schema-sql.sh`로 다시 생성할 수 있다. 통합 ERD는 2026년 12월 22일 마이그레이션 24개를 빈 MySQL 8.4에 적용한 결과(테이블 34개, 컬럼 320개, 외래 키 44개)와 대조했다. 이후 스키마가 바뀌면 마이그레이션 파일을 기준으로 한다.
 
@@ -489,5 +521,18 @@ uv build --wheel
 | 인증·개인정보 | 탈퇴 30일 경과 개인정보 정리 작업은 12월 15일 활성화했으나 실제 삭제 대상 발생 후의 처리 결과는 아직 확인하지 못했다. 알림 90일 만료 정리, 로그·백업 순환 보관 및 복원 후 재적용 절차의 운영 검증이 남아 있다. |
 | AI·구독 | 자유 형식 AI 답변에는 오류 가능성이 있고, 실기기 및 다양한 시세·코칭 사례 점검이 더 필요하다. 운영에서의 실제 갱신 결제·재시도·만료와 안내 메일 발송을 추가 확인해야 한다. |
 | 인프라·QA | 단일 서버 재배포 시 짧은 중단이 발생할 수 있다. 가동률 목표, 백업 주기·RPO·RTO, 실기기 및 접근성 평가를 추가로 정의하고 검증할 필요가 있다. |
+
+### 확장 방향
+
+서비스를 확장한다면 농업인(생산자)과 소비자를 직접 연결하는 직거래 플랫폼으로 발전시키는 방향을 구상했다. 현재 기능은 다음과 같이 이어서 활용할 수 있다.
+
+| 현재 기능 | 직거래 플랫폼에서의 역할 |
+| --- | --- |
+| 가격 조회·예측 | 생산자는 지역 시세와 예측 범위를 참고해 판매 가격을 정하고, 소비자는 판매 가격이 시세 대비 어느 수준인지 확인한다. |
+| 출하 지켜보기 | 출하 예정 작물과 출하일을 판매 예정 상품으로 공개해 예약 주문을 받는다. |
+| 커뮤니티·팔로우·알림 | 소비자가 생산자를 팔로우하고 재배 과정과 출하 소식을 알림으로 받는다. |
+| 구독 결제 | 정기 결제 구조를 제철 농산물 정기 배송 구독으로 확장한다. |
+
+유통 단계를 줄이면 생산자는 판매 가격을 직접 정할 수 있고, 소비자는 산지와 재배 과정을 확인하고 구매할 수 있다. 실제 거래를 제공하려면 주문·배송·정산 기능, 통신판매 관련 법적 요건, 상품 품질과 분쟁 처리 기준을 새로 설계해야 한다.
 
 팀원 개인의 느낀점은 직접 작성할 예정이다. WBS 및 Gantt의 시간과 일정은 계획값이며 실제 투입 시간을 측정한 수치는 아니다.
