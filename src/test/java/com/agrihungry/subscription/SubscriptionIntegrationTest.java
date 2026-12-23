@@ -611,6 +611,27 @@ class SubscriptionIntegrationTest {
     }
 
     @Test
+    @DisplayName("PAST_DUE 재시도 금액은 더 높은 회차의 거절된 결제 행을 보지 않고 마지막 승인 금액이다")
+    void pastDueRetryIgnoresDeclinedRows() throws Exception {
+        start("fake-renew-decline").andExpect(status().isCreated());
+        long subscription = jdbc.queryForObject("SELECT id FROM subscription", Long.class);
+        jdbc.update("UPDATE subscription_payment SET amount = 770");
+        billingDueNow();
+        cycle.runOnce();
+        assertThat(value("SELECT status FROM subscription")).isEqualTo("PAST_DUE");
+        // 거절된 행이 계산에 섞이면 드러나도록 금액을 다르게 둔다.
+        assertThat(jdbc.update("UPDATE subscription_payment SET amount = 1234 WHERE status = 'FAILED'"))
+                .isEqualTo(1);
+        assertThat(mapper.findLatestPaidAmount(subscription)).contains(770);
+
+        clock.advance(Duration.ofDays(1));
+        cycle.runOnce();
+
+        assertThat(count("SELECT amount FROM subscription_payment WHERE sequence_no = 2 AND attempt_no = 2"))
+                .isEqualTo(770);
+    }
+
+    @Test
     @DisplayName("갱신 금액은 승인된 회차가 여럿이면 가장 마지막 회차의 금액이다")
     void latestPaidAmountIsOfHighestSequence() throws Exception {
         long subscription = subscriptionWithThreePaidAmounts();
