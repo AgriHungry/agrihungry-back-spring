@@ -269,6 +269,7 @@ class PostLikeDeadlockRetryIntegrationTest {
         row.put("updated_at", base);
         return new SimpleJdbcInsert(jdbc)
                 .withTableName("post")
+                .usingColumns(row.keySet().toArray(String[]::new))
                 .usingGeneratedKeyColumns("id")
                 .executeAndReturnKey(row)
                 .longValue();
